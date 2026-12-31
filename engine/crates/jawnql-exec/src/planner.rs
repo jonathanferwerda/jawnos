@@ -1699,6 +1699,42 @@ mod tests {
     }
 
     #[test]
+    fn limit_over_sort_streams_top_n_with_stable_ties() {
+        // Streaming top-N (job 00000962): only the winning rows are
+        // projected, and equal sort keys keep scan order, exactly like
+        // the stable full sort it replaces.
+        let rows = run(
+            "select name from users where age > 20 order by age desc limit 1 offset 1",
+            &[users()],
+        );
+        assert_eq!(rows, vec![vec![t("amy")]]);
+        let rows = run("select name from users order by city limit 3", &[users()]);
+        assert_eq!(rows, vec![vec![t("amy")], vec![t("bo")], vec![t("cy")]]);
+        let rows = run(
+            "select name, age from users where city = 'lyon' order by age limit 2",
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![vec![t("bo"), Value::Int(17)], vec![t("amy"), Value::Int(34)]]
+        );
+    }
+
+    #[test]
+    fn streaming_count_and_like_prefix() {
+        // count(*) streams over the borrowed scan (no row clones), and
+        // the LIKE literal-prefix fast reject keeps full-match semantics.
+        let rows = run("select count(*) from users where city = 'oslo'", &[users()]);
+        assert_eq!(rows, vec![vec![Value::Int(2)]]);
+        let rows = run("select count(*) from users", &[users()]);
+        assert_eq!(rows, vec![vec![Value::Int(4)]]);
+        let rows = run("select name from users where name like 'a%'", &[users()]);
+        assert_eq!(rows, vec![vec![t("amy")]]);
+        let rows = run("select name from users where name like 'A%'", &[users()]);
+        assert_eq!(rows, vec![vec![t("amy")]]);
+    }
+
+    #[test]
     fn compiles_lowered_sql_select_and_executes_it() {
         let statement = jawnql_sql_parser::parse_statement(
             "select name from users where age > 20 order by age desc limit 2",

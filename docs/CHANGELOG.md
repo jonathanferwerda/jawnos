@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8265 - jawnql slice 3 latency increment (job 00000962, partial): stream aggregates, top-N sort-limit and LIKE prefix reject in jawnql-exec
 - v0.1.8264 - jawnql S3 gap: lower DataQuery plans to the typed logical query IR
 - v0.1.8263 - jawnql S9 (00000954 partial): DBD::JawnQL IrQuery backend constructor, house_connection jawnql_socket, Bootstrap via JawnOS::DB adapter, db_raw/db_fresh adapter path
 - v0.1.8262 - jawnql S4: JSON mutation functions json_insert/replace/set/remove/patch

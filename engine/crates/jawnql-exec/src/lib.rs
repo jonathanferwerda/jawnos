@@ -890,6 +890,17 @@ fn fast_compare(left: &Value, op: BinOp, right: &Value) -> Option<bool> {
     }
 }
 
+/// Byte-wise literal-prefix test for the LIKE/GLOB fast reject: ASCII
+/// case-insensitive for LIKE, exact for GLOB.
+fn like_prefix_matches(text: &str, prefix: &[u8], case_insensitive: bool) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= prefix.len()
+        && bytes
+            .iter()
+            .zip(prefix.iter())
+            .all(|(a, p)| if case_insensitive { a.eq_ignore_ascii_case(p) } else { a == p })
+}
+
 /// Evaluate a scan predicate directly over a borrowed row. Column-vs-literal
 /// comparisons and their AND chains avoid the general expression evaluator;
 /// every other shape falls back to it unchanged.
@@ -908,6 +919,28 @@ fn eval_scan_predicate(
             eval_scan_predicate(right, row, tables, bindings, outer)
         }
         Expr::Binary(left, op, right) => {
+            // LIKE/GLOB column-vs-literal: reject on the literal prefix
+            // (the bytes before the first wildcard) without invoking the
+            // general matcher per row; a prefix match still falls through
+            // to full evaluation below.
+            if matches!(op, BinOp::Like | BinOp::Glob) {
+                if let (Expr::Column(idx), Expr::Literal(Value::Text(pattern))) =
+                    (left.as_ref(), right.as_ref())
+                {
+                    let actual = row.get(*idx).ok_or(ExecError::ColumnOutOfRange(*idx))?;
+                    if let Value::Text(text) = actual {
+                        let prefix: Vec<u8> = pattern
+                            .bytes()
+                            .take_while(|b| !matches!(b, b'%' | b'_' | b'*' | b'?' | b'['))
+                            .collect();
+                        if !prefix.is_empty()
+                            && !like_prefix_matches(text, &prefix, *op == BinOp::Like)
+                        {
+                            return Ok(false);
+                        }
+                    }
+                }
+            }
             let resolved = match (left.as_ref(), right.as_ref()) {
                 (Expr::Column(idx), Expr::Literal(value)) => row
                     .get(*idx)
@@ -988,6 +1021,215 @@ fn materialize_borrowed(
         }
         _ => Ok(None),
     }
+}
+
+/// Compare two candidate key rows under sort keys (column, descending).
+fn sort_key_cmp(keys: &[(usize, bool)], a: &[Value], b: &[Value]) -> Ordering {
+    for (pos, (_, descending)) in keys.iter().enumerate() {
+        let ordering = cmp_values(&a[pos], &b[pos]);
+        let ordering = if *descending { ordering.reverse() } else { ordering };
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+    Ordering::Equal
+}
+
+/// One retained top-N candidate. The heap orders by the desired sort
+/// order (then scan sequence), so the heap top is the worst retained
+/// row: the first candidate a better row evicts.
+struct TopCand<'a> {
+    key_spec: &'a [(usize, bool)],
+    values: Vec<Value>,
+    seq: usize,
+}
+
+impl PartialEq for TopCand<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+impl Eq for TopCand<'_> {}
+impl PartialOrd for TopCand<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for TopCand<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        sort_key_cmp(self.key_spec, &self.values, &other.values)
+            .then_with(|| self.seq.cmp(&other.seq))
+    }
+}
+
+/// Streaming top-N row indexes for a sort over a scan/filter: evaluates
+/// the predicate over borrowed rows, compares borrowed sort keys against
+/// the worst retained candidate, and clones keys only for rows that
+/// enter the retained set. Row order breaks ties, matching the stable
+/// sort. `None` when the sorted input is not a plain scan/filter chain
+/// (caller falls back to the generic path).
+fn topn_row_indexes(
+    sorted_input: &Plan,
+    keys: &[(usize, bool)],
+    offset: usize,
+    count: usize,
+    tables: &[Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
+) -> Result<Option<Vec<usize>>, ExecError> {
+    let Some((name, predicate)) = scan_filter(sorted_input) else {
+        return Ok(None);
+    };
+    let table = find_table(tables, name)?;
+    for (col, _) in keys {
+        if !table.columns.is_empty() && *col >= table.columns.len() {
+            return Err(ExecError::ColumnOutOfRange(*col));
+        }
+    }
+    let need = offset.checked_add(count).ok_or_else(|| {
+        ExecError::UnsupportedPlan("LIMIT exceeds the executable row count".to_string())
+    })?;
+    if need == 0 {
+        return Ok(Some(Vec::new()));
+    }
+    use std::collections::BinaryHeap;
+    let mut heap: BinaryHeap<TopCand<'_>> = BinaryHeap::with_capacity(need.min(1024));
+    for (idx, row) in table.rows.iter().enumerate() {
+        if let Some(predicate) = predicate {
+            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                continue;
+            }
+        }
+        let enters = if heap.len() < need {
+            true
+        } else {
+            let worst = heap.peek().expect("heap is at need");
+            let mut ordering = Ordering::Equal;
+            for (pos, (col, descending)) in keys.iter().enumerate() {
+                let actual = row
+                    .get(*col)
+                    .ok_or(ExecError::ColumnOutOfRange(*col))?;
+                ordering = cmp_values(actual, &worst.values[pos]);
+                if *descending {
+                    ordering = ordering.reverse();
+                }
+                if ordering != Ordering::Equal {
+                    break;
+                }
+            }
+            if ordering == Ordering::Equal {
+                ordering = idx.cmp(&worst.seq);
+            }
+            ordering == Ordering::Less
+        };
+        if enters {
+            let mut key_values = Vec::with_capacity(keys.len());
+            for (col, _) in keys {
+                key_values.push(column(row, *col)?);
+            }
+            heap.push(TopCand {
+                key_spec: keys,
+                values: key_values,
+                seq: idx,
+            });
+            if heap.len() > need {
+                heap.pop();
+            }
+        }
+    }
+    let mut winners: Vec<TopCand<'_>> = heap.into_iter().collect();
+    winners.sort_unstable_by(|a, b| {
+        sort_key_cmp(keys, &a.values, &b.values).then_with(|| a.seq.cmp(&b.seq))
+    });
+    Ok(Some(
+        winners
+            .into_iter()
+            .skip(offset)
+            .take(count)
+            .map(|cand| cand.seq)
+            .collect(),
+    ))
+}
+
+/// Streaming aggregate over a borrowed scan/filter source: group keys and
+/// aggregate argument values are evaluated per borrowed row and only those
+/// values are kept per group, instead of materializing and cloning every
+/// input row. Grouping (numeric-unifying keys, NULLs together, first-seen
+/// order, one empty group for a whole-table aggregate over no rows) and
+/// the final `eval_aggregate` calls match `aggregate_rows_ctx`.
+fn streaming_aggregate<F, G>(
+    table: &Table,
+    predicate: Option<&Expr>,
+    tables: &[Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
+    group_by_empty: bool,
+    funcs: &[String],
+    is_count_star: &[bool],
+    mut key_of: F,
+    mut arg_of: G,
+) -> Result<Vec<Vec<Value>>, ExecError>
+where
+    F: FnMut(&[Value]) -> Result<Vec<Value>, ExecError>,
+    G: FnMut(&[Value], usize) -> Result<Value, ExecError>,
+{
+    struct Group {
+        key: Vec<Value>,
+        counts: Vec<i64>,
+        values: Vec<Vec<Value>>,
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    for row in &table.rows {
+        if let Some(predicate) = predicate {
+            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                continue;
+            }
+        }
+        let key = key_of(row)?;
+        let encoded: Vec<String> = key.iter().map(join_key).collect();
+        let pos = match groups
+            .iter()
+            .position(|g| g.key.iter().map(join_key).collect::<Vec<_>>() == encoded)
+        {
+            Some(pos) => pos,
+            None => {
+                groups.push(Group {
+                    key,
+                    counts: vec![0; funcs.len()],
+                    values: vec![Vec::new(); funcs.len()],
+                });
+                groups.len() - 1
+            }
+        };
+        for (i, is_star) in is_count_star.iter().enumerate() {
+            if *is_star {
+                groups[pos].counts[i] += 1;
+            } else {
+                let value = arg_of(row, i)?;
+                groups[pos].values[i].push(value);
+            }
+        }
+    }
+    if group_by_empty && groups.is_empty() {
+        groups.push(Group {
+            key: Vec::new(),
+            counts: vec![0; funcs.len()],
+            values: vec![Vec::new(); funcs.len()],
+        });
+    }
+    let mut out = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut row = group.key;
+        for (i, func) in funcs.iter().enumerate() {
+            row.push(if is_count_star[i] {
+                Value::Int(group.counts[i])
+            } else {
+                eval_aggregate(func, &group.values[i]).map_err(ExecError::Function)?
+            });
+        }
+        out.push(row);
+    }
+    Ok(out)
 }
 
 fn execute_inner(
@@ -1168,6 +1410,45 @@ fn execute_inner(
             group_by,
             aggregates,
         } => {
+            if let Some((name, predicate)) = scan_filter(input) {
+                let table = find_table(tables, name)?;
+                let funcs: Vec<String> = aggregates.iter().map(|spec| spec.func.clone()).collect();
+                let is_count_star: Vec<bool> = aggregates
+                    .iter()
+                    .map(|spec| {
+                        // count(*) compiles to a non-null literal argument;
+                        // counting it needs no per-row argument values.
+                        spec.arg.is_none()
+                            || (spec.func == "count"
+                                && matches!(&spec.arg, Some(Expr::Literal(v)) if !v.is_null()))
+                    })
+                    .collect();
+                let out = streaming_aggregate(
+                    table,
+                    predicate,
+                    tables,
+                    bindings,
+                    outer,
+                    group_by.is_empty(),
+                    &funcs,
+                    &is_count_star,
+                    |row| {
+                        let mut key = Vec::with_capacity(group_by.len());
+                        for expr in group_by {
+                            key.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                        }
+                        Ok(key)
+                    },
+                    |row, i| {
+                        let arg = aggregates[i]
+                            .arg
+                            .as_ref()
+                            .expect("count-star is handled by the caller");
+                        eval_expr_ctx(arg, row, tables, bindings, outer)
+                    },
+                )?;
+                return Ok((out, group_by.len() + aggregates.len()));
+            }
             let (rows, _) = execute_inner(input, tables, bindings, outer)?;
             let out = aggregate::aggregate_rows_ctx(&rows, group_by, aggregates, tables, bindings, outer)?;
             Ok((out, group_by.len() + aggregates.len()))
@@ -1177,6 +1458,36 @@ fn execute_inner(
             group_by,
             aggregates,
         } => {
+            if let Some((name, predicate)) = scan_filter(input) {
+                let table = find_table(tables, name)?;
+                let funcs: Vec<String> = aggregates.iter().map(|spec| spec.func.clone()).collect();
+                let is_count_star: Vec<bool> =
+                    aggregates.iter().map(|spec| spec.column.is_none()).collect();
+                let out = streaming_aggregate(
+                    table,
+                    predicate,
+                    tables,
+                    bindings,
+                    outer,
+                    group_by.is_empty(),
+                    &funcs,
+                    &is_count_star,
+                    |row| {
+                        let mut key = Vec::with_capacity(group_by.len());
+                        for col in group_by {
+                            key.push(column(row, *col)?);
+                        }
+                        Ok(key)
+                    },
+                    |row, i| {
+                        let col = aggregates[i]
+                            .column
+                            .expect("count-star is handled by the caller");
+                        column(row, col)
+                    },
+                )?;
+                return Ok((out, group_by.len() + aggregates.len()));
+            }
             let (rows, _) = execute_inner(input, tables, bindings, outer)?;
             // (group key values, member rows) in first-seen order.
             let mut groups: Vec<(Vec<Value>, Vec<Vec<Value>>)> = Vec::new();
@@ -1244,6 +1555,66 @@ fn execute_inner(
             count,
             offset,
         } => {
+            // Streaming top-N: LIMIT over SORT over a scan/filter keeps
+            // only the winning rows, instead of sorting and projecting
+            // every matching row first.
+            let sorted_limit: Option<(&Plan, &[(usize, bool)], Option<&Vec<Expr>>)> =
+                match input.as_ref() {
+                    Plan::Sort {
+                        input: sorted_input,
+                        keys,
+                    } => Some((sorted_input, keys, None)),
+                    Plan::Project {
+                        input: inner,
+                        exprs,
+                    } => match inner.as_ref() {
+                        Plan::Sort {
+                            input: sorted_input,
+                            keys,
+                        } => Some((sorted_input, keys, Some(exprs))),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+            if let Some((sorted_input, keys, project)) = sorted_limit {
+                if let Some(winners) = topn_row_indexes(
+                    sorted_input,
+                    keys,
+                    *offset,
+                    *count,
+                    tables,
+                    bindings,
+                    outer,
+                )? {
+                    let (name, _) = scan_filter(sorted_input).expect("topn resolved a scan");
+                    let table = find_table(tables, name)?;
+                    let mut out = Vec::with_capacity(winners.len());
+                    for idx in winners {
+                        let row = &table.rows[idx];
+                        match project {
+                            Some(exprs) => {
+                                let mut projected = Vec::with_capacity(exprs.len());
+                                for expr in exprs.iter() {
+                                    projected.push(eval_expr_ctx(
+                                        expr,
+                                        row,
+                                        tables,
+                                        bindings,
+                                        outer,
+                                    )?);
+                                }
+                                out.push(projected);
+                            }
+                            None => out.push(row.clone()),
+                        }
+                    }
+                    let width = match project {
+                        Some(exprs) => exprs.len(),
+                        None => table.columns.len(),
+                    };
+                    return Ok((out, width));
+                }
+            }
             match input.as_ref() {
                 Plan::Scan(name) => {
                     let table = find_table(tables, name)?;
