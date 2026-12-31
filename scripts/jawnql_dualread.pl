@@ -9,6 +9,13 @@
 #       --report /tmp/dualread.json
 #   perl scripts/jawnql_dualread.pl --sqlite-db copy.db --live \
 #       --queries t/fixtures/jawnql-dualread-queries.sql --json --report /tmp/dualread.json
+#   perl scripts/jawnql_dualread.pl --sqlite-db copy.db --rollback-drill --json
+#
+# --rollback-drill (slice 10, job 00000957) exercises the tested rollback on a
+# COPY of the source: a marker row written through the default SQLite engine
+# must read back (a) with the jawnql opt-in requested but the daemon
+# unreachable (house_connection falls back to SQLite) and (b) with the opt-in
+# off. The source database is never written.
 #
 # Slice 10 keeps SQLite as the source of truth while the jawnql engine and the
 # database_engine=jawnql read dispatch land. The same read workload runs against
@@ -50,7 +57,7 @@ my $ok = GetOptionsFromArray(\@ARGV, \%opt,
 	'sqlite-db=s', 'schema=s', 'queries=s',
 	'engine=s', 'jawnql-cmd=s', 'require-jawnql',
 	'live', 'jawnql-db=s', 'jawnql-bin=s', 'jawnql-adapter=s',
-	'json', 'report=s', 'verbose', 'help|h',
+	'rollback-drill', 'jawnql-socket=s', 'json', 'report=s', 'verbose', 'help|h',
 );
 
 sub usage {
@@ -68,6 +75,10 @@ usage: perl scripts/jawnql_dualread.pl [OPTIONS]
   --jawnql-bin PATH   jawnql engine binary for the live adapter (default JAWNQL_BIN/staged)
   --jawnql-adapter PATH  live adapter script (default scripts/jawnql_dualread_adapter.pl)
   --require-jawnql    fail if the jawnql leg is pending/unavailable (future cutover gate)
+  --rollback-drill      tested rollback on a COPY: opt-in-on fallback and opt-in-off
+                      both serve the marker row from SQLite, source untouched
+  --jawnql-socket PATH  jawnql daemon socket for the rollback drill opt-in step
+                      (default /nonexistent/jawnqld.sock: the unreachable-daemon case)
   --json              print the report object as JSON
   --report PATH       also write the JSON report to PATH
   --verbose           print each query/status
@@ -251,6 +262,67 @@ sub first_diff {
 		}
 	}
 	return 'canonical hash differs';
+}
+
+sub run_rollback_drill {
+	my (%a) = @_;
+	my $source = $a{source};
+	die "rollback drill source $source is missing\n" unless defined $source && -e $source;
+	require File::Temp;
+	require File::Copy;
+	require JawnOS::DB;
+	require Mojo::SQLite;
+	my $dir = File::Temp::tempdir(CLEANUP => 1);
+	my $copy = "$dir/rollback-drill.db";
+	File::Copy::copy($source, $copy) or die "cannot copy $source to $copy: $!\n";
+	my $marker = 'rollback-drill-' . $$;
+	my @steps;
+	my $step = sub {
+		my ($name, $engine, $wanted) = @_;
+		push @steps, { step => $name, engine => $engine, ok => ($engine eq $wanted ? 1 : 0) };
+	};
+	my $base = JawnOS::DB->new(dbfile => $copy);
+	$base->query('CREATE TABLE IF NOT EXISTS dualread_drill (marker TEXT)');
+	$base->insert('dualread_drill', { marker => $marker });
+	$step->('baseline_sqlite', $base->engine, 'sqlite');
+	my $seen = $base->query('SELECT marker FROM dualread_drill WHERE marker = ?', $marker)->hash;
+	$steps[-1]{ok} = 0 unless $seen && ($seen->{marker} // '') eq $marker;
+	my $sql = Mojo::SQLite->new('sqlite:' . $copy, sqlite_use_immediate_transaction => 0);
+	$sql->options({ AutoCommit => 1 });
+	my $optin = JawnOS::DB->house_connection(
+		dbfile => $copy, sqlite => $sql, engine => 'jawnql',
+		jawnql_socket => $a{socket} // '/nonexistent/jawnqld.sock');
+	$step->('optin_jawnql_daemon_unreachable_fallback', $optin->engine, 'sqlite');
+	$seen = $optin->query('SELECT marker FROM dualread_drill WHERE marker = ?', $marker)->hash;
+	$steps[-1]{ok} = 0 unless $seen && ($seen->{marker} // '') eq $marker;
+	my $off = JawnOS::DB->new(dbfile => $copy);
+	$step->('optin_off_sqlite_serves', $off->engine, 'sqlite');
+	$seen = $off->query('SELECT marker FROM dualread_drill WHERE marker = ?', $marker)->hash;
+	$steps[-1]{ok} = 0 unless $seen && ($seen->{marker} // '') eq $marker;
+	my $intact = (grep { $_->{ok} } @steps) == @steps ? 1 : 0;
+	return {
+		tool => 'jawnql_dualread', schema_version => 1, drill => 'rollback',
+		generated_at => time(), source_db => $source, copy_db => $copy,
+		marker => $marker, steps => \@steps,
+		data_intact => ($intact ? \1 : \0),
+	};
+}
+
+if ($opt{'rollback-drill'}) {
+	my $report = eval { run_rollback_drill(source => $db_path, socket => $opt{'jawnql-socket'}) };
+	if ($@) { print STDERR "jawnql_dualread: rollback drill: $@"; exit 2; }
+	my $text = $json->encode($report);
+	if (defined $opt{report} && length $opt{report}) {
+		open my $rfh, '>:encoding(UTF-8)', $opt{report} or die "cannot write report $opt{report}: $!";
+		print {$rfh} $text, "\n";
+		close $rfh;
+	}
+	if ($as_json) { print $text, "\n"; }
+	else {
+		print "jawnql rollback drill: " . ($report->{data_intact} ? 'data intact' : 'FAILED')
+			. " (" . join(', ', map { "$_->{step}=$_->{engine}" } @{ $report->{steps} }) . ")\n";
+	}
+	exit($report->{data_intact} ? 0 : 1);
 }
 
 my @queries = eval { load_queries($queries_f) };

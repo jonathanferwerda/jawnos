@@ -284,4 +284,29 @@ is($j11->{results}[0]{pending_code}, 'ENGINE_UNAVAILABLE', 'missing binary names
 	is($resp->{engine}{version}, '0.1.9999', 'adapter reports the engine version');
 }
 
+# 13. tested rollback drill (job 00000957): on a COPY, the marker written
+#     through the default engine reads back with the jawnql opt-in requested
+#     but the daemon unreachable (SQLite fallback) and with the opt-in off;
+#     the source database is never written.
+{
+	my $drill_report = "$dir/drill.json";
+	my $drc = system($^X, $script, '--sqlite-db', $db, '--rollback-drill',
+		'--json', '--report', $drill_report);
+	is($drc >> 8, 0, 'rollback drill exits 0');
+	my $jd = read_report($drill_report);
+	ok($jd, 'rollback drill report written');
+	is($jd->{drill}, 'rollback', 'drill kind recorded');
+	ok($jd->{data_intact}, 'drill data intact across opt-in on/off');
+	is_deeply([ map { $_->{step} } @{ $jd->{steps} } ],
+		['baseline_sqlite', 'optin_jawnql_daemon_unreachable_fallback', 'optin_off_sqlite_serves'],
+		'drill steps recorded in order');
+	is_deeply([ map { $_->{engine} } @{ $jd->{steps} } ], ['sqlite', 'sqlite', 'sqlite'],
+		'every drill step served from SQLite');
+	ok((grep { $_->{ok} } @{ $jd->{steps} }) == 3, 'every drill step ok');
+	my $src = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 0, PrintError => 0 });
+	my $n = eval { $src->selectrow_array('SELECT count(*) FROM dualread_drill') };
+	ok(!defined $n || $n == 0, 'source database untouched by the drill');
+	$src->disconnect;
+}
+
 done_testing();
