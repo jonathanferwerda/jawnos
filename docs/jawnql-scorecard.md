@@ -393,3 +393,9 @@ keeps the SQLite storage class so row parity holds), and `DataQuery` gains
 JDoc bytes, JSON text and Perl values. Pins: `t/12-schema.t`, `t/666-data-catalog.t`,
 `t/667-data-query.t`, `t/jawnql-import-sqlite.t`. No new measured jawnql row: the
 jawnql bench side of the slice 6b scorecard cell remains pending, as elsewhere.
+**Closure audit (job 00000719, 2026-12-30, v0.1.8177):** the engine/schema part of
+slice 6b re-verified green (`t/jawnql-jdoc.t`, `t/jawnql-format.t`,
+`t/jawnql-functions-json1.t`, `t/jawnql-planner-path-index.t`,
+`t/jawnql-storage-core.t`, `t/jawnql-differential.t`); the remaining measured jawnql
+cell for docstore/path-index/B+tree is child gap job 00000926 (slice 6b row above
+stays SQLite baseline until it lands).

@@ -1995,3 +1995,33 @@ The leaf-side send seam of rail A is now a concrete adapter in `engine/crates/ja
 
 **Slice 6b remainder JSON column/view migration and JDoc coercion (2026-12-30, job 00000867, branch `agent/jawnql-jdoc-migration`).**
 `database/schema.sql` now declares the appointment JSON columns (`data`, `formulas`, `measures`, `options`, `duties`, `taxes`) as `DOCUMENT` (decision 22): SQLite still stores legacy JSON text in them and the `steps_*` views read them through JSON1, while the jawnql schema/import knows them as canonical JDoc values. `lib/JawnOS/Domain/DataCatalog.pm` adds `%DATA_CATALOG_DOCUMENT_COLUMN` and `_data_catalog_is_document_type`, so `data_catalog_normalized_type('DOCUMENT', ...)` and a live JSON column name both return `document`, `data_catalog_column` reports `native_type => 'document'` with a `document` hint, and `data_catalog_import_normalizer` keeps a document cell's SQLite storage class (JSON text stays text, a native JDoc blob stays blob) for row parity. `lib/JawnOS/Domain/DataQuery.pm` adds the Perl-side JDoc coercion surface: `data_query_is_jdoc`, `data_query_document_value` (JDoc v1 bytes, JSON text or a Perl hash/array to Perl data; off-page values refused without a document store) and `data_query_document_json` (canonical JSON text edge); the new subs are mapped in `Domain/Loader.pm`. `lib/JawnOS/Domain/Access.pm` classifies the `jawnql` route prefix as a core rail (repairs the t/309 audit breakage from the slice 7 peer route). Tests: `t/12-schema.t` (the six DOCUMENT columns), `t/305-tax-catalog.t`, `t/666-data-catalog.t` (document classification and normalizer), `t/667-data-query.t` (the four §12.6 JDoc vectors decode to their canonical JSON text, JSON/Perl coercion, off-page refusal, a DOCUMENT-declared SQLite column still reads through JSON1), `t/jawnql-import-sqlite.t` (manifest `native_type => 'document'` for a live LONGTEXT JSON column and a declared DOCUMENT column; typed cells keep their storage class), plus `t/91-domain-loader-qa.t`, `t/49-cross-package-subs.t` and `t/00-load.t`; the differential golden was regenerated for the schema change. Still remaining under 00000719: planner-side path-index selection over the storage index, the `JawnOS::DB` adapter, and the jawnql bench side of the scorecard row.
+
+**Slice 6b verification/closure round (2026-12-30, job 00000719, branch `agent/jawnql-s6b-close`).**
+Re-audited the slice 6b acceptance against `origin/working` (v0.1.8177) and found the
+engine/schema parts landed and green: canonical JDoc v1 codec with typed tags,
+interned sorted key table + overflow table, offset-walking partial path reads,
+`JdocLimits` (`JDOC_MALFORMED`/`JDOC_LIMIT`, default 64 MiB / depth 64 / 100k keys)
+and the canonical SHA-256 hash (`jawnql-codec::jdoc`, `t/jawnql-jdoc.t`,
+`t/jawnql-format.t`); the simple `doc_get`/`doc_exists`/`doc_keys`/`doc_array_each`/
+`doc_set`/`doc_remove` path API and `doc_index_value`/`doc_compound_key`/
+`doc_multikey_values`/`doc_index_entries` extraction in `jawnql-types`; `docstore.rs`
+DOCUMENT storage with 512-byte off-page overflow under the `Overflow` compression
+policy and the persisted sorted path index (`put_document`/`read_document`/
+`document_path`/`put_path_index`/`path_index_lookup`/`path_index_scan`/
+`path_index_range`); planner `PathIndexSpec` single/compound/unique/partial/multi-key
+matching and `lower_path_index` (`jawnql-planner::path_index`,
+`t/jawnql-planner-path-index.t`) plus `jawnql-exec::path_scan` `StoragePathLookup`/
+`select_pages`/`scan_documents` (job 00000898); JSON1 dispatch over native JDoc and
+legacy text (`jawnql-functions::json_doc`, `t/jawnql-functions-json1.t`) with the
+SQLite differential golden (`t/jawnql-differential.t`); and the schema/DOCUMENT
+column migration with DataCatalog/DataQuery JDoc coercion (job 00000867,
+`t/12-schema.t`, `t/666-data-catalog.t`, `t/667-data-query.t`). Scoped re-run on
+this close branch: `t/jawnql-jdoc.t`, `t/jawnql-format.t`,
+`t/jawnql-functions-json1.t`, `t/jawnql-planner-path-index.t`,
+`t/jawnql-storage-core.t`, `t/jawnql-differential.t` — 6 files, 486 assertions,
+PASS (v0.1.8177). The one open acceptance item is the jawnql-bench side of the
+slice 6b scorecard row (`docs/jawnql-scorecard.md` still records the SQLite
+baseline with jawnql pending); split out as child gap job 00000926
+(`engine/crates/jawnql-bench` + `scripts/jawnql_scorecard.pl`). Job 00000719 stays
+open for that child (no `Jawn-Job` trailer); no engine/storage code changed in this
+round.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8184 - jawnql slice 6b verification/closure round: audit notes and child gap 00000926 (job 00000719)
 - v0.1.8183 - utility: read-only live parity audit script (Slice F5)
 - v0.1.8182 - jawnql-planner: record index COLLATE/DESC metadata in the catalog (jawnql slice 3, job 00000785)
 - v0.1.8181 - jawnql slice 6: handler-held zeroizing house key, KeyHolder moves into DurableHandler (job 00000783, partial)
