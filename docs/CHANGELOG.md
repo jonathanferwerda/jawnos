@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8268 - jawnql S4: date/time/strftime string parsing and modifiers (job 00000990)
 - v0.1.8267 - IDE Message modal: status beside Send, auto-growing field, green sent state for 4s
 - v0.1.8266 - ui: pointer hand for label[for] controls; harden t/2262 pointer-cursor contract
 - v0.1.8265 - jawnql slice 3 latency increment (job 00000962, partial): stream aggregates, top-N sort-limit and LIKE prefix reject in jawnql-exec

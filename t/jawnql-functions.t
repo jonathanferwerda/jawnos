@@ -40,6 +40,9 @@ like($lib, qr/pub fn like_match\(/, 'LIKE matcher is public');
 like($lib, qr/pub fn glob_match\(/, 'GLOB matcher is public');
 like($lib, qr/pub fn datetime_from_unix_ms\(/, 'unix-ms date conversion is public');
 like($lib, qr/pub fn strftime_format\(/, 'strftime formatting is public');
+like($lib, qr/pub fn house_offset_minutes\(/, 'house timezone offset is public');
+like($lib, qr/pub fn parse_time_string\(/, 'SQLite time-string parsing is public');
+like($lib, qr/date_time_strings_unixepoch_and_modifiers/, 'the date/time string and modifier test is pinned');
 like($lib, qr/json_extract/, 'JSON1 extract is present');
 like($lib, qr/pub fn aggregate_group_concat\(/, 'group_concat aggregate is public');
 

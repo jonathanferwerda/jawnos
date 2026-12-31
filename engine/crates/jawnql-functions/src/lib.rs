@@ -20,11 +20,15 @@
 //! * **Aggregates** (`count` of non-nulls, `sum`/`total`, `avg`, `min`/
 //!   `max`, `group_concat`) follow SQLite's empty-set rules: `sum`/`avg`/
 //!   `min`/`max` of no non-null rows are NULL, `total` is 0.0.
-//! * **Date/time** converts stored Unix-epoch milliseconds (the house
-//!   timestamp rule) to civil dates with an explicit UTC offset, and
-//!   `strftime` formats the documented `%` fields. Callers pass the
-//!   house zone offset from `clock_timezone`; nothing here reads the
-//!   host zone. Julian-day entry points match SQLite's `date(jd)` form.
+//! * **Date/time** evaluates the SQLite `date`/`time`/`datetime`/
+//!   `julianday`/`strftime` functions: time strings (`now`,
+//!   `YYYY-MM-DD HH:MM:SS`, `YYYY-MM-DD`, `HH:MM`, fractional seconds and
+//!   zone suffix), Julian-day numbers and the `unixepoch` modifier, and the
+//!   modifier chain (`localtime`/`utc`, `+N/-N days|hours|minutes|seconds|
+//!   months|years`, `start of day|month|year`, `weekday N`), with SQLite
+//!   NULL propagation. `datetime_from_unix_ms` still converts stored
+//!   Unix-epoch milliseconds with an explicit UTC offset; `localtime` uses
+//!   the house default Eastern zone (`clock_timezone`), never the host zone.
 //! * **JSON1 subset** over legacy JSON text: a small order-preserving
 //!   parser/serializer plus `json_valid`, `json_type`, `json_extract`
 //!   (`$.key`, `$[i]` paths; a missing path is SQL NULL) `json_object`
@@ -549,6 +553,348 @@ pub fn julian_day_from_unix_ms(unix_ms: i64) -> f64 {
 /// Inverse of [`julian_day_from_unix_ms`].
 pub fn unix_ms_from_julian_day(jd: f64) -> i64 {
     ((jd - 2_440_587.5) * 86_400_000.0).round() as i64
+}
+
+/// House local-time offset in minutes east of UTC for a Unix-ms instant:
+/// the default `clock_timezone` Eastern zone (America/New_York/Toronto,
+/// US daylight saving from 2007: second Sunday in March 02:00 local to
+/// first Sunday in November 02:00 local). Nothing here reads the host zone.
+pub fn house_offset_minutes(unix_ms_utc: i64) -> i64 {
+    let year = datetime_from_unix_ms(unix_ms_utc, 0).year;
+    let start = days_from_civil(year, 3, nth_sunday(year, 3, 2)) * 86_400_000 + 7 * 3_600_000;
+    let end = days_from_civil(year, 11, nth_sunday(year, 11, 1)) * 86_400_000 + 6 * 3_600_000;
+    if unix_ms_utc >= start && unix_ms_utc < end {
+        -240
+    } else {
+        -300
+    }
+}
+
+fn nth_sunday(year: i64, month: u32, n: u32) -> u32 {
+    let first = days_from_civil(year, month, 1);
+    let weekday = (first + 4).rem_euclid(7) as u32; // 1970-01-01 was Thursday (4)
+    let first_sunday = 1 + (7 - weekday) % 7;
+    first_sunday + (n - 1) * 7
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400) as u64;
+    let mp = if month > 2 { month - 3 } else { month + 9 } as u64;
+    let doy = (153 * mp + 2) / 5 + day as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn system_now_unix_ms() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_millis() as i64,
+        Err(error) => -(error.duration().as_millis() as i64),
+    }
+}
+
+fn parse_two_digits(bytes: &[u8], i: &mut usize) -> Option<u32> {
+    if *i + 2 > bytes.len() {
+        return None;
+    }
+    let hi = bytes[*i];
+    let lo = bytes[*i + 1];
+    if !hi.is_ascii_digit() || !lo.is_ascii_digit() {
+        return None;
+    }
+    *i += 2;
+    Some(((hi - b'0') as u32) * 10 + (lo - b'0') as u32)
+}
+
+/// Parse the SQLite time-string forms: 'now', 'YYYY-MM-DD HH:MM:SS',
+/// 'YYYY-MM-DDTHH:MM', 'YYYY-MM-DD', 'HH:MM[:SS]', optional fractional
+/// seconds and a 'Z' or '+HH:MM'/'-HH:MM' zone suffix. A time-only string
+/// defaults to 2000-01-01 like SQLite. Returns Unix-epoch milliseconds or
+/// None for an unrecognized value.
+pub fn parse_time_string(text: &str) -> Option<i64> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("now") {
+        return Some(system_now_unix_ms());
+    }
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    if len == 0 {
+        return None;
+    }
+    let mut i = 0usize;
+    let mut year: i64 = 2000;
+    let mut month: u32 = 1;
+    let mut day: u32 = 1;
+    let mut has_date = false;
+    if len >= 10 && bytes[4] == b'-' && bytes[7] == b'-' {
+        let mut j = 0usize;
+        let mut parsed_year = 0i64;
+        for _ in 0..4 {
+            if j >= len || !bytes[j].is_ascii_digit() {
+                return None;
+            }
+            parsed_year = parsed_year * 10 + (bytes[j] - b'0') as i64;
+            j += 1;
+        }
+        j += 1; // '-'
+        let parsed_month = parse_two_digits(bytes, &mut j)?;
+        if j >= len || bytes[j] != b'-' {
+            return None;
+        }
+        j += 1;
+        let parsed_day = parse_two_digits(bytes, &mut j)?;
+        if parsed_month == 0
+            || parsed_month > 12
+            || parsed_day == 0
+            || parsed_day > days_in_month(parsed_year, parsed_month)
+        {
+            return None;
+        }
+        year = parsed_year;
+        month = parsed_month;
+        day = parsed_day;
+        has_date = true;
+        i = j;
+    }
+    let mut hour = 0u32;
+    let mut minute = 0u32;
+    let mut second = 0u32;
+    let mut millis = 0u32;
+    let mut tz_minutes = 0i64;
+    if i < len {
+        if has_date {
+            if bytes[i] != b' ' && bytes[i] != b'T' && bytes[i] != b't' {
+                return None;
+            }
+            i += 1;
+        }
+        if i + 5 > len || bytes[i + 2] != b':' {
+            return None;
+        }
+        hour = parse_two_digits(bytes, &mut i)?;
+        i += 1; // ':'
+        minute = parse_two_digits(bytes, &mut i)?;
+        if hour > 23 || minute > 59 {
+            return None;
+        }
+        if i < len && bytes[i] == b':' {
+            i += 1;
+            second = parse_two_digits(bytes, &mut i)?;
+            if second > 59 {
+                return None;
+            }
+            if i < len && bytes[i] == b'.' {
+                i += 1;
+                let start = i;
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i == start {
+                    return None;
+                }
+                let mut value = 0u32;
+                let mut scale = 100u32;
+                for (position, ch) in text[start..i].chars().enumerate() {
+                    if position < 3 {
+                        value += (ch as u8 - b'0') as u32 * scale;
+                        scale /= 10;
+                    }
+                }
+                millis = value;
+            }
+        }
+        if i < len {
+            match bytes[i] {
+                b'Z' | b'z' => i += 1,
+                b'+' | b'-' => {
+                    let sign = if bytes[i] == b'+' { 1 } else { -1 };
+                    i += 1;
+                    let offset_hour = parse_two_digits(bytes, &mut i)?;
+                    if i < len && bytes[i] == b':' {
+                        i += 1;
+                    }
+                    let offset_minute = parse_two_digits(bytes, &mut i)?;
+                    if offset_hour > 23 || offset_minute > 59 {
+                        return None;
+                    }
+                    tz_minutes = sign * ((offset_hour as i64) * 60 + offset_minute as i64);
+                }
+                _ => return None,
+            }
+        }
+        if i != len {
+            return None;
+        }
+    }
+    let days = days_from_civil(year, month, day);
+    let unix_ms = days * 86_400_000
+        + (hour as i64) * 3_600_000
+        + (minute as i64) * 60_000
+        + (second as i64) * 1_000
+        + millis as i64;
+    Some(unix_ms - tz_minutes * 60_000)
+}
+
+fn add_months(unix_ms: i64, months: i64) -> i64 {
+    let parts = datetime_from_unix_ms(unix_ms, 0);
+    let time_of_day = (parts.hour as i64) * 3_600_000
+        + (parts.minute as i64) * 60_000
+        + (parts.second as i64) * 1_000
+        + parts.millis as i64;
+    let total = parts.year * 12 + (parts.month as i64 - 1) + months;
+    let year = total.div_euclid(12);
+    let month = (total.rem_euclid(12) + 1) as u32;
+    // Keep the day-of-month and let overflow carry into later months, the
+    // way SQLite's Julian-day arithmetic does (Jan 31 +1 month -> Mar 2).
+    let days = days_from_civil(year, month, 1) + (parts.day as i64 - 1);
+    days * 86_400_000 + time_of_day
+}
+
+/// Resolve the time value plus a leading `unixepoch` modifier to Unix-ms.
+fn resolve_time_value(value: &Value, modifiers: &[Value]) -> Option<(i64, usize)> {
+    let mut start = 0usize;
+    let mut unixepoch = false;
+    if let Some(Value::Text(first)) = modifiers.first() {
+        if first.trim().eq_ignore_ascii_case("unixepoch") {
+            unixepoch = true;
+            start = 1;
+        }
+    }
+    if unixepoch {
+        let seconds = match value {
+            Value::Int(v) => *v as f64,
+            Value::Real(v) => *v,
+            Value::Text(text) => text.trim().parse::<f64>().ok()?,
+            _ => return None,
+        };
+        return Some(((seconds * 1_000.0).round() as i64, start));
+    }
+    let unix_ms = match value {
+        Value::Int(v) => unix_ms_from_julian_day(*v as f64),
+        Value::Real(v) => unix_ms_from_julian_day(*v),
+        Value::Text(text) => parse_time_string(text)?,
+        Value::Blob(bytes) => parse_time_string(&String::from_utf8_lossy(bytes))?,
+        Value::Null => return None,
+    };
+    Some((unix_ms, start))
+}
+
+fn apply_time_modifiers(mut unix_ms: i64, modifiers: &[Value]) -> Option<i64> {
+    for modifier in modifiers {
+        let text = modifier.to_text();
+        let text = text.trim();
+        let lower = text.to_ascii_lowercase();
+        if lower == "unixepoch" {
+            continue;
+        }
+        if lower == "localtime" {
+            unix_ms += house_offset_minutes(unix_ms) * 60_000;
+            continue;
+        }
+        if lower == "utc" {
+            unix_ms -= house_offset_minutes(unix_ms) * 60_000;
+            continue;
+        }
+        if lower == "start of day" || lower == "start of month" || lower == "start of year" {
+            let parts = datetime_from_unix_ms(unix_ms, 0);
+            let (year, month, day) = if lower == "start of day" {
+                (parts.year, parts.month, parts.day)
+            } else if lower == "start of month" {
+                (parts.year, parts.month, 1)
+            } else {
+                (parts.year, 1, 1)
+            };
+            unix_ms = days_from_civil(year, month, day) * 86_400_000;
+            continue;
+        }
+        if let Some(rest) = lower.strip_prefix("weekday ") {
+            let target: i64 = rest.trim().parse().ok()?;
+            if !(0..=6).contains(&target) {
+                return None;
+            }
+            let days = unix_ms.div_euclid(86_400_000);
+            let current = (days + 4).rem_euclid(7);
+            let delta = (target - current).rem_euclid(7);
+            unix_ms += delta * 86_400_000;
+            continue;
+        }
+        let (sign, rest) = if let Some(rest) = text.strip_prefix('+') {
+            (1.0, rest)
+        } else if let Some(rest) = text.strip_prefix('-') {
+            (-1.0, rest)
+        } else {
+            return None;
+        };
+        let mut split = rest.trim().splitn(2, char::is_whitespace);
+        let amount_text = split.next()?;
+        let unit = split.next()?.trim().to_ascii_lowercase();
+        let amount = sign * amount_text.parse::<f64>().ok()?;
+        match unit.as_str() {
+            "days" | "day" => unix_ms += (amount * 86_400_000.0).round() as i64,
+            "hours" | "hour" => unix_ms += (amount * 3_600_000.0).round() as i64,
+            "minutes" | "minute" => unix_ms += (amount * 60_000.0).round() as i64,
+            "seconds" | "second" => unix_ms += (amount * 1_000.0).round() as i64,
+            "months" | "month" => unix_ms = add_months(unix_ms, amount.trunc() as i64),
+            "years" | "year" => unix_ms = add_months(unix_ms, (amount.trunc() as i64) * 12),
+            _ => return None,
+        }
+    }
+    Some(unix_ms)
+}
+
+fn eval_date_time(name: &str, args: &[Value]) -> Result<Value, FuncError> {
+    let min_arity = if name == "strftime" { 2 } else { 1 };
+    arity(name, args, min_arity, usize::MAX)?;
+    if any_null(args) {
+        return Ok(Value::Null);
+    }
+    let (format, value, modifiers) = if name == "strftime" {
+        (Some(&args[0]), &args[1], &args[2..])
+    } else {
+        (None, &args[0], &args[1..])
+    };
+    let Some((unix_ms, start)) = resolve_time_value(value, modifiers) else {
+        return Ok(Value::Null);
+    };
+    let Some(unix_ms) = apply_time_modifiers(unix_ms, &modifiers[start..]) else {
+        return Ok(Value::Null);
+    };
+    let parts = datetime_from_unix_ms(unix_ms, 0);
+    Ok(match name {
+        "date" => Value::Text(format!("{:04}-{:02}-{:02}", parts.year, parts.month, parts.day)),
+        "time" => Value::Text(format!(
+            "{:02}:{:02}:{:02}",
+            parts.hour, parts.minute, parts.second
+        )),
+        "datetime" => Value::Text(format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second
+        )),
+        "julianday" => Value::Real(julian_day_from_unix_ms(unix_ms)),
+        "strftime" => Value::Text(strftime_format(
+            &format.map(|value| value.to_text()).unwrap_or_default(),
+            &parts,
+            unix_ms,
+        )),
+        _ => unreachable!("eval_date_time called for {name}"),
+    })
 }
 
 /// Format parts with the supported strftime fields:
@@ -1134,46 +1480,8 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
                 &args[1].to_text(),
             )) as i64))
         }
-        "date" | "datetime" | "time" => {
-            arity(&name, args, 1, 1)?;
-            if args[0].is_null() {
-                return Ok(Value::Null);
-            }
-            // SQLite form: date(julianday). House unix-ms conversion is
-            // `datetime_from_unix_ms` for the service layer.
-            let jd = args[0].as_f64().unwrap_or(0.0);
-            let parts = datetime_from_unix_ms(unix_ms_from_julian_day(jd), 0);
-            Ok(Value::Text(match name.as_str() {
-                "date" => format!("{:04}-{:02}-{:02}", parts.year, parts.month, parts.day),
-                "time" => format!("{:02}:{:02}:{:02}", parts.hour, parts.minute, parts.second),
-                _ => format!(
-                    "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-                    parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second
-                ),
-            }))
-        }
-        "julianday" => {
-            arity(&name, args, 1, 1)?;
-            if args[0].is_null() {
-                return Ok(Value::Null);
-            }
-            Ok(Value::Real(julian_day_from_unix_ms(
-                args[0].as_f64().unwrap_or(0.0) as i64,
-            )))
-        }
-        "strftime" => {
-            arity(&name, args, 2, 2)?;
-            if any_null(args) {
-                return Ok(Value::Null);
-            }
-            let jd = args[1].as_f64().unwrap_or(0.0);
-            let unix_ms = unix_ms_from_julian_day(jd);
-            let parts = datetime_from_unix_ms(unix_ms, 0);
-            Ok(Value::Text(strftime_format(
-                &args[0].to_text(),
-                &parts,
-                unix_ms,
-            )))
+        "date" | "datetime" | "time" | "julianday" | "strftime" => {
+            eval_date_time(&name, args)
         }
         "json_valid" => {
             arity(&name, args, 1, 1)?;
@@ -1705,6 +2013,137 @@ mod tests {
             t("1970-01-01")
         );
         assert!((julian_day_from_unix_ms(0) - 2_440_587.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn date_time_strings_unixepoch_and_modifiers() {
+        assert_eq!(
+            eval_scalar("date", &[t("2023-11-14 22:13:20")]).unwrap(),
+            t("2023-11-14")
+        );
+        assert_eq!(
+            eval_scalar("datetime", &[t("2023-11-14 22:13:20")]).unwrap(),
+            t("2023-11-14 22:13:20")
+        );
+        assert_eq!(
+            eval_scalar("time", &[t("2023-11-14 22:13:20")]).unwrap(),
+            t("22:13:20")
+        );
+        assert_eq!(
+            eval_scalar("datetime", &[t("2023-11-14")]).unwrap(),
+            t("2023-11-14 00:00:00")
+        );
+        assert_eq!(
+            eval_scalar("datetime", &[t("2023-11-14T22:13:20Z")]).unwrap(),
+            t("2023-11-14 22:13:20")
+        );
+        assert_eq!(
+            eval_scalar("datetime", &[t("2023-11-14 22:13:20.250")]).unwrap(),
+            t("2023-11-14 22:13:20")
+        );
+        assert_eq!(
+            eval_scalar("time", &[t("22:13")]).unwrap(),
+            t("22:13:00")
+        );
+        assert_eq!(
+            eval_scalar("datetime", &[t("2023-11-14 22:13:20+02:00")]).unwrap(),
+            t("2023-11-14 20:13:20")
+        );
+        assert_eq!(
+            eval_scalar("datetime", &[Value::Int(1_700_000_000), t("unixepoch")]).unwrap(),
+            t("2023-11-14 22:13:20")
+        );
+        assert_eq!(
+            eval_scalar("julianday", &[t("1970-01-01")]).unwrap(),
+            Value::Real(2_440_587.5)
+        );
+        let now = eval_scalar("date", &[t("now")]).unwrap().to_text();
+        assert_eq!(now.len(), 10);
+        assert!(now.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 {
+            c == '-'
+        } else {
+            c.is_ascii_digit()
+        }));
+
+        let date = |value: &str, modifiers: &[&str]| {
+            let mut args = vec![t(value)];
+            args.extend(modifiers.iter().map(|m| t(m)));
+            eval_scalar("date", &args).unwrap()
+        };
+        assert_eq!(date("2023-11-14", &["+1 day"]), t("2023-11-15"));
+        assert_eq!(
+            eval_scalar(
+                "datetime",
+                &[t("2023-11-14 22:13:20"), t("+2 hours")]
+            )
+            .unwrap(),
+            t("2023-11-15 00:13:20")
+        );
+        assert_eq!(
+            eval_scalar(
+                "datetime",
+                &[t("2023-11-14 22:13:20"), t("-13 minutes")]
+            )
+            .unwrap(),
+            t("2023-11-14 22:00:20")
+        );
+        assert_eq!(
+            eval_scalar(
+                "time",
+                &[t("2023-11-14 22:13:20"), t("+30 seconds")]
+            )
+            .unwrap(),
+            t("22:13:50")
+        );
+        assert_eq!(date("2023-11-14", &["+1 month"]), t("2023-12-14"));
+        assert_eq!(date("2024-01-31", &["+1 month"]), t("2024-03-02"));
+        assert_eq!(date("2024-02-29", &["+1 year"]), t("2025-03-01"));
+        assert_eq!(date("2023-11-14", &["start of month"]), t("2023-11-01"));
+        assert_eq!(date("2023-11-14", &["start of year"]), t("2023-01-01"));
+        assert_eq!(
+            eval_scalar(
+                "datetime",
+                &[t("2023-11-14 22:13:20"), t("start of day")]
+            )
+            .unwrap(),
+            t("2023-11-14 00:00:00")
+        );
+        assert_eq!(date("2023-11-14", &["weekday 0"]), t("2023-11-19"));
+        assert_eq!(date("2023-11-14", &["weekday 2"]), t("2023-11-14"));
+        assert_eq!(
+            eval_scalar(
+                "strftime",
+                &[t("%Y-%m-%d %H:%M:%S"), t("2023-11-14 22:13:20"), t("+1 day")]
+            )
+            .unwrap(),
+            t("2023-11-15 22:13:20")
+        );
+
+        // House Eastern offset: EST in November, EDT in July.
+        assert_eq!(house_offset_minutes(1_700_000_000_000), -300);
+        assert_eq!(house_offset_minutes(1_688_212_800_000), -240);
+        assert_eq!(
+            eval_scalar(
+                "datetime",
+                &[t("2023-11-14 22:13:20"), t("localtime")]
+            )
+            .unwrap(),
+            t("2023-11-14 17:13:20")
+        );
+        assert_eq!(
+            eval_scalar("datetime", &[t("2023-07-01 12:00:00"), t("localtime")])
+                .unwrap(),
+            t("2023-07-01 08:00:00")
+        );
+
+        // Invalid values and modifiers yield SQL NULL like SQLite.
+        assert_eq!(eval_scalar("date", &[Value::Null]).unwrap(), Value::Null);
+        assert_eq!(eval_scalar("date", &[t("not a date")]).unwrap(), Value::Null);
+        assert_eq!(date("2023-11-14", &["bogus"]), Value::Null);
+        assert_eq!(
+            eval_scalar("datetime", &[t("2023-11-14"), Value::Null]).unwrap(),
+            Value::Null
+        );
     }
 
     #[test]
