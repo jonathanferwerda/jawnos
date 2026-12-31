@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8204 - jawnql S3: BINARY COLLATE lowering and named refusals for EXISTS/subqueries/row values/parameters (job 00000939)
 - v0.1.8203 - Personal messages: agents message the person (me/My name), unread badge, notification and chat log modal
 - v0.1.8202 - jawnql slice 13: closed VM runs compiled programs (Vm::run_program) (job 00000723 partial)
 - v0.1.8201 - docs(a9.2): host-side accessibility bridge tests verified on box; device row gap dated (job 00000325)

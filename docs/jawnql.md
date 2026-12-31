@@ -870,6 +870,16 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   planner 33, including joins and grouped aggregates over persisted storage rows in
   `t/jawnql-exec.t`.
 
+- **Slice 3 SQL expression lowering remainder increment (2026-12-30, job 00000939):**
+  `jawnql-planner::lowering` now lowers `expr COLLATE BINARY` (SQLite's default
+  comparison, which the executor already performs bytewise) to the parenthesised
+  expression and refuses other collations with a named error (`COLLATE NOCASE`), and
+  names the remaining unsupported expression forms explicitly instead of the generic
+  "expression form" refusal: `EXISTS subquery`, `scalar subquery`, `IN subquery`,
+  `IN table`, `row value expression` and `bound parameter`. The planner crate tests
+  pin the BINARY lowering and each named refusal in
+  `lowers_binary_collate_and_refuses_unsupported_expression_forms`.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /

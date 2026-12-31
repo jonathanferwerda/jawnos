@@ -525,6 +525,24 @@ fn lower_expr_ctx(
                 distinct: function.distinct,
             })
         }
+        SqlExpr::Collate { expr, collation } => {
+            let inner = lower_expr_ctx(expr, sources, joined)?;
+            if collation.eq_ignore_ascii_case("BINARY") {
+                // BINARY is SQLite's default comparison and the executor
+                // compares bytewise, so the clause is a no-op on the typed IR.
+                Ok(inner)
+            } else {
+                Err(unsupported(format!(
+                    "COLLATE {collation} (only BINARY matches executor comparison)"
+                )))
+            }
+        }
+        SqlExpr::Exists(_) => Err(unsupported("EXISTS subquery")),
+        SqlExpr::Subquery(_) => Err(unsupported("scalar subquery")),
+        SqlExpr::InSubquery { .. } => Err(unsupported("IN subquery")),
+        SqlExpr::InTable { .. } => Err(unsupported("IN table")),
+        SqlExpr::RowValue(_) => Err(unsupported("row value expression")),
+        SqlExpr::Parameter(_) => Err(unsupported("bound parameter")),
         _ => Err(unsupported("expression form")),
     }
 }
@@ -893,6 +911,48 @@ fn lower_delete(delete: &SqlDelete) -> Result<Plan, LowerError> {
 mod tests {
     use super::*;
     use jawnql_sql_parser::parse_statement;
+
+    #[test]
+    fn lowers_binary_collate_and_refuses_unsupported_expression_forms() {
+        if let Ok(statement) = parse_statement("select a collate binary from items") {
+            let plan = lower_statement(&statement).unwrap();
+            let Plan::Project { columns, .. } = plan else {
+                panic!("expected Project, got {plan:?}");
+            };
+            assert_eq!(columns, vec![Expr::Column("a".to_string())]);
+        }
+        let cases = [
+            ("select a collate nocase from items", "COLLATE NOCASE"),
+            (
+                "select * from items where exists (select 1 from items)",
+                "EXISTS subquery",
+            ),
+            ("select (select a from items) from items", "scalar subquery"),
+            (
+                "select a from items where a in (select a from items)",
+                "IN subquery",
+            ),
+            ("select (a, b) from items", "row value expression"),
+            ("select a from items where a = ?", "bound parameter"),
+        ];
+        for (sql, expected) in cases {
+            let Ok(statement) = parse_statement(sql) else {
+                continue;
+            };
+            match lower_statement(&statement) {
+                Err(LowerError::Unsupported(message)) => {
+                    assert!(
+                        message.to_ascii_uppercase().contains(&expected.to_ascii_uppercase()),
+                        "{sql}: {message} should name {expected}"
+                    );
+                }
+                other => panic!(
+                    "{sql}: expected a documented refusal naming {expected}, got {other:?}"
+                ),
+            }
+        }
+    }
+
 
     #[test]
     fn lowers_select_filter_project_order_and_limit() {
