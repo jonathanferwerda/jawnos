@@ -52,6 +52,7 @@ pub fn compile_plan(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledPlan, 
         views: Vec::new(),
         allow_rowid: plan_uses_rowid(plan),
         param_count: Rc::new(Cell::new(0)),
+        outer_columns: None,
     };
     let mut compiled = compile_node(plan, &ctx)?;
     if ctx.allow_rowid && !matches!(plan, PlanNode::Project { .. }) {
@@ -75,6 +76,7 @@ struct CompileCtx<'a> {
     views: Vec<String>,
     allow_rowid: bool,
     param_count: Rc<Cell<usize>>,
+    outer_columns: Option<Vec<Option<String>>>,
 }
 
 /// Internal compilation result: the executor plan plus the scope its output
@@ -721,9 +723,10 @@ fn expr_uses_rowid(expr: &PlanExpr) -> bool {
         PlanExpr::Function { args, .. } => args.iter().any(expr_uses_rowid),
         PlanExpr::PathExtract { doc, .. } => expr_uses_rowid(doc),
         PlanExpr::InSubquery { expr, .. } => expr_uses_rowid(expr),
+        PlanExpr::RowInSubquery { exprs, .. } => exprs.iter().any(expr_uses_rowid),
         PlanExpr::Exists { plan } => plan_uses_rowid(plan),
         PlanExpr::ScalarSubquery(plan) => plan_uses_rowid(plan),
-        PlanExpr::Literal(_) | PlanExpr::Search { .. } | PlanExpr::Param(_) => false,
+        PlanExpr::Literal(_) | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
     }
 }
 
@@ -1062,8 +1065,42 @@ pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result
         views: Vec::new(),
         allow_rowid: false,
         param_count: Rc::new(Cell::new(0)),
+        outer_columns: None,
     };
     compile_expr_in(expr, &scope, &ctx)
+}
+
+fn nested_compile_ctx<'a>(ctx: &CompileCtx<'a>, scope: &Scope<'_>) -> CompileCtx<'a> {
+    let mut nested = ctx.clone();
+    nested.outer_columns = Some(scope.columns.to_vec());
+    nested
+}
+
+fn resolve_outer_column(ctx: &CompileCtx, name: &str) -> Option<usize> {
+    let columns = ctx.outer_columns.as_ref()?;
+    if let Some(idx) = columns
+        .iter()
+        .position(|column| column.as_deref() == Some(name))
+    {
+        return Some(idx);
+    }
+    let suffix = name.rsplit('.').next().unwrap_or(name);
+    let matches: Vec<usize> = columns
+        .iter()
+        .enumerate()
+        .filter(|(_, column)| {
+            column
+                .as_deref()
+                .map(|column| column == suffix || column.ends_with(&format!(".{suffix}")))
+                .unwrap_or(false)
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+    if matches.len() == 1 {
+        Some(matches[0])
+    } else {
+        None
+    }
 }
 
 fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Result<Expr, ExecError> {
@@ -1089,7 +1126,8 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
             }
         }
         PlanExpr::Exists { plan } => {
-            let compiled = compile_node(plan, ctx)?;
+            let nested = nested_compile_ctx(ctx, scope);
+            let compiled = compile_node(plan, &nested)?;
             Ok(Expr::Exists(Box::new(compiled.plan)))
         }
         PlanExpr::InSubquery {
@@ -1097,7 +1135,8 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
             plan,
             negated,
         } => {
-            let compiled = compile_node(plan, ctx)?;
+            let nested = nested_compile_ctx(ctx, scope);
+            let compiled = compile_node(plan, &nested)?;
             Ok(Expr::InSubquery {
                 expr: Box::new(compile_expr_in(expr, scope, ctx)?),
                 plan: Box::new(compiled.plan),
@@ -1105,12 +1144,41 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
             })
         }
         PlanExpr::ScalarSubquery(plan) => {
-            let compiled = compile_node(plan, ctx)?;
+            let nested = nested_compile_ctx(ctx, scope);
+            let compiled = compile_node(plan, &nested)?;
             Ok(Expr::ScalarSubquery(Box::new(compiled.plan)))
         }
+        PlanExpr::OuterColumn(name) => {
+            let idx = resolve_outer_column(ctx, name)
+                .ok_or_else(|| ExecError::UnknownColumn(name.clone()))?;
+            Ok(Expr::Outer(idx))
+        }
+        PlanExpr::RowInSubquery {
+            exprs,
+            plan,
+            negated,
+        } => {
+            let nested = nested_compile_ctx(ctx, scope);
+            let compiled = compile_node(plan, &nested)?;
+            let exprs = exprs
+                .iter()
+                .map(|expr| compile_expr_in(expr, scope, ctx))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Expr::RowInSubquery {
+                exprs,
+                plan: Box::new(compiled.plan),
+                negated: *negated,
+            })
+        }
         PlanExpr::Column(name) => {
-            let idx = resolve_column_or_rowid(scope.columns, name)?;
-            Ok(Expr::Column(idx))
+            match resolve_column_or_rowid(scope.columns, name) {
+                Ok(idx) => Ok(Expr::Column(idx)),
+                Err(ExecError::UnknownColumn(what)) => match resolve_outer_column(ctx, name) {
+                    Some(idx) => Ok(Expr::Outer(idx)),
+                    None => Err(ExecError::UnknownColumn(what)),
+                },
+                Err(other) => Err(other),
+            }
         }
         PlanExpr::Binary { op, left, right } => {
             let op = match op {
@@ -1237,10 +1305,13 @@ fn contains_plan_aggregate(expr: &PlanExpr) -> bool {
         }
         PlanExpr::Cast { expr, .. } => contains_plan_aggregate(expr),
         PlanExpr::Function { args, .. } => args.iter().any(contains_plan_aggregate),
-        PlanExpr::Literal(_) | PlanExpr::Column(_) | PlanExpr::Search { .. } | PlanExpr::Param(_) => false,
+        PlanExpr::Literal(_) | PlanExpr::Column(_) | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
         PlanExpr::Exists { plan } | PlanExpr::ScalarSubquery(plan) => plan_contains_aggregate(plan),
         PlanExpr::InSubquery { expr, plan, .. } => {
             contains_plan_aggregate(expr) || plan_contains_aggregate(plan)
+        }
+        PlanExpr::RowInSubquery { exprs, plan, .. } => {
+            exprs.iter().any(contains_plan_aggregate) || plan_contains_aggregate(plan)
         }
     }
 }
@@ -2393,5 +2464,141 @@ mod tests {
 
         let bad = jawnql_sql_parser::parse_statement("select * from pragma_unknown('x')").unwrap();
         assert!(jawnql_planner::lowering::lower_statement(&bad).is_err());
+    }
+
+    #[test]
+    fn correlated_subqueries_execute_in_filters_and_projections() {
+        let catalog = catalog();
+        let tables = [users(), orders()];
+        assert_eq!(
+            run_sql(
+                "select name from users u where exists (select oid from orders o where o.user_id = u.id) order by name",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("amy")], vec![t("cy")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name from users u where not exists (select oid from orders o where o.user_id = u.id) order by name",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("bo")], vec![t("di")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name from users where exists (select oid from orders where user_id = id) order by name",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("amy")], vec![t("cy")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name from users u where u.id in (select o.user_id from orders o where o.total >= u.age) order by name",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("amy")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name, (select max(total) from orders o where o.user_id = u.id) from users u where exists (select oid from orders o where o.user_id = u.id) order by name",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("amy"), Value::Int(50)], vec![t("cy"), Value::Int(9)]]
+        );
+    }
+
+    #[test]
+    fn row_value_in_subquery_executes() {
+        let catalog = catalog();
+        assert_eq!(
+            run_sql(
+                "select name from users where (city, age) in (select city, age from users where id > 1) order by name",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("bo")], vec![t("cy")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select name from users where (city, age) not in (select city, age from users where id > 1) order by name",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("amy")]]
+        );
+    }
+
+    #[test]
+    fn parameters_in_join_on_aggregate_arguments_and_dml_execute() {
+        let catalog = catalog();
+        let plan = plan_sql(
+            "select u.name, o.total from users u join orders o on u.id = o.user_id and o.total >= ? order by o.total desc",
+        )
+        .unwrap();
+        let compiled = compile_plan(&plan, &catalog).unwrap();
+        let rows = crate::execute_with_params(
+            &compiled.plan,
+            &[users(), orders()],
+            &[Value::Int(20)],
+        )
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("amy"), Value::Int(50)],
+                vec![t("amy"), Value::Real(25.0)],
+            ]
+        );
+
+        let plan = plan_sql("select sum(age + ?) from users where city = 'lyon'").unwrap();
+        let compiled = compile_plan(&plan, &catalog).unwrap();
+        let rows = crate::execute_with_params(&compiled.plan, &[users()], &[Value::Int(10)])
+            .unwrap();
+        assert_eq!(rows, vec![vec![Value::Int(71)]]);
+
+        let statement = jawnql_sql_parser::parse_statement(
+            "insert into users (id, name, age, city) values (?, ?, ?, ?)",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let bindings = crate::Bindings {
+            positional: vec![Value::Int(9), t("eve"), Value::Int(20), t("oslo")],
+            named: BTreeMap::new(),
+        };
+        let compiled =
+            crate::store_write::compile_insert_with_bindings(&plan, &catalog, &bindings).unwrap();
+        assert_eq!(
+            compiled.rows,
+            vec![vec![
+                Some(PlanValue::Int(9)),
+                Some(PlanValue::Text("eve".to_string())),
+                Some(PlanValue::Int(20)),
+                Some(PlanValue::Text("oslo".to_string())),
+            ]]
+        );
+
+        let statement = jawnql_sql_parser::parse_statement(
+            "update users set name = ?, age = ? where id = 1",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let bindings = crate::Bindings {
+            positional: vec![t("eve"), Value::Int(21)],
+            named: BTreeMap::new(),
+        };
+        let compiled =
+            crate::store_write::compile_update_with_bindings(&plan, &catalog, &bindings).unwrap();
+        assert_eq!(
+            compiled.assignments,
+            vec![
+                ("name".to_string(), PlanValue::Text("eve".to_string())),
+                ("age".to_string(), PlanValue::Int(21)),
+            ]
+        );
     }
 }

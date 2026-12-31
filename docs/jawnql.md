@@ -1452,6 +1452,28 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   an unknown pragma function is a named refusal. Crate tests: `jawnql-exec` 49
   (new `table_valued_pragma_functions_and_index_shims_execute`), pinned by
   `t/jawnql-exec.t`.
+  **Slice 4 correlated subquery/DML parameter increment (2026-12-30, job 00000971).**
+  - Correlated subqueries: an unknown qualified column lowers to
+    `Expr::OuterColumn` and the executor compiler resolves outer references
+    (exact or unique suffix) against the enclosing scope into `Expr::Outer`,
+    with the current outer row passed through subquery execution. Correlated
+    EXISTS, IN and scalar subqueries in WHERE and projections execute
+    (including aggregates over the correlated rows); unqualified outer names
+    fall back to the outer scope when the inner scope lacks the column.
+  - Row-valued IN subquery: `(a, b) [NOT] IN (SELECT ...)` lowers to
+    `Expr::RowInSubquery` and compares rows with per-pair NULL semantics
+    (a mismatching non-null pair short-circuits the candidate).
+  - Bound parameters in JOIN ON predicates and aggregate arguments now reach
+    execution through `nested_loop_join_ctx`/`aggregate_rows_ctx` (tables,
+    bindings and outer row threaded); INSERT values and UPDATE assignments
+    lower as expressions (`Plan::Insert` rows / `Plan::Update` assignments are
+    `Expr`) with `?` numbered per statement and evaluated by
+    `compile_insert_with_bindings` / `compile_update_with_bindings` (literals,
+    `?`/`:name` parameters and unary minus).
+  Crate tests: `jawnql-exec` 52 and `jawnql-planner` 40 (new correlated,
+  row-value IN subquery and join/aggregate/DML parameter tests), pinned by
+  `t/jawnql-exec.t`. Remainder: UPDATE/DELETE predicate bindings at apply time
+  and `IN table_name`.
 
   **Perl-side typed-normalization entry (2026-12-29, job 00000704 / jawnql-s4, branch `agent/jawnql-s4`).** Landed the catalog brain the SQLite importer (slice 10, job 00000710) calls instead of duplicating affinity rules: public `subs::data_catalog_normalized_type($declared_type,$column_name)` in `lib/JawnOS/Domain/DataCatalog.pm` (pure, no DB handle; returns `epoch_ms|duration_ms|money|integer|real|numeric|text|blob`; semantic epoch/duration/money name hints win over declared-type SQLite affinity from `_data_catalog_type_affinity`), exposed per live column as the additive `native_type` hint from `data_catalog_column`; the two subs are mapped in `lib/JawnOS/Domain/Loader.pm` (t/91 both directions). Storage mapping for the importer: epoch_ms/duration_ms/integer to INTEGER, money/real/numeric to REAL, text to TEXT, blob to BLOB. Tests: `t/666-data-catalog.t`, `t/91-domain-loader-qa.t`, `t/49-cross-package-subs.t`, `t/667-data-query.t`, `t/00-load.t`; 19 claiming files / 999 assertions green in the jawnql-s4 worktree. This is the import/catalog half only; slice 4 / job 00000704 is NOT complete and carries no Jawn-Job trailer. Remaining: engine-side SQL lowering to the query IR, CTEs/views, the actual `sqlite_master`/`pragma` shim execution in jawnql-planner/exec/functions and jawnql-storage with query-core slice 703 (Fran), the full join/subquery/IN/EXISTS/UNION/aggregate/JSON1/date breadth over legacy text and native documents, end-to-end live-schema/data import parity with typed normalization, and the jawnql-vs-SQLite scorecard row (`docs/jawnql-scorecard.md`). Job 00000838 added the concrete public importer adapter `subs::data_catalog_import_normalizer($table,$column,$declared,$storage,$value)` in `DataCatalog.pm`: it applies `data_catalog_normalized_type` and returns typed `{t,v}` per the storage mapping (NULL stays null, empty string stays text, integer/real decimal text canonical, anything that does not fit falls back to the SQLite storage class), is mapped in `Loader.pm` (t/91 both directions), and the importer writes the additive `native_type` hint on every manifest column; tested in `t/666-data-catalog.t` and through `scripts/jawnql_import_sqlite.pl --normalizer subs::data_catalog_import_normalizer` in `t/jawnql-import-sqlite.t`.
 

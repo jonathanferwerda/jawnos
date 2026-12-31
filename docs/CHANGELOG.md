@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8241 - jawnql S4: correlated subqueries, row-value IN subquery and join/aggregate/DML parameters (job 00000971) Adds outer-column lowering/compilation with outer-row threading for correlated EXISTS/IN/scalar subqueries, row-value IN subqueries with per-pair NULL semantics, and bound parameters in JOIN ON, aggregate arguments, INSERT VALUES and UPDATE assignments (bindings-aware compile + per-statement ? numbering); crate tests, t/jawnql-exec.t pins and docs.
 - v0.1.8240 - video supervisor: kill a timed-out engine build with its process group
 - v0.1.8239 - jawn-web board audit: record click-latency/single-core perf outcome for slices 946/947/948/921 Jawn-Job: 00000945
 - v0.1.8238 - privacy filter: strict /home/<user> redaction; t/2293 fake home devhome Jawn-Job: 00000974

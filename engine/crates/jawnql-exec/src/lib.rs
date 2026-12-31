@@ -241,6 +241,14 @@ pub enum Expr {
     },
     /// Uncorrelated scalar subquery.
     ScalarSubquery(Box<Plan>),
+    /// Reference to a column of the enclosing query (correlated subquery).
+    Outer(usize),
+    /// Row-valued `(a, b) [NOT] IN (SELECT ...)`.
+    RowInSubquery {
+        exprs: Vec<Expr>,
+        plan: Box<Plan>,
+        negated: bool,
+    },
 }
 
 /// Bindings supplied to one execution: positional (`?`, `?N`) and named
@@ -500,10 +508,10 @@ fn numeric_binary(
 
 /// Evaluate an expression against one row.
 pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
-    eval_expr_ctx(expr, row, &[], &Bindings::default())
+    eval_expr_ctx(expr, row, &[], &Bindings::default(), None)
 }
 
-fn resolve_param(name: &str, bindings: &Bindings) -> Result<Value, ExecError> {
+pub(crate) fn resolve_param(name: &str, bindings: &Bindings) -> Result<Value, ExecError> {
     if let Some(rest) = name.strip_prefix('?') {
         if rest.is_empty() {
             return bindings
@@ -553,17 +561,73 @@ fn in_subquery_result(left: &Value, rows: &[Vec<Value>]) -> Result<Value, ExecEr
     }
 }
 
-fn eval_expr_ctx(
+pub(crate) fn eval_expr_ctx(
     expr: &Expr,
     row: &[Value],
     tables: &[Table],
     bindings: &Bindings,
+    outer: Option<&[Value]>,
 ) -> Result<Value, ExecError> {
     match expr {
         Expr::Literal(value) => Ok(value.clone()),
         Expr::Param(name) => resolve_param(name, bindings),
+        Expr::Outer(index) => outer
+            .and_then(|outer_row| outer_row.get(*index))
+            .cloned()
+            .ok_or(ExecError::ColumnOutOfRange(*index)),
+        Expr::RowInSubquery {
+            exprs,
+            plan,
+            negated,
+        } => {
+            let mut left_values = Vec::with_capacity(exprs.len());
+            for item in exprs {
+                left_values.push(eval_expr_ctx(item, row, tables, bindings, outer)?);
+            }
+            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
+            let mut saw_null = false;
+            let mut matched = false;
+            for candidate in &rows {
+                let mut state = Some(true);
+                for (idx, left) in left_values.iter().enumerate() {
+                    let right = candidate.get(idx).cloned().unwrap_or(Value::Null);
+                    if left.is_null() || right.is_null() {
+                        state = None;
+                        break;
+                    }
+                    if !values_equal(left, &right) {
+                        state = Some(false);
+                        break;
+                    }
+                }
+                match state {
+                    Some(true) => {
+                        matched = true;
+                        break;
+                    }
+                    None => saw_null = true,
+                    Some(false) => {}
+                }
+            }
+            let result = if matched {
+                Value::Int(1)
+            } else if saw_null {
+                Value::Null
+            } else {
+                Value::Int(0)
+            };
+            if *negated {
+                Ok(match result.truthy() {
+                    Some(true) => Value::Int(0),
+                    Some(false) => Value::Int(1),
+                    None => Value::Null,
+                })
+            } else {
+                Ok(result)
+            }
+        }
         Expr::Exists(plan) => {
-            let (rows, _) = execute_inner(plan, tables, bindings)?;
+            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
             Ok(Value::Int(u8::from(!rows.is_empty()) as i64))
         }
         Expr::InSubquery {
@@ -571,8 +635,8 @@ fn eval_expr_ctx(
             plan,
             negated,
         } => {
-            let value = eval_expr_ctx(expr, row, tables, bindings)?;
-            let (rows, _) = execute_inner(plan, tables, bindings)?;
+            let value = eval_expr_ctx(expr, row, tables, bindings, outer)?;
+            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
             let result = in_subquery_result(&value, &rows)?;
             if *negated {
                 Ok(match result.truthy() {
@@ -585,7 +649,7 @@ fn eval_expr_ctx(
             }
         }
         Expr::ScalarSubquery(plan) => {
-            let (rows, _) = execute_inner(plan, tables, bindings)?;
+            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
             Ok(rows
                 .first()
                 .and_then(|row| row.first())
@@ -594,15 +658,15 @@ fn eval_expr_ctx(
         }
         Expr::Column(idx) => column(row, *idx),
         Expr::IsNull(inner) => Ok(Value::Int(u8::from(
-            eval_expr_ctx(inner, row, tables, bindings)?.is_null(),
+            eval_expr_ctx(inner, row, tables, bindings, outer)?.is_null(),
         ) as i64)),
-        Expr::Not(inner) => Ok(match eval_expr_ctx(inner, row, tables, bindings)?.truthy() {
+        Expr::Not(inner) => Ok(match eval_expr_ctx(inner, row, tables, bindings, outer)?.truthy() {
             Some(true) => Value::Int(0),
             Some(false) => Value::Int(1),
             None => Value::Null,
         }),
         Expr::BitNot(inner) => {
-            let value = eval_expr_ctx(inner, row, tables, bindings)?;
+            let value = eval_expr_ctx(inner, row, tables, bindings, outer)?;
             if value.is_null() {
                 Ok(Value::Null)
             } else {
@@ -610,7 +674,7 @@ fn eval_expr_ctx(
             }
         }
         Expr::Cast(inner, type_name) => {
-            let value = eval_expr_ctx(inner, row, tables, bindings)?;
+            let value = eval_expr_ctx(inner, row, tables, bindings, outer)?;
             cast_value(&value, type_name).map_err(ExecError::Function)
         }
         Expr::Case {
@@ -618,21 +682,21 @@ fn eval_expr_ctx(
             then,
             otherwise,
         } => {
-            if eval_expr_ctx(when, row, tables, bindings)?.truthy() == Some(true) {
-                eval_expr_ctx(then, row, tables, bindings)
+            if eval_expr_ctx(when, row, tables, bindings, outer)?.truthy() == Some(true) {
+                eval_expr_ctx(then, row, tables, bindings, outer)
             } else {
-                eval_expr_ctx(otherwise, row, tables, bindings)
+                eval_expr_ctx(otherwise, row, tables, bindings, outer)
             }
         }
         Expr::Func(name, args) => {
             let mut values = Vec::with_capacity(args.len());
             for arg in args {
-                values.push(eval_expr_ctx(arg, row, tables, bindings)?);
+                values.push(eval_expr_ctx(arg, row, tables, bindings, outer)?);
             }
             eval_scalar(name, &values).map_err(ExecError::Function)
         }
         Expr::Binary(left, op, right) => {
-            let lv = eval_expr_ctx(left, row, tables, bindings)?;
+            let lv = eval_expr_ctx(left, row, tables, bindings, outer)?;
             // Short-circuit the collapsing AND/OR cases so a NULL/false
             // identity does not need the other side.
             match op {
@@ -640,7 +704,7 @@ fn eval_expr_ctx(
                     if lv.truthy() == Some(false) {
                         return Ok(Value::Int(0));
                     }
-                    let rv = eval_expr_ctx(right, row, tables, bindings)?;
+                    let rv = eval_expr_ctx(right, row, tables, bindings, outer)?;
                     return Ok(match (lv.truthy(), rv.truthy()) {
                         (Some(true), Some(true)) => Value::Int(1),
                         (Some(false), _) | (_, Some(false)) => Value::Int(0),
@@ -651,7 +715,7 @@ fn eval_expr_ctx(
                     if lv.truthy() == Some(true) {
                         return Ok(Value::Int(1));
                     }
-                    let rv = eval_expr_ctx(right, row, tables, bindings)?;
+                    let rv = eval_expr_ctx(right, row, tables, bindings, outer)?;
                     return Ok(match (lv.truthy(), rv.truthy()) {
                         (Some(true), _) | (_, Some(true)) => Value::Int(1),
                         (Some(false), Some(false)) => Value::Int(0),
@@ -660,7 +724,7 @@ fn eval_expr_ctx(
                 }
                 _ => {}
             }
-            let rv = eval_expr_ctx(right, row, tables, bindings)?;
+            let rv = eval_expr_ctx(right, row, tables, bindings, outer)?;
             match op {
                 BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                     if lv.is_null() || rv.is_null() {
@@ -774,13 +838,14 @@ fn execute_with_bindings(
     tables: &[Table],
     bindings: &Bindings,
 ) -> Result<Vec<Vec<Value>>, ExecError> {
-    Ok(execute_inner(plan, tables, bindings)?.0)
+    Ok(execute_inner(plan, tables, bindings, None)?.0)
 }
 
 fn execute_inner(
     plan: &Plan,
     tables: &[Table],
     bindings: &Bindings,
+    outer: Option<&[Value]>,
 ) -> Result<(Vec<Vec<Value>>, usize), ExecError> {
     match plan {
         Plan::Scan(name) => {
@@ -791,8 +856,8 @@ fn execute_inner(
             Ok((table.rows.clone(), table.columns.len()))
         }
         Plan::Compound { op, left, right } => {
-            let (left_rows, left_width) = execute_inner(left, tables, bindings)?;
-            let (right_rows, right_width) = execute_inner(right, tables, bindings)?;
+            let (left_rows, left_width) = execute_inner(left, tables, bindings, outer)?;
+            let (right_rows, right_width) = execute_inner(right, tables, bindings, outer)?;
             if left_width != right_width {
                 return Err(ExecError::UnsupportedPlan(format!(
                     "compound SELECT column count mismatch: {left_width} vs {right_width}"
@@ -839,22 +904,22 @@ fn execute_inner(
             Ok((out, left_width))
         }
         Plan::Filter { input, predicate } => {
-            let (rows, width) = execute_inner(input, tables, bindings)?;
+            let (rows, width) = execute_inner(input, tables, bindings, outer)?;
             let mut out = Vec::new();
             for row in rows {
-                if eval_expr_ctx(predicate, &row, tables, bindings)?.truthy() == Some(true) {
+                if eval_expr_ctx(predicate, &row, tables, bindings, outer)?.truthy() == Some(true) {
                     out.push(row);
                 }
             }
             Ok((out, width))
         }
         Plan::Project { input, exprs } => {
-            let (rows, _) = execute_inner(input, tables, bindings)?;
+            let (rows, _) = execute_inner(input, tables, bindings, outer)?;
             let mut out = Vec::with_capacity(rows.len());
             for row in &rows {
                 let mut projected = Vec::with_capacity(exprs.len());
                 for expr in exprs {
-                    projected.push(eval_expr_ctx(expr, row, tables, bindings)?);
+                    projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
                 }
                 out.push(projected);
             }
@@ -867,8 +932,8 @@ fn execute_inner(
             right_key,
             join_type,
         } => {
-            let (left_rows, left_width) = execute_inner(left, tables, bindings)?;
-            let (right_rows, right_width) = execute_inner(right, tables, bindings)?;
+            let (left_rows, left_width) = execute_inner(left, tables, bindings, outer)?;
+            let (right_rows, right_width) = execute_inner(right, tables, bindings, outer)?;
             let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
             for (idx, row) in right_rows.iter().enumerate() {
                 let key_value = column(row, *right_key)?;
@@ -910,15 +975,18 @@ fn execute_inner(
             join_type,
             predicate,
         } => {
-            let (left_rows, left_width) = execute_inner(left, tables, bindings)?;
-            let (right_rows, right_width) = execute_inner(right, tables, bindings)?;
-            let rows = join::nested_loop_join(
+            let (left_rows, left_width) = execute_inner(left, tables, bindings, outer)?;
+            let (right_rows, right_width) = execute_inner(right, tables, bindings, outer)?;
+            let rows = join::nested_loop_join_ctx(
                 &left_rows,
                 &right_rows,
                 left_width,
                 right_width,
                 *join_type,
                 predicate,
+                tables,
+                bindings,
+                outer,
             )?;
             Ok((rows, left_width + right_width))
         }
@@ -927,8 +995,8 @@ fn execute_inner(
             group_by,
             aggregates,
         } => {
-            let (rows, _) = execute_inner(input, tables, bindings)?;
-            let out = aggregate::aggregate_rows(&rows, group_by, aggregates)?;
+            let (rows, _) = execute_inner(input, tables, bindings, outer)?;
+            let out = aggregate::aggregate_rows_ctx(&rows, group_by, aggregates, tables, bindings, outer)?;
             Ok((out, group_by.len() + aggregates.len()))
         }
         Plan::Aggregate {
@@ -936,7 +1004,7 @@ fn execute_inner(
             group_by,
             aggregates,
         } => {
-            let (rows, _) = execute_inner(input, tables, bindings)?;
+            let (rows, _) = execute_inner(input, tables, bindings, outer)?;
             // (group key values, member rows) in first-seen order.
             let mut groups: Vec<(Vec<Value>, Vec<Vec<Value>>)> = Vec::new();
             for row in rows {
@@ -977,7 +1045,7 @@ fn execute_inner(
             Ok((out, group_by.len() + aggregates.len()))
         }
         Plan::Sort { input, keys } => {
-            let (mut rows, width) = execute_inner(input, tables, bindings)?;
+            let (mut rows, width) = execute_inner(input, tables, bindings, outer)?;
             for (col, _) in keys {
                 if width > 0 && *col >= width {
                     return Err(ExecError::ColumnOutOfRange(*col));
@@ -1000,7 +1068,7 @@ fn execute_inner(
             count,
             offset,
         } => {
-            let (rows, width) = execute_inner(input, tables, bindings)?;
+            let (rows, width) = execute_inner(input, tables, bindings, outer)?;
             Ok((
                 rows.into_iter().skip(*offset).take(*count).collect(),
                 width,
@@ -1008,7 +1076,7 @@ fn execute_inner(
         }
         Plan::Values { rows, width } => Ok((rows.clone(), *width)),
         Plan::Rowid { input } => {
-            let (rows, width) = execute_inner(input, tables, bindings)?;
+            let (rows, width) = execute_inner(input, tables, bindings, outer)?;
             let out = rows
                 .into_iter()
                 .enumerate()

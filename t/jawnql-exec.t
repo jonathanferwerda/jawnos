@@ -124,6 +124,18 @@ like(slurp("$crate/src/planner.rs"), qr/"foreign_key_list"/, 'the foreign_key_li
 like(slurp("$crate/src/planner.rs"), qr/table_valued_pragma_functions_and_index_shims_execute/, 'the table-valued pragma test is pinned');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn lower_pragma_table_function\(/, 'FROM pragma_table_* table functions lower');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/pragma_function_name/, 'table-valued pragma function names are mapped');
+like(slurp("$crate/src/planner.rs"), qr/PlanExpr::OuterColumn/, 'outer-column references compile for correlated subqueries');
+like(slurp("$crate/src/planner.rs"), qr/PlanExpr::RowInSubquery/, 'row-value IN subqueries compile');
+like(slurp("$crate/src/planner.rs"), qr/fn resolve_outer_column/, 'outer-column resolution is pinned');
+like(slurp("$crate/src/planner.rs"), qr/correlated_subqueries_execute_in_filters_and_projections/, 'the correlated subquery test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/row_value_in_subquery_executes/, 'the row-value IN subquery test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/parameters_in_join_on_aggregate_arguments_and_dml_execute/, 'the join/aggregate/DML parameter test is pinned');
+like(slurp("$crate/src/store_write.rs"), qr/pub fn compile_insert_with_bindings\(/, 'INSERT bindings compile');
+like(slurp("$crate/src/store_write.rs"), qr/pub fn compile_update_with_bindings\(/, 'UPDATE bindings compile');
+like(slurp("$crate/src/join.rs"), qr/pub fn nested_loop_join_ctx\(/, 'join ON evaluation receives bindings and outer rows');
+like(slurp("$crate/src/aggregate.rs"), qr/pub fn aggregate_rows_ctx\(/, 'aggregate arguments receive bindings and outer rows');
+like($lib, qr/Expr::Outer\(/, 'outer-column expressions are in the executor');
+like($lib, qr/Expr::RowInSubquery/, 'row-value IN subqueries are in the executor');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

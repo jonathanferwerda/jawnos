@@ -105,6 +105,16 @@ pub enum Expr {
     },
     /// Uncorrelated `(SELECT ...)` scalar subquery.
     ScalarSubquery(Box<Plan>),
+    /// Reference to an enclosing query's column (correlated subquery); the
+    /// name keeps its SQL qualifier and the executor compiler resolves it
+    /// against the outer scope.
+    OuterColumn(String),
+    /// Row-valued `(a, b) [NOT] IN (SELECT ...)`.
+    RowInSubquery {
+        exprs: Vec<Expr>,
+        plan: Box<Plan>,
+        negated: bool,
+    },
     Column(String),
     /// `doc -> 'a.b'` JSON/JDoc path extraction (native operator, decisions 22/23).
     PathExtract { doc: Box<Expr>, path: String },
@@ -222,11 +232,11 @@ pub enum Plan {
     Insert {
         table: String,
         columns: Vec<String>,
-        rows: Vec<Vec<Value>>,
+        rows: Vec<Vec<Expr>>,
     },
     Update {
         table: String,
-        assignments: Vec<(String, Value)>,
+        assignments: Vec<(String, Expr)>,
         predicate: Option<Expr>,
     },
     Delete {
@@ -518,7 +528,7 @@ mod ir_tests {
         let ins = Plan::Insert {
             table: "t".to_string(),
             columns: vec!["a".to_string()],
-            rows: vec![vec![Value::Int(1)]],
+            rows: vec![vec![Expr::Literal(Value::Int(1))]],
         };
         match ins {
             Plan::Insert { table, rows, .. } => {

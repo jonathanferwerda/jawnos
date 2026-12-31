@@ -10,7 +10,7 @@
 
 use jawnql_functions::Value;
 
-use crate::{eval_expr, ExecError, Expr, JoinType};
+use crate::{eval_expr, eval_expr_ctx, Bindings, ExecError, Expr, JoinType, Table};
 
 /// Nested-loop join over in-memory rows. `predicate` is evaluated against the
 /// concatenated `[left..., right...]` row; only a TRUE result (not NULL or 0)
@@ -22,6 +22,31 @@ pub fn nested_loop_join(
     right_width: usize,
     join_type: JoinType,
     predicate: &Expr,
+) -> Result<Vec<Vec<Value>>, ExecError> {
+    nested_loop_join_ctx(
+        left_rows,
+        right_rows,
+        left_width,
+        right_width,
+        join_type,
+        predicate,
+        &[],
+        &Bindings::default(),
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn nested_loop_join_ctx(
+    left_rows: &[Vec<Value>],
+    right_rows: &[Vec<Value>],
+    left_width: usize,
+    right_width: usize,
+    join_type: JoinType,
+    predicate: &Expr,
+    tables: &[Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
 ) -> Result<Vec<Vec<Value>>, ExecError> {
     let mut out = Vec::new();
     for left_row in left_rows {
@@ -42,7 +67,7 @@ pub fn nested_loop_join(
             let mut joined = Vec::with_capacity(left_width + right_width);
             joined.extend(left_row.iter().cloned());
             joined.extend(right_row.iter().cloned());
-            if eval_expr(predicate, &joined)?.truthy() == Some(true) {
+            if eval_expr_ctx(predicate, &joined, tables, bindings, outer)?.truthy() == Some(true) {
                 matched = true;
                 out.push(joined);
             }

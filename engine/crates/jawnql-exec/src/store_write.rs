@@ -24,7 +24,7 @@ use jawnql_types::Value as PlanValue;
 
 use crate::planner::{compile_expr, convert_value};
 use crate::store_scan::convert_row;
-use crate::{eval_expr, ExecError};
+use crate::{eval_expr, resolve_param, Bindings, ExecError};
 
 /// A compiled INSERT: the storage table it names and the rows to write.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +53,16 @@ pub struct CompiledDelete {
 
 /// Compile a planner INSERT plan against the planner catalog.
 pub fn compile_insert(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledInsert, ExecError> {
+    compile_insert_with_bindings(plan, catalog, &Bindings::default())
+}
+
+/// Compile an INSERT plan with positional/named parameter bindings for its
+/// VALUES expressions.
+pub fn compile_insert_with_bindings(
+    plan: &PlanNode,
+    catalog: &Catalog,
+    bindings: &Bindings,
+) -> Result<CompiledInsert, ExecError> {
     let PlanNode::Insert {
         table,
         columns,
@@ -96,10 +106,11 @@ pub fn compile_insert(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledInse
             )));
         }
         let mut storage_row: Vec<Option<PlanValue>> = vec![None; definition.columns.len()];
-        for (value, position) in row.iter().zip(&targets) {
+        for (value_expr, position) in row.iter().zip(&targets) {
+            let value = dml_value(value_expr, bindings)?;
             storage_row[*position] = match value {
                 PlanValue::Null => None,
-                other => Some(other.clone()),
+                other => Some(other),
             };
         }
         for (position, column) in definition.columns.iter().enumerate() {
@@ -126,6 +137,16 @@ pub fn compile_insert(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledInse
 
 /// Compile a planner UPDATE plan against the planner catalog.
 pub fn compile_update(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledUpdate, ExecError> {
+    compile_update_with_bindings(plan, catalog, &Bindings::default())
+}
+
+/// Compile an UPDATE plan with parameter bindings for its assignments and
+/// predicate.
+pub fn compile_update_with_bindings(
+    plan: &PlanNode,
+    catalog: &Catalog,
+    bindings: &Bindings,
+) -> Result<CompiledUpdate, ExecError> {
     let PlanNode::Update {
         table,
         assignments,
@@ -144,12 +165,48 @@ pub fn compile_update(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledUpda
         .iter()
         .map(|column| (column.name.clone(), column.nullable))
         .collect();
-    check_assignments(table, &columns, assignments)?;
+    let mut evaluated = Vec::with_capacity(assignments.len());
+    for (name, expr) in assignments {
+        evaluated.push((name.clone(), dml_value(expr, bindings)?));
+    }
+    check_assignments(table, &columns, &evaluated)?;
     Ok(CompiledUpdate {
         table: table.clone(),
-        assignments: assignments.clone(),
+        assignments: evaluated,
         predicate: predicate.clone(),
     })
+}
+
+fn dml_value(expr: &PlanExpr, bindings: &Bindings) -> Result<PlanValue, ExecError> {
+    match expr {
+        PlanExpr::Literal(value) => Ok(value.clone()),
+        PlanExpr::Param(name) => {
+            let value = resolve_param(name, bindings)?;
+            match value {
+                crate::Value::Null => Ok(PlanValue::Null),
+                crate::Value::Int(v) => Ok(PlanValue::Int(v)),
+                crate::Value::Real(v) => Ok(PlanValue::Float(v)),
+                crate::Value::Text(t) => Ok(PlanValue::Text(t)),
+                crate::Value::Blob(b) => Ok(PlanValue::Bytes(b)),
+                other => Err(ExecError::UnsupportedValue(format!(
+                    "parameter {name} value {other:?} has no planner representation"
+                ))),
+            }
+        }
+        PlanExpr::Unary {
+            op: jawnql_planner::UnOp::Neg,
+            expr,
+        } => match dml_value(expr, bindings)? {
+            PlanValue::Int(v) => Ok(PlanValue::Int(-v)),
+            PlanValue::Float(v) => Ok(PlanValue::Float(-v)),
+            other => Err(ExecError::UnsupportedPlan(format!(
+                "cannot negate {other:?} in a DML value"
+            ))),
+        },
+        other => Err(ExecError::UnsupportedPlan(format!(
+            "DML value {other:?} needs a literal or bound parameter"
+        ))),
+    }
 }
 
 /// Compile a planner DELETE plan against the planner catalog.
@@ -620,8 +677,8 @@ mod tests {
             table: "users".to_string(),
             columns: vec!["id".to_string(), "name".to_string()],
             rows: vec![vec![
-                PlanValue::Int(9),
-                PlanValue::Array(vec![PlanValue::Int(1)]),
+                PlanExpr::Literal(PlanValue::Int(9)),
+                PlanExpr::Literal(PlanValue::Array(vec![PlanValue::Int(1)])),
             ]],
         };
         assert_eq!(
@@ -744,7 +801,7 @@ mod tests {
 
         let unknown = PlanNode::Update {
             table: "users".to_string(),
-            assignments: vec![("nope".to_string(), PlanValue::Int(1))],
+            assignments: vec![("nope".to_string(), PlanExpr::Literal(PlanValue::Int(1)))],
             predicate: None,
         };
         assert_eq!(
@@ -755,8 +812,8 @@ mod tests {
         let duplicate = PlanNode::Update {
             table: "users".to_string(),
             assignments: vec![
-                ("name".to_string(), PlanValue::Text("a".to_string())),
-                ("name".to_string(), PlanValue::Text("b".to_string())),
+                ("name".to_string(), PlanExpr::Literal(PlanValue::Text("a".to_string()))),
+                ("name".to_string(), PlanExpr::Literal(PlanValue::Text("b".to_string()))),
             ],
             predicate: None,
         };
@@ -767,7 +824,7 @@ mod tests {
 
         let null_id = PlanNode::Update {
             table: "users".to_string(),
-            assignments: vec![("id".to_string(), PlanValue::Null)],
+            assignments: vec![("id".to_string(), PlanExpr::Literal(PlanValue::Null))],
             predicate: None,
         };
         assert_eq!(
@@ -779,7 +836,7 @@ mod tests {
             table: "users".to_string(),
             assignments: vec![(
                 "name".to_string(),
-                PlanValue::Array(vec![PlanValue::Int(1)]),
+                PlanExpr::Literal(PlanValue::Array(vec![PlanValue::Int(1)])),
             )],
             predicate: None,
         };

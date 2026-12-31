@@ -9,7 +9,7 @@
 
 use jawnql_functions::{eval_aggregate, Value};
 
-use crate::{eval_expr, join_key, AggArg, ExecError, Expr};
+use crate::{eval_expr, eval_expr_ctx, join_key, AggArg, Bindings, ExecError, Expr, Table};
 
 /// Run a group-by aggregate plan node over in-memory rows.
 pub fn aggregate_rows(
@@ -17,12 +17,23 @@ pub fn aggregate_rows(
     group_by: &[Expr],
     aggregates: &[AggArg],
 ) -> Result<Vec<Vec<Value>>, ExecError> {
+    aggregate_rows_ctx(rows, group_by, aggregates, &[], &Bindings::default(), None)
+}
+
+pub fn aggregate_rows_ctx(
+    rows: &[Vec<Value>],
+    group_by: &[Expr],
+    aggregates: &[AggArg],
+    tables: &[Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
+) -> Result<Vec<Vec<Value>>, ExecError> {
     // (group key values, member row indexes) in first-seen group order.
     let mut groups: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
     for (row_idx, row) in rows.iter().enumerate() {
         let mut key = Vec::with_capacity(group_by.len());
         for expr in group_by {
-            key.push(eval_expr(expr, row)?);
+            key.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
         }
         let encoded: Vec<String> = key.iter().map(join_key).collect();
         match groups
@@ -45,7 +56,7 @@ pub fn aggregate_rows(
                 Some(arg) => {
                     let mut values = Vec::with_capacity(members.len());
                     for &idx in &members {
-                        values.push(eval_expr(arg, &rows[idx])?);
+                        values.push(eval_expr_ctx(arg, &rows[idx], tables, bindings, outer)?);
                     }
                     eval_aggregate(&spec.func, &values).map_err(ExecError::Function)?
                 }

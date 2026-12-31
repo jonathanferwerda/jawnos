@@ -490,18 +490,17 @@ fn lower_expr_ctx(
         SqlExpr::Literal(literal) => Ok(Expr::Literal(lower_literal(literal)?)),
         SqlExpr::Column { table: qualifier, name } => match qualifier {
             Some(qualifier) => {
-                let source = sources
+                if let Some(source) = sources
                     .iter()
                     .find(|s| &s.alias == qualifier || &s.table == qualifier)
-                    .ok_or_else(|| {
-                        unsupported(format!(
-                            "qualified column {qualifier}.{name} is outside the source"
-                        ))
-                    })?;
-                if joined {
-                    Ok(Expr::Column(format!("{}.{}", source.prefix, name)))
+                {
+                    if joined {
+                        Ok(Expr::Column(format!("{}.{}", source.prefix, name)))
+                    } else {
+                        Ok(Expr::Column(name.clone()))
+                    }
                 } else {
-                    Ok(Expr::Column(name.clone()))
+                    Ok(Expr::OuterColumn(format!("{qualifier}.{name}")))
                 }
             }
             None => Ok(Expr::Column(name.clone())),
@@ -791,8 +790,13 @@ fn lower_expr_ctx(
         }),
         SqlExpr::Subquery(query) => Ok(Expr::ScalarSubquery(Box::new(lower_select(query)?))),
         SqlExpr::InSubquery { expr, query, negated } => {
-            if matches!(&**expr, SqlExpr::RowValue(_)) {
-                return Err(unsupported("row-value IN subquery"));
+            if let SqlExpr::RowValue(items) = &**expr {
+                let exprs = lower_row_values(items, sources, joined)?;
+                return Ok(Expr::RowInSubquery {
+                    exprs,
+                    plan: Box::new(lower_select(query)?),
+                    negated: *negated,
+                });
             }
             Ok(Expr::InSubquery {
                 expr: Box::new(lower_expr_ctx(expr, sources, joined)?),
@@ -918,7 +922,8 @@ fn contains_aggregate(expr: &Expr) -> bool {
         Expr::Function { args, .. } => args.iter().any(contains_aggregate),
         Expr::PathExtract { doc, .. } => contains_aggregate(doc),
         Expr::InSubquery { expr, .. } => contains_aggregate(expr),
-        Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } | Expr::Param(_) => false,
+        Expr::RowInSubquery { exprs, .. } => exprs.iter().any(contains_aggregate),
+        Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } | Expr::Param(_) | Expr::OuterColumn(_) => false,
         Expr::Exists { .. } | Expr::ScalarSubquery(_) => false,
     }
 }
@@ -950,8 +955,13 @@ fn collect_aggregates(expr: &Expr, out: &mut Vec<Expr>) {
                 collect_aggregates(arg, out);
             }
         }
-        Expr::PathExtract { .. } | Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } | Expr::Param(_) => {}
+        Expr::PathExtract { .. } | Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } | Expr::Param(_) | Expr::OuterColumn(_) => {}
         Expr::InSubquery { expr, .. } => collect_aggregates(expr, out),
+        Expr::RowInSubquery { exprs, .. } => {
+            for expr in exprs {
+                collect_aggregates(expr, out);
+            }
+        }
         Expr::Exists { .. } | Expr::ScalarSubquery(_) => {}
     }
 }
@@ -1264,6 +1274,49 @@ fn lower_pragma(pragma: &PragmaStatement) -> Result<Plan, LowerError> {
     pragma_plan(&name, args)
 }
 
+fn number_params(expr: &mut Expr, counter: &mut usize) {
+    match expr {
+        Expr::Param(name) if name == "?" => {
+            *counter += 1;
+            *name = format!("?{counter}");
+        }
+        Expr::Param(name) if name.starts_with('?') => {
+            if let Ok(index) = name[1..].parse::<usize>() {
+                if index > *counter {
+                    *counter = index;
+                }
+            }
+        }
+        Expr::Binary { left, right, .. } => {
+            number_params(left, counter);
+            number_params(right, counter);
+        }
+        Expr::Unary { expr, .. } => number_params(expr, counter),
+        Expr::Case {
+            when,
+            then,
+            otherwise,
+        } => {
+            number_params(when, counter);
+            number_params(then, counter);
+            number_params(otherwise, counter);
+        }
+        Expr::Cast { expr, .. } => number_params(expr, counter),
+        Expr::Function { args, .. } => {
+            for arg in args {
+                number_params(arg, counter);
+            }
+        }
+        Expr::InSubquery { expr, .. } => number_params(expr, counter),
+        Expr::RowInSubquery { exprs, .. } => {
+            for expr in exprs {
+                number_params(expr, counter);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn lower_insert(insert: &SqlInsert) -> Result<Plan, LowerError> {
     if insert.or.is_some() || !insert.returning.is_empty() {
         return Err(unsupported("INSERT conflict actions/RETURNING"));
@@ -1275,9 +1328,15 @@ fn lower_insert(insert: &SqlInsert) -> Result<Plan, LowerError> {
     for row in source_rows {
         let mut values = Vec::with_capacity(row.len());
         for expr in row {
-            values.push(literal_value(expr)?);
+            values.push(lower_expr_ctx(expr, &[], false)?);
         }
         rows.push(values);
+    }
+    let mut counter = 0usize;
+    for row in &mut rows {
+        for expr in row {
+            number_params(expr, &mut counter);
+        }
     }
     Ok(Plan::Insert {
         table: insert.table.clone(),
@@ -1295,14 +1354,27 @@ fn lower_update(update: &SqlUpdate) -> Result<Plan, LowerError> {
         return Err(unsupported("UPDATE conflict/alias/ORDER BY/LIMIT"));
     }
     let mut assignments = Vec::with_capacity(update.assignments.len());
+    let sources = [FromSource {
+        table: update.table.clone(),
+        alias: update.alias.clone().unwrap_or_else(|| update.table.clone()),
+        prefix: update.table.clone(),
+    }];
     for (column, expr) in &update.assignments {
-        assignments.push((column.clone(), literal_value(expr)?));
+        assignments.push((column.clone(), lower_expr_ctx(expr, &sources, false)?));
     }
     let predicate = update
         .where_clause
         .as_ref()
-        .map(|predicate| lower_expr(predicate, &update.table, &update.table))
+        .map(|predicate| lower_expr_ctx(predicate, &sources, false))
         .transpose()?;
+    let mut predicate = predicate;
+    let mut counter = 0usize;
+    for (_, expr) in &mut assignments {
+        number_params(expr, &mut counter);
+    }
+    if let Some(predicate) = &mut predicate {
+        number_params(predicate, &mut counter);
+    }
     Ok(Plan::Update {
         table: update.table.clone(),
         assignments,
@@ -1407,8 +1479,11 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                vec![Value::Int(1), Value::Text("x".to_string())],
-                vec![Value::Int(2), Value::Null],
+                vec![
+                    Expr::Literal(Value::Int(1)),
+                    Expr::Literal(Value::Text("x".to_string()))
+                ],
+                vec![Expr::Literal(Value::Int(2)), Expr::Literal(Value::Null)],
             ]
         );
 
@@ -1421,7 +1496,10 @@ mod tests {
         else {
             panic!("expected Update with predicate");
         };
-        assert_eq!(assignments, vec![("a".to_string(), Value::Int(2))]);
+        assert_eq!(
+            assignments,
+            vec![("a".to_string(), Expr::Literal(Value::Int(2)))]
+        );
 
         let delete = parse_statement("delete from items where a = 1").unwrap();
         assert!(matches!(
