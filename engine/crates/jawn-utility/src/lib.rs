@@ -809,6 +809,366 @@ pub fn encode_controls(controls: &Value) -> String {
     encode_canonical(controls)
 }
 
+// --------------------------------------------- adoption and migration (F6)
+
+/// Perl truthiness of a JSON value: `undef`/null, `false`, `0`, `"0"` and
+/// `""` are false; every other number, string, array or object is true.
+pub fn perl_truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
+        Value::String(s) => !(s.is_empty() || s == "0"),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+fn obj_truthy(obj: &Map<String, Value>, key: &str) -> bool {
+    obj.get(key).map(perl_truthy).unwrap_or(false)
+}
+
+/// `($v || 'off')` as Perl string-compares it: a falsy toggle is `off`.
+fn toggle_or_off(v: Option<&Value>) -> String {
+    match v {
+        Some(v) if perl_truthy(v) => scalar_string(v).unwrap_or_default(),
+        _ => "off".to_string(),
+    }
+}
+
+/// `subs::utility_relay_ungroup`: the headless relay was introduced inside
+/// the Fast pool, so its own minute was swallowed by the pool's fifteen. An
+/// untouched default row (`group` `fast`, interval 60) returns to the
+/// regular bin; a relay a person moved to another pool or paced differently
+/// is left alone. Only writes when the row actually changes.
+pub fn relay_ungroup(row: &mut Value) -> bool {
+    let Some(obj) = row.as_object_mut() else {
+        return false;
+    };
+    let Some(Value::Object(relay)) = obj.get_mut("remote_relay") else {
+        return false;
+    };
+    let group = relay
+        .get("group")
+        .and_then(scalar_string)
+        .unwrap_or_default();
+    if group != "fast" {
+        return false;
+    }
+    let interval = relay.get("interval").map(perl_num).unwrap_or(0.0);
+    if interval != 60.0 {
+        return false;
+    }
+    relay.insert("group".into(), Value::String(String::new()));
+    true
+}
+
+/// The clothesline used to ride the Fast pool, whose fifteen minutes woke
+/// it four times an hour; an untouched old default (`group` `fast`, 300 s)
+/// leaves the pool and takes its own thirty-minute beat. A row the person
+/// moved or paced is kept.
+pub fn clothesline_retire(row: &mut Value) -> bool {
+    let Some(obj) = row.as_object_mut() else {
+        return false;
+    };
+    let Some(Value::Object(job)) = obj.get_mut("clothesline") else {
+        return false;
+    };
+    let group = job
+        .get("group")
+        .and_then(scalar_string)
+        .unwrap_or_default();
+    if group != "fast" {
+        return false;
+    }
+    let interval = job.get("interval").map(perl_num).unwrap_or(0.0);
+    if interval != 300.0 {
+        return false;
+    }
+    job.insert("group".into(), Value::String(String::new()));
+    job.insert("interval".into(), int_value(1800));
+    true
+}
+
+/// The navigation default moved from ten minutes to four when the app's GPS
+/// service began writing fixes on its own: a row still carrying the old
+/// default (`toggle` `off` or absent, 600 s) with no truthy `__batch_groups`
+/// takes 240 s; a row the person configured keeps its value.
+pub fn navigation_default_migration(row: &mut Value) -> bool {
+    let Some(obj) = row.as_object_mut() else {
+        return false;
+    };
+    if obj_truthy(obj, "__batch_groups") {
+        return false;
+    }
+    let Some(Value::Object(nav)) = obj.get_mut("navigation") else {
+        return false;
+    };
+    if toggle_or_off(nav.get("toggle")) != "off" {
+        return false;
+    }
+    let interval = nav.get("interval").map(perl_num).unwrap_or(0.0);
+    if interval != 600.0 {
+        return false;
+    }
+    nav.insert("interval".into(), int_value(240));
+    true
+}
+
+/// Carry in every job the defaults blob (`$gb::utility_defaults`) names that
+/// the row lacks, cloning the default row. Returns whether anything was
+/// added; a non-object row or falsy defaults changes nothing.
+pub fn merge_defaults(row: &mut Value, defaults: &Value) -> bool {
+    if !perl_truthy(defaults) {
+        return false;
+    }
+    let Some(def) = as_obj(defaults) else {
+        return false;
+    };
+    let Some(obj) = row.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    let mut keys: Vec<&String> = def.keys().collect();
+    keys.sort();
+    for key in keys {
+        if !obj.contains_key(key) {
+            obj.insert(key.clone(), def[key].clone());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A row that was never edited through Configure is only the built-in
+/// defaults cloned in when it was first created: for every job the defaults
+/// name, the row's toggle (missing reads `off`) equals the default's toggle
+/// (missing reads `off`).
+pub fn is_pristine_row(row: &Value, defaults: &Value) -> bool {
+    let Some(def) = as_obj(defaults) else {
+        return true;
+    };
+    let row_obj = as_obj(row);
+    for (job, def_row) in def {
+        let def_toggle = toggle_or_off(as_obj(def_row).and_then(|o| field(o, "toggle")));
+        let cur_toggle = toggle_or_off(
+            row_obj
+                .and_then(|o| field(o, job))
+                .and_then(as_obj)
+                .and_then(|o| field(o, "toggle")),
+        );
+        if cur_toggle != def_toggle {
+            return false;
+        }
+    }
+    true
+}
+
+/// Re-keying the rows from device types to signatorials left the person's
+/// switches on the legacy device-type row, so a machine silently reverted to
+/// the defaults. When the own row was never edited (`__settings.last_change`
+/// falsy), a legacy row exists and the own row is pristine, copy each
+/// default job's defined `toggle`/`interval` from the legacy row. Returns
+/// whether it copied; the caller stamps `__settings.last_change`.
+pub fn inherit_pristine(own_row: &mut Value, legacy_row: &Value, defaults: &Value) -> bool {
+    let Some(obj) = own_row.as_object_mut() else {
+        return false;
+    };
+    // Perl's `!$row->{'__settings'}->{'last_change'}` autovivifies an empty
+    // `__settings` hash on a row that lacked it; mirror that so the row
+    // matches the Perl output byte for byte.
+    let settings = obj
+        .entry("__settings".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !settings.is_object() {
+        *settings = Value::Object(Map::new());
+    }
+    let has_last_change = settings
+        .as_object()
+        .and_then(|o| field(o, "last_change"))
+        .map(perl_truthy)
+        .unwrap_or(false);
+    if has_last_change || !perl_truthy(legacy_row) {
+        return false;
+    }
+    if !is_pristine_row(own_row, defaults) {
+        return false;
+    }
+    let Some(def) = as_obj(defaults) else {
+        return false;
+    };
+    let Some(legacy) = as_obj(legacy_row) else {
+        return false;
+    };
+    for (job, _) in def {
+        let Some(Value::Object(legacy_job)) = legacy.get(job) else {
+            continue;
+        };
+        let copies: Vec<(String, Value)> = ["toggle", "interval"]
+            .iter()
+            .filter_map(|k| match legacy_job.get(*k) {
+                Some(v) if !v.is_null() => Some((k.to_string(), v.clone())),
+                _ => None,
+            })
+            .collect();
+        if copies.is_empty() {
+            continue;
+        }
+        let Some(obj) = own_row.as_object_mut() else {
+            return false;
+        };
+        let slot = obj
+            .entry(job.clone())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !slot.is_object() {
+            *slot = Value::Object(Map::new());
+        }
+        if let Some(slot_obj) = slot.as_object_mut() {
+            for (k, v) in copies {
+                slot_obj.insert(k, v);
+            }
+        }
+    }
+    true
+}
+
+/// Prune the vestigial device-type rows once no machine's row is still
+/// pristine: they exist only as the carry-over source for
+/// `inherit_pristine`. When any `device_types` key is present (truthy) on
+/// `controls` and no other lowercase 32-hex row is pristine, delete every
+/// truthy device-type key and return them sorted. Keep them while any row
+/// is still pristine so an unset machine can still inherit.
+pub fn prune_device_rows(
+    controls: &mut Value,
+    device_types: &[String],
+    defaults: &Value,
+) -> Vec<String> {
+    let Some(obj) = controls.as_object_mut() else {
+        return Vec::new();
+    };
+    if !device_types
+        .iter()
+        .any(|dt| obj.get(dt).map(perl_truthy).unwrap_or(false))
+    {
+        return Vec::new();
+    }
+    let any_pristine = obj.iter().any(|(key, value)| {
+        if device_types.iter().any(|dt| dt == key) {
+            return false;
+        }
+        key.len() == 32
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && is_pristine_row(value, defaults)
+    });
+    if any_pristine {
+        return Vec::new();
+    }
+    let mut removed: Vec<String> = Vec::new();
+    for dt in device_types {
+        if obj.get(dt).map(perl_truthy).unwrap_or(false) {
+            obj.remove(dt);
+            removed.push(dt.clone());
+        }
+    }
+    removed.sort();
+    removed
+}
+
+/// `subs::utility_row_needs_adoption`: adopt at boot, and after that only
+/// when the stored row carries a newer `last_change` than the runtime's.
+pub fn row_needs_adoption(adopted: bool, row_lc: i64, runtime_lc: i64) -> bool {
+    !adopted || row_lc > runtime_lc
+}
+
+/// `subs::utility_adopt_runtime`: a job's `lasted_run` is process state, so a
+/// marker written by a previous process (missing, non-digit, or before
+/// `process_start_ms`) is meaningless here and becomes `now_ms`; a marker
+/// this process wrote is kept. Returns the number of jobs stamped.
+pub fn adopt_runtime(jobs: &mut Value, now_ms: i64, process_start_ms: i64) -> usize {
+    let Some(obj) = jobs.as_object_mut() else {
+        return 0;
+    };
+    let mut changed = 0;
+    let keys: Vec<String> = obj.keys().cloned().collect();
+    for t in keys {
+        if t.starts_with("__") {
+            continue;
+        }
+        let Some(job) = obj.get_mut(&t).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let keep = job
+            .get("lasted_run")
+            .map(|v| {
+                scalar_string(v)
+                    .map(|s| digits_only(&s) && perl_num(v) >= process_start_ms as f64)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if keep {
+            continue;
+        }
+        job.insert("lasted_run".into(), int_value(now_ms));
+        changed += 1;
+    }
+    changed
+}
+
+/// The controller's status dot: `bad` when the job's last run is older than
+/// five effective intervals, else `good`.
+pub fn status_for(now_ms: i64, last_run_ms: i64, effective_seconds: i64) -> &'static str {
+    if now_ms.saturating_sub(last_run_ms) > effective_seconds.saturating_mul(5) * 1000 {
+        "bad"
+    } else {
+        "good"
+    }
+}
+
+/// `subs::utility_bare_jobs`: non-`__` job rows whose `subroutine` is falsy
+/// (absent, null, false, 0, `"0"`, `""`), sorted. The definer attaches
+/// missing callables on the first controller call; a bare tree would skip
+/// every job in silence.
+pub fn bare_jobs(row: &Value) -> Vec<String> {
+    let Some(obj) = as_obj(row) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = obj
+        .iter()
+        .filter(|(key, value)| {
+            !key.starts_with("__")
+                && as_obj(value).is_some()
+                && !as_obj(value)
+                    .and_then(|o| field(o, "subroutine"))
+                    .map(perl_truthy)
+                    .unwrap_or(false)
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+/// `subs::utility_runtime_stamped`: record on the runtime the last_change it
+/// just persisted so the next tick's comparison sees the row it wrote
+/// rather than a newer stranger's edit. A non-object runtime is untouched;
+/// the stamp is returned either way.
+pub fn runtime_stamped(runtime: &mut Value, stamp: i64) -> i64 {
+    let Some(obj) = runtime.as_object_mut() else {
+        return stamp;
+    };
+    let settings = obj
+        .entry("__settings".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !settings.is_object() {
+        *settings = Value::Object(Map::new());
+    }
+    if let Some(settings) = settings.as_object_mut() {
+        settings.insert("last_change".into(), int_value(stamp));
+    }
+    stamp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1051,5 +1411,129 @@ mod tests {
         // No policy keeps the pure golden plan byte-identical.
         let plain = plan(row, now, Some(cap), None);
         assert_eq!(plain.selected, vec!["beta".to_string()]);
+    }
+
+    #[test]
+    fn golden_adopt_matches_perl() {
+        let g = golden();
+        let adopt = &g["expected"]["adopt"];
+        let defaults = &adopt["defaults"];
+
+        for c in adopt["relay_ungroup"]["cases"].as_array().unwrap() {
+            let mut row = c["row"].clone();
+            assert_eq!(
+                relay_ungroup(&mut row),
+                c["changed"].as_bool().unwrap(),
+                "relay_ungroup case {c}"
+            );
+            assert_eq!(row, c["after"], "relay_ungroup after {c}");
+        }
+        for c in adopt["clothesline"]["cases"].as_array().unwrap() {
+            let mut row = c["row"].clone();
+            assert_eq!(
+                clothesline_retire(&mut row),
+                c["changed"].as_bool().unwrap(),
+                "clothesline case {c}"
+            );
+            assert_eq!(row, c["after"], "clothesline after {c}");
+        }
+        for c in adopt["navigation"]["cases"].as_array().unwrap() {
+            let mut row = c["row"].clone();
+            assert_eq!(
+                navigation_default_migration(&mut row),
+                c["changed"].as_bool().unwrap(),
+                "navigation case {c}"
+            );
+            assert_eq!(row, c["after"], "navigation after {c}");
+        }
+        for c in adopt["merge_defaults"]["cases"].as_array().unwrap() {
+            let mut row = c["row"].clone();
+            assert_eq!(
+                merge_defaults(&mut row, defaults),
+                c["changed"].as_bool().unwrap(),
+                "merge_defaults case {c}"
+            );
+            assert_eq!(row, c["after"], "merge_defaults after {c}");
+        }
+        for c in adopt["pristine"]["cases"].as_array().unwrap() {
+            assert_eq!(
+                is_pristine_row(&c["row"], defaults),
+                c["expected"].as_bool().unwrap(),
+                "pristine case {c}"
+            );
+        }
+        for c in adopt["inherit"]["cases"].as_array().unwrap() {
+            let mut own = c["own"].clone();
+            assert_eq!(
+                inherit_pristine(&mut own, &c["legacy"], defaults),
+                c["changed"].as_bool().unwrap(),
+                "inherit case {c}"
+            );
+            assert_eq!(own, c["after"], "inherit after {c}");
+        }
+        let device_types: Vec<String> = adopt["prune"]["device_types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        for c in adopt["prune"]["cases"].as_array().unwrap() {
+            let mut controls = c["controls"].clone();
+            let removed = prune_device_rows(&mut controls, &device_types, defaults);
+            let expected: Vec<String> = c["removed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(removed, expected, "prune case {c}");
+            assert_eq!(controls, c["after"], "prune after {c}");
+        }
+        for c in adopt["needs_adoption"]["cases"].as_array().unwrap() {
+            assert_eq!(
+                row_needs_adoption(
+                    c["adopted"].as_bool().unwrap(),
+                    c["row_lc"].as_i64().unwrap(),
+                    c["runtime_lc"].as_i64().unwrap()
+                ),
+                c["expected"].as_bool().unwrap(),
+                "needs_adoption case {c}"
+            );
+        }
+        let runtime_case = &adopt["adopt_runtime"];
+        let mut jobs = runtime_case["jobs"].clone();
+        let changed = adopt_runtime(
+            &mut jobs,
+            runtime_case["now_ms"].as_i64().unwrap(),
+            runtime_case["process_start_ms"].as_i64().unwrap(),
+        );
+        assert_eq!(changed as i64, runtime_case["changed"].as_i64().unwrap());
+        assert_eq!(jobs, runtime_case["after"]);
+        for c in adopt["status"]["cases"].as_array().unwrap() {
+            assert_eq!(
+                status_for(
+                    c["now_ms"].as_i64().unwrap(),
+                    c["last_run_ms"].as_i64().unwrap(),
+                    c["effective_seconds"].as_i64().unwrap()
+                ),
+                c["expected"].as_str().unwrap(),
+                "status case {c}"
+            );
+        }
+        for c in adopt["bare_jobs"]["cases"].as_array().unwrap() {
+            let expected: Vec<String> = c["expected"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(bare_jobs(&c["row"]), expected, "bare_jobs case {c}");
+        }
+        for c in adopt["runtime_stamped"]["cases"].as_array().unwrap() {
+            let mut runtime = c["runtime"].clone();
+            let returned = runtime_stamped(&mut runtime, c["stamp"].as_i64().unwrap());
+            assert_eq!(returned, c["returned"].as_i64().unwrap(), "runtime_stamped return {c}");
+            assert_eq!(runtime, c["runtime_after"], "runtime_stamped after {c}");
+        }
     }
 }

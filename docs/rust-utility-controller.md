@@ -218,3 +218,37 @@ bytes, sha256 `6d92028e791d...`) against the real house database
 - **Database unchanged:** size 373821440 bytes before and after, mtime unchanged,
   SHA-256 `75cfb039a61344dc715a94a371ff3cfb02fcdef0e8bc5d72b8f783fb01b5598e`
   before and after.
+
+
+## Adoption and migration model (F6)
+
+`src/lib.rs` carries the settings adoption and migration logic
+`perl/utility_jobs.pl` (`utility_controller`) and
+`lib/JawnOS/Domain/Render.pm` apply to a machine row, at parity with the
+Perl:
+
+| Rust | Perl |
+|---|---|
+| `relay_ungroup(row)` | `subs::utility_relay_ungroup`: an untouched headless-relay default (`remote_relay` in the `fast` pool at 60 s) returns to the regular bin (`group` `""`) |
+| `clothesline_retire(row)` | the controller's clothesline migration: an untouched `fast`/300 s default leaves the pool and takes 1800 s |
+| `navigation_default_migration(row)` | the controller's navigation migration: `toggle` `off`/absent, 600 s and no truthy `__batch_groups` becomes 240 s |
+| `merge_defaults(row, defaults)` | the controller's `$gb::utility_defaults` pass: add every default job the row lacks (cloned) |
+| `is_pristine_row(row, defaults)` | the controller's pristine-row check: every default job's toggle (missing reads `off`) matches the default's toggle |
+| `inherit_pristine(own_row, legacy_row, defaults)` | the device-type carry-over: when the own row was never edited (`__settings.last_change` falsy) and is pristine, copy each default job's defined `toggle`/`interval` from the legacy row (the caller stamps `last_change`; Perl's `__settings` autovivification is mirrored) |
+| `prune_device_rows(controls, device_types, defaults)` | the device-type row prune: when any device-type key is truthy and no other lowercase 32-hex row is pristine, delete every truthy device-type key and return them sorted |
+| `row_needs_adoption(adopted, row_lc, runtime_lc)` | `subs::utility_row_needs_adoption`: boot, or a stored `last_change` newer than the runtime's |
+| `adopt_runtime(jobs, now_ms, process_start_ms)` | `subs::utility_adopt_runtime`: a `lasted_run` that is missing, non-digit or before this process started becomes `now_ms`; returns the count stamped |
+| `status_for(now_ms, last_run_ms, effective_seconds)` | the controller's status dot: `bad` when `now - last_run > effective * 5 * 1000`, else `good` |
+| `bare_jobs(row)` | `subs::utility_bare_jobs`: sorted non-`__` job rows whose `subroutine` is falsy |
+| `runtime_stamped(runtime, stamp)` | `subs::utility_runtime_stamped`: record `__settings.last_change = stamp` (creating `__settings`) and return the stamp |
+
+The CLI `jawn-utility adopt` takes a request object whose boolean fields
+select the operations (`relay_ungroup`, `clothesline`, `navigation`,
+`merge_defaults`, `pristine`, `inherit`, `prune`, `needs_adoption`,
+`adopt_runtime`, `status`, `bare_jobs`, `runtime_stamped`) over the supplied
+`row`, `legacy`, `defaults`, `controls`, `jobs` and `runtime`, returning
+`{changed, ...}` plus each operation's answer and the mutated
+row/controls/jobs/runtime. Golden cases under `expected.adopt` in
+`fixtures/golden.json` are re-derived from the live Perl subs and the inline
+controller expressions in `t/2312-jawn-utility.t` and asserted by the
+crate's `golden_adopt_matches_perl` test.

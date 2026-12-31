@@ -50,6 +50,904 @@
       }
    },
    "expected" : {
+      "adopt" : {
+         "adopt_runtime" : {
+            "after" : {
+               "__settings" : {
+                  "last_change" : 1
+               },
+               "current" : {
+                  "interval" : 60,
+                  "lasted_run" : 700
+               },
+               "fresh" : {
+                  "interval" : 60,
+                  "lasted_run" : 900
+               },
+               "old" : {
+                  "interval" : 60,
+                  "lasted_run" : 900
+               },
+               "texty" : {
+                  "lasted_run" : 900
+               },
+               "zero" : {
+                  "lasted_run" : 900
+               }
+            },
+            "changed" : 4,
+            "jobs" : {
+               "__settings" : {
+                  "last_change" : 1
+               },
+               "current" : {
+                  "interval" : 60,
+                  "lasted_run" : 700
+               },
+               "fresh" : {
+                  "interval" : 60
+               },
+               "old" : {
+                  "interval" : 60,
+                  "lasted_run" : 500
+               },
+               "texty" : {
+                  "lasted_run" : "abc"
+               },
+               "zero" : {
+                  "lasted_run" : 0
+               }
+            },
+            "now_ms" : 900,
+            "process_start_ms" : 600
+         },
+         "bare_jobs" : {
+            "cases" : [
+               {
+                  "expected" : [
+                     "alpha",
+                     "epsilon",
+                     "gamma"
+                  ],
+                  "row" : {
+                     "__settings" : {
+                        "last_change" : 1
+                     },
+                     "alpha" : {
+                        "interval" : 60
+                     },
+                     "beta" : {
+                        "subroutine" : "x"
+                     },
+                     "delta" : "scalar",
+                     "epsilon" : {
+                        "subroutine" : "0"
+                     },
+                     "gamma" : {
+                        "subroutine" : 0
+                     }
+                  }
+               },
+               {
+                  "expected" : [],
+                  "row" : {}
+               },
+               {
+                  "expected" : [
+                     "b"
+                  ],
+                  "row" : {
+                     "a" : {
+                        "subroutine" : true
+                     },
+                     "b" : {
+                        "subroutine" : false
+                     }
+                  }
+               }
+            ]
+         },
+         "clothesline" : {
+            "cases" : [
+               {
+                  "after" : {
+                     "clothesline" : {
+                        "group" : "",
+                        "interval" : 1800
+                     }
+                  },
+                  "changed" : true,
+                  "row" : {
+                     "clothesline" : {
+                        "group" : "fast",
+                        "interval" : 300
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "clothesline" : {
+                        "group" : "slow",
+                        "interval" : 300
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "clothesline" : {
+                        "group" : "slow",
+                        "interval" : 300
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "clothesline" : {
+                        "group" : "fast",
+                        "interval" : 600
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "clothesline" : {
+                        "group" : "fast",
+                        "interval" : 600
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "alpha" : {}
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "alpha" : {}
+                  }
+               }
+            ]
+         },
+         "defaults" : {
+            "alpha" : {
+               "interval" : 60,
+               "toggle" : "on"
+            },
+            "beta" : {
+               "interval" : 600,
+               "toggle" : "off"
+            }
+         },
+         "inherit" : {
+            "cases" : [
+               {
+                  "after" : {
+                     "__settings" : {},
+                     "alpha" : {
+                        "interval" : 90,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "on"
+                     }
+                  },
+                  "changed" : true,
+                  "legacy" : {
+                     "alpha" : {
+                        "interval" : 90,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "toggle" : "on"
+                     },
+                     "gamma" : {
+                        "toggle" : "on"
+                     }
+                  },
+                  "own" : {
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "__settings" : {
+                        "last_change" : 123
+                     },
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  },
+                  "changed" : false,
+                  "legacy" : {
+                     "alpha" : {
+                        "interval" : 90,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "toggle" : "on"
+                     }
+                  },
+                  "own" : {
+                     "__settings" : {
+                        "last_change" : 123
+                     },
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "__settings" : {},
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  },
+                  "changed" : false,
+                  "legacy" : null,
+                  "own" : {
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "__settings" : {},
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "off"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  },
+                  "changed" : false,
+                  "legacy" : {
+                     "alpha" : {
+                        "interval" : 90,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "toggle" : "on"
+                     }
+                  },
+                  "own" : {
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "off"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "__settings" : {},
+                     "alpha" : {
+                        "interval" : 120,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  },
+                  "changed" : true,
+                  "legacy" : {
+                     "alpha" : {
+                        "interval" : 120
+                     }
+                  },
+                  "own" : {
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  }
+               }
+            ]
+         },
+         "merge_defaults" : {
+            "cases" : [
+               {
+                  "after" : {
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  },
+                  "changed" : true,
+                  "row" : {
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     },
+                     "gamma" : {
+                        "interval" : 30,
+                        "toggle" : "on"
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     },
+                     "gamma" : {
+                        "interval" : 30,
+                        "toggle" : "on"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "alpha" : {
+                        "interval" : 60,
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "interval" : 90,
+                        "toggle" : "on"
+                     }
+                  },
+                  "changed" : true,
+                  "row" : {
+                     "beta" : {
+                        "interval" : 90,
+                        "toggle" : "on"
+                     }
+                  }
+               }
+            ]
+         },
+         "navigation" : {
+            "cases" : [
+               {
+                  "after" : {
+                     "navigation" : {
+                        "interval" : 240,
+                        "toggle" : "off"
+                     }
+                  },
+                  "changed" : true,
+                  "row" : {
+                     "navigation" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "navigation" : {
+                        "interval" : 240
+                     }
+                  },
+                  "changed" : true,
+                  "row" : {
+                     "navigation" : {
+                        "interval" : 600
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "navigation" : {
+                        "interval" : 600,
+                        "toggle" : "on"
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "navigation" : {
+                        "interval" : 600,
+                        "toggle" : "on"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "__batch_groups" : [
+                        {
+                           "id" : "fast",
+                           "label" : "Fast",
+                           "seconds" : 120
+                        }
+                     ],
+                     "navigation" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "__batch_groups" : [
+                        {
+                           "id" : "fast",
+                           "label" : "Fast",
+                           "seconds" : 120
+                        }
+                     ],
+                     "navigation" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "__batch_groups" : [],
+                     "navigation" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "__batch_groups" : [],
+                     "navigation" : {
+                        "interval" : 600,
+                        "toggle" : "off"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "navigation" : {
+                        "interval" : 300,
+                        "toggle" : "off"
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "navigation" : {
+                        "interval" : 300,
+                        "toggle" : "off"
+                     }
+                  }
+               }
+            ]
+         },
+         "needs_adoption" : {
+            "cases" : [
+               {
+                  "adopted" : false,
+                  "expected" : true,
+                  "row_lc" : 0,
+                  "runtime_lc" : 5
+               },
+               {
+                  "adopted" : true,
+                  "expected" : true,
+                  "row_lc" : 100,
+                  "runtime_lc" : 50
+               },
+               {
+                  "adopted" : true,
+                  "expected" : false,
+                  "row_lc" : 50,
+                  "runtime_lc" : 50
+               },
+               {
+                  "adopted" : true,
+                  "expected" : false,
+                  "row_lc" : 10,
+                  "runtime_lc" : 50
+               }
+            ]
+         },
+         "pristine" : {
+            "cases" : [
+               {
+                  "expected" : true,
+                  "row" : {
+                     "alpha" : {
+                        "toggle" : "on"
+                     },
+                     "beta" : {}
+                  }
+               },
+               {
+                  "expected" : false,
+                  "row" : {
+                     "alpha" : {
+                        "toggle" : "off"
+                     },
+                     "beta" : {}
+                  }
+               },
+               {
+                  "expected" : true,
+                  "row" : {
+                     "alpha" : {
+                        "toggle" : "on"
+                     },
+                     "beta" : {
+                        "toggle" : "off"
+                     }
+                  }
+               },
+               {
+                  "expected" : false,
+                  "row" : {}
+               }
+            ]
+         },
+         "prune" : {
+            "cases" : [
+               {
+                  "after" : {
+                     "0123456789abcdef0123456789abcdef" : {
+                        "alpha" : {
+                           "toggle" : "off"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     }
+                  },
+                  "controls" : {
+                     "0123456789abcdef0123456789abcdef" : {
+                        "alpha" : {
+                           "toggle" : "off"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     },
+                     "tablet" : {
+                        "alpha" : {
+                           "toggle" : "on"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     }
+                  },
+                  "removed" : [
+                     "tablet"
+                  ]
+               },
+               {
+                  "after" : {
+                     "0123456789abcdef0123456789abcdef" : {
+                        "alpha" : {
+                           "toggle" : "on"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     },
+                     "tablet" : {
+                        "alpha" : {
+                           "toggle" : "on"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     }
+                  },
+                  "controls" : {
+                     "0123456789abcdef0123456789abcdef" : {
+                        "alpha" : {
+                           "toggle" : "on"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     },
+                     "tablet" : {
+                        "alpha" : {
+                           "toggle" : "on"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     }
+                  },
+                  "removed" : []
+               },
+               {
+                  "after" : {
+                     "0123456789abcdef0123456789abcdef" : {
+                        "alpha" : {
+                           "toggle" : "off"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     }
+                  },
+                  "controls" : {
+                     "0123456789abcdef0123456789abcdef" : {
+                        "alpha" : {
+                           "toggle" : "off"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     }
+                  },
+                  "removed" : []
+               },
+               {
+                  "after" : {
+                     "0123456789abcdef0123456789abcdef" : {
+                        "alpha" : {
+                           "toggle" : "off"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     }
+                  },
+                  "controls" : {
+                     "0123456789abcdef0123456789abcdef" : {
+                        "alpha" : {
+                           "toggle" : "off"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     },
+                     "phone" : {
+                        "alpha" : {
+                           "toggle" : "on"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     },
+                     "tablet" : {
+                        "alpha" : {
+                           "toggle" : "on"
+                        },
+                        "beta" : {
+                           "toggle" : "off"
+                        }
+                     }
+                  },
+                  "removed" : [
+                     "phone",
+                     "tablet"
+                  ]
+               }
+            ],
+            "device_types" : [
+               "tablet",
+               "phone"
+            ]
+         },
+         "relay_ungroup" : {
+            "cases" : [
+               {
+                  "after" : {
+                     "alpha" : {
+                        "toggle" : "on"
+                     },
+                     "remote_relay" : {
+                        "group" : "",
+                        "interval" : 60
+                     }
+                  },
+                  "changed" : true,
+                  "row" : {
+                     "alpha" : {
+                        "toggle" : "on"
+                     },
+                     "remote_relay" : {
+                        "group" : "fast",
+                        "interval" : 60
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "remote_relay" : {
+                        "group" : "slow",
+                        "interval" : 60
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "remote_relay" : {
+                        "group" : "slow",
+                        "interval" : 60
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "remote_relay" : {
+                        "group" : "fast",
+                        "interval" : 120
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "remote_relay" : {
+                        "group" : "fast",
+                        "interval" : 120
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "alpha" : {
+                        "toggle" : "on"
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "alpha" : {
+                        "toggle" : "on"
+                     }
+                  }
+               },
+               {
+                  "after" : {
+                     "remote_relay" : {
+                        "group" : "",
+                        "interval" : 60
+                     }
+                  },
+                  "changed" : false,
+                  "row" : {
+                     "remote_relay" : {
+                        "group" : "",
+                        "interval" : 60
+                     }
+                  }
+               }
+            ]
+         },
+         "runtime_stamped" : {
+            "cases" : [
+               {
+                  "returned" : 555,
+                  "runtime" : {
+                     "__settings" : {
+                        "last_change" : 1
+                     },
+                     "alpha" : {
+                        "toggle" : "on"
+                     }
+                  },
+                  "runtime_after" : {
+                     "__settings" : {
+                        "last_change" : 555
+                     },
+                     "alpha" : {
+                        "toggle" : "on"
+                     }
+                  },
+                  "stamp" : 555
+               },
+               {
+                  "returned" : 555,
+                  "runtime" : {
+                     "alpha" : {
+                        "toggle" : "on"
+                     }
+                  },
+                  "runtime_after" : {
+                     "__settings" : {
+                        "last_change" : 555
+                     },
+                     "alpha" : {
+                        "toggle" : "on"
+                     }
+                  },
+                  "stamp" : 555
+               },
+               {
+                  "returned" : 555,
+                  "runtime" : "nope",
+                  "runtime_after" : "nope",
+                  "stamp" : 555
+               },
+               {
+                  "returned" : 555,
+                  "runtime" : {
+                     "__settings" : 0
+                  },
+                  "runtime_after" : {
+                     "__settings" : {
+                        "last_change" : 555
+                     }
+                  },
+                  "stamp" : 555
+               }
+            ]
+         },
+         "status" : {
+            "cases" : [
+               {
+                  "effective_seconds" : 60,
+                  "expected" : "bad",
+                  "last_run_ms" : 0,
+                  "now_ms" : 600000
+               },
+               {
+                  "effective_seconds" : 60,
+                  "expected" : "good",
+                  "last_run_ms" : 500000,
+                  "now_ms" : 600000
+               },
+               {
+                  "effective_seconds" : 60,
+                  "expected" : "good",
+                  "last_run_ms" : 300000,
+                  "now_ms" : 600000
+               },
+               {
+                  "effective_seconds" : 60,
+                  "expected" : "bad",
+                  "last_run_ms" : 299999,
+                  "now_ms" : 600000
+               },
+               {
+                  "effective_seconds" : 0,
+                  "expected" : "bad",
+                  "last_run_ms" : 590000,
+                  "now_ms" : 600000
+               }
+            ]
+         }
+      },
       "apply_run" : {
          "input_job" : {
             "interval" : 60,

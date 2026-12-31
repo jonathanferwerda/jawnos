@@ -59,6 +59,7 @@ fn run_mode(mode: &str, input: &Value) -> Result<Value, String> {
     match mode {
         "plan" => run_plan(input),
         "policy" => run_policy(input),
+        "adopt" => run_adopt(input),
         "fingerprint" => {
             let controls = unwrap_controls(input);
             Ok(json!({
@@ -160,6 +161,164 @@ fn run_policy(input: &Value) -> Result<Value, String> {
         "nudge_due_ms": nudge,
         "clamp_due_ms": clamp,
     }))
+}
+
+fn adopt_flag(obj: &Map<String, Value>, key: &str) -> bool {
+    match obj.get(key) {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
+        Some(Value::String(s)) => !(s.is_empty() || s == "0"),
+        Some(Value::Array(_)) | Some(Value::Object(_)) => true,
+        Some(Value::Null) | None => false,
+    }
+}
+
+fn adopt_int(obj: &Map<String, Value>, key: &str) -> i64 {
+    obj.get(key).map(jawn_utility::perl_int).unwrap_or(0)
+}
+
+/// The `adopt` mode: the settings adoption and migration model (F6).
+/// Request fields select the operations to run over the supplied row,
+/// legacy row, defaults, controls and runtime; the response carries
+/// `changed` (any mutation changed something), the mutated `row` / `controls`
+/// / `jobs` / `runtime` when supplied, and each operation's own answer.
+fn run_adopt(input: &Value) -> Result<Value, String> {
+    let obj = input
+        .as_object()
+        .ok_or_else(|| "adopt needs an object".to_string())?;
+    let mut out = Map::new();
+    let mut changed = false;
+    let mut row = obj.get("row").cloned();
+    let defaults = obj.get("defaults").cloned().unwrap_or(Value::Null);
+
+    let row_ops = ["relay_ungroup", "clothesline", "navigation", "merge_defaults", "inherit"];
+    if row_ops.iter().any(|key| adopt_flag(obj, key)) {
+        let row_ref = row
+            .as_mut()
+            .ok_or_else(|| "adopt needs a row object".to_string())?;
+        if adopt_flag(obj, "relay_ungroup") {
+            let result = jawn_utility::relay_ungroup(row_ref);
+            out.insert("relay_ungroup".into(), Value::Bool(result));
+            changed |= result;
+        }
+        if adopt_flag(obj, "clothesline") {
+            let result = jawn_utility::clothesline_retire(row_ref);
+            out.insert("clothesline".into(), Value::Bool(result));
+            changed |= result;
+        }
+        if adopt_flag(obj, "navigation") {
+            let result = jawn_utility::navigation_default_migration(row_ref);
+            out.insert("navigation".into(), Value::Bool(result));
+            changed |= result;
+        }
+        if adopt_flag(obj, "merge_defaults") {
+            let result = jawn_utility::merge_defaults(row_ref, &defaults);
+            out.insert("merge_defaults".into(), Value::Bool(result));
+            changed |= result;
+        }
+        if adopt_flag(obj, "inherit") {
+            let legacy = obj.get("legacy").cloned().unwrap_or(Value::Null);
+            let result = jawn_utility::inherit_pristine(row_ref, &legacy, &defaults);
+            out.insert("inherit".into(), Value::Bool(result));
+            changed |= result;
+        }
+    }
+    if adopt_flag(obj, "pristine") {
+        let row_ref = row
+            .as_ref()
+            .ok_or_else(|| "adopt pristine needs a row object".to_string())?;
+        out.insert(
+            "pristine".into(),
+            Value::Bool(jawn_utility::is_pristine_row(row_ref, &defaults)),
+        );
+    }
+    if adopt_flag(obj, "bare_jobs") {
+        let row_ref = row
+            .as_ref()
+            .ok_or_else(|| "adopt bare_jobs needs a row object".to_string())?;
+        let names = jawn_utility::bare_jobs(row_ref);
+        out.insert(
+            "bare_jobs".into(),
+            Value::Array(names.into_iter().map(Value::String).collect()),
+        );
+    }
+    if adopt_flag(obj, "prune") {
+        let device_types: Vec<String> = obj
+            .get("device_types")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut controls = obj
+            .get("controls")
+            .cloned()
+            .ok_or_else(|| "adopt prune needs controls".to_string())?;
+        let removed = jawn_utility::prune_device_rows(&mut controls, &device_types, &defaults);
+        changed |= !removed.is_empty();
+        out.insert(
+            "removed".into(),
+            Value::Array(removed.into_iter().map(Value::String).collect()),
+        );
+        out.insert("controls".into(), controls);
+    }
+    if adopt_flag(obj, "needs_adoption") {
+        let adopted = obj
+            .get("adopted")
+            .map(jawn_utility::perl_truthy)
+            .unwrap_or(false);
+        let row_lc = adopt_int(obj, "row_lc");
+        let runtime_lc = adopt_int(obj, "runtime_lc");
+        out.insert(
+            "needs_adoption".into(),
+            Value::Bool(jawn_utility::row_needs_adoption(adopted, row_lc, runtime_lc)),
+        );
+    }
+    if adopt_flag(obj, "adopt_runtime") {
+        let mut jobs = obj
+            .get("jobs")
+            .cloned()
+            .or_else(|| row.clone())
+            .ok_or_else(|| "adopt adopt_runtime needs jobs".to_string())?;
+        let count = jawn_utility::adopt_runtime(
+            &mut jobs,
+            adopt_int(obj, "now_ms"),
+            adopt_int(obj, "process_start_ms"),
+        );
+        changed |= count > 0;
+        out.insert("adopt_runtime".into(), json!(count));
+        out.insert("jobs".into(), jobs);
+    }
+    if adopt_flag(obj, "status") {
+        out.insert(
+            "status".into(),
+            Value::String(
+                jawn_utility::status_for(
+                    adopt_int(obj, "now_ms"),
+                    adopt_int(obj, "last_run_ms"),
+                    adopt_int(obj, "effective_seconds"),
+                )
+                .to_string(),
+            ),
+        );
+    }
+    if adopt_flag(obj, "runtime_stamped") {
+        let mut runtime = obj
+            .get("runtime")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Map::new()));
+        let returned = jawn_utility::runtime_stamped(&mut runtime, adopt_int(obj, "stamp"));
+        out.insert("runtime_stamped".into(), json!(returned));
+        out.insert("runtime".into(), runtime);
+    }
+    out.insert("changed".into(), Value::Bool(changed));
+    if let Some(row) = row {
+        out.insert("row".into(), row);
+    }
+    Ok(Value::Object(out))
 }
 
 fn run_plan(input: &Value) -> Result<Value, String> {

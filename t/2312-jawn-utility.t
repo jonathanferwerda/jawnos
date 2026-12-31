@@ -20,7 +20,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file);
-use JSON::PP qw(decode_json);
+use JSON::PP qw(decode_json encode_json);
 use JawnOSTest;
 
 my $fixture_path = "$FindBin::Bin/../engine/crates/jawn-utility/fixtures/golden.json";
@@ -134,6 +134,143 @@ foreach my $t (sort keys %{$row}) {
 	$base = ($row->{$t}->{'interval'} || 0) unless defined $base;
 	my $want = $perl_policy_interval->($t, $base, $expected->{'plan_policy'}{'policy'});
 	is($eff{$t}, $want, "plan policy effective $t");
+}
+
+# The adoption and migration model (F6): re-derive every fixture case from the
+# live Perl subs in Render.pm and the inline utility_controller expressions in
+# perl/utility_jobs.pl.
+my $adopt = $expected->{'adopt'};
+my $adopt_defaults = $adopt->{'defaults'};
+my $copy = sub { decode_json(encode_json($_[0])) };
+my $perl_pristine = sub {
+	my ($r, $defs) = @_;
+	foreach my $t (keys %{$defs}) {
+		my $def = ($defs->{$t}->{'toggle'} || 'off');
+		my $cur = ($r->{$t}->{'toggle'} || 'off');
+		return 0 if $cur ne $def;
+	}
+	return 1;
+};
+
+for my $c (@{ $adopt->{'relay_ungroup'}{'cases'} }) {
+	my $r = $copy->($c->{'row'});
+	my $changed = subs::utility_relay_ungroup($r) ? 1 : 0;
+	is($changed, $c->{'changed'} ? 1 : 0, 'relay_ungroup changed');
+	is_deeply($r, $c->{'after'}, 'relay_ungroup row after');
+}
+for my $c (@{ $adopt->{'clothesline'}{'cases'} }) {
+	my $r = $copy->($c->{'row'});
+	my $changed = 0;
+	if ($r->{'clothesline'}
+		&& ($r->{'clothesline'}->{'group'} // '') eq 'fast'
+		&& (($r->{'clothesline'}->{'interval'} || 0) == 300)) {
+		$r->{'clothesline'}->{'group'} = '';
+		$r->{'clothesline'}->{'interval'} = 30 * 60;
+		$changed = 1;
+	}
+	is($changed, $c->{'changed'} ? 1 : 0, 'clothesline changed');
+	is_deeply($r, $c->{'after'}, 'clothesline row after');
+}
+for my $c (@{ $adopt->{'navigation'}{'cases'} }) {
+	my $r = $copy->($c->{'row'});
+	my $changed = 0;
+	if ($r->{'navigation'}
+		&& ($r->{'navigation'}->{'toggle'} || 'off') eq 'off'
+		&& ($r->{'navigation'}->{'interval'} || 0) == 600
+		&& !$r->{'__batch_groups'}) {
+		$r->{'navigation'}->{'interval'} = 240;
+		$changed = 1;
+	}
+	is($changed, $c->{'changed'} ? 1 : 0, 'navigation changed');
+	is_deeply($r, $c->{'after'}, 'navigation row after');
+}
+for my $c (@{ $adopt->{'merge_defaults'}{'cases'} }) {
+	my $r = $copy->($c->{'row'});
+	my $changed = 0;
+	foreach my $t (keys %{$adopt_defaults}) {
+		unless (exists $r->{$t}) {
+			$r->{$t} = $copy->($adopt_defaults->{$t});
+			$changed = 1;
+		}
+	}
+	is($changed, $c->{'changed'} ? 1 : 0, 'merge_defaults changed');
+	is_deeply($r, $c->{'after'}, 'merge_defaults row after');
+}
+for my $c (@{ $adopt->{'pristine'}{'cases'} }) {
+	is($perl_pristine->($c->{'row'}, $adopt_defaults) ? 1 : 0,
+		$c->{'expected'} ? 1 : 0, 'pristine row');
+}
+for my $c (@{ $adopt->{'inherit'}{'cases'} }) {
+	my $own = $copy->($c->{'own'});
+	my $legacy = $c->{'legacy'};
+	my $changed = 0;
+	if (!$own->{'__settings'}->{'last_change'} && $legacy && $perl_pristine->($own, $adopt_defaults)) {
+		foreach my $t (keys %{$adopt_defaults}) {
+			my $leg = $legacy->{$t} or next;
+			foreach my $k (qw/toggle interval/) {
+				next unless defined $leg->{$k};
+				$own->{$t}->{$k} = $leg->{$k};
+			}
+		}
+		$changed = 1;
+	}
+	is($changed, $c->{'changed'} ? 1 : 0, 'inherit changed');
+	is_deeply($own, $c->{'after'}, 'inherit row after');
+}
+my @adopt_device_types = @{ $adopt->{'prune'}{'device_types'} };
+for my $c (@{ $adopt->{'prune'}{'cases'} }) {
+	my $controls = $copy->($c->{'controls'});
+	my @removed;
+	if (grep { $controls->{$_} } @adopt_device_types) {
+		my $any_pristine = 0;
+		foreach my $k (keys %{$controls}) {
+			next if grep { $_ eq $k } @adopt_device_types;
+			next unless $k =~ /^[0-9a-f]{32}$/;
+			if ($perl_pristine->($controls->{$k}, $adopt_defaults)) { $any_pristine = 1; last; }
+		}
+		unless ($any_pristine) {
+			foreach my $dt (@adopt_device_types) {
+				if ($controls->{$dt}) { delete $controls->{$dt}; push @removed, $dt; }
+			}
+		}
+	}
+	@removed = sort @removed;
+	is_deeply(\@removed, $c->{'removed'}, 'prune removed rows');
+	is_deeply($controls, $c->{'after'}, 'prune controls after');
+}
+for my $c (@{ $adopt->{'needs_adoption'}{'cases'} }) {
+	my $got = subs::utility_row_needs_adoption(
+		$c->{'adopted'} ? 1 : 0, $c->{'row_lc'}, $c->{'runtime_lc'}) ? 1 : 0;
+	is($got, $c->{'expected'} ? 1 : 0, 'needs_adoption');
+}
+{
+	my $rc = $adopt->{'adopt_runtime'};
+	my $jobs = $copy->($rc->{'jobs'});
+	my $changed = 0;
+	foreach my $t (keys %{$jobs}) {
+		next if $t =~ /^__/;
+		next unless ref $jobs->{$t} eq 'HASH';
+		my $lasted = $jobs->{$t}->{'lasted_run'};
+		$changed++ unless defined $lasted && $lasted =~ /^\d+$/ && $lasted >= $rc->{'process_start_ms'};
+	}
+	subs::utility_adopt_runtime($jobs, $rc->{'now_ms'}, $rc->{'process_start_ms'});
+	is($changed, $rc->{'changed'}, 'adopt_runtime changed count');
+	is_deeply($jobs, $rc->{'after'}, 'adopt_runtime jobs after');
+}
+for my $c (@{ $adopt->{'status'}{'cases'} }) {
+	my $status = ($c->{'now_ms'} - $c->{'last_run_ms'} > $c->{'effective_seconds'} * 5 * 1000)
+		? 'bad' : 'good';
+	is($status, $c->{'expected'}, 'status dot');
+}
+for my $c (@{ $adopt->{'bare_jobs'}{'cases'} }) {
+	my $got = subs::utility_bare_jobs($c->{'row'});
+	is_deeply($got, $c->{'expected'}, 'bare_jobs');
+}
+for my $c (@{ $adopt->{'runtime_stamped'}{'cases'} }) {
+	my $rt = $copy->($c->{'runtime'});
+	my $ret = subs::utility_runtime_stamped($rt, $c->{'stamp'});
+	is($ret, $c->{'returned'}, 'runtime_stamped return');
+	is_deeply($rt, $c->{'runtime_after'}, 'runtime_stamped runtime after');
 }
 
 done_testing();
