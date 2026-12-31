@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8185 - A8.1 retry: record build 1623 staged on phone (Manager replicated APK 19:08), installed app still 1622, bridge ui.open returns unknown method, install needs one-tap/adb; A8.1 stays open (job 00000320)
 - v0.1.8184 - jawnql slice 6b verification/closure round: audit notes and child gap 00000926 (job 00000719)
 - v0.1.8183 - utility: read-only live parity audit script (Slice F5)
 - v0.1.8182 - jawnql-planner: record index COLLATE/DESC metadata in the catalog (jawnql slice 3, job 00000785)
