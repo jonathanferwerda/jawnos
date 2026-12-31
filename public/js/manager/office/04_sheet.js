@@ -169,9 +169,9 @@ function officeSheetExport(format, onDisk) {
 // are object-form formulas. Merges and the mappable cell styles are
 // carried into the house model; merges that are invalid or overlapping
 // and cells whose style maps to nothing are counted in dropped.
-// Returns {model, dropped:{merges, hiddenSheets, demoted, errors, styles, links, charts, pivots}}.
+// Returns {model, dropped:{merges, hiddenSheets, demoted, errors, styles, links, charts, pivots, cfRules, dvRanges}}.
 function officeSheetXlsxModel(workbook, rawBytes) {
-	var dropped = { merges: 0, hiddenSheets: 0, demoted: 0, errors: 0, styles: 0, links: 0, charts: 0, pivots: 0 };
+	var dropped = { merges: 0, hiddenSheets: 0, demoted: 0, errors: 0, styles: 0, links: 0, charts: 0, pivots: 0, cfRules: 0, dvRanges: 0 };
 	var cleanLink = (typeof officeSheetCleanLink == 'function') ? officeSheetCleanLink : function(value) {
 		var link = (typeof value === 'string') ? value.trim() : '';
 		return (link && link.length <= 2048 && /^(https?:|mailto:|#)/i.test(link)) ? link : '';
@@ -440,13 +440,66 @@ function officeSheetXlsxModel(workbook, rawBytes) {
 		}
 		while (widthsOut.length && (widthsOut[widthsOut.length - 1] === null || widthsOut[widthsOut.length - 1] === undefined)) { widthsOut.pop(); }
 		if (widthsOut.length) { sheetOut.colWidths = widthsOut; }
+			// Conditional formatting and data validation (docs/office-roadmap.md section 16,
+			// job 00000343): preserved as bounded sheet metadata (never evaluated or
+			// rendered this increment); the counts are named on the status line.
+			var boundedText = function(v, max) {
+				if (v === undefined || v === null) { return ''; }
+				var s = String(v);
+				return s.length <= max ? s : s.slice(0, max);
+			};
+			var cfOut = [];
+			var cfIn = (ws && ws['!conditionalFormatting']) ? ws['!conditionalFormatting'] : null;
+			if (cfIn && typeof cfIn === 'object') {
+				var cfEntries = Array.isArray(cfIn) ? cfIn : Object.keys(cfIn).map(function(k) { return cfIn[k]; });
+				for (var cfi = 0; cfi < cfEntries.length && cfOut.length < 64; cfi++) {
+					var cfEntry = cfEntries[cfi];
+					if (!cfEntry || typeof cfEntry !== 'object') { continue; }
+					var cfRef = boundedText(cfEntry.ref || cfEntry.sqf || '', 64);
+					if (!cfRef) { continue; }
+					var cfRulesIn = Array.isArray(cfEntry.rules) ? cfEntry.rules : [];
+					var cfRules = [];
+					for (var cri = 0; cri < cfRulesIn.length && cfRules.length < 32; cri++) {
+						var cfRule = cfRulesIn[cri];
+						if (!cfRule || typeof cfRule !== 'object') { continue; }
+						var outRule = { type: boundedText(cfRule.type, 32) };
+						if (cfRule.operator) { outRule.operator = boundedText(cfRule.operator, 32); }
+						var cfFormulas = Array.isArray(cfRule.formula) ? cfRule.formula : (cfRule.formula ? [cfRule.formula] : []);
+						if (cfFormulas.length) { outRule.formula = cfFormulas.slice(0, 2).map(function(f) { return boundedText(f, 128); }); }
+						if (cfRule.text !== undefined && cfRule.text !== null && String(cfRule.text) !== '') { outRule.text = boundedText(cfRule.text, 128); }
+						if (outRule.type) { cfRules.push(outRule); }
+					}
+					if (cfRules.length) { cfOut.push({ ref: cfRef, rules: cfRules }); dropped.cfRules += cfRules.length; }
+				}
+			}
+			if (cfOut.length) { sheetOut.conditionalFormatting = cfOut; }
+			var dvOut = [];
+			var dvIn = (ws && ws['!dataValidations']) ? ws['!dataValidations'] : null;
+			if (dvIn && typeof dvIn === 'object') {
+				var dvEntries = Array.isArray(dvIn) ? dvIn : Object.keys(dvIn).map(function(k) { var e = dvIn[k]; if (e && typeof e === 'object' && !e.sqref) { var copy = {}; for (var kk in e) { copy[kk] = e[kk]; } copy.sqref = k; e = copy; } return e; });
+				for (var dvi = 0; dvi < dvEntries.length && dvOut.length < 64; dvi++) {
+					var dv = dvEntries[dvi];
+					if (!dv || typeof dv !== 'object') { continue; }
+					var dvRef = boundedText(dv.sqref || dv.ref || '', 64);
+					if (!dvRef) { continue; }
+					var dvOne = { sqref: dvRef, type: boundedText(dv.type, 32) };
+					if (dv.operator) { dvOne.operator = boundedText(dv.operator, 32); }
+					if (dv.formula1 !== undefined && dv.formula1 !== null && String(dv.formula1) !== '') { dvOne.formula1 = boundedText(dv.formula1, 128); }
+					if (dv.formula2 !== undefined && dv.formula2 !== null && String(dv.formula2) !== '') { dvOne.formula2 = boundedText(dv.formula2, 128); }
+					dvOut.push(dvOne);
+				}
+			}
+			if (dvOut.length) { sheetOut.dataValidations = dvOut; dropped.dvRanges += dvOut.length; }
 		model.sheets.push(sheetOut);
 	});
 	var objectReport = (typeof officeSheetXlsxObjectReport == 'function') ? officeSheetXlsxObjectReport(rawBytes) : { charts: 0, pivots: 0 };
-	if (objectReport.charts || objectReport.pivots) {
+	var converted = { charts: objectReport.charts, pivots: objectReport.pivots };
+	if (dropped.cfRules) { converted.conditionalFormattingRules = dropped.cfRules; }
+	if (dropped.dvRanges) { converted.dataValidationRanges = dropped.dvRanges; }
+	if (objectReport.charts || objectReport.pivots || dropped.cfRules || dropped.dvRanges) {
 		dropped.charts = objectReport.charts;
 		dropped.pivots = objectReport.pivots;
-		model.importReport = { converted: { charts: objectReport.charts, pivots: objectReport.pivots } };
+		model.importReport = { converted: converted };
 	}
 	if (hasFormula) { model.schema = 2; }
 	return { model: model, dropped: dropped };
@@ -1447,6 +1500,8 @@ function officeSheetPreview(file, win) {
 									if (parts.length) {
 										importText += ' ' + jawnosT('Some features were dropped:') + ' ' + parts.join(', ') + '.';
 									}
+									if (dropped.cfRules) { importText += ' ' + dropped.cfRules + ' ' + jawnosT('conditional formatting rules kept as sheet metadata') + '.'; }
+									if (dropped.dvRanges) { importText += ' ' + dropped.dvRanges + ' ' + jawnosT('data validation ranges kept as sheet metadata') + '.'; }
 									officeStatus(importText);
 								});
 							},

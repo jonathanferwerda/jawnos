@@ -1087,6 +1087,8 @@ Exit: a `.md` file imports to a house document, exports back as Markdown, and th
 
 Exit: an imported workbook with conditional formatting and data validation reports both, the kept subset renders or exports, and an unsupported rule is named rather than silent.
 
+**Progress (2026-12-30, job 00000343, partial):** the XLSX importer now preserves conditional formatting rules and data-validation ranges as bounded sheet metadata (`conditionalFormatting` / `dataValidations` keys: at most 64 ranges per sheet, 32 rules per range, type/operator/formula text capped, formulas never evaluated), records `conditionalFormattingRules` / `dataValidationRanges` in `importReport.converted`, and names both counts on the import status line as kept sheet metadata (pinned by `t/office-xlsx-objects.t`, including a both-parts workbook fixture). Still open for the Exit: rendering the mapped subset in the grid, export of the preserved metadata, the server shape-check for the new keys in `manager_office.pm`, and naming individual unsupported rules. Job 00000343 stays open without the trailer.
+
 ### Slice 4 — Spreadsheet chart import as real deck-like chart shapes
 
 - **Model:** a workbook chart imports as a house chart shape on the sheet (kind, categories, series) instead of a placeholder count.
