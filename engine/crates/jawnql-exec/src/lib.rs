@@ -1359,6 +1359,40 @@ fn topn_row_indexes(
     ))
 }
 
+/// Count the rows a whole-table COUNT(*) aggregate sees: without a
+/// predicate the scan's row count is returned directly (no per-row visit),
+/// and with a predicate the seekable candidates are checked row by row.
+fn whole_scan_count(
+    table: &Table,
+    predicate: Option<&Expr>,
+    candidates: Option<&[usize]>,
+    tables: &[Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
+) -> Result<i64, ExecError> {
+    let Some(predicate) = predicate else {
+        return Ok(table.rows.len() as i64);
+    };
+    let mut count = 0i64;
+    match candidates {
+        Some(idxs) => {
+            for idx in idxs {
+                if eval_scan_predicate(predicate, &table.rows[*idx], tables, bindings, outer)? {
+                    count += 1;
+                }
+            }
+        }
+        None => {
+            for row in &table.rows {
+                if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                    count += 1;
+                }
+            }
+        }
+    }
+    Ok(count)
+}
+
 /// Streaming aggregate over a borrowed scan/filter source: group keys and
 /// aggregate argument values are evaluated per borrowed row and only those
 /// values are kept per group, instead of materializing and cloning every
@@ -1675,6 +1709,17 @@ fn execute_inner(
                     })
                     .collect();
                 let candidates = seek_subset(table, predicate, !group_by.is_empty())?;
+                if group_by.is_empty() && is_count_star.iter().all(|is_star| *is_star) {
+                    let out = vec![vec![Value::Int(whole_scan_count(
+                        table,
+                        predicate,
+                        candidates.as_deref(),
+                        tables,
+                        bindings,
+                        outer,
+                    )?); aggregates.len()]];
+                    return Ok((out, aggregates.len()));
+                }
                 let out = streaming_aggregate(
                     table,
                     predicate,
@@ -1717,6 +1762,17 @@ fn execute_inner(
                 let is_count_star: Vec<bool> =
                     aggregates.iter().map(|spec| spec.column.is_none()).collect();
                 let candidates = seek_subset(table, predicate, !group_by.is_empty())?;
+                if group_by.is_empty() && is_count_star.iter().all(|is_star| *is_star) {
+                    let out = vec![vec![Value::Int(whole_scan_count(
+                        table,
+                        predicate,
+                        candidates.as_deref(),
+                        tables,
+                        bindings,
+                        outer,
+                    )?); aggregates.len()]];
+                    return Ok((out, aggregates.len()));
+                }
                 let out = streaming_aggregate(
                     table,
                     predicate,
@@ -2220,6 +2276,48 @@ mod tests {
         };
         assert_eq!(
             execute(&whole, &[users()]).unwrap(),
+            vec![vec![Value::Int(4)]]
+        );
+    }
+
+    #[test]
+    fn whole_table_count_star_fast_path() {
+        // A whole-table COUNT(*) returns the scan's row count directly, and a
+        // filtered whole-table count still evaluates the predicate per row.
+        let unfiltered = Plan::AggregateRows {
+            input: Box::new(Plan::Scan("users".to_string())),
+            group_by: vec![],
+            aggregates: vec![
+                AggArg { func: "count".to_string(), arg: None },
+                AggArg { func: "count".to_string(), arg: Some(lit(Value::Int(1))) },
+            ],
+        };
+        assert_eq!(
+            execute(&unfiltered, &[users()]).unwrap(),
+            vec![vec![Value::Int(4), Value::Int(4)]]
+        );
+        let filtered = Plan::AggregateRows {
+            input: Box::new(Plan::Filter {
+                input: Box::new(Plan::Scan("users".to_string())),
+                predicate: bin(col(1), BinOp::Like, lit(t("a%"))),
+            }),
+            group_by: vec![],
+            aggregates: vec![
+                AggArg { func: "count".to_string(), arg: None },
+                AggArg { func: "count".to_string(), arg: Some(lit(Value::Int(1))) },
+            ],
+        };
+        assert_eq!(
+            execute(&filtered, &[users()]).unwrap(),
+            vec![vec![Value::Int(1), Value::Int(1)]]
+        );
+        let legacy = Plan::Aggregate {
+            input: Box::new(Plan::Scan("users".to_string())),
+            group_by: vec![],
+            aggregates: vec![AggSpec { func: "count".to_string(), column: None }],
+        };
+        assert_eq!(
+            execute(&legacy, &[users()]).unwrap(),
             vec![vec![Value::Int(4)]]
         );
     }
