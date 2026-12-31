@@ -57,6 +57,7 @@ our $crypto_secp256k1_p;
 our $device;
 our $git_watcher_blocked_note;
 our $git_watcher_lock_said;
+our $git_watcher_pull_hold_said;
 our $log;
 our $logfile;
 our %m;
@@ -174,6 +175,24 @@ sub git_watcher_check {
 	# (`sync/update_branch`), main unless it rides working.
 	my $method = &subs::sync_update_method_get();
 	return if $method eq 'none' || $method eq 'manual_github' || $method eq 'manual_peers';
+	# A sync pull runs inside this tree: a restart to load new code kills it
+	# mid-merge ("interrupted by restart"), and a machine that follows the trunk
+	# closely never finishes a pull while the queue is landing. Stand down for
+	# this pass; the next watcher tick picks the update up once the pull is done.
+	my $pull_state = &subs::remote_upgrade_lock_state();
+	if (ref $pull_state eq 'HASH' && $pull_state->{'busy'}) {
+		my $stamp = ($pull_state->{'value'} // '') . '@' . ($pull_state->{'server_time'} // '');
+		if (!$git_watcher_pull_hold_said || $git_watcher_pull_hold_said ne $stamp) {
+			$git_watcher_pull_hold_said = $stamp;
+			if ($subs::logfile) {
+				open(my $fh, '>>', $subs::logfile);
+				print $fh &subs::rightNow() . " git watcher: this machine owns a pull (" . ($pull_state->{'value'} // '') . "); standing down\n";
+				close $fh;
+			}
+		}
+		return;
+	}
+	$git_watcher_pull_hold_said = '';
 	my $branch = &subs::sync_update_branch_get();
 	my $upstream = "origin/$branch";
 	my $before = `git rev-parse HEAD 2>/dev/null`; chomp $before;

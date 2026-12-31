@@ -207,6 +207,40 @@ is(capture($phone, 'rev-parse', 'HEAD'), capture($seed, 'rev-parse', 'working'),
 	like($line, qr/http=404/, 'and its HTTP verdict');
 }
 
+# --- a pull owns the tree: the watcher stands down ---------------------------
+# A sync pull runs inside this tree; updating and restarting to load new code
+# kills it mid-merge ("interrupted by restart"). While this machine owns a pull
+# the watcher leaves the tree alone for this pass, and the next tick picks the
+# update up once the pull finishes.
+{
+	my $cwd = getcwd();
+	chdir($dev) or die "chdir $dev: $!\n";
+	local $subs::logfile = "$tmp/watcher.log";
+	write_file($subs::logfile, '');
+	my $pulled = 0;
+	local *subs::git_repo_update = sub { $pulled++; ('error', 'no route') };
+	local *subs::git_peer_update_best = sub { ('peer-error', 'http=404', { hostname => 'Laptop' }) };
+	local *subs::sync_update_method_get = sub { 'any' };
+	local *subs::sync_update_branch_get = sub { 'main' };
+	local *subs::remote_upgrade_lock_state = sub {
+		return { flag => 'running', busy => 1, value => 'running:424242', server_time => 1700000000000, age => 5000 };
+	};
+	subs::git_watcher_check();
+	chdir($cwd) or die "chdir back: $!\n";
+	is($pulled, 0, 'no fetch while this machine owns a pull');
+	my $standdown = read_file("$tmp/watcher.log");
+	like($standdown, qr/git watcher: this machine owns a pull \(running:424242\); standing down/,
+		'the stand-down line names the pull marker');
+	write_file($subs::logfile, '');
+	local *subs::remote_upgrade_lock_state = sub {
+		return { flag => '', busy => 0, value => '', server_time => 0, age => 0 };
+	};
+	chdir($dev) or die "chdir $dev: $!\n";
+	subs::git_watcher_check();
+	chdir($cwd) or die "chdir back: $!\n";
+	is($pulled, 1, 'the next tick without a pull fetches again');
+}
+
 # --- the control -------------------------------------------------------------
 # The choice lives in the Dev panel beside Check every, is per machine, and the
 # watcher and the Update now button both read it.
