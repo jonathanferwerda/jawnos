@@ -1834,7 +1834,7 @@ function ideClaimsStop() {
 // (idePanelFiltersApply), which the poll calls beside ideAuditApply.
 var idePanelFilter = {
 	claims:   { q: '', status: 'all', sort: 'priority' },
-	progress: { q: '', status: 'all', priority: 'all', sort: 'job' }
+	progress: { q: '', status: 'not-done', priority: 'all', sort: 'recent' }
 };
 
 function idePanelState(which) {
@@ -1866,7 +1866,10 @@ function idePanelMatch(el, state) {
 		}
 	}
 	var status = state.status || 'all';
-	if (status !== 'all') {
+	if (status === 'not-done') {
+		var g = row.attr('data-status-group') || row.attr('data-state') || '';
+		if (g !== 'active' && g !== 'open') { return false; }
+	} else if (status !== 'all') {
 		var group = row.attr('data-status-group') || row.attr('data-state') || '';
 		if (group !== status) { return false; }
 	}
@@ -1887,6 +1890,11 @@ function idePanelSortCmp(sort) {
 		var ia = $(a).attr('data-sort-id') || '';
 		var ib = $(b).attr('data-sort-id') || '';
 		var icmp = ia < ib ? -1 : (ia > ib ? 1 : 0);
+		if (sort === 'recent') {
+			var ua = parseInt($(a).attr('data-updated'), 10) || 0;
+			var ub = parseInt($(b).attr('data-updated'), 10) || 0;
+			return (ub - ua) || (pb - pa) || icmp;
+		}
 		if (sort === 'job') {
 			var na = parseInt(ia, 10), nb = parseInt(ib, 10);
 			if (!isNaN(na) && !isNaN(nb) && na !== nb) { return na - nb; }
@@ -2950,6 +2958,19 @@ $(document).on('click', '.claim_job_close', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	ideClaimDetailClose($(this).closest('.wind'));
+});
+// A project detail is a modal overlay: a click on the backdrop (the overlay
+// frame, not the inner card) and Escape both close it.
+$(document).on('click', '#ide_claim_detail', function (e) {
+	if (e.target !== this) { return; }
+	ideClaimDetailClose($(this).closest('.wind'));
+});
+$(document).on('keydown', function (e) {
+	if (e.key !== 'Escape') { return; }
+	var open = $('#ide_claim_detail');
+	if (!open.length || open.is('[hidden]')) { return; }
+	e.preventDefault();
+	ideClaimDetailClose(open.closest('.wind'));
 });
 $(document).on('click', '.claim_slice_open, .claim_job_ancestor', function (e) {
 	e.preventDefault();

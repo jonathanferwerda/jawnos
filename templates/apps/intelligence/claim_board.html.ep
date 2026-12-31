@@ -19,6 +19,7 @@
 <% my $dur = sub {
 	my ($s) = @_;
 	$s = int($s || 0);
+	$s = 0 if $s < 0;
 	return "${s}s" if $s < 60;
 	my $m = int($s / 60);
 	return "${m}m" if $m < 60;
@@ -175,10 +176,17 @@ foreach my $pj ( @prog_roots ) {
 	my ($d, $a, $o, $t) = $prog_rollup->($pj);
 	push @prog_projects, { %$pj, '__done' => $d, '__active' => $a, '__open' => $o, '__total' => $t, '__done_all' => ($t > 0 && $d == $t) ? 1 : 0, '__group' => ($t > 0 && $d == $t) ? 'done' : (($a > 0 || $d > 0) ? 'active' : 'open') };
 }
-# Default order is job number: a project's place never moves because its
-# vote, priority label or dates changed. The Sort chips offer Priority,
-# Newest and Oldest as explicit alternatives (the browser re-sorts).
-@prog_projects = sort { ($a->{'id'} <=> $b->{'id'}) || ($a->{'id'} cmp $b->{'id'}) } @prog_projects;
+my $prog_upd = sub {
+	my ($p) = @_;
+	my $v = (ref $p eq 'HASH') ? ($p->{'updated_at'} // $p->{'created_at'} // 0) : 0;
+	$v = defined $v ? $v : 0;
+	$v =~ s/[^0-9]//g;
+	return length $v ? $v + 0 : 0;
+};
+# Default order is most recently worked on: a project's place reflects what
+# happened last, not when it was created. The Sort chips (Recent, Job #,
+# Priority, Newest, Oldest) offer explicit alternatives; the browser re-sorts.
+@prog_projects = sort { ($prog_upd->($b) <=> $prog_upd->($a)) || (($b->{'id'} // '') cmp ($a->{'id'} // '')) } @prog_projects;
 my @prog_singles = grep {
 	ref $_ eq 'HASH' && length($_->{'id'} // '')
 		&& !@{ $prog_kids{$_->{'id'}} || [] }
@@ -315,10 +323,11 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			</div>
 			<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by status') %>">
 				<span class="claim_audit_filter_label"><%= &subs::ui('Status') %></span>
-				<button type="button" class="claim_audit_chip is_active" data-panel-filter-status="all" data-panel-filter-for="progress" aria-pressed="true"><%= &subs::ui('All') %></button>
+				<button type="button" class="claim_audit_chip is_active" data-panel-filter-status="not-done" data-panel-filter-for="progress" aria-pressed="true"><%= &subs::ui('Not done') %></button>
 				<button type="button" class="claim_audit_chip" data-panel-filter-status="active" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('In progress') %></button>
 				<button type="button" class="claim_audit_chip" data-panel-filter-status="open" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Not started') %></button>
 				<button type="button" class="claim_audit_chip" data-panel-filter-status="done" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Done') %></button>
+				<button type="button" class="claim_audit_chip" data-panel-filter-status="all" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('All') %></button>
 			</div>
 			<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by priority') %>">
 				<span class="claim_audit_filter_label"><%= &subs::ui('Priority') %></span>
@@ -329,8 +338,9 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			</div>
 			<div class="claim_audit_filter_row claim_audit_sort_row" role="group" aria-label="<%= &subs::ui('Sort jobs') %>">
 				<span class="claim_audit_filter_label"><%= &subs::ui('Sort') %></span>
-				<button type="button" class="claim_audit_chip is_active" data-panel-filter-sort="job" data-panel-filter-for="progress" aria-pressed="true"><%= &subs::ui('Job #') %></button>
+				<button type="button" class="claim_audit_chip is_active" data-panel-filter-sort="recent" data-panel-filter-for="progress" aria-pressed="true"><%= &subs::ui('Recent') %></button>
 				<button type="button" class="claim_audit_chip" data-panel-filter-sort="priority" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Priority') %></button>
+				<button type="button" class="claim_audit_chip" data-panel-filter-sort="job" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Job #') %></button>
 				<button type="button" class="claim_audit_chip" data-panel-filter-sort="newest" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Newest') %></button>
 				<button type="button" class="claim_audit_chip" data-panel-filter-sort="oldest" data-panel-filter-for="progress" aria-pressed="false"><%= &subs::ui('Oldest') %></button>
 			</div>
@@ -342,7 +352,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 				<div class="claim_progress_bar claim_progress_bar_overall"><span style="width:<%= $prog_all_pct %>%"></span></div>
 			</div>
 			<div class="claim_progress_totals">
-				<span><b><%= scalar @prog_projects %></b> <%= &subs::ui('projects') %></span>
+				<span><b><%= scalar @prog_projects %></b> <%= &subs::ui('root jobs') %></span>
 				<span><b><%= $prog_all_active %></b> <%= &subs::ui('in progress') %></span>
 				<span><b><%= $prog_all_open %></b> <%= &subs::ui('open') %></span><% if (($eta_cal->{'samples'} // 0) > 0 && ($eta_cal->{'factor'} // 0) > 0) { %><span class="claim_eta_calibration" hint="<%= &subs::ui('Suggested ETAs multiply estimates by this median actual/estimate ratio from done jobs') %>">×<%= $eta_cal->{'factor'} %> <%= &subs::ui('estimate calibration') %> (<%= $eta_cal->{'samples'} %> <%= &subs::ui('done') %>)</span><% } %>
 			</div>
@@ -353,13 +363,14 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 		<div class="claim_progress_list">
 			<% foreach my $pj (@prog_projects) { %>
 			<% my $pid = $pj->{'id'}; my $done = $pj->{'__done'}; my $active = $pj->{'__active'}; my $open = $pj->{'__open'}; my $total = $pj->{'__total'}; my $pct = $total > 0 ? int($done * 100 / $total + 0.5) : 0; my $pst = lc($pj->{'status'} // 'open'); my $pgroup = $pj->{'__group'}; my $vote = $pj->{'vote'} // ''; my $pprio = $job_priority->($pj); my $pkey = $pprio ? $pprio->{'key'} : 'none'; my $priority = $pprio ? 30 + $pprio->{'rank'} : ($vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1); my $eff_status = $pj->{'__done_all'} ? 'done' : $pst; %>
-			<div class="claim_progress_project<%= $pj->{'__done_all'} ? ' claim_progress_project_done' : '' %>" data-project-id="<%= $pid %>" data-sort-id="<%= $pid %>" data-collapse-id="<%= $pid %>" data-collapse-default="0" data-status-group="<%= $pgroup %>" data-priority-level="<%= $pkey %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $prog_blob->($pj) %>">
-				<div class="claim_progress_project_head claim_graph_node" data-job-id="<%= $pid %>" data-job-detail="<%= $pid %>" data-thread="<%= $pj->{'thread'} // '' %>" data-host="<%= $pj->{'host'} // '' %>" data-status="<%= $pst %>" data-status-group="<%= $pgroup %>" data-priority-level="<%= $pkey %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($pj) %>" role="button" tabindex="0">
-					<button type="button" class="claim_progress_collapse" data-collapse-for="<%= $pid %>" aria-expanded="true" hint="<%= &subs::ui('Collapse or expand the slices') %>" aria-label="<%= &subs::ui('Collapse or expand the slices') %>">▾</button>
+			<div class="claim_progress_project<%= $pj->{'__done_all'} ? ' claim_progress_project_done' : '' %>" data-project-id="<%= $pid %>" data-sort-id="<%= $pid %>" data-status-group="<%= $pgroup %>" data-priority-level="<%= $pkey %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-updated="<%= $prog_upd->($pj) %>" data-priority="<%= $priority %>" data-search="<%= $prog_blob->($pj) %>">
+				<div class="claim_progress_project_head claim_graph_node" data-job-id="<%= $pid %>" data-job-detail="<%= $pid %>" data-thread="<%= $pj->{'thread'} // '' %>" data-host="<%= $pj->{'host'} // '' %>" data-status="<%= $pst %>" data-status-group="<%= $pgroup %>" data-priority-level="<%= $pkey %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-updated="<%= $prog_upd->($pj) %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($pj) %>" role="button" tabindex="0">
+					<span class="claim_progress_kind" hint="<%= &subs::ui('Root job') %>" aria-label="<%= &subs::ui('Root job') %>"><%= &subs::ui('Root') %></span>
 					<span class="wb_id"><%= $pid %></span>
 					<span class="claim_job_status claim_job_status_<%= $eff_status %>"><%= $eff_status %></span>
 					<% if ($pprio) { %><span class="claim_priority_chip claim_priority_<%= $pprio->{'key'} %>" hint="<%= &subs::ui('Priority') %>"><%= $pprio->{'label'} %></span><% } %>
 					<span class="claim_progress_title"><%= $prog_name->($pj->{'title'}) %></span>
+					<span class="claim_progress_updated" title="<%= &subs::ui('Last worked on') %>"><%= &subs::ui('last') %> <%= $prog_upd->($pj) > 0 ? $dur->(int(time - $prog_upd->($pj)/1000)) : '' %></span>
 					<span class="claim_progress_ratio"><%= $done %> / <%= $total %></span>
 					<span class="claim_progress_pct"><%= $pct %>%</span>
 					<span class="claim_progress_actions">
@@ -379,14 +390,6 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 						<% if ($pj->{'__done_all'}) { %><span class="claim_progress_complete"><%= &subs::ui('Complete') %></span><% } %>
 					</div>
 				</div>
-				<% my @pkids = @{ $prog_kids{$pid} || [] }; %>
-				<% if (@pkids) { %>
-				<div class="claim_progress_slices claim_progress_direct">
-					<% foreach my $k (@pkids) { %><%= include 'apps/intelligence/claim_progress_node', node => $k, by => \%prog_kids, all => \%prog_by, seen => { $pid => 1 }, depth => 0, rollup => $prog_rollup, type_keys => $job_type_keys, search_blob => $search_blob, status_group => $status_group, job_priority => $job_priority %><% } %>
-				</div>
-				<% } else { %>
-				<div class="claim_progress_no_slices intelligence_sub"><%= &subs::ui('No slices yet') %></div>
-				<% } %>
 			</div>
 			<% } %>
 			<% if (@prog_singles) { %>

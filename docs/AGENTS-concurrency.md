@@ -391,7 +391,7 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   by default (the Sort row's Job # chip; Priority, Newest and Oldest remain explicit choices), so a
   project's place never moves because its vote, priority label or dates changed. Pressing a project or slice opens
   `GET /manager/intelligence/claims/job` (action `92015`) in a
-  detail drawer beside the polled board; the drawer shows the full body, `acceptance`, `verify`
+  detail modal beside the polled board; the modal shows the full body, `acceptance`, `verify`
   commands, `paths`, `source_ref`, `order`, `depends_on`, linked `thread` and the nested slice
   tree (`children --id N` / `tree --id N [--depth D]`). Sub-slices nest inside their parent's
   progress row; a visible menu button (or right-click) carries Send to Agent, Prompt to Agent and
@@ -414,7 +414,7 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   done jobs with both values, overall and per label — and each estimated job's suggested
   ETA: its estimate times the factor from its best-covered cohort (a label with at least
   three samples, else the overall pool). A roadmap's remaining ETA (`eta_remaining_s`,
-  shown as **ETA remaining** on the Progress card and in the drawer) sums the suggested
+  shown as **ETA remaining** on the Progress card and in the modal) sums the suggested
   ETAs of its open leaf slices. `roadmap_slices.pl` forwards a slice section's own
   `Estimate:` line as `--estimate`. Read the calibration before estimating new work:
   `perl scripts/agent_jobs.pl eta`. The lander records actuals (it completes jobs through
@@ -469,7 +469,7 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
   source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
   unclaimed open child follows its source hash, a claimed child is left alone). The detail
-  drawer's **Break into slices** asks the coding-assistant role through
+  modal's **Break into slices** asks the coding-assistant role through
   `POST /manager/intelligence/claims/decompose` (action `92016`) for strict JSON child slices,
   shows them ticked as a preview, and only **Add selected slices** posts them through
   `POST /manager/intelligence/claims/decompose/accept` (action `92017`); the domain re-validates,
@@ -479,13 +479,13 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   reuses the healing host/enqueue rail under `slice-<jobid>`, links the job (`thread`, `host`),
   stores the prompt and moves it to `planning`; the IDE opens Agent mode on it. One live thread
   per slice; an existing thread is opened instead of queueing another run. Right-clicking (or
-  long-pressing) a Roadmap card, Graph slice or drawer slice offers the same **Send to Agent**,
+  long-pressing) a Roadmap card, Graph slice or modal slice offers the same **Send to Agent**,
   and **Prompt to Agent** builds the prompt without a model call and stages it in a fresh Agent
   conversation for Enter to send through the normal cacheable coding chat path; that send then calls
   `POST /manager/intelligence/claims/link` (action `92028`) to link the slice to the conversation
   without queueing another run, store the prompt and move it to `planning`. Both also sit in the
-  drawer action row. When the slice already has a thread, **View Agent** replaces them in the
-  drawer and the menu and opens that thread. Starting is gated:
+  modal action row. When the slice already has a thread, **View Agent** replaces them in the
+  modal and the menu and opens that thread. Starting is gated:
   `agent_jobs.pl gate --id N` checks `depends_on` are done and no active job shares a
   code path (shared roadmap-doc, test and hot name-map paths are ignored, the same rule
   `take` applies; narrow a job's `--paths` to its disjoint window before starting), and

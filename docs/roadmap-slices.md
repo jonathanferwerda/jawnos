@@ -1,10 +1,10 @@
 # Roadmap slices, prompts and coding threads
 
 **Status:** complete — all six phases landed 2026-12-24 (job slice fields, the
-IDE Roadmap detail drawer, the deterministic doc slicer, model decomposition
+IDE Roadmap detail modal, the deterministic doc slicer, model decomposition
 with preview/accept, the prompt builder / coding thread start and dependency /
 path-overlap scheduling).
-**Single home:** the IDE Claims → Progress report, the slice detail drawer, its slice records and the path
+**Single home:** the IDE Claims → Progress report, the slice detail modal, its slice records and the path
 from a slice to a coding thread.
 
 ## The goal
@@ -28,7 +28,7 @@ The IDE Claims → Progress report shows one card per project (a root job with
 children, or a root labelled `roadmap`), rolls its slice tree up into done, in
 progress and open counts with a bar, and nests sub-slices inside expandable
 rows. Every project and slice has a menu button (or right-click) for Send to
-Agent, Prompt to Agent and Assign to team, and opens its detail drawer. The
+Agent, Prompt to Agent and Assign to team, and opens its detail modal. The
 Claims pill keeps live agent claims and the Teams pill keeps the peasantry
 commons; the former Roadmap, Graph and Audit pills were condensed into
 Progress. A saved legacy pill choice lands on Progress.
@@ -67,7 +67,7 @@ detail route carries full bodies, prompts and the nested tree.
 - `update --id N` changes title/body, `--task` (renames the slug; empty is refused and a duplicate slug is refused), `--paths` and the slice fields; an empty `--verify` or
   `--depends-on` clears that list.
 - `children --id N` and `tree --id N [--depth D]` read direct children and the
-  nested tree (with ancestors) for the drawer.
+  nested tree (with ancestors) for the modal.
 - `link --id N --thread NAME [--host H]` records the coding thread link.
 - `list --parent ID` / `--roots` filter the board read.
 - `complete` now walks auto-close children recursively (with a cycle guard), so
@@ -87,14 +87,14 @@ Job ids remain eight-digit strings; thread names are limited to letters, digits,
 normalized title, or when an explicit `--task` already exists under the same
 parent; pass `--allow-duplicate` to post anyway.
 
-## The Roadmap detail drawer (Phase 2)
+## The Roadmap detail modal (Phase 2)
 
 - Clicking a Roadmap card asks `GET /manager/intelligence/claims/job?id=N`
   (`action_92015`, `lib/JawnOS/Controller/manager_intelligence.pm`), which calls
   `intelligence_claim_job` (`lib/JawnOS/Domain/Intelligence.pm`) and renders
   `templates/apps/intelligence/claim_job.html.ep` plus the self-recursive
   `claim_job_node.html.ep`.
-- The drawer lives beside `#ide_claims` in `templates/ide.html.ep`, not inside
+- The modal lives beside `#ide_claims` in `templates/ide.html.ep`, not inside
   the 3-second board poll target (`public/js/manager/ide_agent.js`,
   `ideClaimsRefresh`), so a board swap never wipes an open job or its slice tree.
 - Switching pills paints a loading pane with a spinner at once
@@ -111,7 +111,7 @@ parent; pass `--allow-duplicate` to post anyway.
   `t/1194-ide-agent-mode.t`.
 - A node shows its ancestors, full body, acceptance, verify commands, paths,
   source, order, dependencies, thread link and prompt (collapsed). Any child or
-  ancestor opens its own detail; Close clears the drawer.
+  ancestor opens its own detail; Close clears the modal.
 - The board payload stays bounded: `intelligence_claim_board` returns at most
   800 characters of body and no prompt text; the detail route is the only place
   that returns full text and a depth-bounded tree.
@@ -121,10 +121,10 @@ parent; pass `--allow-duplicate` to post anyway.
   description and the dense read-only fields (Done when, Verify, Paths, Source,
   order, dependencies, thread, claimed/completed) are behind native `<details>`
   expanders. Action buttons and their proposal/ready/thread panels stay in the
-  main flow, so the drawer JS handlers are unchanged. Templates
+  main flow, so the modal JS handlers are unchanged. Templates
   `claim_job.html.ep` / `claim_job_node.html.ep`; coverage in
   `t/2144-roadmap-slices.t`.
-- A failed read shows the reason, not one generic line: the drawer AJAX error
+- A failed read shows the reason, not one generic line: the modal AJAX error
   handler (`ideClaimDetailOpen` in `public/js/manager/ide_agent.js`) displays
   `responseJSON.error`, the domain or `agent_jobs.pl` message, and appends the
   HTTP status when the body is not JSON. A manager started before a new GET
@@ -153,11 +153,19 @@ read is added and the 3-second poll swap keeps it current.
   children shows its own done / total and bar and keeps its sub-slices in an
   expandable `<details>` list; depth is bounded at 6 with a seen-set cycle
   guard.
-- Each slice row shows its status, order badge, claimed-by line and, when it
-  has dependencies, **Blocked by** the ids whose status is not `done` or
-  **Ready** once they are all done. Clicking the row or a project card opens
-  its detail drawer (`ideClaimDetailOpen`); the nearest card answers, so a
-  nested slice opens itself.
+- Each project card is compact: a `Root` badge marks it as a root job, its
+  done/total bar and counts, its percentage, its job id, a last-worked-on time
+  and its ⋯ menu, votes and trash can sit on one line, the bar beside the done,
+  in progress and open counts on the next, and no slice tree is rendered
+  inline — the slices live in the detail modal. The card is sorted most
+  recently worked on first by default (the `data-updated` time the browser
+  sorts by, with `data-sort-id` as the final tie-break), with Priority, Job #
+  and Newest/Oldest as alternatives.
+- Clicking the row or any slice opens the job in the **detail modal**
+  (`ideClaimDetailOpen`) — full-screen, centered, over the polled board, the
+  same modal design the Teams and Messaging overlays use, with a backdrop
+  click or Escape to close. The nearest card answers, so a nested slice opens
+  itself. The modal is outside the polled board, so a poll never replaces it.
 - The visible `⋯` menu button on a project card or slice opens the same job
   menu the right-click (long-press) context menu shows: **Send to Agent**,
   **Prompt to Agent** (or **View Agent** once a slice has a thread) and
@@ -168,27 +176,16 @@ read is added and the 3-second poll swap keeps it current.
   (`action_30893`, `lib/JawnOS/Controller/manager_misc9.pm`), which runs
   `agent_jobs.pl delete` and returns every `removed` id so the pane drops the
   project and its slice rows before the next poll.
-- Each project and sub-slice group has its own progress bar and done / total
-  count. A chevron on the project card or group row collapses its slices; the
-  state is kept in this browser's `localStorage` (`ide_claims_collapsed`, keyed
-  by job id) and re-applied on every paint and poll swap, so a poll never
-  re-opens or reorders the tree. A collapsed project stays two lines: its
-  header (title, done/total and percentage, actions) on one line with the
-  title ellipsised, and the progress bar beside the done, in progress and
-  open counts on the second. Under a 480px viewport the job id, done/total
-  and percentage drop from the collapsed first line (and priority under
-  340px) so the bar stays two lines. A collapsed sub-slice group follows
-  the same two-line shape: its header on one line and its bar beside any
-  Blocked by, Ready or claimed-by note on the second, hiding its id and
-  ratio on a narrow screen the same way. Project bars and counts stay
-  visible while collapsed.
-- The project order is stable: the server sorts by priority (an explicit
-  `priority-<key>` label first, else the vote), then `created_at`, then job id,
-  and `idePanelSortCmp` uses `data-sort-id` as the final tie-break, so the
-  3-second poll does not re-sort cards whose priority and date are equal.
+- Each project card has its own progress bar and done / total count, and a
+  last-worked-on time. The done projects (all slices done) are hidden by
+  default — the Status row narrows to **Not done** (the default, in progress
+  or not started together), In progress, Not started, Done or All — so the
+  list stays focused on work still open. A project never moves place because of a
+  vote, priority label or date change: the default order is the most recent
+  `updated_at`, and only the explicit sort chips or the browser re-sort it.
 - The Report button at the right of the pill row opens a report overlay (Type
   Bug or Feature, Title, Details, Priority and an optional Team) outside the
-  polled board, like the detail drawer. It posts
+  polled board, like the detail modal. It posts
   `/manager/intelligence/claims/report` (action `92041`,
   `intelligence_claim_job_report`), which adds an ordinary job through
   `scripts/agent_jobs.pl post` labelled `bug` or `feature` plus
@@ -196,15 +193,19 @@ read is added and the 3-second poll swap keeps it current.
   chosen, adds it to that team's job queue through the same Assign to team path.
   A duplicate title or unknown team is refused before posting; a refused queue
   leaves the posted job and returns `team_error`. On success the pane switches
-  to Progress, refreshes and opens the new job's detail drawer.
+  to Progress, refreshes and opens the new job's detail modal.
 - The search box matches every part of a project or slice (its `data-search`
-  includes the whole subtree for a project), Status narrows to All, In
-  progress, Not started or Done, the Priority filter narrows by priority
-  (`data-priority-level`: Critical, High, Normal or Low; a project shows when
-  it or any slice matches), and Sort orders the project cards by Priority,
-  Newest or Oldest. A filter keeps the ancestor path of any matching slice.
+  includes the whole subtree for a project), Status narrows to Not done (the
+  default — in progress or not started), In progress, Not started, Done or
+  All, the Priority filter narrows by priority (`data-priority-level`: Critical,
+  High, Normal or Low; a project shows when it or any slice matches), and Sort
+  orders the project cards by Recent (the default, most recently worked on),
+  Job #, Priority (an explicit priority first, then thumbs up, undecided or
+  down), or by date, Newest or Oldest. A filter keeps the ancestor path of any
+  matching slice. A done project shows only when the explicit Done or All chips
+  are active.
 - The overall summary at the top totals every job on the board (done / total,
-  percentage, projects, in progress, open).
+  percentage, root jobs, in progress, open).
 ## Similar-job search (duplicate guard)
 
 `scripts/agent_jobs.pl similar --title/--body/--paths/--label/--task [--all]
@@ -288,7 +289,7 @@ document section. It returns strict JSON slices (`key`, `title`, `goal`,
 `paths`, `acceptance`, `verify`, `depends_on`), bounded to 6 by default (10 max).
 `intelligence_claim_job_decompose` returns a preview only; nothing is written.
 
-The IDE's Roadmap detail drawer has **Break into slices**: it calls
+The IDE's Roadmap detail modal has **Break into slices**: it calls
 `POST /manager/intelligence/claims/decompose` (action `92016`), renders
 `templates/apps/intelligence/claim_job_proposal.html.ep` with every proposed
 slice ticked, and **Add selected slices** posts only the ticked slices through
@@ -308,7 +309,7 @@ executed. "Break further" is the same button on any child node.
   job-board take/complete loop. `POST /manager/intelligence/claims/prompt`
   (action `92018`) returns it for review; no model is involved and nothing is
   written.
-- The IDE detail drawer has **Make prompt**, which shows the editable textarea,
+- The IDE detail modal has **Make prompt**, which shows the editable textarea,
   and **Start thread**. `POST /manager/intelligence/claims/thread` (action
   `92019`) calls `intelligence_claim_thread_start`: it validates the job, reuses
   the existing heal path (`agent_host_resolve`, source-conversation config copy,
@@ -320,9 +321,9 @@ executed. "Break further" is the same button on any child node.
   Agent mode on that conversation. One live thread per slice: an existing job
   thread returns without queueing another run, and **View Agent** jumps to it.
   The Coding agent takes and completes the job with its own `job` tool.
-- The Roadmap card, Graph card/slice, Audit row and drawer slice also carry a
+- The Roadmap card, Graph card/slice, Audit row and modal slice also carry a
   right-click (and long-press) menu with **Send to Agent** and **Prompt to
-  Agent**; the same two buttons sit in the drawer action row. **Send to Agent**
+  Agent**; the same two buttons sit in the modal action row. **Send to Agent**
   starts the slice thread immediately through `POST
   /manager/intelligence/claims/thread` (same gate, link and heal path as **Start
   thread**). **Prompt to Agent** builds the prompt with no model call, opens a
@@ -335,7 +336,7 @@ executed. "Break further" is the same button on any child node.
   conversation's coding agent id (`coding-agent/<privacy scope>`); a thread already linked to an
   older job still marked `prompt-to-agent` claims it with `--thread`. When **Make prompt** is open, both use the
   edited textarea. Once a slice has a thread, **View Agent** replaces **Send to
-  Agent** and **Prompt to Agent** in both the drawer and the card/slice menu
+  Agent** and **Prompt to Agent** in both the modal and the card/slice menu
   (the job rows carry `data-thread` and `data-host`). Both entry points reuse the
   cacheable coding run (stable system prompt, carried window, provider
   `prompt_cache_key`), and the slice prompt stays deterministic for prompt
@@ -391,14 +392,14 @@ executed. "Break further" is the same button on any child node.
 - `intelligence_claim_thread_start` checks `gate` before queueing and refuses a
   blocked slice with the reasons; an existing thread still opens without a new
   run. `intelligence_claim_slice_gate`, `intelligence_claim_ready_slices` and
-  `intelligence_claim_ready_start` wrap the script for the drawer.
+  `intelligence_claim_ready_start` wrap the script for the modal.
   `POST /manager/intelligence/claims/ready` (action `92020`) returns the ready
   child slices with an editable prompt each plus the blocked ones and reasons;
   `POST /manager/intelligence/claims/ready/start` (action `92021`) starts the
   ticked slices after review, re-checking the gate for each one so dependencies
   or path overlaps created by an earlier slice in the same batch still block the
   next. `templates/apps/intelligence/claim_job_ready.html.ep` renders the list;
-  the detail drawer's **Start ready slices** opens it and **Start selected
+  the detail modal's **Start ready slices** opens it and **Start selected
   threads** posts the chosen set. Completion in a run still marks the slice done,
   and the parent's slice count reflects the tree.
 - A slice thread can join an agent team: `intelligence_claim_thread_start` takes
@@ -424,7 +425,7 @@ under Phase 3 and Phase 4.
 
 - Job script fields, tree/children/gate/ready, update/link and recursive
   auto-close: `t/2120-agent-jobs-board.t`.
-- Board view fields, detail routes, ready panel, templates and drawer wiring:
+- Board view fields, detail routes, ready panel, templates and modal wiring:
   `t/464-intelligence-app.t`, `t/1194-ide-agent-mode.t`.
 - Doc slicer, detail reader, model decomposition/preview/accept, prompt builder,
   thread start and ready-slice gating: `t/2144-roadmap-slices.t` (temp-repo

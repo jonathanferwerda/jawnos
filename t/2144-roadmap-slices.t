@@ -129,17 +129,14 @@ like($board, qr/rollup => \$prog_rollup/, 'the panel passes the roll-up to the s
 	like($html // '', qr/data-claim-panel="progress"/, 'the Progress panel is on the rendered board');
 	like($html // '', qr/2 \/ 6/, 'the stage project rolls up 2 done of 6 jobs');
 	like($html // '', qr/claim_progress_project/, 'the stage project card is rendered');
-	like($html // '', qr/Slice 2 - two/, 'a direct slice is listed');
-	like($html // '', qr/claim_graph_ready/, 'a slice whose dependency is done reads Ready');
-	like($html // '', qr/claim_graph_blocked[^>]*>Blocked by 00000015/, 'a slice waiting on an open slice is blocked by it');
-	like($html // '', qr/claim_progress_children/, 'a nested slice opens its sub-slices');
-	like($html // '', qr/claim_progress_children_summary/, 'the nested group names its sub-slices');
-	like($html // '', qr/data-collapse-id="00000013"/, 'the project card carries a collapse id');
-	like($html // '', qr/claim_progress_collapse[^>]*data-collapse-for="00000013"/, 'the project has a collapse button');
-	like($html // '', qr/data-collapse-id="00000017"/, 'a nested slice group carries a collapse id');
+	like($html // '', qr/data-job-detail="00000013"/, 'a project card opens its detail modal');
+	unlike($html // '', qr/claim_progress_slices/, 'no slice tree is rendered inline on the card');
+	unlike($html // '', qr/claim_progress_children/, 'no nested slice group is rendered inline');
+	like($html // '', qr/claim_progress_kind/, 'project cards carry a root-job badge');
+	like($html // '', qr/data-updated=/, 'project cards carry the last-worked-on time the sort reads');
+	like($html // '', qr/claim_progress_updated/, 'project cards show when they were last worked on');
 	like($html // '', qr/data-sort-id="00000013"/, 'the project carries a stable sort id');
 	like($html // '', qr/claim_progress_bar[^>]*title="2 \/ 6"/, 'the project draws its own progress bar');
-	like($html // '', qr/Sub-slice - nested/, 'the nested sub-slice is rendered');
 	like($html // '', qr/claim_progress_menu_btn/, 'each row carries the job menu button');
 }
 

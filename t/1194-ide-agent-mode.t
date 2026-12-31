@@ -238,8 +238,10 @@ like($audit_board, qr/claim_priority_chip/, 'progress rows show a priority chip'
 like($ide, qr/id="ide_claim_report"/, 'the report overlay lives beside the polled board');
 like($ide, qr/name="priority"/, 'the overlay has a priority field');
 like($ide, qr/name="team"/, 'the overlay has a team field');
-like($audit_board, qr/data-collapse-id=/, 'project cards and group rows carry their collapse id');
-like($audit_board, qr/data-collapse-default="0"/, 'projects default to expanded');
+like($audit_board, qr/claim_progress_kind/, 'project cards carry a root-job badge');
+like($audit_board, qr/data-updated=/, 'project cards carry the last-worked-on time the sort reads');
+like($audit_board, qr/data-panel-filter-sort="recent"/, 'the Progress panel sorts by recency by default');
+like($audit_board, qr/data-panel-filter-status="not-done"/, 'the Progress panel hides done projects by default');
 like($ide, qr/\.claim_progress_project\.is_collapsed \.claim_progress_slices/, 'a collapsed project hides its slices');
 like($audit_board, qr/class="claim_progress_bar_row"/, 'project cards group the bar and counts as one row');
 like($ide, qr/#ide_claims \.claim_progress_project > \.claim_progress_project_head \{[^}]*flex-direction:row;/, 'a project header lays its controls out in a row, not the graph node column');
@@ -639,7 +641,7 @@ like($help, qr/conversation rail/, 'the IDE topic names the rail');
 like($help, qr/'Files', 'Agent'/, 'the controls list the switch labels');
 like($help, qr/'Files', 'Agent', 'Claims'/, 'the controls list the Claims tab');
 like($help, qr/claim board/i, 'the IDE topic describes the Claims board');
-like($help, qr/'Progress', 'Collapse or expand the slices'/, 'the controls list the Progress report');
+like($help, qr/'Progress', 'Root', 'Not done', 'Recent'/, 'the controls list the Progress report');
 like($help, qr/'sub-slices', 'Teams'/, 'the controls list the Teams pill');
 like($help, qr/'Teams', 'Peasantry'/, 'the controls list Peasantry in the merged Teams pill');
 like($help, qr/Claims mode has a Progress report, Claims, Teams and Land panels/, 'the IDE topic summary names the Progress, Teams and Land panels');
@@ -649,7 +651,7 @@ like($help, qr/no separate Peasants pill/, 'the IDE topic says the peasantry pil
 like($help, qr/Progress is the project report/, 'the help topic explains the Progress panel');
 like($help, qr/'Thumbs up', 'Thumbs down'/, 'the controls list the thumbs');
 like($help, qr/Remove this job/, 'the controls name the trash can');
-like($help, qr/Status row narrows to All, In progress, Not started or Done/, 'the help topic explains the Progress filters');
+like($help, qr/Status row narrows to Not done/, 'the help topic explains the Progress filters');
 like($help, qr/The machine this agent runs on/, 'the controls list the machine picker');
 
 done_testing();
