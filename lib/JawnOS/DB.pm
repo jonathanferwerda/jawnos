@@ -174,6 +174,32 @@ sub delete {
 	return $self->_run_ir($plan, { columns => [] });
 }
 
+sub tx {
+	my ($self, $callback) = @_;
+	croak 'JawnOS::DB: tx needs a coderef' unless ref $callback eq 'CODE';
+	if ($self->engine eq 'sqlite') {
+		my $tx = $self->_sqlite_db->begin;
+		my $out = eval { my $result = $callback->($self); $tx->commit; $result };
+		die $@ if $@;
+		return $out;
+	}
+	my $backend = $self->{backend};
+	if (ref $backend && $backend->can('tx')) {
+		return $backend->tx($callback);
+	}
+	if (ref $backend
+		&& $backend->can('begin_work') && $backend->can('commit') && $backend->can('rollback')) {
+		$backend->begin_work;
+		my $out = eval { my $result = $callback->($self); $backend->commit; $result };
+		if (my $error = $@) {
+			eval { $backend->rollback };
+			die $error;
+		}
+		return $out;
+	}
+	croak 'JawnOS::DB: the jawnql engine needs a backend with tx or begin_work/commit/rollback for tx';
+}
+
 sub select {
 	my $self = shift;
 	return $self->_sqlite_db->select(@_) if $self->engine eq 'sqlite';
@@ -852,7 +878,10 @@ C<last_insert_id>) for both the default SQLite engine and the opt-in jawnql
 engine (C<database_engine=jawnql>). The jawnql path lowers direct CRUD to typed
 logical IR plans without generating or parsing SQL, lowers raw SQL through a
 corpus subset and a per-connection prepared-plan cache, and runs the plans
-through the injected IR executor backend. See docs/jawnql.md decisions 18 and
-23 and the "Compatibility adapter" section.
+through the injected IR executor backend. C<tx($callback)> runs the callback in
+a transaction: the SQLite engine uses Mojo::SQLite's transaction guard
+(commit on success, rollback on error), and the jawnql engine uses the
+backend's C<tx> or C<begin_work>/C<commit>/C<rollback>. See docs/jawnql.md
+decisions 18 and 23 and the "Compatibility adapter" section.
 
 =cut

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-31
 
+- v0.1.8223 - jawnql S3: record slice 3 scorecard row and pin JawnOS::DB direct-CRUD/transaction/result-shape parity Records the slice 3 jawnql-vs-SQLite row, adds tx() to JawnOS::DB and t/jawnos-db.t parity coverage. Jawn-Job: 00000940
 - v0.1.8222 - docs gate: accept the restager test pins for manager_misc3, Run.pm and the jawnql build test
 - jawnql build test: check the shared restager for the jawnql gate
 - restage changed rust programs after a pull: one shared restager for every pull path

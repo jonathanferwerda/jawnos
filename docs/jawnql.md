@@ -898,6 +898,18 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   are kept as SQL text until constant evaluation lands. Planner passes 38 unit tests
   (new DDL constraint and refusal tests).
 
+- **Slice 3 scorecard row and adapter parity (2026-12-30, job 00000940):**
+  the slice 3 scorecard row is recorded in `docs/jawnql-scorecard.md` from
+  `scripts/jawnql_scorecard.pl --compare-sqlite --jawnql-bin ... --slice 3 --record`
+  (21/21 query hashes, 0 errors, differential golden, 13 jawnql queries measured,
+  insert 592k ops/s, jawnql cpu 13.2 s, peak RSS 114.7 MB, 10 named pending gaps,
+  gate pending). `lib/JawnOS/DB.pm` adds `tx($callback)`: the SQLite engine uses
+  Mojo::SQLite's transaction guard (commit on success, rollback on error) and the
+  jawnql engine uses the backend's `tx` or `begin_work`/`commit`/`rollback`.
+  New `t/jawnos-db.t` (45 assertions) pins direct-CRUD, transaction and
+  result-shape parity (hashes/arrays/hash/array/columns/rows/last_insert_id/text)
+  against SQLite plus the prepared-plan cache.
+
 ### Guide and voice retrieval
 
 Today the Guide and voice touch four derived stores (`docs/memory-index.md`): `Semantic.pm` /
