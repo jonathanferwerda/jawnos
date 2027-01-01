@@ -17,6 +17,7 @@ our @routes = (
 	[44900, 'post', '/manager/design/network', 'action_44900'],
 	[44902, 'post', '/manager/design/graph', 'action_44902'],
 	[44903, 'post', '/manager/design/consultant', 'action_44903'],
+	[44906, 'post', '/manager/design/ingest', 'action_44906'],
 	[44904, 'post', '/manager/design/vehicle', 'action_44904'],
 );
 

@@ -488,4 +488,35 @@ sub action_44904 {
 	$c->render(json => $out);
 }
 
+# POST /manager/design/ingest
+# The sketch ingestion and calibration dispatcher (slice 3): JSON request (param
+# 'request') with op => tools | underlay | calibrate | check | threshold |
+# trace | validate | vision | candidates | accept | discard and a session or
+# document; lib/JawnOS/Domain/Design/Ingest.pm answers. Assisted geometry
+# lands as candidate geometry and is never written into the sketch layer until
+# the person accepts it.
+sub action_44906 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op session id frame threshold distance unit p1 p2 src name prompt model mock_reply)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	my $document = $c->param('document');
+	if (defined $document && !ref $document && length $document) {
+		my $decoded = eval { decode_json $document };
+		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $document eq 'HASH') { $req->{'document'} = $document; }
+	my $out = eval { &subs::design_ingest_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'ingest_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;

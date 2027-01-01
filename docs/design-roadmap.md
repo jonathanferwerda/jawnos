@@ -240,6 +240,8 @@ and reload, and an over-constrained sketch is refused with a visible reason.
 Exit: a photographed sketch is calibrated, traced into editable primitives and accepted or
 corrected by the person, with the photo kept as the underlay layer.
 
+**Status:** built — `lib/JawnOS/Domain/Design/Ingest.pm` (`subs::design_ingest_handle`, `design_ingest_*`): the underlay picture layer (`doc.ingest.underlay` + the raster layer), two-point calibration (`design_ingest_calibration`, `design_ingest_px_to_mm` / `mm_to_px`: uniform scale and rotation, p1 to the origin), the mandatory calibration check (`design_ingest_calibration_check`), deterministic trace assist (grayscale grid threshold to ink loops, Ramer-Douglas-Peucker simplify, straighten with a 90 degree snap, endpoint close, px to mm), primitive validation (`point line circle arc polyline`, the `marker_ai_plan_validate` pattern of checking a model reply as data), the optional vision read through `subs::ai_chat_role` (role `visual_assistant` else `help_assistant`, image part, mockable reply), candidate geometry (add / accept / correct / discard; only accept calls `design_sketch_add`) and `POST /manager/design/ingest` (action_44906). `public/js/manager/design/02_ingest.js` is the Underlay and trace fold: file picker, rotate, pick two points, calibrate, trace, vision read and the candidate list with Accept / Correct / Discard. Tests in `t/2350-design-ingest.t`.
+
 ### Slice 4 — 3D view and extrude
 
 **Estimate:** 4d
