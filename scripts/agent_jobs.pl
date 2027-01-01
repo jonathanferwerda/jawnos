@@ -134,6 +134,7 @@ GetOptions(
 	'docs'          => \$opt{'docs'},
 	'no-similar'    => sub { $opt{'no_similar'} = 1 },
 	'force'         => \$opt{'force'},
+	'shared'        => \$opt{'shared'},
 	'estimate=s'    => \$opt{'estimate'},
 	'goal=s'        => \$opt{'goal'},
 	'job=s'         => \$opt{'job'},
@@ -675,7 +676,7 @@ sub job_areas_disjoint {
 }
 
 sub take_other_cover {
-	my ($board, $job, $siblings, $agent, $worktree, $claim_id, $thread, $probe_areas) = @_;
+	my ($board, $job, $siblings, $agent, $worktree, $claim_id, $thread, $probe_areas, $probe_shared) = @_;
 	my @jpaths = grep { defined && length } @{ $job->{'paths'} || [] };
 	return () unless @jpaths;
 	my $mywt = norm_path($worktree // '');
@@ -683,7 +684,10 @@ sub take_other_cover {
 	my ($mine) = grep {
 		defined $claim_id && length $claim_id && pad_id($_->{'id'} // '') eq pad_id($claim_id)
 	} @claims;
-	my $my_shared = ($mine && $mine->{'shared'}) ? 1 : 0;
+	# A new claim has no on-disk record yet: agent_claim.pl passes the incoming
+	# --shared opt-in as $probe_shared so a co-edit claim is recognised on create
+	# (the stored flag still wins for an existing claim).
+	my $my_shared = ($probe_shared || ($mine && $mine->{'shared'})) ? 1 : 0;
 	# Declared areas win over the stored claim's: agent_claim.pl guard passes
 	# the areas being claimed now, before the refreshed claim reaches disk.
 	my @my_areas = (ref $probe_areas eq 'ARRAY' && @$probe_areas)
@@ -1824,9 +1828,16 @@ sub cmd_guard {
 		}
 		my $b = job_guard_blocker($job, $agent, $wt, $claim_id, $thread);
 		$b = guard_blocker_with_narrow($board, $job, $b) if $b;
+		# A shared co-edit caller links the shared holder's slice instead of
+		# being refused (feedback 00000012): a claimed blocker clears when
+		# --shared is passed and the live holder claim is shared.
+		if ($b && ($b->{'kind'} // '') eq 'claimed' && $opt{'shared'}) {
+			my $holder = job_live_holder_claim($board, $job);
+			$b = undef if $holder && $holder->{'shared'};
+		}
 		push @blockers, $b if $b;
 		if (!$b || $b->{'kind'} ne 'done') {
-			my @cover = take_other_cover($board, $job, \@jobs, $agent, $wt, $claim_id, $thread, \@areas);
+			my @cover = take_other_cover($board, $job, \@jobs, $agent, $wt, $claim_id, $thread, \@areas, $opt{'shared'});
 			for my $c (@cover) {
 				push @blockers, {
 					kind => 'covered', id => ($c->{'id'} // ''), title => ($c->{'goal'} // ''),
@@ -1848,6 +1859,10 @@ sub cmd_guard {
 		for my $m (@matches) {
 			my $b = job_guard_blocker($m, $agent, $wt, $claim_id, $thread);
 			$b = guard_blocker_with_narrow($board, $m, $b) if $b;
+			if ($b && ($b->{'kind'} // '') eq 'claimed' && $opt{'shared'}) {
+				my $holder = job_live_holder_claim($board, $m);
+				$b = undef if $holder && $holder->{'shared'};
+			}
 			if ($b) { push @blockers, $b; next; }
 			my $st = lc($m->{'status'} // 'open');
 			if ($st eq 'open') { push @usable_open, $m; }
@@ -2192,6 +2207,17 @@ sub cmd_take {
 			fail(1, "job $id is already completed; post a follow-up or reopen it before taking it");
 		}
 		my $st = lc($job->{'status'} // 'open');
+		# A shared co-edit (both the taker and the live holder claim opted into --shared)
+		# links the holder's slice instead of taking it over (feedback 00000012).
+		my $taker_claim;
+		if (defined $explicit_claim && length $explicit_claim) {
+			($taker_claim) = grep { pad_id($_->{'id'} // '') eq $explicit_claim } read_claims($board);
+		}
+		else {
+			$taker_claim = find_worktree_claim($board, $root);
+		}
+		my $my_shared = (($taker_claim && $taker_claim->{'shared'}) || $opt{'shared'}) ? 1 : 0;
+		my $shared_coedit = 0;
 		if ($st =~ /^(?:claimed|planning|building|testing)$/ && !$opt{'force'}) {
 			my $by = $job->{'claimed_by'} // '';
 			my $wt = norm_path($job->{'worktree'} // '');
@@ -2202,21 +2228,27 @@ sub cmd_take {
 				|| (defined $explicit_claim && length $explicit_claim && length $jc && pad_id($jc) eq $explicit_claim)
 				|| (length $thread && (($job->{'thread'} // '') eq $thread));
 			if (!$same) {
-				# A holder whose worktree is gone or whose pulse lease ran out is
-				# not still doing the work: say so, so the agent knows --force is
-				# the supported path for stale work.
-				my $holder_stale = 1;
-				my $hw = $job->{'worktree'} // '';
-				if (length $hw && -d $hw) {
-					my ($hc) = defined $jc && length $jc ? (grep { pad_id($_->{'id'} // '') eq pad_id($jc) } read_claims($board)) : ();
-					$holder_stale = 0 if $hc && !take_claim_stale($hc);
-					$holder_stale = 0 if !$hc && $job->{'claimed_at'} && time - $job->{'claimed_at'} < $more_help;
+				if ($my_shared && length $jc) {
+					my ($hc) = grep { pad_id($_->{'id'} // '') eq pad_id($jc) } read_claims($board);
+					$shared_coedit = 1 if $hc && $hc->{'shared'} && !take_claim_stale($hc);
 				}
-				my $hint = $holder_stale
-					? " (its holder looks stale: worktree gone or pulse expired; run agent_claim.pl adopt --id $id --job $id or pass --force)"
-					: '';
-				fail(1, "job $id is already $st by " . (length $by ? $by : 'another agent')
-					. (length $wt ? " in worktree $wt" : '') . "; pass --force to take it over$hint");
+				if (!$shared_coedit) {
+					# A holder whose worktree is gone or whose pulse lease ran out is
+					# not still doing the work: say so, so the agent knows --force is
+					# the supported path for stale work.
+					my $holder_stale = 1;
+					my $hw = $job->{'worktree'} // '';
+					if (length $hw && -d $hw) {
+						my ($hc) = defined $jc && length $jc ? (grep { pad_id($_->{'id'} // '') eq pad_id($jc) } read_claims($board)) : ();
+						$holder_stale = 0 if $hc && !take_claim_stale($hc);
+						$holder_stale = 0 if !$hc && $job->{'claimed_at'} && time - $job->{'claimed_at'} < $more_help;
+					}
+					my $hint = $holder_stale
+						? " (its holder looks stale: worktree gone or pulse expired; run agent_claim.pl adopt --id $id --job $id or pass --force)"
+						: '';
+					fail(1, "job $id is already $st by " . (length $by ? $by : 'another agent')
+						. (length $wt ? " in worktree $wt" : '') . "; pass --force to take it over$hint");
+				}
 			}
 		}
 		$claim_id = $explicit_claim;
@@ -2228,7 +2260,7 @@ sub cmd_take {
 		# path, or another agent's in-progress job with a shared code path,
 		# means this job is already covered. Refuse unless --force so the agent
 		# finds out now instead of after doing the job.
-		my @cover = take_other_cover($board, $job, \@jobs, $agent, $root, $claim_id, $thread);
+		my @cover = take_other_cover($board, $job, \@jobs, $agent, $root, $claim_id, $thread, undef, ($opt{'shared'} || $my_shared));
 		if (@cover) {
 			my $why = join('; ', map { $_->{'reason'} . ($_->{'worktree'} ? " in worktree $_->{'worktree'}" : '') } @cover);
 			if (!$opt{'force'}) {
@@ -2249,15 +2281,23 @@ sub cmd_take {
 			@displaced = @cover;
 		}
 		my $now = time;
-		$job->{'status'}     = $phase;
-		$job->{'claimed_by'} = $agent;
-		$job->{'claimed_at'} = $job->{'claimed_at'} || $now;
-		$job->{'first_claimed_at'} = $job->{'first_claimed_at'} || $job->{'claimed_at'};
-		$job->{'updated_at'} = $now;
-		$job->{'worktree'}   = $root;
-		$job->{'branch'}     = $branch if length $branch;
-		$job->{'claim_id'}   = $claim_id if defined $claim_id;
-		write_job($jdir, $job);
+		if ($shared_coedit) {
+			# A shared co-edit links the holder's slice without taking it over:
+			# keep the holder's ownership fields.
+			$job->{'updated_at'} = $now;
+			write_job($jdir, $job);
+		}
+		else {
+			$job->{'status'}     = $phase;
+			$job->{'claimed_by'} = $agent;
+			$job->{'claimed_at'} = $job->{'claimed_at'} || $now;
+			$job->{'first_claimed_at'} = $job->{'first_claimed_at'} || $job->{'claimed_at'};
+			$job->{'updated_at'} = $now;
+			$job->{'worktree'}   = $root;
+			$job->{'branch'}     = $branch if length $branch;
+			$job->{'claim_id'}   = $claim_id if defined $claim_id;
+			write_job($jdir, $job);
+		}
 	});
 
 	if (@displaced) {

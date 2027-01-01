@@ -1260,7 +1260,7 @@ sub cmd_claim {
 	my $guard_wt = $root;
 	my $guard_claim_id;
 	my ($pre_mine, $pre_existing);
-	my ($slice_action, $slice_job_id, $slice_force, $slice_guard_args, $want_job);
+	my ($slice_action, $slice_job_id, $slice_force, $slice_guard_args, $want_job, $slice_shared);
 	if ($slice_mode) {
 		my @pre = read_claims($dir);
 		if (defined $opt{'id'} && length $opt{'id'}) {
@@ -1279,6 +1279,14 @@ sub cmd_claim {
 		my @gargv = ('guard', '--agent', $agent, '--worktree', $guard_wt, '--json');
 		push @gargv, '--claim', $guard_claim_id if defined $guard_claim_id && length $guard_claim_id;
 		push @gargv, '--force' if $opt{'force'};
+		# Pass the claim's shared co-edit opt-in to the slice guard so a NEW
+		# shared claim is recognised before its record reaches disk (the guard
+		# reads the stored flag only for an existing claim).
+		my $guard_shared = defined $opt{'shared'}
+			? ($opt{'shared'} ? 1 : 0)
+			: ($pre_mine ? ($pre_mine->{'shared'} ? 1 : 0) : 0);
+		push @gargv, '--shared' if $guard_shared;
+		$slice_shared = $guard_shared;
 		push @gargv, '--thread', "$opt{'thread'}" if defined $opt{'thread'} && length $opt{'thread'};
 		if (defined $want_job && length $want_job) {
 			push @gargv, '--job', $want_job;
@@ -1463,6 +1471,7 @@ sub cmd_claim {
 		}
 		my @targv = ('take', '--id', $slice_job_id, '--claim', ($claim->{'id'} // ''),
 			'--agent', ($claim->{'agent'} // $agent), '--json');
+		push @targv, '--shared' if $slice_shared;
 		push @targv, '--thread', "$opt{'thread'}" if defined $opt{'thread'} && length $opt{'thread'};
 		push @targv, '--force' if $slice_force;
 		my ($tcode, $tdata, $traw) = run_jobs_json($root, $jobs_script, @targv);

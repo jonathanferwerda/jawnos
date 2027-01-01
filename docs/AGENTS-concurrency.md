@@ -128,7 +128,7 @@ worktree and paths the way `jawnos_write` names them:
   would be allowed, and even when both sides pass `--shared`. `list --verbose` shows `exclusive: yes`,
   `check`/`warn` name the holder, and `--no-exclusive` turns it off on a refresh.
 - **Shared co-editing is opt-in.** A claim with `--shared` marks its paths for concurrent work;
-  another claim may overlap only when both sides carry `--shared` (the second claim passes it too).
+  another claim may overlap only when both sides carry `--shared` (the second claim passes it too); a new claim passes its --shared through the slice guard, links the shared holder's slice instead of posting a second one (take keeps the holder's ownership), and is not refused before its record reaches disk.
   `list --verbose` reports that overlap as `SHARED`, `check --shared` exits 0 with `shares shared path`, and
   one-sided `--shared` still refuses (the refusal points at `--shared`). `--no-shared` turns the
   opt-in off on a refresh. The overlap is still printed with the other claim, so each agent sees

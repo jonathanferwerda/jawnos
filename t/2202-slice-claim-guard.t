@@ -446,8 +446,9 @@ is($rc, 1, 'take still refuses another holder job');
 like($out . $err, qr/holder looks stale/, 'the refusal says the holder looks stale');
 like($out . $err, qr/--force/, 'the stale refusal points at --force');
 # 10. A shared co-edit claim (both sides --shared) does not cover a path.
-# The second claim needs --force past the job-board slice guard (as on the real
-# board), then the take/guard cover ignores both shared claims.
+# The second claim is honoured by the job-board slice guard without --force
+# (agent_claim.pl passes the incoming --shared), and the take/guard cover
+# ignores both shared claims.
 put_file("$repo/lib/SharedCover.pm", "package SharedCover;\n1;\n");
 git_in($repo, 'add', 'lib/SharedCover.pm');
 git_in($repo, 'commit', '-q', '-m', 'shared cover fixture');
@@ -460,11 +461,14 @@ my $ten = "$repo/.worktrees/ten";
 ($rc, $out, $err) = claim_cmd($nine, 'claim', '--goal', 'shared cover first',
 	'--paths', 'lib/SharedCover.pm', '--task', 'shared-cover-first', '--agent', 'agent-f', '--shared');
 is($rc, 0, 'first shared claim succeeds') or diag("$out$err");
+my ($nine_claim) = grep { ($_->{'worktree'} // '') eq $nine } map { json_file($_) } glob("$claims/*.json");
+ok($nine_claim && $nine_claim->{'job_id'}, 'first shared claim links a slice');
 ($rc, $out, $err) = claim_cmd($ten, 'claim', '--goal', 'shared cover second',
-	'--paths', 'lib/SharedCover.pm', '--task', 'shared-cover-second', '--agent', 'agent-h', '--shared', '--force');
-is($rc, 0, 'shared co-edit claim on the same path succeeds') or diag("$out$err");
+	'--paths', 'lib/SharedCover.pm', '--task', 'shared-cover-second', '--agent', 'agent-h', '--shared');
+is($rc, 0, 'shared co-edit claim on the same path succeeds without --force') or diag("$out$err");
 my ($ten_claim) = grep { ($_->{'worktree'} // '') eq $ten } map { json_file($_) } glob("$claims/*.json");
 ok($ten_claim && $ten_claim->{'id'}, 'second shared claim id found');
+is($ten_claim->{'job_id'}, $nine_claim->{'job_id'}, 'shared co-edit claim links the shared holder slice instead of posting a second one');
 ($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'shared cover job',
 	'--paths', 'lib/SharedCover.pm', '--task', 'shared-cover-job', '--agent', 'agent-g');
 my $scj = JSON::PP->new->utf8->decode($out)->{job}{id};
