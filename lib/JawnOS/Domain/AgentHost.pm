@@ -230,19 +230,20 @@ sub agent_host_forward {
 		# The eval swallowed why the transport died (a connect or inactivity
 		# timeout, a refused or reset connection), so every failure read as
 		# the bare "the peer did not answer" a person could not act on (job
-		# 00001341). Keep the raw cause for the log and name the plain reason
-		# in the error line the caller renders.
+		# 00001341). Name only a mapped plain reason to the person; keep a
+		# short class token - never the raw exception text, which can carry a
+		# URL, host/port or a ticket - for the server log (review note).
 		$died =~ s/\s+/ /g;
 		$died =~ s/^\s+|\s+$//g;
-		my $why = '';
-		if ($died =~ /connect.?timeout|connect.*timed out/i) { $why = 'could not connect in time' }
-		elsif ($died =~ /inactivity.?timeout|timed out/i) { $why = 'went quiet before it answered' }
-		elsif ($died =~ /refused/i) { $why = 'refused the connection' }
-		elsif ($died =~ /reset|closed|broken pipe|EOF/i) { $why = 'closed the connection' }
-		elsif (length $died) { $why = substr($died, 0, 120) }
+		my $why = 'could not reach it';
+		my $class = 'transport_error';
+		if ($died =~ /connect.?timeout|connect.*timed out/i) { $why = 'could not connect in time'; $class = 'connect_timeout' }
+		elsif ($died =~ /inactivity.?timeout|timed out/i) { $why = 'went quiet before it answered'; $class = 'inactivity_timeout' }
+		elsif ($died =~ /refused/i) { $why = 'refused the connection'; $class = 'refused' }
+		elsif ($died =~ /reset|closed|broken pipe|EOF/i) { $why = 'closed the connection'; $class = 'closed' }
 		return {
-			error => 'the peer did not answer' . (length $why ? " ($why)" : ''),
-			cause => $died,
+			error => 'the peer did not answer (' . $why . ')',
+			cause => $class,
 		};
 	}
 	my $code = $res->code // 0;

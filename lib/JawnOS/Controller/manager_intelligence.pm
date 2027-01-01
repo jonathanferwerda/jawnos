@@ -601,10 +601,12 @@ sub _claims_team_forward {
 	}
 	elsif (ref $reply eq 'HASH' && length($reply->{'error'} // '')) {
 		$ans = { ok => 0, error => $reply->{'error'} };
+		# The cause is a short class token from agent_host_forward (never raw
+		# transport text); keep only word characters so the log cannot carry a
+		# URL, host or ticket (review note).
 		my $cause = $reply->{'cause'} // '';
-		$cause =~ s/\s+/ /g;
-		$cause =~ s/^\s+|\s+$//g;
-		$cause = substr($cause, 0, 160) if length($cause) > 160;
+		$cause =~ s/[^A-Za-z0-9_]//g;
+		$cause = substr($cause, 0, 40) if length($cause) > 40;
 		eval {
 			$c->app->log->warn('claims relay ' . $op . ' to ' . $host . ' failed: ' . $reply->{'error'} . (length $cause ? ' [' . $cause . ']' : ''));
 		};

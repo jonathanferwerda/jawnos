@@ -146,7 +146,7 @@ my $forward_body = sub_body($agenthost, 'agent_host_forward');
 like($forward_body, qr/connect_timeout/, 'a forward can bound its connect time');
 like($forward_body, qr/request_timeout/, 'a forward can bound its request time');
 like($forward_body, qr/\$opts->\{'inactivity_timeout'\}/, 'an unset inactivity timeout keeps the old ten seconds');
-like($forward_body, qr/cause\s*=>\s*\$died/, 'a dead forward keeps the transport cause and names the plain reason');
+like($forward_body, qr/cause\s*=>\s*\$class/, 'a dead forward keeps a short cause class and names the plain reason');
 
 my $host_rows = sub_body($agenthost, 'agent_host_rows');
 like($host_rows, qr/agent_host_default/, 'the host rows read the default');
@@ -386,32 +386,45 @@ like($list, qr/agent_conversation/, 'for the agent conversation table');
 
 # A transport that dies (connect or inactivity timeout, a refused or reset
 # connection) used to collapse to the bare "the peer did not answer" and the
-# eval error was thrown away (job 00001341). The answer now names the plain
-# reason and keeps the raw cause for the caller's log.
+# eval error was thrown away (job 00001341). The answer now names a mapped
+# plain reason and keeps only a short cause class for the log - never the raw
+# exception text, which can carry a URL, host or ticket (review note).
 {
 	package FakeDeadUA;
-	sub new { bless {}, $_[0] }
+	sub new { bless { mode => $_[1] }, $_[0] }
 	sub inactivity_timeout { return $_[0] }
 	sub connect_timeout { return $_[0] }
 	sub request_timeout { return $_[0] }
-	sub get { die "Connect timeout\n" }
-	sub post { die "Inactivity timeout\n" }
+	sub get {
+		my $self = shift;
+		die "Odd hiccup at https://user:sekret\@peer.example:45545/manager (Bearer sekret)\n" if ($self->{'mode'} // '') eq 'odd';
+		die "Connect timeout for https://user:sekret\@peer.example:45545/manager (Bearer sekret)\n";
+	}
+	sub post { die "Inactivity timeout for https://user:sekret\@peer.example:45545/manager (Bearer sekret)\n" }
 
 	package main;
 	my $row = { uuid => 'u-peer', signatorial => 'peer', manager => 'https://peer.example:45545/manager' };
 	local *subs::agent_host_sig = sub { 'me' };
 	local *subs::db_select = sub { FakePeerRows->new([ $row ]) };
-	local *subs::peer_useragent = sub { return (FakeDeadUA->new, { manager => $row->{'manager'} }) };
 	local *subs::peer_manager_base = sub { return 'https://peer.example:45545' };
 
+	local *subs::peer_useragent = sub { return (FakeDeadUA->new('connect'), { manager => $row->{'manager'} }) };
 	my $dead = &subs::agent_host_forward('peer', 'get', '/manager/agent/host/run', {});
 	like($dead->{'error'} // '', qr/the peer did not answer/, 'a transport death still says the peer did not answer');
 	like($dead->{'error'} // '', qr/could not connect in time/, 'and names the connect timeout in plain words');
-	like($dead->{'cause'} // '', qr/Connect timeout/, 'the raw cause is kept for the caller to log');
+	is($dead->{'cause'}, 'connect_timeout', 'the cause is a short class, not the raw exception');
+	unlike(($dead->{'error'} // '') . ' ' . ($dead->{'cause'} // ''), qr/sekret|peer\.example|Bearer|Connect timeout|hiccup/, 'the error and cause carry no raw URL, host, ticket or transport text');
 
+	local *subs::peer_useragent = sub { return (FakeDeadUA->new('idle'), { manager => $row->{'manager'} }) };
 	my $slow = &subs::agent_host_forward('peer', 'post', '/manager/agent/host/claims', {});
 	like($slow->{'error'} // '', qr/went quiet before it answered/, 'an inactivity timeout reads as the peer going quiet');
-	like($slow->{'cause'} // '', qr/Inactivity timeout/, 'and its raw cause rides along');
+	is($slow->{'cause'}, 'inactivity_timeout', 'and its cause is the inactivity class');
+
+	local *subs::peer_useragent = sub { return (FakeDeadUA->new('odd'), { manager => $row->{'manager'} }) };
+	my $odd = &subs::agent_host_forward('peer', 'get', '/manager/agent/host/run', {});
+	like($odd->{'error'} // '', qr/the peer did not answer \(could not reach it\)/, 'an unknown transport failure gets the neutral fallback');
+	is($odd->{'cause'}, 'transport_error', 'and the generic class');
+	unlike(($odd->{'error'} // '') . ' ' . ($odd->{'cause'} // ''), qr/sekret|peer\.example|hiccup|Bearer/, 'never the raw exception text');
 }
 
 done_testing();
