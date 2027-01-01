@@ -157,6 +157,12 @@ like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn apply_where\(/, 'M
 like(slurp("$crate/src/lib.rs"), qr/fn search_matched_rows\(/, 'FTS search rows are shared with the limit pushdown');
 like(slurp("$crate/../jawnql-fts/src/fts_scan.rs"), qr/binary_search_by_key/, 'the FTS scan finds matched rows by rowid binary search');
 like(slurp("$crate/src/lib.rs"), qr/rowids_sorted/, 'content rowid sortedness is cached at build time');
+like($lib, qr/fn streaming_aggregate</, 'streaming group-by aggregate evaluation is present');
+like(
+	slurp("$crate/src/aggregate.rs"),
+	qr/fn group_concat_members_follow_scan_order_within_sorted_groups/,
+	'group_concat scan-order members within key-sorted groups is pinned'
+);
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

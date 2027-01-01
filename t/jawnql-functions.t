@@ -45,6 +45,9 @@ like($lib, qr/pub fn parse_time_string\(/, 'SQLite time-string parsing is public
 like($lib, qr/date_time_strings_unixepoch_and_modifiers/, 'the date/time string and modifier test is pinned');
 like($lib, qr/json_extract/, 'JSON1 extract is present');
 like($lib, qr/pub fn aggregate_group_concat\(/, 'group_concat aggregate is public');
+like($lib, qr/struct SqliteSum/, 'SQLite Kahan-Babuska-Neumaier summation is used for sum/total/avg');
+like($lib, qr/fn kahan_step_int64\(/, 'large integers split on a 16384 boundary like SQLite');
+like($lib, qr/fn aggregate_sum_matches_sqlite_kahan_babuska_neumaier/, 'the Kahan-Babuska-Neumaier sum test is pinned');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

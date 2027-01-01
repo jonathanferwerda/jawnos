@@ -1872,54 +1872,125 @@ pub fn aggregate_count(values: &[Value]) -> Value {
     Value::Int(values.iter().filter(|v| !v.is_null()).count() as i64)
 }
 
-/// `sum`: INTEGER when every non-null input is integer, REAL once any
-/// REAL (or text cast) appears, NULL over no non-null rows.
-pub fn aggregate_sum(values: &[Value]) -> Value {
-    let present: Vec<&Value> = values.iter().filter(|v| !v.is_null()).collect();
-    if present.is_empty() {
-        return Value::Null;
+/// SQLite's `SumCtx`: Kahan-Babuska-Neumaier compensated summation, the
+/// algorithm SQLite 3.44+ uses for `sum()`, `total()` and `avg()` so a
+/// floating-point result keeps the accurate last digits SQLite reports.
+struct SqliteSum {
+    r_sum: f64,
+    r_err: f64,
+    i_sum: i64,
+    count: i64,
+    approx: bool,
+    overflow: bool,
+}
+
+impl SqliteSum {
+    fn new() -> Self {
+        SqliteSum {
+            r_sum: 0.0,
+            r_err: 0.0,
+            i_sum: 0,
+            count: 0,
+            approx: false,
+            overflow: false,
+        }
     }
-    if present.iter().all(|v| matches!(v, Value::Int(_))) {
-        let mut int_sum: i64 = 0;
-        let mut overflow = false;
-        for value in &present {
-            if let Value::Int(v) = value {
-                match int_sum.checked_add(*v) {
-                    Some(next) => int_sum = next,
-                    None => overflow = true,
+
+    fn kahan_step(&mut self, r: f64) {
+        let s = self.r_sum;
+        let t = s + r;
+        if s.abs() > r.abs() {
+            self.r_err += (s - t) + r;
+        } else {
+            self.r_err += (r - t) + s;
+        }
+        self.r_sum = t;
+    }
+
+    /// SQLite's `kahanBabuskaNeumaierStepInt64`: a large integer is split on a
+    /// 16384 boundary so both halves are exact doubles before the step.
+    fn kahan_step_int64(&mut self, v: i64) {
+        if v <= -4_503_599_627_370_496 || v >= 4_503_599_627_370_496 {
+            let small = v % 16384;
+            let big = v - small;
+            self.kahan_step(big as f64);
+            self.kahan_step(small as f64);
+        } else {
+            self.kahan_step(v as f64);
+        }
+    }
+
+    fn step(&mut self, value: &Value) {
+        match value {
+            Value::Null => {}
+            Value::Int(v) => {
+                self.count += 1;
+                if !self.approx && !self.overflow {
+                    match self.i_sum.checked_add(*v) {
+                        Some(next) => self.i_sum = next,
+                        None => self.overflow = true,
+                    }
                 }
+                self.kahan_step_int64(*v);
+            }
+            other => {
+                self.count += 1;
+                if !self.approx {
+                    self.approx = true;
+                    self.overflow = false;
+                }
+                self.kahan_step(other.as_f64().unwrap_or(0.0));
             }
         }
-        if !overflow {
-            return Value::Int(int_sum);
-        }
     }
-    Value::Real(
-        present
-            .iter()
-            .map(|v| v.as_f64().unwrap_or(0.0))
-            .sum(),
-    )
+
+    fn real_total(&self) -> f64 {
+        self.r_sum + self.r_err
+    }
 }
 
-/// `total`: like `sum` but always REAL and 0.0 over no rows.
-pub fn aggregate_total(values: &[Value]) -> Value {
-    let total: f64 = values
-        .iter()
-        .filter(|v| !v.is_null())
-        .map(|v| v.as_f64().unwrap_or(0.0))
-        .sum();
-    Value::Real(total)
-}
-
-/// `avg`: REAL mean of non-null rows, NULL over none.
-pub fn aggregate_avg(values: &[Value]) -> Value {
-    let present: Vec<&Value> = values.iter().filter(|v| !v.is_null()).collect();
-    if present.is_empty() {
+/// `sum`: INTEGER when every non-null input is integer, REAL once any
+/// REAL (or text cast) appears, NULL over no non-null rows. REAL inputs use
+/// SQLite's Kahan-Babuska-Neumaier summation so the result matches SQLite's
+/// last digits (the exact sum of `cast(debit as real) - cast(credit as real)`
+/// rows). An integer sum that overflows keeps the historical REAL fallback
+/// (now compensated) where SQLite raises `integer overflow`.
+pub fn aggregate_sum(values: &[Value]) -> Value {
+    let mut sum = SqliteSum::new();
+    for value in values {
+        sum.step(value);
+    }
+    if sum.count == 0 {
         return Value::Null;
     }
-    let sum: f64 = present.iter().map(|v| v.as_f64().unwrap_or(0.0)).sum();
-    Value::Real(sum / present.len() as f64)
+    if sum.approx || sum.overflow {
+        Value::Real(sum.real_total())
+    } else {
+        Value::Int(sum.i_sum)
+    }
+}
+
+/// `total`: like `sum` but always REAL and 0.0 over no rows, using the same
+/// Kahan-Babuska-Neumaier accumulation.
+pub fn aggregate_total(values: &[Value]) -> Value {
+    let mut sum = SqliteSum::new();
+    for value in values {
+        sum.step(value);
+    }
+    Value::Real(sum.real_total())
+}
+
+/// `avg`: REAL mean of non-null rows, NULL over none, of the compensated
+/// Kahan-Babuska-Neumaier sum divided by the non-null count (like SQLite).
+pub fn aggregate_avg(values: &[Value]) -> Value {
+    let mut sum = SqliteSum::new();
+    for value in values {
+        sum.step(value);
+    }
+    if sum.count == 0 {
+        return Value::Null;
+    }
+    Value::Real(sum.real_total() / sum.count as f64)
 }
 
 /// `min`: smallest non-null value by SQLite ordering, NULL over none.
@@ -2202,8 +2273,7 @@ mod tests {
     }
 
     #[test]
-    fn aggregates_empty_set_rules() {
-        let empty: Vec<Value> = vec![];
+    fn aggregates_empty_set_rules() {        let empty: Vec<Value> = vec![];
         assert_eq!(aggregate_count(&empty), Value::Int(0));
         assert_eq!(aggregate_sum(&empty), Value::Null);
         assert_eq!(aggregate_total(&empty), Value::Real(0.0));
@@ -2227,6 +2297,45 @@ mod tests {
             eval_aggregate("median", &ints).unwrap_err().code(),
             "FUNC_UNKNOWN_FUNCTION"
         );
+    }
+
+    #[test]
+    fn aggregate_sum_matches_sqlite_kahan_babuska_neumaier() {
+        let reals = vec![Value::Real(0.1), Value::Real(0.2), Value::Real(0.3)];
+        // Naive f64 addition gives 0.6000000000000001; SQLite reports 0.6.
+        assert_eq!(aggregate_sum(&reals), Value::Real(0.6));
+        assert_eq!(aggregate_total(&reals), Value::Real(0.6));
+        // SQLite's avg divides the compensated sum by the count: 0.6/3.0.
+        assert_eq!(aggregate_avg(&reals), Value::Real(0.6f64 / 3.0));
+        assert_ne!(
+            aggregate_sum(&reals),
+            Value::Real(0.1f64 + 0.2f64 + 0.3f64),
+            "the compensated sum differs from naive left-to-right addition"
+        );
+
+        // SQLite probes (3.46/3.50): 1.0e16 + 0.1 + 0.2 + 0.3 = 1.0e16;
+        // 9007199254740993 + 0.1 + 0.2 = 9007199254740994.
+        let big = vec![
+            Value::Real(1.0e16),
+            Value::Real(0.1),
+            Value::Real(0.2),
+            Value::Real(0.3),
+        ];
+        assert_eq!(aggregate_sum(&big), Value::Real(1.0e16));
+        let split_int = vec![Value::Int(9_007_199_254_740_993), Value::Real(0.1), Value::Real(0.2)];
+        assert_eq!(aggregate_sum(&split_int), Value::Real(9_007_199_254_740_994.0));
+        let huge_mixed = vec![Value::Int(i64::MAX), Value::Real(0.5)];
+        assert_eq!(aggregate_sum(&huge_mixed), Value::Real(9.223372036854776e18));
+
+        // Integer-only sums stay INTEGER; mixed int+real is REAL.
+        assert_eq!(aggregate_sum(&[Value::Int(1), Value::Int(2)]), Value::Int(3));
+        assert_eq!(aggregate_sum(&[Value::Int(1), Value::Real(0.5)]), Value::Real(1.5));
+        // Integer overflow keeps the compensated REAL fallback.
+        let overflow = vec![Value::Int(i64::MAX), Value::Int(1)];
+        match aggregate_sum(&overflow) {
+            Value::Real(v) => assert_eq!(v, 9223372036854775808.0),
+            other => panic!("expected a REAL overflow fallback, got {:?}", other),
+        }
     }
 
     #[test]

@@ -96,6 +96,40 @@ mod tests {
     }
 
     #[test]
+    fn group_concat_members_follow_scan_order_within_sorted_groups() {
+        // SQLite accumulates group_concat in scan order; the executor scans
+        // rows in row order and keeps that order inside each key-sorted group
+        // (job 00001198). On the sampled house query SQLite 3.46.1 scans index
+        // idx11_appts (app, server_time, status) instead, so its member order
+        // follows that index; the allowance is recorded in the scorecard.
+        let rows = vec![
+            vec![Value::Int(10), t("a"), Value::Int(3)],
+            vec![Value::Int(20), t("a"), Value::Int(3)],
+            vec![Value::Int(3), t("a"), Value::Int(1)],
+            vec![Value::Int(11), t("a"), Value::Int(3)],
+            vec![Value::Int(21), t("b"), Value::Int(2)],
+        ];
+        let out = aggregate_rows(
+            &rows,
+            &vec![Expr::Column(1), Expr::Column(2)],
+            &vec![
+                AggArg { func: "count".to_string(), arg: None },
+                AggArg { func: "group_concat".to_string(), arg: Some(Expr::Column(0)) },
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            vec![
+                vec![t("a"), Value::Int(1), Value::Int(1), t("3")],
+                vec![t("a"), Value::Int(3), Value::Int(3), t("10,20,11")],
+                vec![t("b"), Value::Int(2), Value::Int(1), t("21")],
+            ],
+            "groups are key-sorted and group_concat keeps scan order within a group"
+        );
+    }
+
+    #[test]
     fn group_by_expression_and_typed_aggregate_arguments() {
         let plan_group = vec![Expr::Column(3)];
         let specs = vec![
