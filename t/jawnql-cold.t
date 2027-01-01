@@ -6,6 +6,7 @@
 #            with predicate pruning, column projection scans, the delta
 #            overlay (updates/tombstones), segment bytes round-trip, and a
 #            threshold/readiness-gated per-collection enablement registry,
+#            the live registry enabling only the measured power_bucket profile,
 #            plus the crate's unit tests.
 
 use strict;
@@ -68,6 +69,12 @@ like($lib, qr/pub fn append_batched\(/, 'batched segment sealing is public');
 like($lib, qr/pub struct ColdWriter/, 'the buffered cold writer is public');
 like($lib, qr/fn declared_types_map_to_cold_kinds/, 'a crate test pins the declared-type mapping');
 like($lib, qr/fn cold_writer_batches_flushes_and_matches_plain_scan/, 'a crate test pins the writer batching/flush/overlay path');
+like($lib, qr/pub const LIVE_COLD_COLLECTION: &str = "power_bucket";/, 'the live enablement names power_bucket');
+like($lib, qr/pub const POWER_BUCKET_LIVE_PROFILE: CollectionProfile = CollectionProfile \{/, 'the measured live profile is a public constant');
+like($lib, qr/pub fn live\(\) -> Self/, 'the live enablement registry constructor is public');
+like($lib, qr/pub fn enabled\(&self, collection: &str\)/, 'the registry exposes the enabled record accessor');
+like($lib, qr/fn live_registry_enables_only_the_measured_power_bucket/, 'a crate test pins the live registry contents');
+like($lib, qr/fn live_profile_meets_the_policy_floor_and_minimum/, 'a crate test pins the live profile against the policy');
 
 # The reproducible cold profile (job 00000884): scripts/jawnql_bench.pl
 # exports the append-only collections from a read-only copy, runs the crate
@@ -82,6 +89,8 @@ like($bench, qr/'--example', 'measure'/, 'the profile runs the crate measure exa
 like($bench, qr/JQCOLDEXP1/, 'the exporter writes the JQCOLDEXP1 container');
 like($bench, qr/\[redacted\]/, 'house identity/credential column names are redacted in the encoding detail');
 like($scorecard, qr/jawnql-cold-profile\/1/, 'the scorecard records the reproducible cold profile');
+like($scorecard, qr/4,083 rows/, 'the scorecard records the fresh power_bucket measurement');
+like($doc, qr/ColdEnablement::live\(\)/, 'docs/jawnql.md records the live enablement increment');
 like($scorecard, qr/\| 8b \| /, 'the scorecard auto block carries the slice 8b row');
 like($doc, qr/--cold-profile/, 'docs/jawnql.md names the reproducible cold profile');
 

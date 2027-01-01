@@ -1325,6 +1325,16 @@ impl CollectionProfile {
     }
 }
 
+/// The one collection enabled live from the measured profile (slice 8b).
+pub const LIVE_COLD_COLLECTION: &str = "power_bucket";
+
+/// Fresh measured profile for `power_bucket` on the live house copy
+/// (2026-12-31, job 00000714): 4,083 rows, cold/plain 0.4520.
+pub const POWER_BUCKET_LIVE_PROFILE: CollectionProfile = CollectionProfile {
+    rows: 4_083,
+    cold_over_plain: 0.4520,
+};
+
 /// The measurement-only recommendation used by the cold profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColdRecommendation {
@@ -1581,6 +1591,24 @@ impl ColdEnablement {
         Self::default()
     }
 
+    /// Live registry for slice 8b: enable exactly the measured `power_bucket`
+    /// profile once every readiness gate is ready. Other enable candidates
+    /// (`window_events`, `continent`, ...) stay out of the live registry.
+    pub fn live() -> Self {
+        let mut registry = Self::new();
+        let decision = ColdPolicy::default().evaluate(
+            LIVE_COLD_COLLECTION,
+            POWER_BUCKET_LIVE_PROFILE,
+            CollectionReadiness::all_ready(),
+        );
+        if decision.can_enable() {
+            registry
+                .enable(decision)
+                .expect("measured power_bucket profile meets the cold policy");
+        }
+        registry
+    }
+
     /// Enable a collection only when its decision has no blockers.
     pub fn enable(
         &mut self,
@@ -1611,6 +1639,11 @@ impl ColdEnablement {
     /// Enabled collection names in stable lexicographic order.
     pub fn names(&self) -> Vec<String> {
         self.enabled.keys().cloned().collect()
+    }
+
+    /// Accessor for an enabled collection's measured record.
+    pub fn enabled(&self, collection: &str) -> Option<&EnabledColdCollection> {
+        self.enabled.get(collection)
     }
 }
 
@@ -1736,6 +1769,46 @@ mod policy_tests {
         let mut registry = ColdEnablement::new();
         assert!(registry.enable(decision).is_err());
         assert!(registry.names().is_empty());
+    }
+
+    #[test]
+    fn live_registry_enables_only_the_measured_power_bucket() {
+        let registry = ColdEnablement::live();
+        assert_eq!(registry.names(), vec![LIVE_COLD_COLLECTION.to_string()]);
+        assert!(registry.is_enabled("power_bucket"));
+        for other in DOCUMENTED_COLLECTIONS {
+            if *other != LIVE_COLD_COLLECTION {
+                assert!(!registry.is_enabled(other), "{other} must stay out");
+            }
+        }
+        assert!(!registry.is_enabled("window_events"));
+        assert!(!registry.is_enabled("continent"));
+        let record = registry.enabled("power_bucket").unwrap();
+        assert_eq!(record.name, "power_bucket");
+        assert_eq!(record.rows, 4_083);
+        assert_eq!(record.cold_over_plain, 0.4520);
+        assert!(registry.enabled("window_events").is_none());
+    }
+
+    #[test]
+    fn live_profile_meets_the_policy_floor_and_minimum() {
+        let policy = ColdPolicy::default();
+        assert!(POWER_BUCKET_LIVE_PROFILE.rows >= policy.min_rows);
+        assert!(POWER_BUCKET_LIVE_PROFILE.cold_over_plain <= policy.max_cold_over_plain);
+        assert_eq!(
+            policy.recommendation(POWER_BUCKET_LIVE_PROFILE),
+            ColdRecommendation::EnableCandidate
+        );
+        assert_eq!(POWER_BUCKET_LIVE_PROFILE.rows, 4_083);
+        assert_eq!(POWER_BUCKET_LIVE_PROFILE.cold_over_plain, 0.4520);
+        let decision = policy.evaluate(
+            LIVE_COLD_COLLECTION,
+            POWER_BUCKET_LIVE_PROFILE,
+            CollectionReadiness::all_ready(),
+        );
+        assert_eq!(decision.collection(), "power_bucket");
+        assert!(decision.can_enable());
+        assert!(decision.blockers().is_empty());
     }
 
     #[test]

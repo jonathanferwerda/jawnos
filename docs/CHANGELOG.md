@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8421 - jawnql slice 8b: live cold enablement for the measured power_bucket profile
 - v0.1.8420 - jawn-web 00001118: Locked-page mousemove dispatch — skip the JS event machinery when nothing listens + reuse the path
 - v0.1.8419 - jawnql slice 11: leaf retrieval index memory budget (job 00001119)
 - v0.1.8418 - jawnql docs truth-up: slice status table, phase-2 umbrella, dated status update and roadmap rows match the board (job 00001120)
