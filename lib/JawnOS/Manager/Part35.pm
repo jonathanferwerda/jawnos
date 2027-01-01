@@ -482,6 +482,24 @@ sub marker_sessions($app) {
 
 sub marker_session_store($session) {
 	my $timestamp = &subs::rightNow();
+	# A Marker autosave rebuilds the session hash from the form (action_44844) -
+	# it sends layers, name and thumbnail only - and would otherwise drop every
+	# other key another page stored on the same uuid. Design keeps its document
+	# in the session's design key, so keep any existing key the caller did not
+	# set; the caller's own keys still win.
+	if ($session->{'uuid'}) {
+		my $existing = eval {
+			my $q = &subs::db_query('select * from cache where app = ? and context = ? and subcontext = ?', 'marker', 'sessions', $session->{'uuid'});
+			my $row = $q && $q->hashes ? $q->hashes->[0] : undef;
+			return $row && $row->{'data'} ? decode_sereal $row->{'data'} : undef;
+		};
+		if (ref $existing eq 'HASH') {
+			foreach my $key (keys %{$existing}) {
+				next if exists $session->{$key};
+				$session->{$key} = $existing->{$key};
+			}
+		}
+	}
 	# One statement, so the autosave arriving twice at once - it fires every few
 	# seconds while drawing and again as the page goes away - cannot have both
 	# saves delete and then both insert. The second insert met the unique key,
@@ -491,7 +509,7 @@ sub marker_session_store($session) {
 	&subs::db_query(
 		'insert or replace into cache (uuid,app,context,subcontext,data,timestamp,server_time,warranty,device,ost) values (?,?,?,?,?,?,?,?,?,?)',
 		$session->{'uuid'}, 'marker', 'sessions', $session->{'uuid'},
-		encode_sereal $session, $timestamp, $timestamp,
+		encode_sereal($session), $timestamp, $timestamp,
 		&subs::ago_calc('-5y', $timestamp), '', $timestamp
 	);
 }

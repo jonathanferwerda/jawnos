@@ -169,6 +169,14 @@ built yet; they are proposed open work.
 
 **Estimate:** 5d
 
+**Status:** building — split for parallel work. **1a** is the app shell (template, route,
+controller, JS shell, lazy maps, help topic). **1b** is the shared project record:
+`lib/JawnOS/Domain/Design.pm` (`subs::design_document_v1`, `subs::design_load`,
+`subs::design_save`, `subs::design_pack_contract`, `subs::design_pack_validate`), the
+Design document v1 kept in the Marker session row's `design` key (a Marker autosave
+merges the existing session so it never drops that key), and the "Design this drawing" /
+`?session=<uuid>` handoff with Marker.
+
 - **App page:** add `templates/design.html.ep`, route `/manager/design`, registry entry and a
   help topic (`perl/help/topics_apps.pl`); JS `public/js/manager/design.js` + lazy parts
   (three.js and heavy editors loaded only when a view opens); the three lazy-app maps

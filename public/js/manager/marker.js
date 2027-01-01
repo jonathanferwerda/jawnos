@@ -728,6 +728,8 @@ function markerSessionUpload(options) {
 			timestamp: Date.now()
 		},
 		success: function(response) {
+			// a caller waiting on the new uuid (Design this drawing) runs first
+			if (typeof options.done === 'function') { options.done(response); }
 			if (options.silent) { return; }
 			if (response && response.uuid) { markerSessionUuid = response.uuid; }
 			markerSessionPanel(response ? response.sessions : undefined);
@@ -823,10 +825,21 @@ function markerSessionLoad(session_uuid, options) {
 // reopen the board in progress, so nothing painted is lost to a refresh -
 // the working copy first, then the newest named session. Nothing is restored
 // if the board already has work on it.
+// the shared project record a page names in the URL (?session=<uuid>), so
+// Design's "Open as drawing" returns to the same drawing
+function markerSessionFromUrl() {
+	var match = /[?&]session=([^&#]+)/.exec(window.location.search || '');
+	if (!match) { return ''; }
+	try { return decodeURIComponent(match[1].replace(/\+/g, ' ')); }
+	catch (e) { return match[1]; }
+}
+
 function markerSessionRestoreLast() {
 	if (markerSessionRestored) { return; }
 	if (markerHistory.length > 0) { return; }
 	markerSessionRestored = true;
+	var named = markerSessionFromUrl();
+	if (named) { markerSessionLoad(named); return; }
 	var working = markerWorkingUuid();
 	$.ajax({
 		url: '/manager/marker/session/load',
@@ -850,4 +863,29 @@ function markerSessionRestoreLast() {
 		}
 	});
 }
+
+// "Design this drawing": ensure the drawing is a session with a uuid, then
+// open Design on that shared project record. Design's "Open as drawing" comes
+// back here with ?session=<uuid>.
+function markerDesignDrawing() {
+	var go = function (uuid) {
+		if (!uuid) { return; }
+		window.location.href = '/manager/design?session=' + encodeURIComponent(uuid);
+	};
+	if (markerSessionUuid) { go(markerSessionUuid); return; }
+	if (!markerLayers || markerLayers.length == 0) {
+		window.location.href = '/manager/design';
+		return;
+	}
+	var name = markerSessionName || ('Design ' + new Date().toLocaleString());
+	markerSessionUpload({
+		name: name,
+		session_uuid: markerSessionUuid,
+		origin_uuid: markerSessionUuid,
+		origin_name: name,
+		done: function (response) { go(response && response.uuid); }
+	});
+}
+
+$(document).on('click', '.marker_design_drawing', function() { markerDesignDrawing(); });
 
