@@ -461,28 +461,33 @@ $(document).on('click', '.design_rules_run', function () {
 	});
 });
 $(document).on('click', '.design_variant_clone', function () {
-	var name = window.prompt(designT('Variant name'), 'variant ' + ((typeof designDoc === 'function' && designDoc().variants) ? designDoc().variants.length + 1 : 1));
-	if (!name) { return; }
-	designKernelCall('variant', { sub: 'clone', name: name }, function (response) {
-		if (!response || !response.ok) { designAnalysisMessage(designKernelError(response)); return; }
-		designAnalysisRenderVariants();
-		designAnalysisMessage(designT('Variant cloned.'));
+	var fallback = 'variant ' + ((typeof designDoc === 'function' && designDoc().variants) ? designDoc().variants.length + 1 : 1);
+	jawnosPrompt(designT('Variant name'), fallback, function (name) {
+		if (!name) { return; }
+		designKernelCall('variant', { sub: 'clone', name: name }, function (response) {
+			if (!response || !response.ok) { designAnalysisMessage(designKernelError(response)); return; }
+			designAnalysisRenderVariants();
+			designAnalysisMessage(designT('Variant cloned.'));
+		});
 	});
 });
 $(document).on('click', '.design_variant_set', function () {
-	var variant = window.prompt(designT('Variant name'), '');
-	if (!variant) { return; }
-	var param = window.prompt(designT('Parameter name'), '');
-	if (!param) { return; }
-	var raw = window.prompt(designT('New value or expression'), '');
-	if (raw == null || raw === '') { return; }
-	var extra = { sub: 'set_param', variant: variant, param: param };
-	if (/^=/.test(raw)) { extra.expr = raw.replace(/^=\s*/, ''); }
-	else { extra.value = raw; }
-	designKernelCall('variant', extra, function (response) {
-		if (!response || !response.ok) { designAnalysisMessage(designKernelError(response)); return; }
-		designAnalysisRenderVariants();
-		designAnalysisMessage(designT('Variant input set.'));
+	jawnosPrompt(designT('Variant name'), '', function (variant) {
+		if (!variant) { return; }
+		jawnosPrompt(designT('Parameter name'), '', function (param) {
+			if (!param) { return; }
+			jawnosPrompt(designT('New value or expression'), '', function (raw) {
+				if (raw == null || raw === '') { return; }
+				var extra = { sub: 'set_param', variant: variant, param: param };
+				if (/^=/.test(raw)) { extra.expr = raw.replace(/^=\s*/, ''); }
+				else { extra.value = raw; }
+				designKernelCall('variant', extra, function (response) {
+					if (!response || !response.ok) { designAnalysisMessage(designKernelError(response)); return; }
+					designAnalysisRenderVariants();
+					designAnalysisMessage(designT('Variant input set.'));
+				});
+			});
+		});
 	});
 });
 $(document).on('click', '.design_variant_compare', function () {
