@@ -295,6 +295,34 @@ Zone-map pruning is the CPU result: a predicate outside a segment's zone (`Gt(MA
 
 **Live enablement increment (2026-12-31, job 00000714).** A fresh `perl scripts/jawnql_bench.pl --db database/jawnos.db --cold-profile --cold-collections power_bucket --json` on a read-only copy of the live house database measured `power_bucket` at 4,083 rows, cold/plain 0.4520 (54.8% saved), full scan 108.53 ms -> projected 7.37 ms and a re-run 99.52 ms -> 4.27 ms (debug-build timing varies; rows, ratio and bytes are stable), pruned scan ~0.0000 ms with 0 segments decoded (0 rows), 734,195 segment bytes in 1 segment, recommendation `enable_candidate`. `ColdEnablement::live()` now evaluates `POWER_BUCKET_LIVE_PROFILE` (4,083 rows, 0.4520) with `CollectionReadiness::all_ready()` and the default policy, and enables exactly `LIVE_COLD_COLLECTION = "power_bucket"`; `ColdEnablement::enabled("power_bucket")` returns the enabled record and no other documented collection (`window_events`, `continent`, ...) enters the live registry. Crate tests pin the profile against the 1,000-row minimum and 0.875 floor and pin the live registry contents; `t/jawnql-cold.t` pins the API. The normal SQL surface round-trip stays pinned by `jawnql-exec`'s `cold_scan` `power_bucket` test (projection, filtering, ordering, NULL/boolean conversion, delta/tombstone overlay) with no change to `cold_scan.rs`. No gate regression: the scorecard's auto block (live `8b` row and the synthetic `8b-power-bucket-fixture` row) is not hand-edited and stays baseline/pending. Residual: the House `PowerLog` writer/domain hook is outside this crate's paths and remains open on 00000714.
 
+## Pooled VFS phase-1 measurement (decision 25, job 00001132) — 2026-12-31
+
+Prototype measurement with `engine/crates/jawnql-chunk/src/vfs.rs` and
+`cargo run --offline --manifest-path engine/Cargo.toml -p jawnql-chunk --example vfs_prototype`
+(debug build, this host). Deterministic media/archive tree: 8 files / 7 directories with recent and
+cold photos, video-like frames, archive photos, metadata JSONL and duplicate/conflict copies; the
+store is unencrypted so the measurement isolates dedupe and compression (slice-8 default chunker,
+>=12.5% `Auto` policy).
+
+| measure | value |
+|---|---:|
+| logical bytes (8 files, 436 chunk refs) | 6.062 MiB |
+| unique chunks | 299 |
+| unique plaintext bytes | 3.375 MiB |
+| stored bytes | 1.211 MiB |
+| dedupe saved | 2.688 MiB |
+| compression saved | 2.164 MiB |
+| total saved | 4.852 MiB (80.0% saved; stored/logical 0.200) |
+| leaf cache 4 MiB: fetched / hits / materialized | 299 chunks / 3.375 MiB, 100 hits, 3.875 MiB |
+| phone storage / recording floor | 128.000 GiB / 12.800 GiB = min(10%, 20 GiB) |
+| reservation: shortfall -> freed / evicted / protected / cached | 0.25 MiB -> 0.251 MiB / 60 chunks / 223 chunks / 3.124 MiB, met |
+
+The phone-space guarantee is the `min(10% storage, 20 GiB)` recording floor: a shortfall is covered by
+evicting cold, unpinned, non-recent chunks while recent/pinned/local-only chunks stay cached and
+readable offline. `lib/JawnOS/Domain/Archive.pm` and `File.pm` are unchanged (phase 2/3); envelope
+encryption overhead and FUSE projection are outside this phase-1 measurement, and the chunk-size
+sweep (`256 KiB`/`1 MiB`/`4 MiB`) is job 00001137. Pins: `t/jawnql-vfs.t` and `cargo test -p jawnql-chunk`.
+
 ## Per-slice scorecard rows
 
 Every slice adds a row with `--slice <n> --record` (the harness replaces the row with the

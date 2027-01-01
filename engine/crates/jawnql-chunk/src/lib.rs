@@ -45,6 +45,8 @@
 //! Hub query serving sits in the service slice; this crate supplies the
 //! role/hub ordering and the chunk store those roles move around.
 
+pub mod vfs;
+
 use hmac::{Hmac, Mac};
 use jawnql_crypto::{
     open as aead_open, seal_random as aead_seal_random, CipherSuite, FileDek,
@@ -757,6 +759,35 @@ impl ChunkStore {
     pub fn chunk_ids(&self) -> Vec<ChunkId> {
         self.chunks.keys().copied().collect()
     }
+
+    /// Whether the store currently holds this chunk.
+    pub fn has_chunk(&self, id: &ChunkId) -> bool {
+        self.chunks.contains_key(id)
+    }
+
+    /// Distinct plaintext bytes held after dedupe (before compression).
+    pub fn plain_bytes(&self) -> usize {
+        self.chunks.values().map(|c| c.plain_len).sum()
+    }
+
+    /// Read one chunk's plaintext back (leaf read-through fetch).
+    pub fn read_chunk(&self, id: &ChunkId) -> Result<Vec<u8>, ChunkError> {
+        let plain_len = self
+            .chunks
+            .get(id)
+            .map(|c| c.plain_len)
+            .ok_or(ChunkError::MissingChunk(*id))?;
+        let manifest = Manifest {
+            chunks: vec![ChunkRef {
+                id: *id,
+                stored_len: plain_len,
+                plain_len,
+                incompressible: false,
+            }],
+            total_len: plain_len,
+        };
+        self.read_blob(&manifest)
+    }
 }
 
 /// Per-collection placement.
@@ -876,6 +907,19 @@ impl BoundedCache {
         self.order.retain(|existing| existing != id);
         self.order.push_back(*id);
         true
+    }
+
+    /// Drop one cached chunk (explicit leaf eviction); returns its bytes.
+    pub fn remove(&mut self, id: &ChunkId) -> Option<usize> {
+        let size = self.sizes.remove(id)?;
+        self.total_bytes -= size;
+        self.order.retain(|existing| existing != id);
+        Some(size)
+    }
+
+    /// Cached chunk ids, least-recently-used first.
+    pub fn ids(&self) -> Vec<ChunkId> {
+        self.order.iter().copied().collect()
     }
 }
 

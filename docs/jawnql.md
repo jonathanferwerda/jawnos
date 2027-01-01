@@ -1169,6 +1169,25 @@ pooled placement and sync integration (slice 8/10 primitives), `archive_dir` pro
 phone leaf/pinning/outbox policy. Phase 3: FUSE/projection adapter and one app path (photo/video
 gallery) on VFS, then Backup/IDE files. Post-cutover to the jawnql default engine.
 
+**Phase 1 prototype (2026-12-31, job 00001132).** `engine/crates/jawnql-chunk/src/vfs.rs`
+implements the native schema as `VFS_NODE_COLUMNS`/`VFS_CHUNK_REF_COLUMNS` and `VFS_SCHEMA_SQL`
+(`vfs_node`, `vfs_chunk_ref`, the path-parent index `vfs_node_parent_name` and the chunk index
+`vfs_chunk_ref_chunk`), the `PooledVfs` store prototype (`put_file` chunks/dedupes/compresses a
+file into `vfs_node` + ordered `vfs_chunk_ref` rows, `read_file` reassembles it, `stats` measures
+storage saved) and the phone `LeafCache` (materialize-on-read `read_through`, `evict_cold`, and
+`reserve_recording_floor` with `phone_recording_floor_bytes` = min(10% storage, 20 GiB)).
+`Domain/Archive.pm` and `Domain/File.pm` are unchanged. Measured with `examples/vfs_prototype.rs`
+on a deterministic media/archive tree (8 files, 7 dirs: recent and cold photos/video/archive
+media, metadata JSONL and duplicate/conflict copies; unencrypted store, slice-8 default chunker,
+>=12.5% Auto policy): 6.062 MiB logical in 436 chunk refs and 299 unique chunks (3.375 MiB
+unique plaintext) stored as 1.211 MiB — dedupe saved 2.688 MiB, compression saved 2.164 MiB,
+4.852 MiB total (80.0% saved, stored/logical 0.200). A 4 MiB leaf cache fetched 299 chunks
+(3.375 MiB) and served 100 hits on the duplicate copy (3.875 MiB materialized). On a 128 GiB
+phone the recording floor is 12.800 GiB = min(10%, 20 GiB); a 0.25 MiB shortfall evicted 60 cold
+chunks, freeing 0.251 MiB, left 223 protected chunks and 3.124 MiB cached, and met the floor.
+Envelope/encryption overhead and FUSE read-through (phase 3) are out of this measurement; the
+chunk-size sweep is job 00001137.
+
 **Open questions left for phase-1 measurement.** FUSE vs materialize-on-read cost on the phone and
 laptop; chunk size sweep (256 KiB/1 MiB/4 MiB) on real video; whether xattr/hardlink needs a shape
 before phase 3; per-collection compression enablement after measuring real media; Windows
@@ -2199,6 +2218,14 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   control, performance budgets and migration, and name the three phases (prototype -> placement/sync
   -> FUSE/projection). `lib/JawnOS/Domain/Archive.pm`, `Domain/File.pm` and `Domain/Backup.pm` are
   unchanged; the prototype and schema land in phase 1. Pinned by `t/jawnql-vfs.t`.
+  **Pooled virtual filesystem phase 1 prototype (2026-12-31, job 00001132, Tom Paris).** Added
+  `engine/crates/jawnql-chunk/src/vfs.rs` (schema DDL/columns, `PooledVfs`, `LeafCache`,
+  `phone_recording_floor_bytes`) and `examples/vfs_prototype.rs`, plus additive `ChunkStore`/
+  `BoundedCache` helpers (`plain_bytes`, `read_chunk`, `has_chunk`, `remove`, `ids`). Measured on the
+  deterministic media/archive tree: 6.062 MiB logical -> 1.211 MiB stored (dedupe 2.688 MiB +
+  compression 2.164 MiB, 80.0% saved); 4 MiB leaf cache 299 fetches / 100 hits; 128 GiB phone
+  recording floor 12.800 GiB met after evicting 60 cold chunks (0.251 MiB freed, 223 protected left).
+  `Domain/Archive.pm`/`Domain/File.pm` unchanged; pinned by `t/jawnql-vfs.t` and the crate tests.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);
