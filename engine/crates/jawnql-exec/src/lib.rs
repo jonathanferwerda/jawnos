@@ -1497,24 +1497,55 @@ enum SeekKey<'a> {
     Outer(usize),
 }
 
-/// Find an OR tree of `column = literal` equalities on one column as a
-/// conjunct of the predicate's AND tree (an IN list beside other filters,
-/// e.g. `lower(source) IN (...) AND (type = 'start' OR type = 'record')`).
-fn and_conjunct_in_list<'a>(predicate: &'a Expr) -> Option<(usize, Vec<&'a Value>)> {
+/// Collect the OR trees of `column = literal` equalities on one column that
+/// are conjuncts of the predicate's AND tree — the expression shape an
+/// `IN (literal, ...)` list lowers to (job 00001249), beside other filters
+/// such as `lower(source) IN (...) AND (type = 'start' OR type = 'record')`.
+/// Each conjunct is an independent complete superset seek, so the caller
+/// can intersect them (job 00001279).
+fn collect_in_list_conjuncts<'a>(predicate: &'a Expr, out: &mut Vec<(usize, Vec<&'a Value>)>) {
     match predicate {
         Expr::Binary(left, BinOp::And, right) => {
-            and_conjunct_in_list(left).or_else(|| and_conjunct_in_list(right))
+            collect_in_list_conjuncts(left, out);
+            collect_in_list_conjuncts(right, out);
         }
         Expr::Binary(_, BinOp::Or, _) => {
             let mut col = None;
             let mut values = Vec::new();
             if in_list_equalities(predicate, &mut col, &mut values) {
-                col.map(|col| (col, values))
-            } else {
-                None
+                if let Some(col) = col {
+                    out.push((col, values));
+                }
             }
         }
-        _ => None,
+        _ => {}
+    }
+}
+
+/// Collect the non-negated `column IN (uncorrelated subquery)` conjuncts of
+/// the predicate's AND tree. The subquery's rows are cached per execution
+/// (job 00001199), and their first-column values are an equality list over
+/// `column`, so the subquery feeds the same column seek as a literal list
+/// (job 00001279). `NOT IN` matches almost every row and is left to the
+/// scan.
+fn collect_in_subqueries<'a>(predicate: &'a Expr, out: &mut Vec<(usize, &'a Plan)>) {
+    match predicate {
+        Expr::Binary(left, BinOp::And, right) => {
+            collect_in_subqueries(left, out);
+            collect_in_subqueries(right, out);
+        }
+        Expr::InSubquery {
+            expr,
+            plan,
+            negated,
+        } => {
+            if !*negated && !plan_uses_outer(plan) {
+                if let Expr::Column(col) = expr.as_ref() {
+                    out.push((*col, plan.as_ref()));
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1622,21 +1653,69 @@ fn in_list_equalities<'a>(
     }
 }
 
+/// True when the predicate is exactly an `IN (literal, ...)` list: the pure
+/// OR tree of `column = literal` equalities on one column. Its equality seek
+/// compares the same affine-coerced literal the tree's leaves compare, so the
+/// seek subset is exact and its length is the row count (job 00001279).
+fn is_pure_in_list(predicate: &Expr) -> bool {
+    matches!(predicate, Expr::Binary(_, BinOp::Or, _)) && {
+        let mut col = None;
+        let mut values = Vec::new();
+        in_list_equalities(predicate, &mut col, &mut values) && col.is_some()
+    }
+}
+
+/// Intersect row-ordered subsets so the tightest equality conjunct drives
+/// the scan. Each subset is a sorted superset of the matching rows, so an
+/// intersection is a superset too (an empty one matches no row).
+fn intersect_subsets(mut subsets: Vec<Vec<usize>>) -> Option<Vec<usize>> {
+    subsets.sort_by_key(Vec::len);
+    let mut iter = subsets.into_iter();
+    let mut acc = iter.next()?;
+    for other in iter {
+        let mut next = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < acc.len() && j < other.len() {
+            match acc[i].cmp(&other[j]) {
+                Ordering::Less => i += 1,
+                Ordering::Greater => j += 1,
+                Ordering::Equal => {
+                    next.push(acc[i]);
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        acc = next;
+        if acc.is_empty() {
+            break;
+        }
+    }
+    Some(acc)
+}
+
 /// Resolve a scan predicate to a seek subset of row indexes via a cached
 /// sorted single-column index, when the predicate contains a seekable
 /// column-vs-literal comparison (equality preferred, else a range
 /// bound). The full predicate is still evaluated for every candidate
 /// row by callers, so the subset only needs to be a superset of the
-/// matches. With `ordered`, only equality seeks are used and indexes
-/// are restored to row order (results that must preserve scan order);
-/// without it, range bounds are used and indexes come back in key
-/// order (callers whose result order does not depend on scan order,
-/// such as top-N selection). `None` means "fall back to the full scan".
+/// matches. Equality-family conjuncts are the `column = literal`/`outer`
+/// comparisons, the `column IN (literal, ...)` OR tree (job 00001249) and
+/// `column IN (uncorrelated subquery)` whose cached rows feed the same
+/// equality list (job 00001279); every one of them is its own superset, so
+/// they are intersected and the tightest conjunct drives the scan. With
+/// `ordered`, only equality seeks are used and indexes are restored to row
+/// order (results that must preserve scan order); without it, range bounds
+/// are used and indexes come back in key order (callers whose result order
+/// does not depend on scan order, such as top-N selection). `None` means
+/// "fall back to the full scan".
 fn seek_subset(
     table: &Table,
     predicate: Option<&Expr>,
     ordered: bool,
     outer: Option<&[Value]>,
+    tables: &[Table],
+    bindings: &Bindings,
 ) -> Result<Option<Vec<usize>>, ExecError> {
     let Some(predicate) = predicate else {
         return Ok(None);
@@ -1645,33 +1724,76 @@ fn seek_subset(
     // column): the union of the equality seeks is a complete superset of the
     // matching rows and avoids a full scan (job 00001249).
     if matches!(predicate, Expr::Binary(_, BinOp::Or, _)) {
-        if let Some((col, values)) = and_conjunct_in_list(predicate) {
-            return equality_list_subset(table, col, &values, ordered);
+        let mut col = None;
+        let mut values = Vec::new();
+        if in_list_equalities(predicate, &mut col, &mut values) {
+            if let Some(col) = col {
+                return equality_list_subset(table, col, &values, ordered);
+            }
         }
     }
     let mut comparisons: Vec<(usize, BinOp, SeekKey<'_>)> = Vec::new();
     collect_seek_comparisons(predicate, &mut comparisons);
-    let has_equality = comparisons.iter().any(|(_, op, _)| *op == BinOp::Eq);
-    if !has_equality {
-        // An OR tree of equalities on one column as a conjunct of the AND
-        // tree (an IN list beside other filters) seeks the same way as a
-        // top-level IN list (job 00001278); prefer it over a bare range.
-        if let Some((col, values)) = and_conjunct_in_list(predicate) {
-            if let Some(subset) =
-                equality_list_subset(table, col, &values, ordered)?
-            {
-                return Ok(Some(subset));
-            }
+    let mut subsets: Vec<Vec<usize>> = Vec::new();
+    for (col, op, key) in &comparisons {
+        if *op != BinOp::Eq {
+            continue;
+        }
+        let literal: Value = match key {
+            SeekKey::Literal(value) => (*value).clone(),
+            SeekKey::Outer(index) => match outer.and_then(|row| row.get(*index)) {
+                Some(value) => value.clone(),
+                // A missing or NULL outer operand makes the comparison never
+                // true, so the AND matches no row.
+                None => return Ok(Some(Vec::new())),
+            },
+        };
+        if literal.is_null() {
+            // No comparison against NULL is ever true, so an AND containing
+            // this comparison matches no row.
+            return Ok(Some(Vec::new()));
+        }
+        if let Some(subset) = equality_list_subset(table, *col, &[&literal], ordered)? {
+            subsets.push(subset);
         }
     }
+    let mut in_lists: Vec<(usize, Vec<&Value>)> = Vec::new();
+    collect_in_list_conjuncts(predicate, &mut in_lists);
+    for (col, values) in &in_lists {
+        if let Some(subset) = equality_list_subset(table, *col, values, ordered)? {
+            subsets.push(subset);
+        }
+    }
+    let mut in_subqueries: Vec<(usize, &Plan)> = Vec::new();
+    collect_in_subqueries(predicate, &mut in_subqueries);
+    for (col, plan) in in_subqueries {
+        let key = (plan as *const Plan as usize, 3u8);
+        let subset = cached_subquery(
+            key,
+            || {
+                execute_inner(plan, tables, bindings, None)
+                    .map(|(rows, _)| SubqueryCacheEntry::Rows(rows))
+            },
+            |entry| match entry {
+                SubqueryCacheEntry::Rows(rows) => {
+                    let values: Vec<&Value> = rows.iter().filter_map(|row| row.first()).collect();
+                    equality_list_subset(table, col, &values, ordered)
+                }
+                _ => Ok(None),
+            },
+        )?;
+        if let Some(subset) = subset {
+            subsets.push(subset);
+        }
+    }
+    if !subsets.is_empty() {
+        return Ok(intersect_subsets(subsets));
+    }
+    // No equality-family seek: prefer a range bound, which ordered callers
+    // skip because their result must stay in scan order.
     let Some((col, op, key)) = comparisons
         .iter()
-        .find(|(_, op, _)| *op == BinOp::Eq)
-        .or_else(|| {
-            comparisons.iter().find(|(_, op, _)| {
-                matches!(op, BinOp::Gt | BinOp::Ge | BinOp::Lt | BinOp::Le)
-            })
-        })
+        .find(|(_, op, _)| matches!(op, BinOp::Gt | BinOp::Ge | BinOp::Lt | BinOp::Le))
     else {
         return Ok(None);
     };
@@ -1690,10 +1812,10 @@ fn seek_subset(
     };
     if literal.is_null() {
         // No comparison against NULL is ever true, so an AND containing
-        // this comparison matches no rows at all.
+        // this comparison matches no row.
         return Ok(Some(Vec::new()));
     }
-    if ordered && op != BinOp::Eq {
+    if ordered {
         return Ok(None);
     }
     let probe = if table.column_affinities.is_empty() { literal.clone() } else { apply_affinity(table.column_affinity(col), literal) };
@@ -1990,7 +2112,7 @@ fn materialize_borrowed(
                 return Ok(None);
             };
             let table = find_table(tables, name)?;
-            let candidates = seek_subset(table, Some(predicate), true, outer)?;
+            let candidates = seek_subset(table, Some(predicate), true, outer, tables, bindings)?;
             let mut out = Vec::new();
             match candidates {
                 Some(idxs) => {
@@ -2016,7 +2138,7 @@ fn materialize_borrowed(
                 return Ok(None);
             };
             let table = find_table(tables, name)?;
-            let candidates = seek_subset(table, predicate, true, outer)?;
+            let candidates = seek_subset(table, predicate, true, outer, tables, bindings)?;
             let mut out = Vec::new();
             match candidates {
                 Some(idxs) => {
@@ -2137,7 +2259,7 @@ fn topn_row_indexes(
     // Seek first when the predicate has a seekable comparison: the heap
     // only ever sees candidate rows, and its result order does not
     // depend on scan order (ties break on the row index itself).
-    let candidates = seek_subset(table, predicate, false, outer)?;
+    let candidates = seek_subset(table, predicate, false, outer, tables, bindings)?;
     let key_value = |row: &[Value], col: usize| -> Result<Value, ExecError> {
         match sort_exprs {
             Some(exprs) => {
@@ -2234,6 +2356,12 @@ fn whole_scan_count(
     let mut count = 0i64;
     match candidates {
         Some(idxs) => {
+            // A pure IN-list predicate: the equality seek subset is exact, so
+            // counting its candidates skips re-walking the OR tree of
+            // equalities for every row (job 00001279).
+            if is_pure_in_list(predicate) {
+                return Ok(idxs.len() as i64);
+            }
             for idx in idxs {
                 if eval_scan_predicate(predicate, &table.rows[*idx], table, tables, bindings, outer)? {
                     count += 1;
@@ -2714,7 +2842,7 @@ fn execute_inner(
         Plan::Filter { input, predicate } => {
             if let Plan::Scan(name) = input.as_ref() {
                 let table = find_table(tables, name)?;
-                let candidates = seek_subset(table, Some(predicate), true, outer)?;
+                let candidates = seek_subset(table, Some(predicate), true, outer, tables, bindings)?;
                 let mut out = Vec::new();
                 match candidates {
                     Some(idxs) => {
@@ -2754,7 +2882,7 @@ fn execute_inner(
         Plan::Project { input, exprs } => {
             if let Some((name, predicate)) = scan_filter(input) {
                 let table = find_table(tables, name)?;
-                let candidates = seek_subset(table, predicate, true, outer)?;
+                let candidates = seek_subset(table, predicate, true, outer, tables, bindings)?;
                 let mut out = Vec::new();
                 let mut visit = |row: &[Value], out: &mut Vec<Vec<Value>>| -> Result<(), ExecError> {
                     if let Some(predicate) = predicate {
@@ -2985,7 +3113,7 @@ fn execute_inner(
                                 && matches!(&spec.arg, Some(Expr::Literal(v)) if !v.is_null()))
                     })
                     .collect();
-                let candidates = seek_subset(table, predicate, !group_by.is_empty(), outer)?;
+                let candidates = seek_subset(table, predicate, !group_by.is_empty(), outer, tables, bindings)?;
                 // Single count(distinct column) over a plain scan: feed the
                 // borrowed column value straight into the distinct counter,
                 // with no per-row Value clone through the aggregate closures
@@ -3073,7 +3201,7 @@ fn execute_inner(
                 let funcs: Vec<String> = aggregates.iter().map(|spec| spec.func.clone()).collect();
                 let is_count_star: Vec<bool> =
                     aggregates.iter().map(|spec| spec.column.is_none()).collect();
-                let candidates = seek_subset(table, predicate, !group_by.is_empty(), outer)?;
+                let candidates = seek_subset(table, predicate, !group_by.is_empty(), outer, tables, bindings)?;
                 if group_by.is_empty() && is_count_star.iter().all(|is_star| *is_star) {
                     let out = vec![vec![Value::Int(whole_scan_count(
                         table,
@@ -3299,7 +3427,7 @@ fn execute_inner(
                     }
                     if let Some((name, predicate)) = scan_filter(inner) {
                         let table = find_table(tables, name)?;
-                        let candidates = seek_subset(table, predicate, true, outer)?;
+                        let candidates = seek_subset(table, predicate, true, outer, tables, bindings)?;
                         let mut out = Vec::new();
                         let mut skipped = 0usize;
                         match candidates {
@@ -3353,7 +3481,7 @@ fn execute_inner(
                 Plan::Filter { input: inner, predicate } => {
                     if let Plan::Scan(name) = inner.as_ref() {
                         let table = find_table(tables, name)?;
-                        let candidates = seek_subset(table, Some(predicate), true, outer)?;
+                        let candidates = seek_subset(table, Some(predicate), true, outer, tables, bindings)?;
                         let mut out = Vec::new();
                         let mut skipped = 0usize;
                         match candidates {
@@ -4019,13 +4147,177 @@ mod tests {
             BinOp::And,
             Box::new(bin(col(1), BinOp::Gt, lit(Value::Int(0)))),
         );
-        let subset = seek_subset(&table, Some(&predicate), true, None).unwrap();
+        let subset =
+            seek_subset(&table, Some(&predicate), true, None, &[table.clone()], &Bindings::default()).unwrap();
         assert_eq!(subset, Some(vec![0, 1, 3]));
         let plan = Plan::Filter {
             input: Box::new(Plan::Scan("kinds".to_string())),
             predicate,
         };
         assert_eq!(execute(&plan, &[table]).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn in_list_conjuncts_intersect_and_subquery_in_seeks() {
+        let settings = Table::new(
+            "settings",
+            &["setting", "value"],
+            vec![
+                vec![t("pos"), t("person")],
+                vec![t("pos"), t("x")],
+                vec![t("mab"), t("vendor")],
+                vec![t("phone"), t("y")],
+                vec![t("mab"), t("person")],
+                vec![t("pos"), t("corporation")],
+            ],
+        )
+        .unwrap();
+        // setting IN (...) AND value IN (...) (the Phone.pm shape): both OR
+        // lists are equality seek conjuncts, so their intersection drives the
+        // scan instead of the first list alone.
+        let settings_or = Expr::Binary(
+            Box::new(bin(col(0), BinOp::Eq, lit(t("pos")))),
+            BinOp::Or,
+            Box::new(bin(col(0), BinOp::Eq, lit(t("mab")))),
+        );
+        let values_or = Expr::Binary(
+            Box::new(bin(col(1), BinOp::Eq, lit(t("person")))),
+            BinOp::Or,
+            Box::new(Expr::Binary(
+                Box::new(bin(col(1), BinOp::Eq, lit(t("vendor")))),
+                BinOp::Or,
+                Box::new(bin(col(1), BinOp::Eq, lit(t("corporation")))),
+            )),
+        );
+        let predicate = Expr::Binary(Box::new(settings_or), BinOp::And, Box::new(values_or));
+        let subset = seek_subset(
+            &settings,
+            Some(&predicate),
+            false,
+            None,
+            &[settings.clone()],
+            &Bindings::default(),
+        )
+        .unwrap();
+        assert_eq!(subset, Some(vec![0, 2, 4, 5]));
+        let plan = Plan::Filter {
+            input: Box::new(Plan::Scan("settings".to_string())),
+            predicate,
+        };
+        let rows = execute(&plan, &[settings]).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert!(
+            rows.iter().all(|row| row[1] != t("x")),
+            "the pos/x row is rejected by the intersected conjunct"
+        );
+
+        // app IN (SELECT app FROM wanted): the uncorrelated subquery's cached
+        // rows are an equality list over `app`, so the seek drives the scan.
+        let apps = Table::new(
+            "apps",
+            &["app", "n"],
+            vec![
+                vec![t("a"), Value::Int(1)],
+                vec![t("b"), Value::Int(2)],
+                vec![t("c"), Value::Int(3)],
+                vec![t("d"), Value::Int(4)],
+            ],
+        )
+        .unwrap();
+        let wanted = Table::new("wanted", &["app"], vec![vec![t("a")], vec![t("c")]]).unwrap();
+        let subquery_plan = Plan::Project {
+            input: Box::new(Plan::Scan("wanted".to_string())),
+            exprs: vec![col(0)],
+        };
+        let in_subquery = Expr::InSubquery {
+            expr: Box::new(col(0)),
+            plan: Box::new(subquery_plan),
+            negated: false,
+        };
+        let tables = vec![apps.clone(), wanted];
+        let subset = seek_subset(
+            &apps,
+            Some(&in_subquery),
+            true,
+            None,
+            &tables,
+            &Bindings::default(),
+        )
+        .unwrap();
+        assert_eq!(subset, Some(vec![0, 2]));
+        let plan = Plan::Filter {
+            input: Box::new(Plan::Scan("apps".to_string())),
+            predicate: in_subquery,
+        };
+        let rows = execute(&plan, &tables).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][0], t("a"));
+        assert_eq!(rows[1][0], t("c"));
+
+        // NOT IN (subquery) matches almost every row: no seek, scan results.
+        let not_in = Expr::InSubquery {
+            expr: Box::new(col(0)),
+            plan: Box::new(Plan::Project {
+                input: Box::new(Plan::Scan("wanted".to_string())),
+                exprs: vec![col(0)],
+            }),
+            negated: true,
+        };
+        assert!(seek_subset(&apps, Some(&not_in), true, None, &tables, &Bindings::default())
+            .unwrap()
+            .is_none());
+        let plan = Plan::Filter {
+            input: Box::new(Plan::Scan("apps".to_string())),
+            predicate: not_in,
+        };
+        assert_eq!(execute(&plan, &tables).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn in_list_count_uses_the_exact_seek_subset() {
+        let kinds = Table::new(
+            "kinds",
+            &["kind", "n"],
+            vec![
+                vec![t("a"), Value::Int(1)],
+                vec![t("b"), Value::Int(0)],
+                vec![t("c"), Value::Int(3)],
+                vec![t("a"), Value::Int(5)],
+                vec![Value::Null, Value::Int(9)],
+            ],
+        )
+        .unwrap();
+        // count(*) WHERE kind IN ('a', 'b', 'a', NULL): duplicates and NULL
+        // literals neither double-count nor match the NULL row.
+        let in_list = Expr::Binary(
+            Box::new(Expr::Binary(
+                Box::new(Expr::Binary(
+                    Box::new(bin(col(0), BinOp::Eq, lit(t("a")))),
+                    BinOp::Or,
+                    Box::new(bin(col(0), BinOp::Eq, lit(t("b")))),
+                )),
+                BinOp::Or,
+                Box::new(bin(col(0), BinOp::Eq, lit(t("a")))),
+            )),
+            BinOp::Or,
+            Box::new(bin(col(0), BinOp::Eq, lit(Value::Null))),
+        );
+        let plan = Plan::AggregateRows {
+            input: Box::new(Plan::Filter {
+                input: Box::new(Plan::Scan("kinds".to_string())),
+                predicate: in_list,
+            }),
+            group_by: vec![],
+            aggregates: vec![AggArg {
+                func: "count".to_string(),
+                arg: None,
+            }],
+        };
+        assert_eq!(
+            execute(&plan, &[kinds]).unwrap(),
+            vec![vec![Value::Int(3)]],
+            "'a' twice and 'b' once; NULL literal and NULL row do not match"
+        );
     }
 
     #[test]

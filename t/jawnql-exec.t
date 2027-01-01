@@ -148,8 +148,13 @@ like($lib, qr/fn group_key_value_hash\(/, 'the streaming group index hashes cano
 like($lib, qr/streaming_group_keys_unify_numeric_and_null_keys/, 'the streaming hash-bucket group equality test is pinned');
 like($lib, qr/fn case_folded_compare\(/, 'the lower()/upper() scan predicate fast arm is pinned');
 like($lib, qr/fn cast_column_compare\(/, 'the CAST column scan predicate fast arm is pinned');
-like($lib, qr/fn and_conjunct_in_list</, 'OR-equality seeks inside an AND tree are pinned');
+like($lib, qr/fn collect_in_list_conjuncts</, 'OR-equality seeks inside an AND tree are pinned');
+like($lib, qr/fn collect_in_subqueries</, 'IN (uncorrelated subquery) equality seeks are pinned');
+like($lib, qr/fn intersect_subsets\(/, 'equality-family seek subsets intersect to the tightest conjunct');
+like($lib, qr/is_pure_in_list\(/, 'the exact pure IN-list count fast path is pinned');
 like($lib, qr/or_equality_conjunct_drives_seek/, 'the OR-equality conjunct seek test is pinned');
+like($lib, qr/in_list_conjuncts_intersect_and_subquery_in_seeks/, 'the IN-list intersection and subquery IN seek test is pinned');
+like($lib, qr/in_list_count_uses_the_exact_seek_subset/, 'the IN-list count seek test is pinned');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_update_with_bindings\(/, 'UPDATE predicate bindings apply');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_delete_with_bindings\(/, 'DELETE predicate bindings apply');
 like(slurp("$crate/src/store_write.rs"), qr/update_and_delete_predicates_bind_parameters/, 'the DML predicate binding test is pinned');
