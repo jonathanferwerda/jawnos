@@ -68,7 +68,10 @@ Read this when a change is visible in the WebUI.
   Priority, then New message and the list; the right three quarters shows the chosen conversation oldest first and
   the Message box, a narrow window folds the list behind the `☰` toggle, and a message
   notification press (`data-notice-conversation` / `conversation=` on `/manager?app=ide`) opens
-  the modal on that conversation (`ideClaimMessageNotice`). The card is bounded to its overlay
+  the modal on that conversation (`ideClaimMessageNotice`). Enter sends the message from the Message
+  box and from an inline Reply box, and Shift+Enter adds a new line; Ctrl, Alt or Meta with Enter
+  and an IME composition are left to the browser, and the Send button's disabled guard stops a
+  double send while one is in flight. The card is bounded to its overlay
   (`max-width:100%; max-height:100%`, the Ferwerda charm modal rule) so a zoomed IDE never cuts
   it off. The Message button sits in the IDE toolbar in Claims mode (the Files icons' slot;
   the sidebar, New file and Save icons are Files mode only), and a conversation notice opens the

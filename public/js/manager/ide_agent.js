@@ -4346,6 +4346,23 @@ $(document).on('submit', '#ide_claim_message form.ide_claim_message_form', funct
 	e.preventDefault();
 	ideClaimMessageSubmit(this);
 });
+// Enter sends the message and Shift+Enter starts a new line, in the composer
+// and in an inline reply alike; Alt, Ctrl or Meta with Enter and an IME
+// composition (Enter that commits a candidate) keep the browser's own action.
+// The send handlers refuse a second send while one is in flight, so a held
+// Enter sends once.
+$(document).on('keydown', '#ide_claim_message textarea[name="text"]', function (e) {
+	if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) { return; }
+	if (e.isComposing || (e.originalEvent && e.originalEvent.isComposing) || e.keyCode === 229) { return; }
+	e.preventDefault();
+	ideClaimMessageSubmit($(this).closest('form.ide_claim_message_form'));
+});
+$(document).on('keydown', '#ide_claim_message textarea[name="reply_text"]', function (e) {
+	if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) { return; }
+	if (e.isComposing || (e.originalEvent && e.originalEvent.isComposing) || e.keyCode === 229) { return; }
+	e.preventDefault();
+	ideClaimMessageReplySubmit($(this).closest('form.ide_claim_message_reply_form'));
+});
 $(document).on('keydown', '#ide_claim_message', function (e) {
 	if (e.key === 'Escape') { e.preventDefault(); ideClaimMessageClose($(this).closest('.wind')); }
 });

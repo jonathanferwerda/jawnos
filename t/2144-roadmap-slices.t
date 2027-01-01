@@ -112,8 +112,12 @@ like($board, qr/rollup => \$prog_rollup/, 'the panel passes the roll-up to the s
 			return $part->render(scalar read_file("$root/templates/$name.html.ep"), \%stash);
 		};
 	}
+	# A job timestamp is epoch seconds (the board's stored unit): the project's
+	# "last" age is a real age, never 20799 days from a seconds/ms mix-up.
+	my $now = int(time);
+	my $last_at = $now - 7230;
 	my @jobs = (
-		{ id => '00000013', title => 'Roadmap: stage-roadmap (under way)', status => 'open', labels => [ 'roadmap' ] },
+		{ id => '00000013', title => 'Roadmap: stage-roadmap (under way)', status => 'open', labels => [ 'roadmap' ], updated_at => $last_at },
 		{ id => '00000014', title => 'Slice 1 - one', status => 'done', labels => [ 'slice' ], parent_id => '00000013', order => 1 },
 		{ id => '00000015', title => 'Slice 2 - two', status => 'open', labels => [ 'slice' ], parent_id => '00000013', order => 2, depends_on => [ '00000014' ] },
 		{ id => '00000016', title => 'Slice 3 - three', status => 'building', labels => [ 'slice' ], parent_id => '00000013', order => 3, depends_on => [ '00000015' ] },
@@ -138,6 +142,19 @@ like($board, qr/rollup => \$prog_rollup/, 'the panel passes the roll-up to the s
 	like($html // '', qr/data-sort-id="00000013"/, 'the project carries a stable sort id');
 	like($html // '', qr/claim_progress_bar[^>]*title="2 \/ 6"/, 'the project draws its own progress bar');
 	like($html // '', qr/claim_progress_menu_btn/, 'each row carries the job menu button');
+	like($html // '', qr/claim_progress_updated[^>]*>last 2h</, 'the project last-worked age reads a real age (2h) from an epoch-seconds timestamp');
+	unlike($html // '', qr/20799d/, 'the seconds/ms mix-up age is gone');
+	like($html // '', qr/data-updated="$last_at"/, 'the sort attribute carries the seconds timestamp the age reads');
+	{
+		my @ms_jobs = map { $_->{'id'} eq '00000013' ? { %$_, updated_at => $last_at * 1000 } : $_ } @jobs;
+		my $ms_html = eval {
+			$mt->render(scalar read_file("$root/templates/apps/intelligence/claim_board.html.ep"), {
+				board => { ok => 1, active => [], stale => [], overlaps => [], worktrees => [], teams => [], peasants => [], counts => {}, jobs => \@ms_jobs, ttl => 3600 },
+			});
+		};
+		like($ms_html // '', qr/claim_progress_updated[^>]*>last 2h</, 'an epoch-milliseconds timestamp reads the same 2h age');
+		like($ms_html // '', qr/data-updated="$last_at"/, 'the millisecond timestamp is normalised to seconds for the sort too');
+	}
 }
 
 # The Claims panel renders declared per-file areas: an areas line under the

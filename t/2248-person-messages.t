@@ -204,6 +204,13 @@ like($js, qr/function ideClaimMessageAutoGrow\b/, 'the message field auto-grow h
 like($js, qr/function ideClaimMessageMarkSent\b/, 'the message sent marker exists');
 like($js, qr/Message sent\./, 'a landed send reports Message sent');
 like($js, qr/\}, 4000\)/, 'the sent state lasts 4s before hiding and resetting the button');
+like($js, qr/\$\(document\)\.on\('keydown', '#ide_claim_message textarea\[name="text"\]'/, 'Enter in the Message box is handled');
+like($js, qr/\$\(document\)\.on\('keydown', '#ide_claim_message textarea\[name="reply_text"\]'/, 'Enter in an inline Reply box is handled');
+like($js, qr/if \(e\.key !== 'Enter' \|\| e\.shiftKey \|\| e\.altKey \|\| e\.ctrlKey \|\| e\.metaKey\) \{ return; \}/, 'Shift+Enter (and Alt, Ctrl or Meta with Enter) keeps the browser action, so Shift+Enter adds a new line');
+like($js, qr/e\.isComposing \|\| \(e\.originalEvent && e\.originalEvent\.isComposing\) \|\| e\.keyCode === 229/, 'an IME composition leaves Enter to the input method');
+like($js, qr/e\.preventDefault\(\);\s*ideClaimMessageSubmit\(\$\(this\)\.closest\('form\.ide_claim_message_form'\)\);/, 'Enter sends through the existing message send handler');
+like($js, qr/e\.preventDefault\(\);\s*ideClaimMessageReplySubmit\(\$\(this\)\.closest\('form\.ide_claim_message_reply_form'\)\);/, 'Enter sends an inline reply through the existing reply send handler');
+like($js, qr/if \(btn\.prop\('disabled'\)\) \{ return; \}/, 'the send handler refuses a second send while one is in flight');
 like($ctrl, qr/agent_host_forward\(\$host, 'post', '\/manager\/agent\/host\/claims', \\%form, \{ inactivity_timeout => 60/, 'the claims relay waits out a congested board host instead of 400ing at the 10s default');
 like($js, qr/ideClaimMessageLoadBusy/, 'the messages panel poll does not overlap itself when the host is slow');
 like($js, qr/var THEJAWN_CLAIM_MESSAGE_POLL_MS = 15000;/, 'the message modal poll is a 15s fallback beside the push');
@@ -218,9 +225,14 @@ like($help, qr/'No messages from agents yet\.'/, 'the help controls name the cha
 like($help, qr/'All conversations'/, 'the help controls name the conversation filter');
 like($help, qr/'Conversations'/, 'the help controls name the conversation rail');
 like($help, qr/'New message'/, 'the help controls name the New message button');
+like($help, qr/Enter sends the message from the Message box and from a Reply box/, 'the help topic says Enter sends the message');
+like($help, qr/Shift\+Enter adds a new line/, 'the help topic says Shift+Enter adds a new line');
+like($help, qr/an IME composition are left to the browser/, 'the help topic says an IME composition keeps Enter');
+like(slurp("$root/docs/AGENTS-web.md"), qr/Enter sends the message from the Message\s+box and from an inline Reply box, and Shift\+Enter adds a new line/, 'the web doc records the message modal Enter and Shift+Enter keys');
 my $docs = slurp("$root/docs/agent-teams.md");
 like($docs, qr/person-state\.json/, 'the agent-teams doc names the person state file');
 like($docs, qr/intelligence_person_message_tick/, 'the agent-teams doc names the notification tick');
+like($docs, qr/Message modal keyboard: Enter sends, Shift\+Enter adds a new line/, 'the agent-teams doc records the Message modal Enter and Shift+Enter keys');
 
 like($ide, qr/Ferwerda charm rule: a modal never exceeds the web UI/, 'the modal bound is written as a Ferwerda charm rule');
 like($ide, qr/<aside class="ide_claim_message_rail">.*?ide_claim_message_filter_select.*?name="agent".*?name="team".*?name="priority".*?ide_claim_message_conv_list/s, 'the Conversations dropdown, relevant Agent/Team list and Priority sit in the left rail above the conversation list');

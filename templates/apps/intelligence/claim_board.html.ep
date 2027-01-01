@@ -184,12 +184,15 @@ foreach my $pj ( @prog_roots ) {
 	my ($d, $a, $o, $t) = $prog_rollup->($pj);
 	push @prog_projects, { %$pj, '__done' => $d, '__active' => $a, '__open' => $o, '__total' => $t, '__done_all' => ($t > 0 && $d == $t) ? 1 : 0, '__group' => ($t > 0 && $d == $t) ? 'done' : (($a > 0 || $d > 0) ? 'active' : 'open') };
 }
+# The job board hands updated_at in Unix epoch seconds, while a house row is
+# stored in epoch milliseconds: keep the epoch seconds a value is in and
+# scale a millisecond value down so the "last" age reads the same either way.
 my $prog_upd = sub {
 	my ($p) = @_;
 	my $v = (ref $p eq 'HASH') ? ($p->{'updated_at'} // $p->{'created_at'} // 0) : 0;
-	$v = defined $v ? $v : 0;
-	$v =~ s/[^0-9]//g;
-	return length $v ? $v + 0 : 0;
+	$v = 0 unless defined $v && !ref $v && $v =~ /^\s*\d+(?:\.\d+)?\s*$/;
+	$v = int(0 + $v);
+	return $v > 100000000000 ? int($v / 1000) : $v;
 };
 # Default order is most recently worked on: a project's place reflects what
 # happened last, not when it was created. The Sort chips (Recent, Job #,
@@ -387,7 +390,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 					<span class="claim_progress_title"><%= $prog_name->($pj->{'title'}) %></span>
 					</span>
 					<span class="claim_progress_head_line claim_progress_head_bottom">
-					<span class="claim_progress_updated" title="<%= &subs::ui('Last worked on') %>"><%= &subs::ui('last') %> <%= $prog_upd->($pj) > 0 ? $dur->(int(time - $prog_upd->($pj)/1000)) : '' %></span>
+					<span class="claim_progress_updated" title="<%= &subs::ui('Last worked on') %>"><%= &subs::ui('last') %> <%= $prog_upd->($pj) > 0 ? $dur->(int(time - $prog_upd->($pj))) : '' %></span>
 					<span class="claim_progress_ratio"><%= $done %> / <%= $total %></span>
 					<span class="claim_progress_pct"><%= $pct %>%</span>
 					<span class="claim_progress_actions">
