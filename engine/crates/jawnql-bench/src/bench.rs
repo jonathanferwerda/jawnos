@@ -878,6 +878,193 @@ fn run_writes(ops: usize) -> Result<Json, String> {
     }))
 }
 
+/// Sampled real DML shapes through the durable engine write path (job 00001189):
+/// settings upsert, appointments row insert/update/delete, cache put/delete.
+/// Deterministic pseudonymous values only; result state is verified per shape.
+fn run_sampled_dml(ops: usize) -> Result<Json, String> {
+    if ops == 0 {
+        return Ok(json!({"status": "skipped", "ops": 0}));
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "jawnql-bench-dml-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create dml bench dir: {e}"))?;
+    let path = dir.join("dml.jawnql");
+    let options = DurableOptions {
+        max_batch: 64,
+        idle_checkpoint_ms: 0,
+        lazy_checkpoint_batches: 0,
+        ..DurableOptions::default()
+    };
+    let mut store = DurableTxnStore::open_or_create(&path, &BENCH_KEY, options)
+        .map_err(|e| format!("cannot open dml bench store: {e}"))?;
+    let mut shapes = Map::new();
+
+    // settings upsert: insert then update the same keys through the durable store.
+    let keys = ops.min(8);
+    let start = Instant::now();
+    for i in 0..ops {
+        let key = format!("misc/bench_setting_{}", i % keys);
+        let mut txn = store.begin(Isolation::Snapshot);
+        store.put(
+            &mut txn,
+            "settings",
+            &key,
+            format!("{{\"value\":\"v{i}\",\"n\":{i}}}").into_bytes(),
+        );
+        store.queue_commit(txn);
+        if store.should_flush() {
+            store.flush().map_err(|e| format!("dml settings flush: {e}"))?;
+        }
+    }
+    if store.pending() > 0 {
+        store.flush().map_err(|e| format!("dml settings flush: {e}"))?;
+    }
+    let secs = start.elapsed().as_secs_f64().max(0.000001);
+    let settings_rows = store.scan_table("settings");
+    for i in 0..keys {
+        let key = format!("misc/bench_setting_{}", i);
+        let mut txn = store.begin(Isolation::Snapshot);
+        store.put(
+            &mut txn,
+            "settings",
+            &key,
+            format!("{{\"value\":\"v2-{i}\",\"n\":{i}}}").into_bytes(),
+        );
+        store
+            .commit_txn(txn)
+            .map_err(|e| format!("dml settings upsert: {e}"))?;
+    }
+    let settings_after = store.scan_table("settings");
+    let settings_verified = settings_rows.len() == keys
+        && settings_after.len() == keys
+        && settings_after
+            .iter()
+            .filter(|(key, value)| {
+                key.starts_with("misc/bench_setting_")
+                    && String::from_utf8_lossy(value).contains("v2-")
+            })
+            .count()
+            == keys;
+    shapes.insert(
+        "settings_upsert".to_string(),
+        json!({
+            "ops": ops,
+            "ops_per_sec": ops as f64 / secs,
+            "final_rows": settings_after.len(),
+            "verified": settings_verified,
+        }),
+    );
+
+    // appointments row insert -> update -> delete.
+    let start = Instant::now();
+    for i in 0..ops {
+        let key = format!("dml-row-{i}");
+        let mut txn = store.begin(Isolation::Snapshot);
+        store.put(
+            &mut txn,
+            "appointments",
+            &key,
+            format!("{{\"uuid\":\"{key}\",\"type\":\"test\",\"n\":{i}}}").into_bytes(),
+        );
+        store.queue_commit(txn);
+        if store.should_flush() {
+            store.flush().map_err(|e| format!("dml appointments flush: {e}"))?;
+        }
+    }
+    if store.pending() > 0 {
+        store.flush().map_err(|e| format!("dml appointments flush: {e}"))?;
+    }
+    let secs = start.elapsed().as_secs_f64().max(0.000001);
+    let inserted = store.scan_table("appointments");
+    let update_keys: Vec<String> = inserted.iter().take(keys).map(|(k, _)| k.clone()).collect();
+    for key in &update_keys {
+        let mut txn = store.begin(Isolation::Snapshot);
+        store.put(
+            &mut txn,
+            "appointments",
+            key,
+            b"{\"type\":\"test\",\"state\":\"updated\"}".to_vec(),
+        );
+        store
+            .commit_txn(txn)
+            .map_err(|e| format!("dml appointments update: {e}"))?;
+    }
+    let updated_ok = update_keys.iter().all(|key| {
+        store
+            .scan_table("appointments")
+            .into_iter()
+            .any(|(k, v)| &k == key && String::from_utf8_lossy(&v).contains("updated"))
+    });
+    for (key, _) in store.scan_table("appointments") {
+        let mut txn = store.begin(Isolation::Snapshot);
+        store.delete(&mut txn, "appointments", &key);
+        store
+            .commit_txn(txn)
+            .map_err(|e| format!("dml appointments delete: {e}"))?;
+    }
+    let after = store.scan_table("appointments");
+    shapes.insert(
+        "appointments_insert_update_delete".to_string(),
+        json!({
+            "ops": ops,
+            "ops_per_sec": ops as f64 / secs,
+            "inserted_rows": inserted.len(),
+            "updated_verified": updated_ok,
+            "final_rows": after.len(),
+            "verified": inserted.len() == ops && updated_ok && after.is_empty(),
+        }),
+    );
+
+    // cache put -> delete.
+    let start = Instant::now();
+    for i in 0..ops {
+        let key = format!("cache-key-{i}");
+        let mut txn = store.begin(Isolation::Snapshot);
+        store.put(
+            &mut txn,
+            "cache",
+            &key,
+            format!("cache-value-{i}").into_bytes(),
+        );
+        store
+            .commit_txn(txn)
+            .map_err(|e| format!("dml cache put: {e}"))?;
+        let mut txn = store.begin(Isolation::Snapshot);
+        store.delete(&mut txn, "cache", &key);
+        store
+            .commit_txn(txn)
+            .map_err(|e| format!("dml cache delete: {e}"))?;
+    }
+    let secs = start.elapsed().as_secs_f64().max(0.000001);
+    let cache_after = store.scan_table("cache");
+    shapes.insert(
+        "cache_put_delete".to_string(),
+        json!({
+            "ops": ops,
+            "ops_per_sec": ops as f64 / secs,
+            "final_rows": cache_after.len(),
+            "verified": cache_after.is_empty(),
+        }),
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    let all_verified = shapes
+        .values()
+        .all(|shape| shape.get("verified").and_then(|v| v.as_bool()) == Some(true));
+    Ok(json!({
+        "status": if all_verified { "ok" } else { "error" },
+        "ops_per_shape": ops,
+        "shapes": shapes,
+        "note": "sampled real DML shapes (settings upsert, appointments insert/update/delete, cache put/delete) through the jawnql-txn DurableTxnStore write path; final state verified per shape; SQLite state comparison recorded in docs/jawnql-scorecard.md",
+    }))
+}
+
 /// Load the content rows and rowids of one FTS5 virtual table: the
 /// `content=` table when the FTS5 schema names one (columns by name), else
 /// its `<name>_content` shadow table's `c0..cN-1` columns.
@@ -1396,6 +1583,10 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         Ok(value) => value,
         Err(message) => json!({"status": "error", "ops": opts.writes, "error": message}),
     };
+    let dml_result = match run_sampled_dml(opts.writes) {
+        Ok(value) => value,
+        Err(message) => json!({"status": "error", "ops": opts.writes.min(8), "error": message}),
+    };
     let writes_ms = writes_start.elapsed().as_secs_f64() * 1000.0;
     let _ = writes_ms;
 
@@ -1444,6 +1635,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         },
         "queries": query_results,
         "writes": writes_result,
+        "dml": dml_result,
         "power": {
             "status": "partial",
             "cpu_ms": cpu_ms,
@@ -1619,6 +1811,18 @@ mod tests {
         assert_eq!(stats["min_ms"], json!(1.0));
         assert_eq!(stats["max_ms"], json!(5.0));
         assert_eq!(stats["runs"], json!(5));
+    }
+
+    #[test]
+    fn sampled_dml_shapes_verify_final_state() {
+        let dml = run_sampled_dml(4).unwrap();
+        assert_eq!(dml["status"], json!("ok"));
+        assert_eq!(dml["shapes"]["settings_upsert"]["verified"], json!(true));
+        assert_eq!(
+            dml["shapes"]["appointments_insert_update_delete"]["verified"],
+            json!(true)
+        );
+        assert_eq!(dml["shapes"]["cache_put_delete"]["verified"], json!(true));
     }
 
     #[test]

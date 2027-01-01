@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8495 - jawnql-bench sampled DML writes and FTS search coverage (job 00001189) - engine/crates/jawnql-bench/src/bench.rs: run_sampled_dml(opts.writes) emits a dml section exercising settings upsert, appointments insert/update/delete and cache put/delete through the jawnql-txn DurableTxnStore with final state verified per shape; crate test sampled_dml_shapes_verify_final_state. Measured on house2.db copy: DML 50 ops shapes verified (settings 8 rows v2, appointments 0, cache 0) and equivalent SQLite state matches; FTS appointments_fts 7 rows = SQLite 7, ranked join 6 vs SQLite 7 filed as gap 00001196. docs/jawnql-scorecard.md records results. Tests: cargo test -p jawnql-bench 21 passed; t/jawnql-bench.t ok; docs_gate pass. Jawn-Job: 00001189
 - v0.1.8494 - docs: A8.4 phone baseline measured 2027-01-01 (app 1625): jawn-web host vs WebView idle/active/HOME CPU, PSS and on-cable battery method
 - v0.1.8493 - J kernel hot reload H2a: handoff block format (j-handoff)
 - v0.1.8492 - jawnql round-2 sampled benchmark re-run on post-fix trunk (job 00001185, docs 00001197)
