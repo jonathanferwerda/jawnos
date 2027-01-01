@@ -134,6 +134,102 @@ function helpAsk(el) {
 	helpAgentStep(0, null);
 }
 
+// ---- the Android assistant launch extras -----------------------------------
+// JawnWebViewActivity injects the intent extras once, through
+// window.__jawnLaunchExtras, on the manager page. The sms/dial extras are still
+// handled where they always were (manager/02_web_nfc.js); the assistant trigger
+// is jawn_assistant_listen (open the mic) or jawn_assistant_ask (a question in
+// jawn_assistant_text, or the string value of jawn_assistant_ask itself). The
+// Guide opens with the coding box cleared, then the existing chat ingest or
+// empty-box ask path (which records the mic) runs.
+var jawnos_help_open_ask_taken = '';
+
+function helpLaunchExtrasParse(extras) {
+	if (extras && typeof extras === 'object' && !($.isArray && $.isArray(extras))) { return extras; }
+	if (typeof extras === 'string') {
+		var text = $.trim ? $.trim(extras) : String(extras).replace(/^\s+|\s+$/g, '');
+		if (text) {
+			try {
+				var parsed = JSON.parse(text);
+				if (parsed && typeof parsed === 'object' && !($.isArray && $.isArray(parsed))) { return parsed; }
+			} catch (e) {}
+		}
+	}
+	return null;
+}
+
+function helpOpenAndAskExtras(extras) {
+	var e = helpLaunchExtrasParse(extras);
+	if (!e) { return null; }
+	var listen = e.jawn_assistant_listen;
+	var ask = e.jawn_assistant_ask;
+	var text = e.jawn_assistant_text;
+	if (text == null && typeof ask === 'string' && ask.length) { text = ask; }
+	if (!listen && !ask && (text == null || String(text).length === 0)) { return null; }
+	var q = text == null ? '' : String(text).replace(/^\s+|\s+$/g, '');
+	return { listen: !!listen, ask: !!ask, text: q };
+}
+
+function helpOpenAndAsk(extras) {
+	var parsed = helpLaunchExtrasParse(extras);
+	var wants = helpOpenAndAskExtras(parsed);
+	if (!wants) { return false; }
+	var sig = '';
+	try { sig = JSON.stringify(parsed); } catch (e) {}
+	if (sig && sig === jawnos_help_open_ask_taken) { return false; }
+	jawnos_help_open_ask_taken = sig;
+	// the assistant is the Guide, not the coding agent: clear the coding box
+	// and its state before the question is asked.
+	jawnos_help_coding = false;
+	var clearCoding = function (win) {
+		if (!win || !win.length) { return; }
+		win.find('#help_coding').prop('checked', false);
+		win.find('.help_question').attr('placeholder', 'Ask the guide…');
+	};
+	clearCoding($('.wind[app="help"]').first());
+	helpOpener();
+	var tries = 0;
+	var run = function () {
+		var win = helpWindowFor();
+		if (!win.length || !win.find('.help_question').length) {
+			if (++tries >= 120) { return; }
+			setTimeout(run, 100);
+			return;
+		}
+		clearCoding(win);
+		helpShowChat(true, win);
+		win.find('.help_question').val(wants.text || '');
+		if (wants.text) { helpChatIngest(wants.text); }
+		else { helpAsk(win); }
+	};
+	setTimeout(run, 0);
+	return true;
+}
+
+// Wrap the page's launch-extras door once, so an assistant extras payload
+// reaches the Guide while sms/dial still reach the existing handler.
+function helpLaunchExtrasInstall() {
+	if (typeof window === 'undefined' || typeof window.__jawnLaunchExtras !== 'function') { return false; }
+	if (window.__jawnLaunchExtras.__jawnHelpLaunchWrapped) { return true; }
+	var base = window.__jawnLaunchExtras;
+	var wrapped = function (extras) {
+		try { helpOpenAndAsk(extras); } catch (e) {}
+		return base.apply(this, arguments);
+	};
+	wrapped.__jawnHelpLaunchWrapped = true;
+	window.__jawnLaunchExtras = wrapped;
+	return true;
+}
+
+var help_launch_extras_installed = (typeof window !== 'undefined') ? helpLaunchExtrasInstall() : false;
+if (!help_launch_extras_installed && typeof document !== 'undefined' && typeof setInterval === 'function') {
+	var help_launch_extras_tries = 0;
+	var help_launch_extras_poll = setInterval(function () {
+		help_launch_extras_tries++;
+		if (helpLaunchExtrasInstall() || help_launch_extras_tries >= 120) { clearInterval(help_launch_extras_poll); }
+	}, 100);
+}
+
 // ---- speech in -----------------------------------------------------------
 // One recorder, shared by the help window's guide and the associates: record a
 // short clip from the browser, post the raw bytes and let the server's whisper

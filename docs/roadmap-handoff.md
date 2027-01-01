@@ -87,7 +87,13 @@ under the bubble, and a picture part gets a small preview before it is sealed;
 Known/Recent/Blocked/All panes; multi-line contacts (a second number resolves to
 the person); and the messages role — the Chat header's **Be the messages app**
 button asks Android for `ROLE_SMS` (`JawnSms`), so SMS can be set from the app or
-Settings without an adb grant.
+Settings without an adb grant. The Android assistant launch extras
+(`jawn_assistant_listen` / `jawn_assistant_ask`) open the Guide through
+`helpOpenAndAsk` in `public/js/manager/help/01_music_speech.js`: the extras
+object or JSON is read once, the coding mode is cleared, the Guide opens and
+the existing chat-ingest (question text) or empty-box ask (mic) path runs; the
+sms/dial launch extras still pass through (`t/2347-help-open-and-ask.t`, job
+00000142).
 
 Still to do:
 - **Lock-screen capture from the real device** — we have mock geometry only;
