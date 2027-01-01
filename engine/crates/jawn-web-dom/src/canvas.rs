@@ -559,6 +559,19 @@ impl Canvas {
             x1 = x1.min(cx1);
             y1 = y1.min(cy1);
         }
+        // Fast path: clearing the whole canvas with no clip bounds or clip mask
+        // zeroes the pixel buffer in one fill instead of a 4-byte slice per
+        // pixel (the screensaver hide's full-screen clearRect, job 00000981).
+        if self.clip.is_none()
+            && self.clip_mask.is_none()
+            && x0 == 0
+            && y0 == 0
+            && x1 == self.width as i32
+            && y1 == self.height as i32
+        {
+            self.pixels.fill(0);
+            return;
+        }
         for row in y0..y1 {
             for column in x0..x1 {
                 if !self.clip_allows(column, row) {
@@ -4835,6 +4848,31 @@ mod tests {
         assert_eq!(canvas.pixel(3, 3), Some(Color::TRANSPARENT));
         assert_eq!(canvas.pixel(1, 1), Some(Color::TRANSPARENT));
         assert_eq!(canvas.pixel(0, 0).unwrap().r, 0);
+    }
+
+    #[test]
+    fn clear_rect_whole_canvas_zeroes_pixels_and_clipped_clears_stay_scoped() {
+        let mut canvas = Canvas::new(4, 3);
+        let paint = Color::rgba(10, 20, 30, 255);
+        canvas.fill_rect(0, 0, 4, 3, paint);
+        // The whole-canvas clear takes the fast fill path.
+        canvas.clear_rect(0, 0, 4, 3);
+        for y in 0..3 {
+            for x in 0..4 {
+                assert_eq!(
+                    canvas.pixel(x, y),
+                    Some(Color::TRANSPARENT),
+                    "pixel {x},{y} cleared"
+                );
+            }
+        }
+        // A clipped whole-canvas clear still clears only the clip.
+        canvas.fill_rect(0, 0, 4, 3, paint);
+        canvas.set_clip_bounds(Some((1, 1, 3, 2)));
+        canvas.clear_rect(0, 0, 4, 3);
+        assert_eq!(canvas.pixel(0, 0), Some(paint), "outside the clip stays");
+        assert_eq!(canvas.pixel(1, 1), Some(Color::TRANSPARENT), "inside the clip cleared");
+        assert_eq!(canvas.pixel(3, 2), Some(paint), "outside the clip stays");
     }
 
     #[test]

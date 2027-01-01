@@ -1462,15 +1462,29 @@
 			maybeFlush(now, t, changed);
 			scheduleStep(now);
 		}
+		var restartTimer = null;
 		function restart() {
+			if (restartTimer) { clearTimeout(restartTimer); }
+			restartTimer = null;
 			if (timer) { clearTimeout(timer); }
 			timer = null;
 			if (!frameShown() || videoPlaying() || pageHidden()) { return; }
 			timer = setTimeout(show, delay());
 		}
+		// Every mousemove used to reset the idle timer synchronously: the
+		// offsetWidth/querySelectorAll('video') checks in restart() and the
+		// timer churn are a measurable part of the first-mousemove dispatch on
+		// a big page, so input re-arms at most once per 250 ms (job 00000981).
+		function restartOnInput() {
+			if (restartTimer) { return; }
+			restartTimer = setTimeout(restart, 250);
+		}
 		function watch() {
 			if (!document.body.contains(frame) || !document.body.contains(layer)) {
 				if (timer) { clearTimeout(timer); }
+				if (restartTimer) { clearTimeout(restartTimer); }
+				timer = null;
+				restartTimer = null;
 				if (raf) { cancelAnimationFrame(raf); }
 				if (stepTimer) { clearTimeout(stepTimer); }
 				clearInterval(watchTimer);
@@ -1497,7 +1511,7 @@
 
 		function onInput() {
 			if (active) { hide(); }
-			restart();
+			restartOnInput();
 		}
 		var EVENTS = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel'];
 		EVENTS.forEach(function (ev) {

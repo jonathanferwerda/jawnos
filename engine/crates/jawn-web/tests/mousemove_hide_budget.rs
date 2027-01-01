@@ -604,6 +604,174 @@ fn in_flow_change_reuses_a_clean_child_carrying_a_positioned_descendant() {
     );
 }
 
+/// Job 00000981: the real `public/js/screensaver.js` on a Locked Manager page.
+/// The screensaver's own input listener runs on every mousemove; this page and
+/// the test drive the real show/hide path so the first-mousemove dispatch cost
+/// is measured against the full page layout.
+fn locked_screensaver_page() -> String {
+    let saver = include_str!("../../../../public/js/screensaver.js");
+    let mut html = String::from(
+        "<html><head><style>body{margin:0} div{display:block;height:20px} canvas{display:block}</style></head><body>",
+    );
+    for i in 0..400 {
+        html.push_str(&format!(
+            "<div id=\"row-{i}\" class=\"card-{c}\">row {i} text here</div>",
+            c = i % 50
+        ));
+    }
+    html.push_str(
+        "<div id=\"locked_screen\"><div id=\"padlock\" class=\"padlock_frame\">\
+         <div id=\"layer\" class=\"padlock_screensaver\" data-style=\"cartoon\"\
+         style=\"position:fixed;left:0;top:0;width:1366px;height:738px;z-index:9999;pointer-events:none\">\
+         <canvas id=\"saver\" width=\"1366\" height=\"738\"></canvas>\
+         </div></div></div>",
+    );
+    html.push_str(&format!("<script>{saver}</script>"));
+    html.push_str("</body></html>");
+    html
+}
+
+#[test]
+fn first_mousemove_after_the_screensaver_is_up_is_cheap() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&locked_screensaver_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    let base = 1_000_000_000_000u64;
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        base,
+    )
+    .expect("page runs");
+    // Start the screensaver layer; the locked context shows it 15 s later,
+    // moving the layer to <body> and painting the canvas.
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "window.JawnoScreensaverInit && window.JawnoScreensaverInit(); 'ok'",
+    );
+    let (_document, boxes) = page.input_snapshot(WIDTH, HEIGHT);
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    let rebuild_start = Instant::now();
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let rebuild_us = rebuild_start.elapsed().as_micros() as u64;
+    assert_eq!(cache.rebuild_count(), 1, "the first paint lays the page out once");
+
+    let mut dispatch_us = u64::MAX;
+    let mut prepaint_us = 0u64;
+    let mut t = base + 15_100;
+    for cycle in 0..2 {
+        page.pump_async_at(&mut *runtime, 1 << 20, t)
+            .expect("show pump");
+        let shown = page
+            .eval_with_dom(
+                &mut *runtime,
+                "document.getElementById('layer').parentNode === document.body ? 'shown' : 'hidden'",
+            )
+            .map(|value| format!("{value:?}"))
+            .unwrap_or_default();
+        assert!(
+            shown.contains("shown"),
+            "the screensaver showed after the locked delay (cycle {cycle}, got {shown})"
+        );
+        // Bring the freshly painted canvas into the retained scene.
+        let _ = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+        assert_eq!(
+            cache.rebuild_count(),
+            1,
+            "showing the real screensaver is a canvas-only patch"
+        );
+        let revision_before = page.dom.revision();
+        let start = Instant::now();
+        let handled = page.handle_input_to_js(
+            &mut *runtime,
+            boxes.as_slice(),
+            &jawn_ui::InputEvent::pointer_move(10, 10),
+        );
+        let us = start.elapsed().as_micros() as u64;
+        if us < dispatch_us {
+            dispatch_us = us;
+        }
+        assert!(handled, "the screensaver listener handled the mousemove");
+        assert_eq!(
+            page.dom.revision(),
+            revision_before,
+            "hiding the screensaver must not mutate the DOM (cycle {cycle})"
+        );
+        let start = Instant::now();
+        let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+        let us = start.elapsed().as_micros() as u64;
+        if us < prepaint_us || prepaint_us == 0 {
+            prepaint_us = us;
+        }
+        assert!(
+            prepared.is_some(),
+            "the cleared canvas changed the frame (cycle {cycle})"
+        );
+        assert_eq!(
+            cache.rebuild_count(),
+            1,
+            "hiding the real screensaver is a canvas-only patch"
+        );
+        // Fire the debounced idle re-arm, which arms the next show timer.
+        t += 300;
+        page.pump_async_at(&mut *runtime, 1 << 20, t)
+            .expect("re-arm pump");
+        t += 15_100;
+    }
+    // A burst of moves while the screensaver is hidden must not run the
+    // per-move DOM queries: the idle re-arm is debounced.
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "window.__qsa = 0; (function(){ var orig = document.querySelectorAll; document.querySelectorAll = function(){ window.__qsa++; return orig.apply(document, arguments); }; })(); 'ok'",
+    );
+    let start = Instant::now();
+    for i in 0..10 {
+        let _ = page.handle_input_to_js(
+            &mut *runtime,
+            boxes.as_slice(),
+            &jawn_ui::InputEvent::pointer_move(12 + i, 12),
+        );
+    }
+    let burst_us = start.elapsed().as_micros() as u64;
+    let per_move_us = burst_us / 10;
+    let queries = page
+        .eval_with_dom(
+            &mut *runtime,
+            "window.__qsa <= 1 ? 'ok' : ('many ' + window.__qsa)",
+        )
+        .map(|value| format!("{value:?}"))
+        .unwrap_or_default();
+    assert!(
+        queries.contains("ok"),
+        "a burst of hidden moves must not run querySelectorAll per move (got {queries})"
+    );
+    let js = page.eval_with_dom(
+        &mut *runtime,
+        "var c=document.getElementById('saver'); \
+         var t0=performance.now(); var x=c.getContext('2d'); var t1=performance.now(); \
+         x.clearRect(0,0,c.width,c.height); var t2=performance.now(); \
+         var q=document.querySelectorAll('video').length; var t3=performance.now(); \
+         var f=document.getElementById('padlock'); var w=f.offsetWidth; var t4=performance.now(); \
+         'getContext '+(t1-t0).toFixed(1)+' clearRect '+(t2-t1).toFixed(1)+' videoQuery '+(t3-t2).toFixed(1)+' offsetWidth '+(t4-t3).toFixed(1)",
+    );
+    eprintln!("job 00000981 js breakdown us: {js:?}");
+    eprintln!(
+        "job 00000981 first mousemove after real screensaver: rebuild_us={rebuild_us} dispatch_us={dispatch_us} burst_us={burst_us} per_move_us={per_move_us} prepaint_us={prepaint_us} rebuilds={}",
+        cache.rebuild_count()
+    );
+    assert!(
+        dispatch_us * 3 < rebuild_us,
+        "the first-move dispatch ({dispatch_us} us) is not cheap against a {rebuild_us} us full rebuild"
+    );
+    assert!(
+        per_move_us * 20 < rebuild_us,
+        "a hidden mousemove ({per_move_us} us) is not cheap against a {rebuild_us} us full rebuild"
+    );
+}
+
 fn hidden_in_flow_page() -> String {
     let mut html = String::from(
         "<html><head><style>body{margin:0} div{display:block;height:20px}</style></head><body>",
