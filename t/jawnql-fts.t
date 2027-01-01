@@ -120,17 +120,25 @@ like($migrations, qr/legacy_fts_trigger_free/,
 my $notes_pm = slurp("$root/lib/JawnOS/Domain/Notes.pm");
 like($notes_pm, qr/our \$NOTES_FTS_FEED;/, 'Notes.pm records legacy FTS writes on the native change feed');
 
-# TODO: the SQL FTS5 surface is still deferred for slice 5, not just the crate
-# ranking: bm25(), snippet()/highlight() and INSERT ... ('optimize') are marked
-# deferred in scripts/jawnql_sql_corpus.pl:168-170 and are not lowered by
-# jawnql-planner/jawnql-exec, while the call sites use ORDER BY bm25(...)
-# (Notes.pm:422, Manager/Part01.pm:607, AgentTools.pm:2167, CodeIndex.pm:1964,
-# MemoryIndex.pm:966). The crate-level BM25/optimize/ranked paths are pinned above.
-TODO: {
-	local $TODO = 'slice 5 gap: SQL bm25()/snippet()/optimize are still deferred (scripts/jawnql_sql_corpus.pl:168-170)';
+# Slice 5 SQL FTS5 surface (job 00001112): bm25(), snippet()/highlight() and
+# the optimize command are no longer deferred; the call sites use ORDER BY
+# bm25(...) (Notes.pm:422, Manager/Part01.pm:607, AgentTools.pm:2167,
+# CodeIndex.pm:1964, MemoryIndex.pm:966).
+{
 	my $corpus_src = slurp("$root/scripts/jawnql_sql_corpus.pl");
-	unlike($corpus_src, qr/'fts_bm25'[^\n]*'deferred'/,
-		'the SQL corpus no longer defers the bm25() FTS5 function');
+	like($corpus_src, qr/'fts_bm25'[^\n]*'implemented'/,
+		'the SQL corpus records the bm25() FTS5 function as implemented');
+	like($corpus_src, qr/'fts_snippet'[^\n]*'implemented'/,
+		'the SQL corpus records snippet()/highlight() as implemented');
+	like($corpus_src, qr/'fts_match'[^\n]*'implemented'/,
+		'the SQL corpus records MATCH lowering as implemented');
+	like($corpus_src, qr/'fts_optimize'[^\n]*'engine'/,
+		'the SQL corpus records optimize as engine-native maintenance');
+	my $planner_src = slurp("$root/engine/crates/jawnql-exec/src/planner.rs");
+	like($planner_src, qr/fn compile_fts_function\(/,
+		'jawnql-exec compiles the SQL bm25()/snippet() functions');
+	like($planner_src, qr/fn fts_join_orders_by_bm25_over_the_join_rowid/,
+		'a crate test pins the JOIN ... ORDER BY bm25() call-site shape');
 }
 
 done_testing();

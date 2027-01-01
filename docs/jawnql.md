@@ -2103,6 +2103,23 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   bare `MATCH ... LIMIT n`. Search latency parity budget/gate and the core FTS
   scorecard row remain with job 00001103; slice 5 (00000705) stays open until
   that lands.
+
+  **Slice 5 SQL FTS5 surface (2026-12-31, job 00001112).** The acceptance gap named
+  above is closed: `jawnql-planner` lowers `CREATE VIRTUAL TABLE ... USING fts5(...)`
+  into a catalog table backed by the native FTS index, `MATCH` is pushed onto the FTS
+  side of a join, `INSERT INTO <fts>(<fts>) VALUES('optimize')` is accepted as an
+  engine-native no-op plan (`scripts/jawnql_sql_corpus.pl` marks `fts_optimize`
+  `engine`), and `jawnql-exec` implements SQL `bm25(<fts>)` (negated bm25 score,
+  SQLite sign, usable in `SELECT` and `ORDER BY`), `snippet()` and `highlight()`
+  via `jawnql-functions::fts_snippet`; hidden search columns survive join
+  qualification so `JOIN ... ON rowid = ... ORDER BY bm25(<fts>)` works. Tests:
+  `fts_join_orders_by_bm25_over_the_join_rowid`, the extended
+  `fts_match_executes_over_the_native_scan_in_rowid_order`,
+  `lowers_fts5_ddl_optimize_and_join_match`, `t/jawnql-exec.t`, `t/jawnql-fts.t`;
+  the scorecard fixture adds the call-site-shaped `appointments_fts_ranked` query;
+  corpus statuses `fts_match`/`fts5_ddl`/`virtual_table`/`fts_bm25`/`fts_snippet`
+  are `implemented` and `fts_optimize` is `engine`. The core FTS scorecard row and
+  slice 5 (00000705) closeout remain with jobs 00001109/00001103 as above.
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,
   zone maps with scan pruning, projection reads, delta overlay, segment

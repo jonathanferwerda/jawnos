@@ -193,9 +193,11 @@ my @no_corpus = ('--corpus', "$work/missing-corpus.json",
 	is($r->{'storage'}{'page_size'}, 4096, 'bench records page size');
 	is($r->{'correctness'}{'queries_error'}, 0, 'no fixture query errored');
 	is($r->{'correctness'}{'queries_ok'}, 10, 'ten queries ran (FTS optional table skipped)');
-	is($r->{'correctness'}{'queries_total'}, 11, 'eleven fixture queries total');
+	is($r->{'correctness'}{'queries_total'}, 12, 'twelve fixture queries total');
 	is($r->{'queries'}{'appointments_fts'}{'status'}, 'skipped_missing_table',
 		'optional FTS table is skipped when absent');
+	is($r->{'queries'}{'appointments_fts_ranked'}{'status'}, 'skipped_missing_table',
+		'the call-site-shaped FTS query is skipped when the optional table is absent');
 	my $lookup = $r->{'queries'}{'settings_lookup'};
 	is($lookup->{'status'}, 'ok', 'settings_lookup ran');
 	is($lookup->{'rows'}, 1, 'settings_lookup found one row');

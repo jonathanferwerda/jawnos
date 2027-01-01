@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8422 - jawnql slice 5 docs/tests: SQL FTS5 surface, fixture count and corpus statuses (job 00001112)
+- jawnql slice 5 gap: SQL FTS5 bm25/snippet/highlight over joins and native optimize (job 00001112)
 - v0.1.8421 - jawnql slice 8b: live cold enablement for the measured power_bucket profile
 - v0.1.8420 - jawn-web 00001118: Locked-page mousemove dispatch — skip the JS event machinery when nothing listens + reuse the path
 - v0.1.8419 - jawnql slice 11: leaf retrieval index memory budget (job 00001119)
