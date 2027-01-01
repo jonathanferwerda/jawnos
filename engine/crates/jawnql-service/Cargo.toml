@@ -31,6 +31,7 @@ jawnql-jawncode = { path = "../jawnql-jawncode" }
 jawnql-fts = { path = "../jawnql-fts" }
 jawnql-planner = { path = "../jawnql-planner" }
 jawnql-exec = { path = "../jawnql-exec" }
+jawnql-cold = { path = "../jawnql-cold" }
 jawnql-functions = { path = "../jawnql-functions" }
 serde_json = "1"
 jawnql-storage = { path = "../jawnql-storage", optional = true }

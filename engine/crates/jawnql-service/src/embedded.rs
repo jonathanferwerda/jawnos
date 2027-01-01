@@ -673,12 +673,42 @@ impl ServiceHandler for MemoryHandler {
     }
 
     fn ir_query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let plan_bytes = crate::ir_query::decode_ir_plan_bytes(payload)?;
+        let json: serde_json::Value = serde_json::from_slice(&plan_bytes)
+            .map_err(|e| ServiceError::BadFrame(format!("IR plan is not valid JSON: {e}")))?;
+        if let Some(plan) = crate::ir_query::write_plan_from_json(&json)? {
+            let table = crate::ir_query::write_plan_table(&plan).to_string();
+            let current: Vec<(String, Vec<u8>)> = self
+                .rows
+                .iter()
+                .filter(|((name, _), _)| *name == table)
+                .map(|((_, key), value)| (key.clone(), value.clone()))
+                .collect();
+            let changes = crate::ir_query::plan_write_changes(&plan, &current)?;
+            let affected = changes.len() as u64;
+            for change in changes {
+                match change {
+                    crate::ir_query::WriteChange::Put { table, key, value } => {
+                        self.rows.insert((table, key), value);
+                    }
+                    crate::ir_query::WriteChange::Delete { table, key } => {
+                        self.rows.remove(&(table, key));
+                    }
+                }
+            }
+            if affected > 0 {
+                self.next_commit += 1;
+            }
+            return Ok(crate::ir_query::write_reply_json(affected).into_bytes());
+        }
         let rows = &self.rows;
         crate::ir_query::execute_ir_body(payload, |table| {
-            rows.iter()
+            let raw: Vec<(String, Vec<u8>)> = rows
+                .iter()
                 .filter(|((name, _), _)| name == table)
                 .map(|((_, key), value)| (key.clone(), value.clone()))
-                .collect()
+                .collect();
+            crate::ir_query::maybe_cold_rows(table, raw)
         })
     }
 }
@@ -1612,8 +1642,34 @@ impl ServiceHandler for DurableHandler {
     }
 
     fn ir_query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let plan_bytes = crate::ir_query::decode_ir_plan_bytes(payload)?;
+        let json: serde_json::Value = serde_json::from_slice(&plan_bytes)
+            .map_err(|e| ServiceError::BadFrame(format!("IR plan is not valid JSON: {e}")))?;
+        if let Some(plan) = crate::ir_query::write_plan_from_json(&json)? {
+            let table = crate::ir_query::write_plan_table(&plan).to_string();
+            let current = self.store.scan_table(&table);
+            let changes = crate::ir_query::plan_write_changes(&plan, &current)?;
+            let affected = changes.len() as u64;
+            if affected > 0 {
+                let mut txn = self.store.begin(Isolation::Snapshot);
+                for change in changes {
+                    match change {
+                        crate::ir_query::WriteChange::Put { table, key, value } => {
+                            self.store.put(&mut txn, &table, &key, value);
+                        }
+                        crate::ir_query::WriteChange::Delete { table, key } => {
+                            self.store.delete(&mut txn, &table, &key);
+                        }
+                    }
+                }
+                self.store.commit_txn(txn).map_err(map_durable)?;
+            }
+            return Ok(crate::ir_query::write_reply_json(affected).into_bytes());
+        }
         let store = &self.store;
-        crate::ir_query::execute_ir_body(payload, |table| store.scan_table(table))
+        crate::ir_query::execute_ir_body(payload, |table| {
+            crate::ir_query::maybe_cold_rows(table, store.scan_table(table))
+        })
     }
 }
 
@@ -2390,8 +2446,8 @@ mod tests {
                 .unwrap();
             assert_eq!(reply.opcode, Opcode::Result);
             check(&reply.payload);
-            // An unsupported plan node is refused with SVC_UNSUPPORTED.
-            let bad = crate::queue::encode_ir_body(br#"{"plan":"insert","table":"people"}"#).unwrap();
+            // A bogus plan node is refused with SVC_UNSUPPORTED.
+            let bad = crate::queue::encode_ir_body(br#"{"plan":"bogus","table":"people"}"#).unwrap();
             let reply = core
                 .handle(&Frame::new(
                     Opcode::IrQuery,
@@ -2401,6 +2457,109 @@ mod tests {
                 .unwrap();
             assert_eq!(reply.opcode, Opcode::Error);
             assert!(String::from_utf8_lossy(&reply.payload).contains("SVC_UNSUPPORTED"));
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn ir_query_write_plans_round_trip_and_cold_power_bucket() {
+        let encode = |plan: serde_json::Value| {
+            crate::queue::encode_ir_body(&serde_json::to_vec(&plan).unwrap()).unwrap()
+        };
+        let read = encode(serde_json::json!({
+            "plan": "project",
+            "columns": [
+                { "type": "column", "name": "uuid" },
+                { "type": "column", "name": "samples" },
+                { "type": "column", "name": "battery_avg" }
+            ],
+            "input": { "plan": "scan", "table": "power_bucket", "columns": [] }
+        }));
+        let insert = encode(serde_json::json!({
+            "plan": "insert",
+            "table": "power_bucket",
+            "columns": ["uuid", "device", "bucket_start", "samples", "battery_avg", "plan_seconds"],
+            "rows": [["pl_test", "SIG_TEST", 1_799_971_200_000i64, 3, 49.5, "{\"balanced\":900}"]]
+        }));
+        let update = encode(serde_json::json!({
+            "plan": "update",
+            "table": "power_bucket",
+            "assignments": [["samples", 5]],
+            "predicate": {
+                "type": "binary", "op": "Eq",
+                "left": { "type": "column", "name": "uuid" },
+                "right": { "type": "literal", "value": "pl_test" }
+            }
+        }));
+        let delete = encode(serde_json::json!({
+            "plan": "delete",
+            "table": "power_bucket",
+            "predicate": {
+                "type": "binary", "op": "Eq",
+                "left": { "type": "column", "name": "uuid" },
+                "right": { "type": "literal", "value": "pl_test" }
+            }
+        }));
+
+        let mut core = ServiceCore::new(MemoryHandler::new(), 71);
+        let (session, token) = hello(&mut core);
+        let reply = core
+            .handle(&Frame::new(Opcode::IrQuery, 3, authenticated_body(session, &token, &insert)))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        let json: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
+        assert_eq!(json["rows_affected"], 1);
+
+        let reply = core
+            .handle(&Frame::new(Opcode::IrQuery, 3, authenticated_body(session, &token, &read)))
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
+        assert_eq!(json["rows"], serde_json::json!([["pl_test", 3, 49.5]]));
+
+        let reply = core
+            .handle(&Frame::new(Opcode::IrQuery, 3, authenticated_body(session, &token, &update)))
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
+        assert_eq!(json["rows_affected"], 1);
+        let reply = core
+            .handle(&Frame::new(Opcode::IrQuery, 3, authenticated_body(session, &token, &read)))
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
+        assert_eq!(json["rows"], serde_json::json!([["pl_test", 5, 49.5]]));
+
+        let reply = core
+            .handle(&Frame::new(Opcode::IrQuery, 3, authenticated_body(session, &token, &delete)))
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
+        assert_eq!(json["rows_affected"], 1);
+        let reply = core
+            .handle(&Frame::new(Opcode::IrQuery, 3, authenticated_body(session, &token, &read)))
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
+        assert_eq!(json["rows"], serde_json::json!([]));
+
+        // The durable handler persists the same write plans across reopen.
+        let path = temp_path("ir-write");
+        let key = [22u8; 32];
+        {
+            let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 73);
+            let (session, token) = hello(&mut core);
+            let reply = core
+                .handle(&Frame::new(Opcode::IrQuery, 3, authenticated_body(session, &token, &insert)))
+                .unwrap();
+            assert_eq!(reply.opcode, Opcode::Result);
+            let json: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
+            assert_eq!(json["rows_affected"], 1);
+        }
+        {
+            let mut core = ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 75);
+            let (session, token) = hello(&mut core);
+            let reply = core
+                .handle(&Frame::new(Opcode::IrQuery, 3, authenticated_body(session, &token, &read)))
+                .unwrap();
+            assert_eq!(reply.opcode, Opcode::Result);
+            let json: serde_json::Value = serde_json::from_slice(&reply.payload).unwrap();
+            assert_eq!(json["rows"], serde_json::json!([["pl_test", 3, 49.5]]));
         }
         let _ = fs::remove_file(&path);
     }

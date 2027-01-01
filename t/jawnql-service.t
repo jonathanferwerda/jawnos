@@ -325,6 +325,13 @@ like($ir_query, qr/fn scan_filter_project_order_limit_reply_shape/, 'a crate tes
 like($ir_query, qr/fn scan_star_and_aggregate_count_sum/, 'a crate test pins scan star and aggregate');
 like($ir_query, qr/fn unsupported_plan_nodes_and_bad_json_are_refused/, 'a crate test pins SVC_UNSUPPORTED refusals');
 like($embedded, qr/fn ir_query_executes_plans_over_memory_and_durable_rows/, 'a test drives IrQuery through both embedded handlers');
+like($ir_query, qr/pub enum WritePlan/, 'the IR write plans are public');
+like($ir_query, qr/pub fn write_plan_from_json/, 'canonical-JSON write plan decoding is public');
+like($ir_query, qr/pub fn plan_write_changes/, 'write plan row changes are public');
+like($ir_query, qr/pub fn cold_live_enabled/, 'the live cold enablement check is public');
+like($ir_query, qr/ColdEnablement::live\(\)/, 'the read/write path consults ColdEnablement::live()');
+like($embedded, qr/fn ir_query_write_plans_round_trip_and_cold_power_bucket/, 'a test drives insert/update/delete and the cold power_bucket path');
+like($cargo_toml, qr/jawnql-cold\s*=\s*\{[^}]*jawnql-cold/, 'the service depends on jawnql-cold for ColdEnablement');
 like($embedded, qr/pub fn ir_rows\(/, 'both embedded handlers expose row scans');
 like($lib, qr/pub mod ir_query/, 'the ir_query module is wired');
 my $retrieval_bench = slurp("$root/engine/crates/jawnql-service/examples/retrieval_bench.rs");

@@ -38,14 +38,22 @@ pub fn execute_ir_body<F>(payload: &[u8], mut scan: F) -> Result<Vec<u8>, Servic
 where
     F: FnMut(&str) -> Vec<(String, Vec<u8>)>,
 {
+    let plan_bytes = decode_ir_plan_bytes(payload)?;
+    let reply = execute_ir_json(&plan_bytes, &mut scan)?;
+    Ok(reply.into_bytes())
+}
+
+/// Decode an `IrQuery` body and return the JSON plan bytes, enforcing the
+/// envelope version. A write plan (insert/update/delete) is parsed by
+/// [`write_plan_from_json`] before the read-plan path.
+pub fn decode_ir_plan_bytes(payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
     let (version, plan_bytes) = crate::queue::decode_ir_body(payload)?;
     if version != crate::queue::IR_BODY_VERSION {
         return Err(unsupported(format!(
             "IR body version {version} is not supported"
         )));
     }
-    let reply = execute_ir_json(&plan_bytes, &mut scan)?;
-    Ok(reply.into_bytes())
+    Ok(plan_bytes)
 }
 
 /// Decode the JSON plan bytes and execute, returning the JSON reply text.
@@ -371,6 +379,474 @@ fn plan_value(value: &Json) -> PlanValue {
                 .collect(),
         ),
     }
+}
+
+/// A canonical-JSON write plan sent by `JawnOS::DB` direct CRUD
+/// (`insert`/`update`/`delete` on the jawnql engine).
+#[derive(Debug, Clone)]
+pub enum WritePlan {
+    /// Insert rows into a collection.
+    Insert {
+        /// Collection name.
+        table: String,
+        /// Column names in row-value order.
+        columns: Vec<String>,
+        /// Row values as plain JSON values.
+        rows: Vec<Vec<Json>>,
+    },
+    /// Update matching rows with typed assignments.
+    Update {
+        /// Collection name.
+        table: String,
+        /// `(column, value)` assignments.
+        assignments: Vec<(String, Json)>,
+        /// Optional row predicate.
+        predicate: Option<Expr>,
+    },
+    /// Delete matching rows.
+    Delete {
+        /// Collection name.
+        table: String,
+        /// Optional row predicate.
+        predicate: Option<Expr>,
+    },
+}
+
+/// One row mutation computed from a write plan.
+#[derive(Debug, Clone)]
+pub enum WriteChange {
+    /// Insert or replace one row key.
+    Put {
+        /// Collection name.
+        table: String,
+        /// Row key.
+        key: String,
+        /// Encoded JSON row bytes.
+        value: Vec<u8>,
+    },
+    /// Remove one row key.
+    Delete {
+        /// Collection name.
+        table: String,
+        /// Row key.
+        key: String,
+    },
+}
+
+/// Parse a canonical-JSON write plan; returns `Ok(None)` for a read plan.
+pub fn write_plan_from_json(json: &Json) -> Result<Option<WritePlan>, ServiceError> {
+    let node = match json.as_object() {
+        Some(node) => node,
+        None => return Ok(None),
+    };
+    let kind = node
+        .get("plan")
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if kind != "insert" && kind != "update" && kind != "delete" {
+        return Ok(None);
+    }
+    let table = node
+        .get("table")
+        .and_then(Json::as_str)
+        .ok_or_else(|| unsupported("IR write plan needs a 'table'"))?
+        .to_string();
+    match kind.as_str() {
+        "insert" => {
+            let columns = node
+                .get("columns")
+                .and_then(Json::as_array)
+                .ok_or_else(|| unsupported("IR insert needs 'columns'"))?
+                .iter()
+                .filter_map(Json::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            let rows = node
+                .get("rows")
+                .and_then(Json::as_array)
+                .ok_or_else(|| unsupported("IR insert needs 'rows'"))?
+                .iter()
+                .map(|row| row.as_array().cloned().unwrap_or_default())
+                .collect::<Vec<_>>();
+            Ok(Some(WritePlan::Insert { table, columns, rows }))
+        }
+        "update" => {
+            let mut assignments = Vec::new();
+            for pair in node
+                .get("assignments")
+                .and_then(Json::as_array)
+                .ok_or_else(|| unsupported("IR update needs 'assignments'"))?
+            {
+                let items = pair.as_array().ok_or_else(|| {
+                    unsupported("IR update assignment must be [column, value]")
+                })?;
+                let name = items
+                    .first()
+                    .and_then(Json::as_str)
+                    .ok_or_else(|| unsupported("IR update assignment needs a column name"))?;
+                assignments.push((name.to_string(), items.get(1).cloned().unwrap_or(Json::Null)));
+            }
+            let predicate = match node.get("predicate") {
+                Some(p) if !p.is_null() => Some(expr_from_json(p)?),
+                _ => None,
+            };
+            Ok(Some(WritePlan::Update { table, assignments, predicate }))
+        }
+        "delete" => {
+            let predicate = match node.get("predicate") {
+                Some(p) if !p.is_null() => Some(expr_from_json(p)?),
+                _ => None,
+            };
+            Ok(Some(WritePlan::Delete { table, predicate }))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Collection a write plan targets.
+pub fn write_plan_table(plan: &WritePlan) -> &str {
+    match plan {
+        WritePlan::Insert { table, .. }
+        | WritePlan::Update { table, .. }
+        | WritePlan::Delete { table, .. } => table.as_str(),
+    }
+}
+
+fn insert_object(columns: &[String], row: &[Json]) -> Json {
+    let mut map = serde_json::Map::new();
+    for (index, name) in columns.iter().enumerate() {
+        map.insert(name.clone(), row.get(index).cloned().unwrap_or(Json::Null));
+    }
+    Json::Object(map)
+}
+
+fn write_row_key(table: &str, object: &Json) -> String {
+    if let Some(uuid) = object.get("uuid").and_then(Json::as_str) {
+        if !uuid.is_empty() {
+            return uuid.to_string();
+        }
+    }
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    table.hash(&mut hasher);
+    serde_json::to_string(object).unwrap_or_default().hash(&mut hasher);
+    format!("row-{:016x}", hasher.finish())
+}
+
+fn json_truthy(value: &Json) -> bool {
+    match value {
+        Json::Null => false,
+        Json::Bool(flag) => *flag,
+        Json::Number(number) => number.as_f64().unwrap_or(0.0) != 0.0,
+        Json::String(text) => !text.is_empty(),
+        _ => true,
+    }
+}
+
+fn json_number(value: &Json) -> Option<f64> {
+    match value {
+        Json::Number(number) => number.as_f64(),
+        Json::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
+        _ => None,
+    }
+}
+
+fn json_equal(left: &Json, right: &Json) -> bool {
+    if left.is_null() || right.is_null() {
+        return left.is_null() && right.is_null();
+    }
+    if let (Some(a), Some(b)) = (json_number(left), json_number(right)) {
+        return a == b;
+    }
+    left == right
+}
+
+fn json_order(left: &Json, right: &Json) -> Option<std::cmp::Ordering> {
+    if let (Some(a), Some(b)) = (json_number(left), json_number(right)) {
+        return a.partial_cmp(&b);
+    }
+    match (left, right) {
+        (Json::String(a), Json::String(b)) => Some(a.cmp(b)),
+        (Json::Bool(a), Json::Bool(b)) => Some(a.cmp(b)),
+        _ => None,
+    }
+}
+
+fn plan_value_json(value: &PlanValue) -> Json {
+    match value {
+        PlanValue::Null => Json::Null,
+        PlanValue::Bool(flag) => Json::Bool(*flag),
+        PlanValue::Int(int) => Json::Number((*int).into()),
+        PlanValue::Float(float) => serde_json::Number::from_f64(*float)
+            .map(Json::Number)
+            .unwrap_or(Json::Null),
+        PlanValue::Text(text) => Json::String(text.clone()),
+        PlanValue::Bytes(bytes) => Json::String(String::from_utf8_lossy(bytes).to_string()),
+        PlanValue::Array(items) => Json::Array(items.iter().map(plan_value_json).collect()),
+        PlanValue::Object(entries) => {
+            let mut map = serde_json::Map::new();
+            for (key, value) in entries {
+                map.insert(key.clone(), plan_value_json(value));
+            }
+            Json::Object(map)
+        }
+        _ => Json::Null,
+    }
+}
+
+fn eval_row_expr(expr: &Expr, row: &Json) -> Json {
+    match expr {
+        Expr::Column(name) => row.get(name).cloned().unwrap_or(Json::Null),
+        Expr::Literal(value) => plan_value_json(value),
+        Expr::Binary { op, left, right } => {
+            let l = eval_row_expr(left, row);
+            let r = eval_row_expr(right, row);
+            match op {
+                BinOp::And => Json::Bool(json_truthy(&l) && json_truthy(&r)),
+                BinOp::Or => Json::Bool(json_truthy(&l) || json_truthy(&r)),
+                BinOp::Eq => Json::Bool(json_equal(&l, &r)),
+                BinOp::Ne => Json::Bool(!json_equal(&l, &r)),
+                BinOp::Lt => Json::Bool(matches!(
+                    json_order(&l, &r),
+                    Some(std::cmp::Ordering::Less)
+                )),
+                BinOp::Le => Json::Bool(matches!(
+                    json_order(&l, &r),
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                )),
+                BinOp::Gt => Json::Bool(matches!(
+                    json_order(&l, &r),
+                    Some(std::cmp::Ordering::Greater)
+                )),
+                BinOp::Ge => Json::Bool(matches!(
+                    json_order(&l, &r),
+                    Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
+                )),
+                _ => Json::Null,
+            }
+        }
+        Expr::Unary { op, expr } => {
+            let value = eval_row_expr(expr, row);
+            match op {
+                UnOp::Not => Json::Bool(!json_truthy(&value)),
+                UnOp::IsNull => Json::Bool(value.is_null()),
+                UnOp::IsNotNull => Json::Bool(!value.is_null()),
+                _ => Json::Null,
+            }
+        }
+        _ => Json::Null,
+    }
+}
+
+fn row_matches(predicate: &Option<Expr>, row: &Json) -> bool {
+    match predicate {
+        None => true,
+        Some(expr) => json_truthy(&eval_row_expr(expr, row)),
+    }
+}
+
+/// Whether the live cold columnar registry (slice 8b) enables this
+/// collection. Currently exactly `power_bucket` (`ColdEnablement::live()`).
+pub fn cold_live_enabled(table: &str) -> bool {
+    jawnql_cold::ColdEnablement::live().is_enabled(table)
+}
+
+/// Run stored JSON rows through the cold columnar store: infer each column's
+/// cold kind from the typed JSON values, append the rows to a `ColdTable`
+/// segment, scan the segment back and re-encode the rows as JSON objects.
+pub fn cold_roundtrip_rows(
+    rows: &[(String, Vec<u8>)],
+) -> Result<Vec<(String, Vec<u8>)>, ServiceError> {
+    use jawnql_cold::{ColdTable, ColumnKind, ColumnSchema, ColumnValue};
+
+    fn value_kind(value: &Json) -> Option<ColumnKind> {
+        match value {
+            Json::Null => None,
+            Json::Bool(_) => Some(ColumnKind::Bool),
+            Json::Number(number) => {
+                if number.is_i64() || number.is_u64() {
+                    Some(ColumnKind::Int)
+                } else {
+                    Some(ColumnKind::Float)
+                }
+            }
+            _ => Some(ColumnKind::Text),
+        }
+    }
+
+    let mut parsed: Vec<(String, serde_json::Map<String, Json>)> = Vec::new();
+    let mut column_names: Vec<String> = Vec::new();
+    for (key, bytes) in rows {
+        let value: Json = serde_json::from_slice(bytes)
+            .map_err(|e| bad(format!("cold row is not JSON: {e}")))?;
+        if let Json::Object(map) = value {
+            for name in map.keys() {
+                if !column_names.iter().any(|c| c == name) {
+                    column_names.push(name.clone());
+                }
+            }
+            parsed.push((key.clone(), map));
+        }
+    }
+    if parsed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut schema = Vec::with_capacity(column_names.len());
+    for name in &column_names {
+        let mut kind: Option<ColumnKind> = None;
+        for (_, map) in &parsed {
+            let Some(value) = map.get(name) else { continue };
+            let Some(next) = value_kind(value) else { continue };
+            kind = Some(match (kind, next) {
+                (None, next) => next,
+                (Some(ColumnKind::Int), ColumnKind::Int) => ColumnKind::Int,
+                (Some(ColumnKind::Int), ColumnKind::Float)
+                | (Some(ColumnKind::Float), ColumnKind::Int)
+                | (Some(ColumnKind::Float), ColumnKind::Float) => ColumnKind::Float,
+                (Some(ColumnKind::Bool), ColumnKind::Bool) => ColumnKind::Bool,
+                _ => ColumnKind::Text,
+            });
+        }
+        schema.push(ColumnSchema::new(name, kind.unwrap_or(ColumnKind::Text)));
+    }
+    let mut cold_rows: Vec<Vec<ColumnValue>> = Vec::with_capacity(parsed.len());
+    for (_, map) in &parsed {
+        let mut cells = Vec::with_capacity(schema.len());
+        for column in &schema {
+            let value = map.get(&column.name).cloned().unwrap_or(Json::Null);
+            let cell = match (column.kind, value) {
+                (ColumnKind::Int, Json::Number(number)) => number
+                    .as_i64()
+                    .map(ColumnValue::Int)
+                    .unwrap_or(ColumnValue::Null),
+                (ColumnKind::Float, Json::Number(number)) => number
+                    .as_f64()
+                    .map(ColumnValue::Float)
+                    .unwrap_or(ColumnValue::Null),
+                (ColumnKind::Bool, Json::Bool(flag)) => ColumnValue::Bool(flag),
+                (ColumnKind::Text, Json::String(text)) => ColumnValue::Text(text),
+                (_, Json::Null) => ColumnValue::Null,
+                (ColumnKind::Text, other) => ColumnValue::Text(other.to_string()),
+                _ => ColumnValue::Null,
+            };
+            cells.push(cell);
+        }
+        cold_rows.push(cells);
+    }
+    let mut table = ColdTable::new(&schema);
+    table
+        .append_rows(&cold_rows)
+        .map_err(|e| bad(format!("cold append: {e:?}")))?;
+    let projection: Vec<usize> = (0..schema.len()).collect();
+    let scanned = table
+        .scan_all(&projection)
+        .map_err(|e| bad(format!("cold scan: {e:?}")))?;
+    let mut out = Vec::with_capacity(parsed.len());
+    for (index, (key, _)) in parsed.iter().enumerate() {
+        let mut map = serde_json::Map::new();
+        if let Some(cells) = scanned.get(index) {
+            for (column, cell) in schema.iter().zip(cells.iter()) {
+                let value = match cell {
+                    ColumnValue::Null => Json::Null,
+                    ColumnValue::Int(int) => Json::Number((*int).into()),
+                    ColumnValue::Float(float) => serde_json::Number::from_f64(*float)
+                        .map(Json::Number)
+                        .unwrap_or(Json::Null),
+                    ColumnValue::Text(text) => Json::String(text.clone()),
+                    ColumnValue::Bool(flag) => Json::Bool(*flag),
+                };
+                map.insert(column.name.clone(), value);
+            }
+        }
+        let bytes = serde_json::to_vec(&Json::Object(map))
+            .map_err(|e| ServiceError::Handler(format!("cold row encode: {e}")))?;
+        out.push((key.clone(), bytes));
+    }
+    Ok(out)
+}
+
+/// Read rows through the cold columnar store when the collection is enabled
+/// live; otherwise return them as stored.
+pub fn maybe_cold_rows(table: &str, rows: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
+    if !cold_live_enabled(table) {
+        return rows;
+    }
+    cold_roundtrip_rows(&rows).unwrap_or(rows)
+}
+
+/// Compute the row mutations a write plan applies over the table's current
+/// `(key, value bytes)` rows. The insert path validates and re-encodes typed
+/// rows through the live cold columnar store when `ColdEnablement::live()`
+/// enables the collection (slice 8b).
+pub fn plan_write_changes(
+    plan: &WritePlan,
+    rows: &[(String, Vec<u8>)],
+) -> Result<Vec<WriteChange>, ServiceError> {
+    let mut changes = Vec::new();
+    match plan {
+        WritePlan::Insert { table, columns, rows: inserts } => {
+            let mut encoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(inserts.len());
+            for values in inserts {
+                let object = insert_object(columns, values);
+                let key = write_row_key(table, &object);
+                let bytes = serde_json::to_vec(&object)
+                    .map_err(|e| ServiceError::Handler(format!("IR insert encode: {e}")))?;
+                encoded.push((key, bytes));
+            }
+            if cold_live_enabled(table) && !encoded.is_empty() {
+                encoded = cold_roundtrip_rows(&encoded)?;
+            }
+            for (key, value) in encoded {
+                changes.push(WriteChange::Put { table: table.clone(), key, value });
+            }
+        }
+        WritePlan::Update { table, assignments, predicate } => {
+            for (key, bytes) in rows {
+                let mut object = match serde_json::from_slice::<Json>(bytes) {
+                    Ok(Json::Object(map)) => map,
+                    _ => continue,
+                };
+                if !row_matches(predicate, &Json::Object(object.clone())) {
+                    continue;
+                }
+                for (name, value) in assignments {
+                    object.insert(name.clone(), value.clone());
+                }
+                let bytes = serde_json::to_vec(&Json::Object(object))
+                    .map_err(|e| ServiceError::Handler(format!("IR update encode: {e}")))?;
+                changes.push(WriteChange::Put {
+                    table: table.clone(),
+                    key: key.clone(),
+                    value: bytes,
+                });
+            }
+        }
+        WritePlan::Delete { table, predicate } => {
+            for (key, bytes) in rows {
+                let object = match serde_json::from_slice::<Json>(bytes) {
+                    Ok(value @ Json::Object(_)) => value,
+                    _ => continue,
+                };
+                if row_matches(predicate, &object) {
+                    changes.push(WriteChange::Delete { table: table.clone(), key: key.clone() });
+                }
+            }
+        }
+    }
+    Ok(changes)
+}
+
+/// Reply body `JawnOS::DB` expects for a write plan.
+pub fn write_reply_json(rows_affected: u64) -> String {
+    json!({
+        "columns": [],
+        "rows": [],
+        "rows_affected": rows_affected,
+        "last_insert_id": 0
+    })
+    .to_string()
 }
 
 fn exec_value(value: &Json) -> ExecValue {

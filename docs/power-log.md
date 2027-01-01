@@ -126,7 +126,9 @@ default jawnql engine it sends the typed row from `subs::power_log_typed_bucket`
 as a typed `insert` plan (new `uuid`) or typed `update` plan (existing `uuid`)
 through `JawnOS::DB`/`jawnqld`; the SQLite `insert or replace` path and the lazy
 SQLite rollback handle are kept for the SQLite engine and when the jawnql write
-is refused.
+is refused. `jawnqld` accepts the typed insert/update/delete IR plans and
+round-trips enabled `power_bucket` rows through `ColdEnablement::live()`'s cold
+columnar store (job 00001140).
 
 ### `webui_latency` (local raw latency)
 
