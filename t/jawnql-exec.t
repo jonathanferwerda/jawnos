@@ -144,6 +144,8 @@ like($lib, qr/fn eval_scan_predicate\(/, 'the column-vs-literal scan predicate f
 like($lib, qr/scan_predicate_affinity_survives_extra_loaded_tables/, 'scan-predicate affinity with extra loaded tables is pinned');
 like($lib, qr/fn fast_compare\(/, 'scan predicate comparisons use SQLite comparison semantics');
 like($lib, qr/EXEC_SUBSELECT_COLUMNS/, 'sub-select column-count stable code is carried');
+like($lib, qr/fn group_key_value_hash\(/, 'the streaming group index hashes canonical key values without join_key strings');
+like($lib, qr/streaming_group_keys_unify_numeric_and_null_keys/, 'the streaming hash-bucket group equality test is pinned');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_update_with_bindings\(/, 'UPDATE predicate bindings apply');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_delete_with_bindings\(/, 'DELETE predicate bindings apply');
 like(slurp("$crate/src/store_write.rs"), qr/update_and_delete_predicates_bind_parameters/, 'the DML predicate binding test is pinned');

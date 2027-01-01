@@ -34,6 +34,8 @@ like($lib, qr/pub fn cmp_values\(/, 'SQLite ordering is public');
 like($lib, qr/pub fn cast_value\(/, 'CAST implementation is public');
 like($lib, qr/pub fn eval_scalar\(/, 'scalar evaluator is public');
 like($lib, qr/pub fn eval_aggregate\(/, 'aggregate evaluator is public');
+like($lib, qr/pub struct DistinctCounter \{/, 'the distinct counter is public');
+like($lib, qr/distinct_counter_rehashes_as_distinct_keys_grow/, 'the distinct counter rehash test is pinned');
 like($lib, qr/FUNC_UNKNOWN_FUNCTION/, 'unknown-function stable code is carried');
 like($lib, qr/FUNC_INVALID_JSON/, 'invalid-JSON stable code is carried');
 like($lib, qr/pub fn like_match\(/, 'LIKE matcher is public');

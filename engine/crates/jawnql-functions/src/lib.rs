@@ -2133,13 +2133,30 @@ fn distinct_key_matches_value(key: &DistinctKey, value: &Value) -> bool {
     }
 }
 
-/// Incremental `COUNT(DISTINCT expr)` accumulator: a hash-bucketed canonical
-/// set fed row by row so a streaming group-by never buffers every value in a
-/// Vec and repeated values cost no allocation (job 00001249).
-#[derive(Debug, Default)]
+/// Incremental `COUNT(DISTINCT expr)` accumulator: a compact open-addressed
+/// hash table of canonical keys fed row by row so a streaming group-by never
+/// buffers every value in a Vec and repeated values cost no allocation (job
+/// 00001249). Slots are 4-byte key indexes in one power-of-two table (the
+/// key + hash live in side lists), so a probe touches a cache line rather
+/// than a whole key struct (job 00001271).
+#[derive(Debug)]
 pub struct DistinctCounter {
-    buckets: std::collections::HashMap<u64, Vec<DistinctKey>>,
-    count: usize,
+    /// Canonical keys, one per distinct non-null value, in insertion order.
+    keys: Vec<DistinctKey>,
+    /// Hash of each key (same index as `keys`).
+    hashes: Vec<u64>,
+    /// Open-addressed slot table: 0 empty, otherwise key index + 1.
+    slots: Vec<u32>,
+}
+
+impl Default for DistinctCounter {
+    fn default() -> Self {
+        DistinctCounter {
+            keys: Vec::new(),
+            hashes: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
 }
 
 impl DistinctCounter {
@@ -2149,28 +2166,60 @@ impl DistinctCounter {
     }
 
     /// Add one value (NULL and NaN are ignored, like SQLite COUNT(DISTINCT)).
+    #[inline]
     pub fn insert(&mut self, value: &Value) {
         let Some(hash) = distinct_value_hash(value) else {
             return;
         };
-        let bucket = self.buckets.entry(hash).or_default();
-        if bucket.iter().any(|key| distinct_key_matches_value(key, value)) {
-            return;
+        if self.slots.is_empty() {
+            self.slots = vec![0u32; 16];
+        } else if (self.keys.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
         }
-        if let Some(key) = distinct_value_key(value) {
-            bucket.push(key);
-            self.count += 1;
+        let mask = self.slots.len() - 1;
+        let mut idx = (hash as usize) & mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot == 0 {
+                if let Some(key) = distinct_value_key(value) {
+                    self.keys.push(key);
+                    self.hashes.push(hash);
+                    self.slots[idx] = self.keys.len() as u32;
+                }
+                return;
+            }
+            let key_idx = (slot - 1) as usize;
+            if self.hashes[key_idx] == hash
+                && distinct_key_matches_value(&self.keys[key_idx], value)
+            {
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /// Double the slot table and reinsert every stored key.
+    fn grow(&mut self) {
+        let new_len = (self.slots.len() * 2).max(16);
+        self.slots = vec![0u32; new_len];
+        let mask = new_len - 1;
+        for key_idx in 0..self.keys.len() {
+            let mut idx = (self.hashes[key_idx] as usize) & mask;
+            while self.slots[idx] != 0 {
+                idx = (idx + 1) & mask;
+            }
+            self.slots[idx] = (key_idx + 1) as u32;
         }
     }
 
     /// How many distinct non-null values were seen.
     pub fn len(&self) -> usize {
-        self.count
+        self.keys.len()
     }
 
     /// True when no non-null value was seen.
     pub fn is_empty(&self) -> bool {
-        self.count == 0
+        self.keys.is_empty()
     }
 }
 
@@ -2250,6 +2299,34 @@ mod tests {
         assert_eq!(aggregate_count_distinct(&values), Value::Int(4));
         assert!(DistinctCounter::new().is_empty());
         assert_eq!(distinct_value_key(&Value::Real(f64::NAN)), None);
+    }
+
+    #[test]
+    fn distinct_counter_rehashes_as_distinct_keys_grow() {
+        // 100 distinct integers force several slot-table doublings; every key
+        // must survive the rehash, and integral REALs still unify (job 00001271).
+        let mut counter = DistinctCounter::new();
+        for i in 0..100 {
+            counter.insert(&Value::Int(i));
+        }
+        for i in 0..100 {
+            counter.insert(&Value::Int(i));
+            counter.insert(&Value::Real(i as f64));
+        }
+        counter.insert(&Value::Null);
+        counter.insert(&Value::Real(f64::NAN));
+        assert_eq!(counter.len(), 100);
+
+        // Text keys grow the table again and repeated lookups stay exact.
+        let texts: Vec<Value> = (0..40).map(|i| Value::Text(format!("key-{i}"))).collect();
+        let mut counter = DistinctCounter::new();
+        for text in &texts {
+            counter.insert(text);
+        }
+        for text in texts.iter().rev() {
+            counter.insert(text);
+        }
+        assert_eq!(counter.len(), 40);
     }
 
     #[test]

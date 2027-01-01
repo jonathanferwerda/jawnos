@@ -1302,6 +1302,73 @@ pub(crate) fn join_key(value: &Value) -> String {
     }
 }
 
+/// Fold one group-key value into an FNV-1a hash using the same canonical,
+/// numeric-unifying form as [`join_key`] (1 ≡ 1.0, NULLs together) without
+/// allocating the encoded String (job 00001271).
+fn group_key_value_hash(value: &Value, hash: &mut u64) {
+    const PRIME: u64 = 0x100000001b3;
+    let mut mix = |bytes: &[u8]| {
+        for byte in bytes {
+            *hash ^= u64::from(*byte);
+            *hash = hash.wrapping_mul(PRIME);
+        }
+    };
+    match value {
+        Value::Null => mix(b"N;"),
+        Value::Int(v) => {
+            mix(b"I");
+            mix(&v.to_le_bytes());
+        }
+        Value::Real(v) => {
+            if v.fract() == 0.0 && *v >= i64::MIN as f64 && *v <= i64::MAX as f64 {
+                mix(b"I");
+                mix(&(*v as i64).to_le_bytes());
+            } else {
+                mix(b"R");
+                mix(&v.to_bits().to_le_bytes());
+            }
+        }
+        Value::Text(text) => {
+            mix(b"T");
+            mix(&text.len().to_le_bytes());
+            mix(text.as_bytes());
+        }
+        Value::Blob(bytes) => {
+            mix(b"B");
+            mix(&bytes.len().to_le_bytes());
+            mix(bytes);
+        }
+    }
+}
+
+/// Whether two group-key values are equal under [`join_key`]'s
+/// numeric-unifying encoding, compared without building the encoding.
+fn group_key_value_eq(a: &Value, b: &Value) -> bool {
+    let as_integral = |v: &Value| -> Option<i64> {
+        match v {
+            Value::Int(n) => Some(*n),
+            Value::Real(r)
+                if r.fract() == 0.0 && *r >= i64::MIN as f64 && *r <= i64::MAX as f64 =>
+            {
+                Some(*r as i64)
+            }
+            _ => None,
+        }
+    };
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Text(x), Value::Text(y)) => x == y,
+        (Value::Blob(x), Value::Blob(y)) => x == y,
+        _ => match (as_integral(a), as_integral(b)) {
+            (Some(x), Some(y)) => x == y,
+            _ => match (a, b) {
+                (Value::Real(x), Value::Real(y)) => x.to_bits() == y.to_bits(),
+                _ => false,
+            },
+        },
+    }
+}
+
 /// Execute a plan against named in-memory tables, returning output rows.
 pub fn execute(plan: &Plan, tables: &[Table]) -> Result<Vec<Vec<Value>>, ExecError> {
     execute_with_bindings(plan, tables, &Bindings::default())
@@ -2046,7 +2113,7 @@ fn streaming_aggregate<F, G>(
     mut arg_of: G,
 ) -> Result<Vec<Vec<Value>>, ExecError>
 where
-    F: FnMut(&[Value]) -> Result<Vec<Value>, ExecError>,
+    F: FnMut(&[Value], &mut Vec<Value>) -> Result<(), ExecError>,
     G: FnMut(&[Value], usize) -> Result<Value, ExecError>,
 {
     struct Group {
@@ -2073,10 +2140,13 @@ where
             .collect()
     };
     let mut groups: Vec<Group> = Vec::new();
-    // Encoded-key index: an O(1) lookup per row instead of re-encoding every
-    // existing group's key on each row (O(rows x groups) on big group counts).
-    let mut group_index: std::collections::HashMap<Vec<String>, usize> =
+    // Group index bucketed by the canonical key hash: no per-row join_key
+    // String encoding (job 00001271), one bucket per hash with exact key
+    // comparison on collision, and a reusable key buffer so a per-row key
+    // does not allocate its Vec either.
+    let mut group_buckets: std::collections::HashMap<u64, Vec<usize>> =
         std::collections::HashMap::new();
+    let mut key_buf: Vec<Value> = Vec::with_capacity(2);
     {
         let mut visit = |row: &[Value]| -> Result<(), ExecError> {
             if let Some(predicate) = predicate {
@@ -2084,21 +2154,36 @@ where
                     return Ok(());
                 }
             }
-            let key = key_of(row)?;
-            let encoded: Vec<String> = key.iter().map(join_key).collect();
-            let pos = if let Some(&pos) = group_index.get(&encoded) {
-                pos
-            } else {
-                let pos = groups.len();
-                groups.push(Group {
-                    key,
-                    counts: vec![0; funcs.len()],
-                    values: vec![Vec::new(); funcs.len()],
-                    distincts: new_distincts(),
-                    firsts: vec![None; funcs.len()],
-                });
-                group_index.insert(encoded, pos);
-                pos
+            key_buf.clear();
+            key_of(row, &mut key_buf)?;
+            let mut hash: u64 = 0xcbf29ce484222325;
+            for value in &key_buf {
+                group_key_value_hash(value, &mut hash);
+            }
+            let found = group_buckets.get(&hash).and_then(|bucket| {
+                bucket.iter().copied().find(|&idx| {
+                    let existing = &groups[idx].key;
+                    existing.len() == key_buf.len()
+                        && existing
+                            .iter()
+                            .zip(key_buf.iter())
+                            .all(|(a, b)| group_key_value_eq(a, b))
+                })
+            });
+            let pos = match found {
+                Some(pos) => pos,
+                None => {
+                    let pos = groups.len();
+                    groups.push(Group {
+                        key: key_buf.clone(),
+                        counts: vec![0; funcs.len()],
+                        values: vec![Vec::new(); funcs.len()],
+                        distincts: new_distincts(),
+                        firsts: vec![None; funcs.len()],
+                    });
+                    group_buckets.entry(hash).or_default().push(pos);
+                    pos
+                }
             };
             for (i, is_star) in is_count_star.iter().enumerate() {
                 if *is_star {
@@ -2499,12 +2584,11 @@ fn execute_inner(
                     group_by.is_empty(),
                     &funcs,
                     &is_count_star,
-                    |row| {
-                        let mut key = Vec::with_capacity(group_by.len());
+                    |row, key| {
                         for expr in group_by {
                             key.push(eval_expr_scan(expr, row, table, tables, bindings, outer)?);
                         }
-                        Ok(key)
+                        Ok(())
                     },
                     |row, i| {
                         let arg = aggregates[i]
@@ -2552,12 +2636,11 @@ fn execute_inner(
                     group_by.is_empty(),
                     &funcs,
                     &is_count_star,
-                    |row| {
-                        let mut key = Vec::with_capacity(group_by.len());
+                    |row, key| {
                         for col in group_by {
                             key.push(column(row, *col)?);
                         }
-                        Ok(key)
+                        Ok(())
                     },
                     |row, i| {
                         let col = aggregates[i]
@@ -3249,6 +3332,44 @@ mod tests {
         let bo = left.iter().find(|r| r[1] == t("bo")).unwrap();
         assert_eq!(bo[4], Value::Null, "unmatched left row pads NULLs");
         assert_eq!(bo.len(), 7);
+    }
+
+    #[test]
+    fn streaming_group_keys_unify_numeric_and_null_keys() {
+        // The hash-bucketed group index (no join_key String encoding) must
+        // keep join_key's numeric-unifying equality: 1 and 1.0 share a group,
+        // NULLs group together, and text '1' stays separate (job 00001271).
+        let keys = Table::new(
+            "keys2",
+            &["k"],
+            vec![
+                vec![Value::Int(1)],
+                vec![Value::Real(1.0)],
+                vec![Value::Text("1".to_string())],
+                vec![Value::Null],
+                vec![Value::Null],
+                vec![Value::Int(2)],
+            ],
+        )
+        .unwrap();
+        let plan = Plan::AggregateRows {
+            input: Box::new(Plan::Scan("keys2".to_string())),
+            group_by: vec![col(0)],
+            aggregates: vec![AggArg {
+                func: "count".to_string(),
+                arg: None,
+            }],
+        };
+        let rows = execute(&plan, &[keys]).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![Value::Null, Value::Int(2)],
+                vec![Value::Int(1), Value::Int(2)],
+                vec![Value::Int(2), Value::Int(1)],
+                vec![Value::Text("1".to_string()), Value::Int(1)],
+            ]
+        );
     }
 
     #[test]
