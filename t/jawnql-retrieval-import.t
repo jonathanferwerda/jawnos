@@ -426,4 +426,32 @@ is(sha_file($semantic_json), $before{$semantic_json}, 'the semantic index JSON i
 	waitpid($pid, 0);
 }
 
+# --- leaf window: recent rows plus pins; static code/semantic left to the hub --
+{
+	my $leaf_out = "$dir/leaf";
+	my ($rc, $out) = run_script('--root', $dir, '--write', '--out', $leaf_out,
+		'--leaf-window-ms', '0', '--leaf-now', '1700000002000',
+		'--leaf-pin', 'memory:note:note-1', '--leaf-pin', 'code:lib/Foo.pm:10-20',
+		'--json');
+	is($rc, 0, 'leaf write exits 0') or diag($out);
+	my $sum = eval { JSON::PP->new->utf8(1)->decode($out) };
+	ok(ref $sum eq 'HASH', 'leaf write prints a JSON summary');
+	is($sum->{'total_rows'}, 3, 'leaf mode keeps the recent row and the pinned rows');
+	is($sum->{'leaf'}{'cutoff_ms'}, 1700000002000, 'leaf cutoff is now - window');
+	is($sum->{'leaf'}{'pins'}, 2, 'leaf summary counts the pins');
+	is($sum->{'indexes'}{'memory'}{'rows'}, 2, 'leaf keeps the recent memory row and the pinned note');
+	is($sum->{'indexes'}{'code'}{'rows'}, 1, 'leaf keeps only the pinned code row');
+	is($sum->{'indexes'}{'semantic'}{'rows'}, 0, 'leaf drops static semantic rows');
+	my @lines = grep { length } split /\n/, (read_bytes("$leaf_out/retrieval_index.jsonl") // '');
+	my %keys;
+	foreach my $line (@lines) {
+		my $row = eval { JSON::PP->new->utf8(1)->decode($line) };
+		$keys{ $row->{'index'} . ':' . $row->{'pointer'} } = 1 if ref $row eq 'HASH';
+	}
+	ok($keys{'memory:appointment:appt-1'}, 'the recent appointment row is kept in leaf mode');
+	ok($keys{'memory:note:note-1'}, 'the pinned note row is kept in leaf mode');
+	ok($keys{'code:lib/Foo.pm:10-20'}, 'the pinned code row is kept in leaf mode');
+	ok(!$keys{'semantic:action:mailbox/count'}, 'unpinned static semantic rows are dropped in leaf mode');
+}
+
 done_testing();

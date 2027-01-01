@@ -105,10 +105,24 @@
       "code_local": "pending",
       "semantic_local": "pending"
     },
+    "leaf_window_measurement": {
+      "job": "00001119",
+      "method": "scripts/jawnql_import_retrieval.pl --leaf-window-ms 7776000000 --leaf-now 1798770716720 --write (90-day recent window; static code/semantic ts=0 and older memory rows left to the hub deep lookup), then cargo run --release -p jawnql-service --example retrieval_bench -- PATH.jsonl 10 3",
+      "window_ms": 7776000000,
+      "cutoff_ms": 1790994716720,
+      "kept_rows": { "memory": 175, "code": 0, "semantic": 0, "total": 175 },
+      "dropped_rows": { "memory": 62, "code": 64869, "semantic": 428, "total": 65359 },
+      "jsonl_bytes": 95442,
+      "docs": 175,
+      "load_ms": 5.3,
+      "vmhwm_mb": 3.4,
+      "vmrss_mb": 3.4,
+      "overall": { "scored": 20, "errors": 0, "hits": 18, "p50_ms": 0.005, "p95_ms": 0.029 }
+    },
     "budget": {
       "latency_cell": "met (job 00001101): full-corpus native search p50 5.795 ms / p95 9.579 ms vs SQLite memory-local 30.7 / 268.6 ms (ratios 0.189 / 0.036 <= 1.0); before fix p50 265.6 / p95 5,365.8 ms on 64,618 rows",
       "memory_desktop": "pass: 204.9 MB VmHWM <= 256 MB (after fix; 221.2 MB before)",
-      "memory_leaf": "not met: 204.9 MB > 96 MB (after fix; 221.2 MB before)"
+      "memory_leaf": "met with the leaf window (job 00001119): 3.4 MB VmHWM for the 175-row 90-day leaf subset <= 96 MB; the full corpus 204.9 MB is the hub/desktop store (was not met before the leaf window)"
     }
   },
   "baseline_sqlite": {

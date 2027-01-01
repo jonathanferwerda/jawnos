@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8419 - jawnql slice 11: leaf retrieval index memory budget (job 00001119)
 - v0.1.8418 - jawnql docs truth-up: slice status table, phase-2 umbrella, dated status update and roadmap rows match the board (job 00001120)
 - v0.1.8417 - docs(jawnkernel): architecture and roadmap for a JawnOS kernel, HAL and service boundary Adds docs/jawnkernel-architecture.md recording the kernel-mechanism vs userspace-service boundary, the seed filesystem + JawnQL state store split and media routing, with a staged QEMU-to-box ladder (slices 0-8). Links the doc in docs/roadmap.md. Seeds roadmap job 00001122 and slices 00001123-00001131 on the board. Jawn-Job: 00001121
 - v0.1.8416 - Design 8: house 3D solids, analyses and the contractor packet

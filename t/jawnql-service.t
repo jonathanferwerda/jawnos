@@ -344,7 +344,7 @@ my $scorecard_budgets = slurp("$root/t/fixtures/jawnql-scorecard-budgets.json");
 like($scorecard_budgets, qr/"retrieval": \{/, 'the scorecard budgets fixture carries the retrieval measurement section');
 like($scorecard_budgets, qr/"latency_cell": "met \(job 00001101\): full-corpus native search p50 5\.795 ms \/ p95 9\.579 ms/, 'the retrieval latency budget cell records the met parity note');
 like($scorecard_budgets, qr/"memory_desktop": "pass: 204\.9 MB VmHWM <= 256 MB/, 'the retrieval desktop memory cell records the after-fix measurement');
-like($scorecard_budgets, qr/"memory_leaf": "not met: 204\.9 MB > 96 MB/, 'the retrieval leaf memory cell records the after-fix measurement');
+like($scorecard_budgets, qr/"memory_leaf": "met with the leaf window \(job 00001119\): 3\.4 MB VmHWM/, 'the retrieval leaf memory cell records the met leaf window');
 like($scorecard_budgets, qr/fixed \(job 00001100\).*reopen scans the collection/, 'the retrieval durable import fix is recorded');
 like($embedded, qr/fn durable_retrieval_index_imports_many_rows_beyond_one_page_and_reopens/, 'a crate test imports more than a page of retrieval rows and reopens');
 like($embedded, qr/scan_table\(RETRIEVAL_INDEX\)/, 'reopen rebuilds the retrieval store by scanning the collection');
@@ -357,6 +357,13 @@ like($retrieval_src, qr/query\.index = request\.index\.clone\(\)/, 'the retrieva
 my $fts_lib_retrieval = slurp("$root/engine/crates/jawnql-fts/src/lib.rs");
 like($fts_lib_retrieval, qr/fn fast_bm25_scores/, 'the retrieval index scores with a precomputed BM25 pass');
 like($fts_lib_retrieval, qr/fn retrieval_index_filter_applies_before_rank_limit_and_matches_fts_bm25/, 'a crate test pins retrieval filtering and BM25 parity');
+
+my $import_script = slurp("$root/scripts/jawnql_import_retrieval.pl");
+like($import_script, qr/--leaf-window-ms/, 'the import script documents the leaf window option');
+like($import_script, qr/--leaf-pin/, 'the import script documents the leaf pin option');
+like($import_script, qr/leaf_cutoff/, 'the import script filters leaf rows by the recent cutoff');
+like($scorecard_budgets, qr/"leaf_window_measurement": \{/, 'the scorecard budgets fixture carries the leaf window measurement');
+like($scorecard_budgets, qr/"memory_leaf": "met with the leaf window \(job 00001119\): 3\.4 MB VmHWM/, 'the leaf memory budget cell records the met leaf window');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

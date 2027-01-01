@@ -53,6 +53,8 @@ my $MANIFEST_FILE = 'retrieval_manifest.json';
 
 my ($root, $memory_path, $code_path, $semantic_path, $out_dir, $socket);
 my ($dry_run, $write, $verify, $json_out, $help);
+my ($leaf_window_ms, $leaf_now);
+my @leaf_pins;
 GetOptions(
 	'root=s'      => \$root,
 	'memory=s'    => \$memory_path,
@@ -60,6 +62,9 @@ GetOptions(
 	'semantic=s'  => \$semantic_path,
 	'out=s'       => \$out_dir,
 	'socket=s'    => \$socket,
+	'leaf-window-ms=i' => \$leaf_window_ms,
+	'leaf-now=i'       => \$leaf_now,
+	'leaf-pin=s@'      => \@leaf_pins,
 	'dry-run'     => \$dry_run,
 	'write'       => \$write,
 	'verify'      => \$verify,
@@ -93,6 +98,11 @@ usage: jawnql_import_retrieval.pl [options]
   --write           write retrieval_index.jsonl and retrieval_manifest.json
   --verify          regenerate rows and verify the written rows + manifest
   --socket PATH     push rows to a running jawnqld (packed retrieval import)
+  --leaf-window-ms MS  leaf mode: keep only rows with a record time inside the
+                    recent window ([now - MS, now]) plus --leaf-pin rows; static
+                    code/semantic docs (ts=0) are left to the hub deep lookup
+  --leaf-now MS     leaf window's current epoch ms (default now)
+  --leaf-pin KEY    keep one `index:pointer` row in leaf mode (repeatable)
   --json            print a machine-readable summary on stdout
   --help            this help
 USAGE
@@ -385,11 +395,31 @@ my ($semantic_docs, $semantic_info) = read_semantic_index($semantic_path);
 
 my %info = (memory => $memory_info, code => $code_info, semantic => $semantic_info);
 my %docs_by_index = (memory => $memory_docs, code => $code_docs, semantic => $semantic_docs);
+my %leaf_pin = map { $_ => 1 } @leaf_pins;
+my $leaf_cutoff;
+if (defined $leaf_window_ms && $leaf_window_ms >= 0) {
+	my $now = defined $leaf_now ? $leaf_now : int(time() * 1000);
+	$leaf_cutoff = $now - $leaf_window_ms;
+}
 my @all_docs;
 my @all_lines;
 my %index_stats;
 foreach my $name (qw(memory code semantic)) {
 	my $docs = $docs_by_index{$name};
+	my $dropped = 0;
+	if (defined $leaf_cutoff) {
+		my @kept;
+		foreach my $doc (@$docs) {
+			my $key = "$doc->{'index'}:$doc->{'pointer'}";
+			my $ts = defined $doc->{'ts'} && "$doc->{'ts'}" =~ /^-?\d+$/ ? 0 + $doc->{'ts'} : 0;
+			if ($leaf_pin{$key} || ($ts > 0 && $ts >= $leaf_cutoff)) {
+				push @kept, $doc;
+			} else {
+				$dropped++;
+			}
+		}
+		$docs = \@kept;
+	}
 	my @lines = map { line_for($_) } @$docs;
 	push @all_docs, map { [ $docs->[$_], $lines[$_] ] } 0 .. $#lines;
 	push @all_lines, @lines;
@@ -400,6 +430,7 @@ foreach my $name (qw(memory code semantic)) {
 		path => $info{$name}{path},
 		file => $info{$name}{file},
 		watermark => $info{$name}{watermark},
+		leaf_dropped => $dropped,
 	};
 }
 
@@ -421,6 +452,14 @@ my %summary = (
 	out => $out_dir,
 	total_rows => scalar @all_lines,
 	rows_sha256 => $rows_sha,
+	(defined $leaf_cutoff ? (
+		leaf => {
+			window_ms => 0 + $leaf_window_ms,
+			cutoff_ms => 0 + $leaf_cutoff,
+			pins => scalar keys %leaf_pin,
+			dropped => { map { $_ => $index_stats{$_}{leaf_dropped} } qw(memory code semantic) },
+		},
+	) : ()),
 	indexes => {
 		memory => {
 			present => $info{memory}{present}, rows => $index_stats{memory}{rows},

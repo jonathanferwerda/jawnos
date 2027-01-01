@@ -953,6 +953,21 @@ retrieval latency parity cell is MET (`t/fixtures/jawnql-scorecard-budgets.json`
 Pinned by the crate tests
 (`retrieval_index_filter_applies_before_rank_limit_and_matches_fts_bm25`,
 `store_index_filter_before_limit_returns_requested_index_top_hit`).
+
+**Slice 11 leaf retrieval index memory budget (2026-12-31, job 00001119).**
+Per decision 20 the leaf keeps only the recent local index window plus pins and
+asks the hub for deep lookups: `scripts/jawnql_import_retrieval.pl` gains
+`--leaf-window-ms MS`, `--leaf-now MS` and repeatable `--leaf-pin
+index:pointer`. Leaf mode emits only rows with `ts > 0` inside `[now - MS,
+now]` plus the pinned rows; static code/semantic rows (`ts = 0`) and older
+records are left to the hub. Measured on the live derived indexes with a
+90-day window (cutoff 1790994716720): kept 175 memory rows (0 code, 0
+semantic; dropped 62 memory + 64,869 code + 428 semantic = 65,359; 95,442-byte
+JSONL); `retrieval_bench`: load 5.3 ms, VmHWM/VmRSS 3.4 MB, p50 0.005 /
+p95 0.029 ms (20 scored, 18 hits). The leaf memory budget cell is MET (3.4 MB
+<= 96 MB) in `t/fixtures/jawnql-scorecard-budgets.json`; the full corpus
+(204.9 MB) is the hub/desktop store. Pinned by `t/jawnql-retrieval-import.t`
+and `t/jawnql-service.t`.
 **Slice 11 acceptance verification (2027-01-01, job 00001116, Picard).** Verified at v0.1.8399 (24ab3df9f) against 00000716's acceptance: (1) native retrieval API — `jawnql-service` `Opcode::Retrieval = 16` over `jawnql_fts::RetrievalIndex` with the structured filters (uuid, app, kind/type, action_kind, from/to epoch ms, include_private, index selector) and visibility contract (private only on request, sealed/tombstoned never), plus the Perl socket bridge answering `{ ok => 1, backend => 'jawnql', pointers => [...] }` pinned end to end over a fake jawnqld socket (`t/2295-jawnql-retrieval-seam.t`, socket bridge shape in `00001030`); (2) call paths — `semantic_index_retrieve`/`memory_index_retrieve`/`code_index_retrieve` prefer the bridge and fall back to the local index with live-row read-back and structured filters, Manager `help_search`/code-sense call sites use the seam, and `notes_fts` search/maintenance run on the native path (00000871/00000881/00000893); (3) derived-index import + change-feed — `scripts/jawnql_import_retrieval.pl` imports the memory/code/semantic rows into `retrieval_index` (00001035) and the durable handler stores each row as its own collection row with reopen persistence (00001100: 65,088 rows / 30.4 MB in 22 s); (4) leaf/hub split — `retrieval_search` recent window + hub deep-lookup merge/dedupe/filter is pinned (`t/2295`, 00000716 partial), while the jawncode capability-index leaf/hub is the slice 13 follow-up 00001102; (5) privacy/sealed/tombstone exclusions pinned by `t/2295-jawnql-retrieval-seam.t`; this run: `t/2295-jawnql-retrieval-seam.t`, `t/jawnql-retrieval-import.t`, `t/jawnql-sites.t` (209 assertions) and `cargo test -p jawnql-fts -p jawnql-service` green; (6) latency/memory scorecard — the measurement row is recorded in `docs/jawnql-scorecard.md` (`retrieval`, job 00001096: 665-row subset p50 0.009 ms, full corpus p50 265.6 ms vs SQLite memory baseline 30.7 ms, peak RSS 221.2 MB), and the full-corpus search hot-path fix is follow-up 00001101 (claimed/in flight at this verification). Parent 00000716 stays open only for 00001101; the standalone derived-index DB migration/change-feed item is landed via 00001035/00001100.
 
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
