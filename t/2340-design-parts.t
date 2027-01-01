@@ -202,6 +202,32 @@ ok($photo->{'ok'}, 'a vision read returns a candidate');
 is($photo->{'candidate'}{'fields'}{'mpn'}, 'PH-7', 'with the read value');
 is($photo->{'candidate_ok'}{'ok'}, 1, 'and the candidate carries the quotes the review needs');
 
+# --- the library dispatcher's candidate_photo op (the panel's label photo) ----
+my $h_photo_ok = subs::design_parts_handle({
+	op => 'candidate_photo', photo => 'data:image/png;base64,AAAA',
+	mock_reply => '{"mpn":{"value":"PH-9","quote":"MPN PH-9","page":1},"voltage":{"value":"9 V","quote":"9V","page":1}}'
+});
+ok($h_photo_ok->{'ok'}, 'the library dispatcher captures a label photo through the vision role');
+is($h_photo_ok->{'candidate'}{'fields'}{'mpn'}, 'PH-9', 'the photo candidate carries the read MPN');
+like($h_photo_ok->{'candidate'}{'provenance'}{'mpn'}{'quote'} // '', qr/MPN PH-9/, 'with its quote');
+is($h_photo_ok->{'candidate_ok'}{'ok'}, 1, 'and validates for review');
+my $h_photo_none = subs::design_parts_handle({ op => 'candidate_photo', photo => '' });
+ok(!$h_photo_none->{'ok'}, 'a photo capture without a photo is refused');
+is($h_photo_none->{'error'}, 'no_photo', 'and says a photo is needed');
+my $h_photo_bad = subs::design_parts_handle({ op => 'candidate_photo', photo => 'data:image/png;base64,AAAA', mock_reply => 'not json at all' });
+ok(!$h_photo_bad->{'ok'}, 'an unreadable vision reply is refused');
+is($h_photo_bad->{'error'}, 'vision_failed', 'as vision_failed');
+my $h_photo_caller = subs::design_parts_handle({
+	op => 'candidate_photo', photo => 'data:image/png;base64,AAAA',
+	caller => sub {
+		my ($role, $messages, $extra) = @_;
+		is(ref $messages eq 'ARRAY' ? scalar(@$messages) : 0, 2, 'the caller sees the system and user messages');
+		return "```json\n{\"mpn\":{\"value\":\"PH-10\",\"quote\":\"PH-10\",\"page\":1}}\n```";
+	}
+});
+ok($h_photo_caller->{'ok'}, 'a caller sub answers the photo capture');
+is($h_photo_caller->{'candidate'}{'fields'}{'mpn'}, 'PH-10', 'and a fenced Python-style reply is still read');
+
 # --- accept the candidate into the saved library -------------------------------
 my $accepted = subs::design_part_candidate_accept($cand, review => {
 	description => { value => '10k resistor 1/4W', provenance => { kind => 'guessed', source => 'person review' } },

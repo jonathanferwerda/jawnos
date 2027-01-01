@@ -397,6 +397,60 @@ sub design_part_spec_photo {
 	return { ok => 1, candidate => $candidate, candidate_ok => design_part_candidate_validate($candidate) };
 }
 
+# The live label-photo capture: the house vision role ('visual_assistant' when
+# set, else the Guide's 'help_assistant'), called the way Design::Ingest reads a
+# sketch. The reply is only data; design_part_spec_photo keeps every stated
+# field with its quote. A test may pass mock_reply or caller so no model runs.
+my $DESIGN_PART_VISION_PROMPT = 'Read this part label photo and answer with one JSON object only: field name => { "value": "...", "quote": "the label text it came from", "page": 1 }. Use mpn, manufacturer, description, voltage, current, power, resistance, capacitance, weight, length, width or height when stated; leave out anything you cannot read.';
+
+my $design_part_vision_role = sub {
+	my $role = 'visual_assistant';
+	my ($primary) = eval { &subs::ai_role_models($role) };
+	if (!defined $primary || !length $primary) {
+		$role = 'help_assistant';
+		($primary) = eval { &subs::ai_role_models($role) };
+	}
+	return ($role, defined $primary ? "$primary" : '');
+};
+
+my $design_part_photo_messages = sub {
+	my ($photo) = @_;
+	return (
+		{ role => 'system', content => 'You read a part label photo for the JawnOS Design part library and answer with one JSON object of part fields only. The photo goes only to the configured model role, as Marker AI does.' },
+		{ role => 'user', content => [
+			{ type => 'text', text => $DESIGN_PART_VISION_PROMPT },
+			{ type => 'image_url', image_url => { url => $photo } },
+		] },
+	);
+};
+
+my $design_part_photo_vision = sub {
+	my ($photo, $req) = @_;
+	$req = {} unless ref $req eq 'HASH';
+	my $reply;
+	if (defined $req->{'mock_reply'}) { $reply = $req->{'mock_reply'}; }
+	else {
+		my @messages = $design_part_photo_messages->($photo);
+		if (ref $req->{'caller'} eq 'CODE') {
+			my ($role) = $design_part_vision_role->();
+			($reply) = eval { $req->{'caller'}->($role, \@messages, '') };
+		}
+		else {
+			my ($role) = $design_part_vision_role->();
+			($reply) = eval { &subs::ai_chat_role($role, \@messages, '', {}) };
+		}
+	}
+	return undef unless defined $reply;
+	return $reply if ref $reply eq 'HASH';
+	return undef if ref $reply;
+	(my $text = "$reply") =~ s/\A\s*```(?:json)?\s*//i;
+	$text =~ s/\s*```\s*\z//;
+	my $start = index($text, '{');
+	$text = substr($text, $start) if $start > 0;
+	my $decoded = eval { $JSON->decode($text) };
+	return ref $decoded eq 'HASH' ? $decoded : undef;
+};
+
 # Review: accept a candidate into a saved part. Only stated fields survive;
 # anything unknown stays unset. The source, revision and date ride the part.
 sub design_part_candidate_accept {
@@ -631,6 +685,16 @@ sub design_parts_handle {
 		$res->{'url'} = $fetched->{'url'};
 		$res->{'cached'} = $fetched->{'cached'};
 		return $res;
+	}
+	if ($op eq 'candidate_photo') {
+		my $photo = _design_part_trim($req->{'photo'} // '');
+		return { ok => 0, error => 'no_photo', message => 'add a label photo before capturing' } unless length $photo;
+		my %opt;
+		$opt{'source'} = $req->{'source'} if defined $req->{'source'};
+		$opt{'revision'} = $req->{'revision'} if defined $req->{'revision'};
+		$opt{'date'} = $req->{'date'} if defined $req->{'date'};
+		$opt{'vision'} = sub { $design_part_photo_vision->($photo, $req) };
+		return design_part_spec_photo($photo, %opt);
 	}
 	if ($op eq 'candidate_accept') {
 		my %opt;

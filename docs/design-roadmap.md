@@ -290,7 +290,8 @@ results stale, variants compare, and the summary sheet renders into a packet.
 **Status:** built — `lib/JawnOS/Domain/Design/Parts.pm` (`subs::design_parts_handle`, `design_part_*`),
 `POST /manager/design/library` (action_44907), the synced `parts` table in `database/schema.sql` (per-field provenance, source,
 revision, source date, starter packs, guarded URL/text/photo capture into a
-quote-carrying candidate, review acceptance, BOM, and a changed part marking its
+quote-carrying candidate (the `candidate_photo` op calls the house vision role,
+`visual_assistant` else `help_assistant`, and is mockable for tests), review acceptance, BOM, and a changed part marking its
 design's analyses stale through the analysis kernel); `public/js/manager/design/05_library.js`
 is the thin review panel.
 
