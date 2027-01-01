@@ -479,7 +479,7 @@
 	#ide_claims .claim_team_detail_close { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; padding:0; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; font:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .claim_team_detail_close:hover { border-color:var(--ide-accent); }
 	#ide_claims .claim_team_detail { display:none; flex-direction:column; gap:8px; }
-	#ide_claims .claim_team.is_open::before, #ide_claims .claim_team.is_closing::before { content:''; position:fixed; inset:0; z-index:4490; background:rgba(0,0,0,.45); }
+	#ide_claims .claim_team.is_open::before, #ide_claims .claim_team.is_closing::before { content:''; position:fixed; inset:var(--taskbar_top_h, 0px) 0 var(--taskbar_bottom_h, 0px) 0; z-index:4490; background:rgba(0,0,0,.45); }
 	#ide_claims .claim_team.is_open .claim_team_detail, #ide_claims .claim_team.is_closing .claim_team_detail { display:flex; position:fixed; z-index:4491; top:50%; left:50%; transform:translate(-50%, -50%); width:min(1180px, calc(100vw - 32px)); max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px); overflow:auto; overscroll-behavior:contain; box-sizing:border-box; padding:14px 16px; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:0 18px 50px rgba(0,0,0,.4); }
 	#ide_claims .claim_team.is_opening::before { animation:ideTeamBackdropIn .16s ease-out both; }
 	#ide_claims .claim_team.is_opening .claim_team_detail { animation:ideTeamModalIn .18s ease-out both; }
@@ -533,7 +533,7 @@
 	   bottom drawer: a fixed backdrop, a centered card and Escape/backdrop close. */
 	@keyframes ideClaimModalIn { from { opacity:0; } to { opacity:1; } }
 	@keyframes ideClaimDetailIn { from { opacity:0; transform:translateY(10px) scale(.98); } to { opacity:1; transform:translateY(0) scale(1); } }
-	#ide_claim_detail { --ide-accent:#2f6feb; position:fixed; inset:0; z-index:4491; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.45); animation:ideClaimModalIn .16s ease-out both; }
+	#ide_claim_detail { --ide-accent:#2f6feb; position:fixed; inset:var(--taskbar_top_h, 0px) 0 var(--taskbar_bottom_h, 0px) 0; z-index:4491; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.45); animation:ideClaimModalIn .16s ease-out both; }
 	body.dark_theme #ide_claim_detail { --ide-accent:#6ea8fe; }
 	#ide_claim_detail[hidden] { display:none; }
 	#ide_claim_detail .claim_job_detail_inner { width:min(1040px, 100%); max-width:100%; height:min(800px, 100%); max-height:100%; overflow:hidden; box-sizing:border-box; padding:0; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:0 18px 50px rgba(0,0,0,.4); animation:ideClaimDetailIn .18s ease-out both; display:flex; flex-direction:column; }
@@ -644,11 +644,13 @@
 	.ide_claim_submenu button:hover { background: var(--panel-2); }
 	.ide_claim_submenu_empty { padding: 6px 9px; font-size: 12px; opacity: .75; }
 	/* The report overlay sits outside the polled board, like the detail drawer. */
-	/* Ferwerda charm rule: a modal never exceeds the web UI. The overlay is the
-	   padded box it lives in (the viewport, or a zoomed/transformed window), so
-	   its card fits 100% of that box and scrolls inside instead of spilling past
-	   the top or bottom - a zoomed IDE used to cut the card off. */
-	#ide_claim_report { position:fixed; inset:0; z-index:4500; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.45); }
+	/* Ferwerda charm rule: a modal never exceeds the web UI and never covers the
+	   taskbar. The overlay is the padded box it lives in (the viewport, or a
+	   zoomed/transformed window), so its card fits 100% of that box and scrolls
+	   inside instead of spilling past the top or bottom; and the overlay stops
+	   at the taskbar's edge (--taskbar_top_h / --taskbar_bottom_h, 0 when the bar
+	   is not on that edge) so the bar stays visible and pressable. */
+	#ide_claim_report { position:fixed; inset:var(--taskbar_top_h, 0px) 0 var(--taskbar_bottom_h, 0px) 0; z-index:4500; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.45); }
 	#ide_claim_report[hidden] { display:none; }
 	#ide_claim_report .ide_claim_report_card { width:min(560px, 100%); max-width:100%; max-height:100%; overflow:auto; box-sizing:border-box; padding:14px 16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); box-shadow:0 18px 50px rgba(0,0,0,.35); }
 	#ide_claim_report .ide_claim_report_head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
@@ -674,7 +676,7 @@
 	#ide_claim_report .ide_claim_report_submit:hover, #ide_claim_report .ide_claim_report_cancel:hover { border-color:var(--ide-accent); }
 	#ide_claim_report .ide_claim_report_submit:disabled { opacity:.55; cursor:var(--jawnos-cursor-default, default); }
 	/* The message overlay sits beside the report overlay and shares its shape. */
-	#ide_claim_message { position:fixed; inset:0; z-index:4500; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.45); }
+	#ide_claim_message { position:fixed; inset:var(--taskbar_top_h, 0px) 0 var(--taskbar_bottom_h, 0px) 0; z-index:4500; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.45); }
 	#ide_claim_message[hidden] { display:none; }
 	#ide_claim_message .ide_claim_message_card { width:min(980px, 100%); max-width:100%; max-height:100%; display:flex; flex-direction:column; overflow:hidden; box-sizing:border-box; padding:14px 16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); box-shadow:0 18px 50px rgba(0,0,0,.35); }
 	#ide_claim_message .ide_claim_message_head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }

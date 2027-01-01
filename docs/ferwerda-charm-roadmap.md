@@ -384,3 +384,15 @@ not test every rule against every changed line:
   200-line change and fails if the run takes 3 s or more (it is about 0.25 s).
   Small lists (24 rules or fewer) keep the plain direct loop; both paths give the
   same answer.
+
+## Taskbar clear (owner rule, 2027-01-01)
+
+Nothing covers the taskbar unless it is set to autohide. A modal or overlay
+stops at the bar's edge: the IDE overlays inset to
+`var(--taskbar_top_h, 0px) 0 var(--taskbar_bottom_h, 0px) 0` (the vars are set
+by `public/js/manager/taskbar.js` from the bar's edge and height, 0 on the
+edges it does not stand on), so the bar stays visible and pressable while a
+modal is open. An autohide bar still reserves its revealed height, which only
+makes the modal slightly smaller. Pinned in `templates/ide.html.ep` (the
+Message, Report and Claims-detail overlays and the open-team backdrop) and by
+`t/2248-person-messages.t`.

@@ -229,6 +229,12 @@ like($js, qr/function ideClaimMessageTarget\b/, 'the target kind follows the Con
 like($js, qr/function ideClaimMessageNewVisibility\b/, 'New message hides when the composer is already empty and nothing is selected');
 like($ide, qr/form="ide_claim_message_form"/, 'the left-rail pickers submit with the message form');
 like($ide, qr/#ide_claim_report \.ide_claim_report_card \{[^}]*max-height:100%/s, 'the report card is bounded to its overlay too');
+like($ide, qr/#ide_claim_message \{ position:fixed; inset:var\(--taskbar_top_h, 0px\) 0 var\(--taskbar_bottom_h, 0px\) 0;/, 'the message overlay stops at the taskbar edge');
+like($ide, qr/#ide_claim_report \{ position:fixed; inset:var\(--taskbar_top_h, 0px\) 0 var\(--taskbar_bottom_h, 0px\) 0;/, 'the report overlay stops at the taskbar edge');
+like($ide, qr/#ide_claim_detail \{ --ide-accent:#2f6feb; position:fixed; inset:var\(--taskbar_top_h, 0px\) 0 var\(--taskbar_bottom_h, 0px\) 0;/, 'the claims detail overlay stops at the taskbar edge');
+like($ide, qr/#ide_claims \.claim_team\.is_open::before, #ide_claims \.claim_team\.is_closing::before \{ content:''; position:fixed; inset:var\(--taskbar_top_h, 0px\) 0 var\(--taskbar_bottom_h, 0px\) 0;/, 'the open-team backdrop stops at the taskbar edge');
+my $charm = slurp("$root/docs/ferwerda-charm-roadmap.md");
+like($charm, qr/Nothing covers the taskbar unless it is set to autohide/, 'the Ferwerda charm roadmap records the taskbar rule');
 like($ide, qr/#ide_claim_detail \.claim_job_detail_inner \{[^}]*height:min\(800px, 100%\);[^}]*max-height:100%/s, 'the job detail card is bounded to its overlay too');
 
 # ---- conversation tokens for the chat panel ---------------------------------
