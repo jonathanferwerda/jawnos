@@ -14,6 +14,9 @@ use FindBin;
 use lib "$FindBin::Bin/../lib", "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Temp qw(tempdir);
+use IO::Socket::UNIX ();
+use POSIX ();
+use Socket qw(SOCK_STREAM);
 
 require JawnOS::Domain::Loader;
 require JawnOS::Domain::SemanticIndex;
@@ -370,6 +373,165 @@ is(scalar @{ subs::retrieval_filter_items(\@items, { visible_app => sub { $_[0] 
 	ok(!defined $installed->('retrieve', 'memory', 'q'), 'an unreachable socket declines so the local index answers');
 	subs::jawnql_retrieval_service_set(undef);
 	$ENV{JAWNQL_SOCKET} = $saved_env;
+}
+
+# --- native retrieval socket bridge end to end (fake jawnqld) ---------
+# The socket-installed bridge coderef must answer the seam's { ok, pointers }
+# bridge shape: a bare item list is ignored by retrieval_service_query, so the
+# seam silently fell back to the local index. This drives the real codec over a
+# fake jawnqld socket (Hello, Auth, Opcode::Retrieval=16, Bye), asserts the
+# request fields and that memory_index_retrieve keeps the bridge hit after the
+# live row read-back.
+{
+	local $ENV{JAWNQL_SOCKET};
+	local $subs::JAWNQL_RETRIEVAL_SERVICE;
+	local $subs::JAWNQL_RETRIEVAL_AUTO_CHECKED = 0;
+	local %subs::JAWNQL_RETRIEVAL_CONN = ();
+	local *subs::setting_grabber = sub { '' };
+	local *subs::_memory_index_live_batch = sub {
+		my ($items) = @_;
+		my %rows;
+		for my $it (@{ ref $items eq 'ARRAY' ? $items : [] }) {
+			next unless ref $it eq 'HASH';
+			my $key = ($it->{'source'} // '') . ':' . ($it->{'uuid'} // '');
+			$rows{$key} = { ok => 1, source => $it->{'source'}, uuid => $it->{'uuid'},
+				app => $it->{'app'}, ts => 1700000000000,
+				title => "Live $key", excerpt => 'live excerpt', when => 'live' };
+		}
+		return \%rows;
+	};
+	my $dir = tempdir(CLEANUP => 1);
+	my $sock_path = "$dir/jawnqld.sock";
+	my $server = IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $sock_path, Listen => 1)
+		or die "fake retrieval server listen: $!";
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	if ($pid == 0) {
+		my $token = '0123456789abcdef';
+		my $session = 42;
+		my $ok = 0;
+		my $conn = $server->accept or POSIX::_exit(1);
+		my $read_exact = sub {
+			my ($n) = @_;
+			my $buf = '';
+			while (length($buf) < $n) {
+				my $chunk = '';
+				my $got = sysread($conn, $chunk, $n - length $buf);
+				POSIX::_exit($ok ? 0 : 2) unless defined $got && $got > 0;
+				$buf .= $chunk;
+			}
+			return $buf;
+		};
+		my $send = sub {
+			my ($opcode, $id, $payload) = @_;
+			print $conn pack('V C C v V', length $payload, $opcode, 0, 0, $id) . $payload;
+			$conn->flush;
+		};
+		my $str = sub { my ($v) = @_; return pack('v', length $v) . $v };
+		while (1) {
+			my $head = eval { $read_exact->(12) } or last;
+			my ($len, $opcode, $flags, $reserved, $id) = unpack('V C C v V', $head);
+			my $payload = $len ? $read_exact->($len) : '';
+			if ($opcode == 1) {    # Hello
+				$send->(6, $id, pack('Q<', $session) . $token);
+			}
+			elsif ($opcode == 2) { # Auth
+				$send->(6, $id, "\1");
+			}
+			elsif ($opcode == 16) { # Retrieval
+				my ($sid, $tok) = unpack('Q< a16', substr($payload, 0, 24));
+				my $body = substr($payload, 24);
+				my ($ver, $op, $rflags) = unpack('C C v', substr($body, 0, 4));
+				my $at = 4;
+				my $take = sub {
+					my ($l) = unpack('v', substr($body, $at, 2));
+					my $s = substr($body, $at + 2, $l);
+					$at += 2 + $l;
+					return $s;
+				};
+				my %req = (text => $take->());
+				$req{'index'}       = $take->() if $rflags & 0x0001;
+				$req{'uuid'}        = $take->() if $rflags & 0x0002;
+				$req{'app'}         = $take->() if $rflags & 0x0004;
+				$req{'kind'}        = $take->() if $rflags & 0x0008;
+				$req{'action_kind'} = $take->() if $rflags & 0x0010;
+				$at += 8 if $rflags & 0x0020;
+				$at += 8 if $rflags & 0x0040;
+				if ($rflags & 0x0100) {
+					my ($dim) = unpack('V', substr($body, $at, 4));
+					$at += 4 + $dim * 4;
+				}
+				my ($limit) = unpack('V', substr($body, $at, 4));
+				$at += 4;
+				if ($sid == $session && $tok eq $token && $ver == 1 && $op == 1
+					&& $req{'text'} eq 'garden gate' && ($req{'index'} // '') eq 'memory'
+					&& ($req{'app'} // '') eq 'notes' && $limit == 5
+					&& $at == length $body) {
+					my $hit = sub {
+						my (%h) = @_;
+						my $out = $str->($h{'index'}) . $str->($h{'pointer'})
+							. $str->($h{'uuid'} // '') . $str->($h{'app'} // '')
+							. $str->($h{'kind'} // '') . $str->($h{'action_kind'} // '')
+							. pack('q<', $h{'ts'} // 0) . $str->($h{'title'} // '')
+							. $str->($h{'excerpt'} // '') . pack('d<', $h{'score'} // 0);
+						$out .= defined $h{'bm25'}
+							? pack('C', 1) . pack('d<', $h{'bm25'}) : pack('C', 0);
+						$out .= defined $h{'vector'}
+							? pack('C', 1) . pack('d<', $h{'vector'}) : pack('C', 0);
+						return $out;
+					};
+					my $h1 = $hit->(index => 'memory', pointer => 'note:u-9', uuid => 'u-9',
+						app => 'notes', kind => 'note', action_kind => 'read',
+						ts => 1700000000000, title => 'Garden Gate', excerpt => 'gate',
+						score => 1.25, bm25 => 2.5);
+					my $h2 = $hit->(index => 'memory', pointer => 'note:u-hidden', uuid => 'u-hidden',
+						app => 'secret', kind => 'note', action_kind => 'read',
+						ts => 1700000000000, title => 'Hidden', excerpt => 'h', score => 0.5);
+					$send->(6, $id, pack('C V', 1, 2) . $h1 . $h2);
+					$ok = 1;
+				}
+				else {
+					$send->(7, $id, "SVC_BAD_FRAME\0unexpected retrieval request");
+				}
+			}
+			elsif ($opcode == 8) { # Bye
+				$send->(6, $id, '');
+				last;
+			}
+			else {
+				$send->(7, $id, "SVC_BAD_FRAME\0unexpected opcode $opcode");
+			}
+		}
+		POSIX::_exit($ok ? 0 : 2);
+	}
+	$ENV{JAWNQL_SOCKET} = $sock_path;
+	is(subs::jawnql_retrieval_socket_path({}), $sock_path, 'the retrieval socket path comes from JAWNQL_SOCKET');
+	is(subs::jawnql_retrieval_socket_install(), 1, 'the socket bridge installs on a live fake jawnqld');
+	my $bridge = subs::jawnql_retrieval_service_get();
+	ok(ref $bridge eq 'CODE', 'the socket bridge coderef is installed');
+	my $answer = $bridge->('retrieve', 'memory', 'garden gate', limit => 5, app => 'notes');
+	ok(ref $answer eq 'HASH' && $answer->{'ok'}, 'the socket bridge answers the seam hash shape');
+	is(ref $answer->{'pointers'}, 'ARRAY', 'the socket bridge carries a pointers list');
+	is($answer->{'pointers'}[0]{pointer}, 'note:u-9', 'the native hit pointer survives the bridge');
+	my $seamed = subs::memory_index_retrieve('garden gate', app => 'notes', app_allow => ['notes'], limit => 5);
+	ok($seamed->{'ok'}, 'memory_index_retrieve answers through the socket bridge');
+	is($seamed->{'backend'}, 'jawnql', 'the seam reports the jawnql bridge backend');
+	is(scalar @{ $seamed->{'pointers'} || [] }, 1, 'the structured filter drops the secret bridge hit');
+	is($seamed->{'pointers'}[0]{pointer}, 'note:u-9', 'the live memory pointer is kept');
+	is($seamed->{'pointers'}[0]{title}, 'Live note:u-9', 'the bridge hit is re-read live for its title');
+	is($seamed->{'pointers'}[0]{excerpt}, 'live excerpt', 'the bridge hit is re-read live for its excerpt');
+	is($seamed->{'pointers'}[0]{score}, 1.25, 'the bridge score is kept');
+	for my $conn (values %subs::JAWNQL_RETRIEVAL_CONN) { eval { $conn->disconnect } }
+	%subs::JAWNQL_RETRIEVAL_CONN = ();
+	{
+		local $SIG{ALRM} = sub { kill 'KILL', $pid };
+		alarm 15;
+		waitpid($pid, 0);
+		alarm 0;
+	}
+	is($? >> 8, 0, 'the fake jawnqld saw the retrieval request and exited cleanly');
+	subs::jawnql_retrieval_service_set(undef);
+	delete $ENV{JAWNQL_SOCKET};
 }
 
 done_testing();

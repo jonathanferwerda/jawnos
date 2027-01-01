@@ -273,7 +273,12 @@ falls back to the local index query when it is absent, declines or raises. The
 shared filters are `uuid`, `app`, `type`/`kind`, `action_kind`, `from`/`to`
 (epoch ms on a memory match's `ts`) and the privacy gates `visible_app` /
 `app_allow`; pointers keep their live-row read-back and private/sealed/
-tombstone exclusions. `retrieval_search` runs one indexed request across the
+tombstone exclusions. The socket-installed bridge
+(`jawnql_retrieval_socket_install` from `JAWNQL_SOCKET`/
+`misc/minion_jawnql_socket`) speaks `Opcode::Retrieval` over the jawnqld local
+socket and answers the bridge `{ ok, pointers }` shape; `t/2295-jawnql-retrieval-seam.t`
+pins the install, the request fields and the live read-back over a fake
+jawnqld socket. `retrieval_search` runs one indexed request across the
 requested indexes and returns one ranked, deduped pointer list.
 Leaf/hub split (decision 20): `retrieval_search` accepts `recent_ms`/`now`
 to withhold a memory hit older than the recent local window and `hub` as a

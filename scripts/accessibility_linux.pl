@@ -31,6 +31,7 @@ use warnings;
 use utf8;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 use Getopt::Long qw(GetOptions);
 use Digest::MD5 qw(md5_hex);
 use JSON::PP ();
@@ -220,7 +221,6 @@ sub house_config_for {
 	my ($device) = @_;
 	my $db_path = defined $opt_db && length $opt_db ? $opt_db : 'database/jawnos.db';
 	return undef unless -f $db_path;
-	return undef unless eval { require JawnOS::DB; 1 };
 	my $dbh = eval { JawnOS::DB->new(dbfile => $db_path)->dbh };
 	return undef unless $dbh;
 	$dbh->{RaiseError} = 0;

@@ -554,7 +554,9 @@ sub jawnql_retrieval_socket_install {
 	my $code = sub {
 		my ($op, $index, $text, %rest) = @_;
 		return undef unless defined $op && $op eq 'retrieve';
-		return &jawnql_retrieval_socket_query($socket, $index, $text, \%rest);
+		my $items = &jawnql_retrieval_socket_query($socket, $index, $text, \%rest);
+		return undef unless ref $items eq 'ARRAY';
+		return { ok => 1, backend => 'jawnql', pointers => $items };
 	};
 	return &jawnql_retrieval_service_set($code);
 }

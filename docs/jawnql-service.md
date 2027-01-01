@@ -291,7 +291,12 @@ These bodies are after the auth prefix.
   tombstoned never; the Perl seam still re-reads every pointer live.
   `ServiceHandler::retrieval` has an `SVC_UNSUPPORTED` default and
   `PeerHandler` forwards it; the transport client exposes
-  `Client::retrieval_search`.
+  `Client::retrieval_search`. The Perl client bridge
+  (`SemanticIndex.pm` `jawnql_retrieval_socket_install`) speaks the opcode over
+  the local socket and answers the seam's `{ ok, pointers }` bridge shape with
+  the hit items, which the seam builder normalises and `memory_index_retrieve`
+  re-reads live; pinned end to end against a fake jawnqld socket in
+  `t/2295-jawnql-retrieval-seam.t`.
 - **IrQuery (`IrQuery` opcode):** `[u16 version=1][u32 plan_len][plan]`
   canonical-JSON logical IR plan (the `DBD::JawnQL::Backend::run_ir` shape).
   The service decodes scan/filter/project/order/limit/aggregate plans into
