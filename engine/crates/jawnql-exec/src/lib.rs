@@ -33,8 +33,8 @@ use std::sync::Arc;
 
 use jawnql_cold::ColdError;
 use jawnql_functions::{
-    cast_value, cmp_values, eval_aggregate, eval_scalar, fts_snippet, values_equal, FuncError,
-    Value,
+    affinity_from_declared, apply_affinity, cast_value, cmp_values, compare_affine, eval_aggregate,
+    eval_scalar, fts_snippet, values_equal, Affinity, FuncError, Value,
 };
 use jawnql_fts::fts_scan::{Fts5Schema, FtsScanIndex, FtsScanRow};
 use jawnql_storage::StorageError;
@@ -147,6 +147,10 @@ pub struct Table {
     pub name: String,
     /// Column names in order.
     pub columns: Vec<String>,
+    /// Declared column affinities (same order as `columns`); empty when the
+    /// caller did not supply declared types, which keeps the old type-rank
+    /// comparison (no affinity conversion).
+    pub column_affinities: Vec<Affinity>,
     /// Rows, each exactly `columns.len()` cells.
     pub rows: Vec<Vec<Value>>,
     /// Lazily built sorted single-column seek indexes (column index ->
@@ -174,6 +178,7 @@ impl Clone for Table {
         Table {
             name: self.name.clone(),
             columns: self.columns.clone(),
+            column_affinities: self.column_affinities.clone(),
             rows: self.rows.clone(),
             seek_cache: std::sync::Mutex::new(seek_cache_lock(self).clone()),
             rowids: self.rowids.clone(),
@@ -210,6 +215,7 @@ impl Table {
         Ok(Table {
             name: name.to_string(),
             columns: columns.iter().map(|c| c.to_string()).collect(),
+            column_affinities: Vec::new(),
             rows,
             seek_cache: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             rowids: None,
@@ -239,6 +245,34 @@ impl Table {
         built.rowids_sorted = rowids.windows(2).all(|pair| pair[0] < pair[1]);
         built.rowids = Some(rowids);
         Ok(built)
+    }
+
+    /// Attach declared column types (same order as the columns) so
+    /// comparison evaluation can apply SQLite column affinity.
+    pub fn with_column_types(mut self, declared: &[&str]) -> Self {
+        self.column_affinities = declared
+            .iter()
+            .map(|ty| affinity_from_declared(ty))
+            .collect();
+        self
+    }
+
+    /// Set per-column affinities explicitly.
+    pub fn set_column_affinities(&mut self, affinities: Vec<Affinity>) {
+        self.column_affinities = affinities;
+    }
+
+    /// Affinity for a column index (BLOB/no conversion when unknown).
+    pub fn column_affinity(&self, idx: usize) -> Affinity {
+        self.column_affinities
+            .get(idx)
+            .copied()
+            .unwrap_or(Affinity::Blob)
+    }
+
+    /// Declared column affinities (empty when unknown).
+    pub fn column_affinities(&self) -> &[Affinity] {
+        &self.column_affinities
     }
 }
 
@@ -892,10 +926,27 @@ pub(crate) fn eval_expr_ctx(
                     if lv.is_null() || rv.is_null() {
                         return Ok(Value::Null);
                     }
-                    let ordering = cmp_values(&lv, &rv);
+                    let affinity_of = |expr: &Expr| -> Option<Affinity> {
+                        let Expr::Column(idx) = expr else {
+                            return None;
+                        };
+                        let mut offset = 0usize;
+                        for table in tables {
+                            let width = table.columns.len();
+                            if *idx < offset + width {
+                                if table.column_affinities.is_empty() {
+                                    return None;
+                                }
+                                return Some(table.column_affinity(*idx - offset));
+                            }
+                            offset += width;
+                        }
+                        None
+                    };
+                    let ordering = compare_affine(&lv, &rv, affinity_of(left), affinity_of(right));
                     let truth = match op {
-                        BinOp::Eq => values_equal(&lv, &rv),
-                        BinOp::Ne => !values_equal(&lv, &rv),
+                        BinOp::Eq => ordering == Ordering::Equal,
+                        BinOp::Ne => ordering != Ordering::Equal,
                         BinOp::Lt => ordering == Ordering::Less,
                         BinOp::Le => ordering != Ordering::Greater,
                         BinOp::Gt => ordering == Ordering::Greater,
@@ -1130,9 +1181,10 @@ fn seek_subset(
     if ordered && op != BinOp::Eq {
         return Ok(None);
     }
+    let probe = if table.column_affinities.is_empty() { literal.clone() } else { apply_affinity(table.column_affinity(col), literal) };
     let entries = column_seek_index(table, col)?;
-    let lower = entries.partition_point(|e| cmp_values(&e.0, literal) == Ordering::Less);
-    let upper = entries.partition_point(|e| cmp_values(&e.0, literal) != Ordering::Greater);
+    let lower = entries.partition_point(|e| cmp_values(&e.0, &probe) == Ordering::Less);
+    let upper = entries.partition_point(|e| cmp_values(&e.0, &probe) != Ordering::Greater);
     let (start, end) = match op {
         BinOp::Eq => (lower, upper),
         BinOp::Gt => (upper, entries.len()),
@@ -1156,20 +1208,27 @@ fn seek_subset(
 /// Compare a row value with a literal using SQLite comparison semantics; the
 /// caller has already resolved the column operand. `None` means the operator
 /// needs the general expression evaluator.
-fn fast_compare(left: &Value, op: BinOp, right: &Value) -> Option<bool> {
+fn fast_compare(
+    left: &Value,
+    op: BinOp,
+    right: &Value,
+    left_affinity: Option<Affinity>,
+    right_affinity: Option<Affinity>,
+) -> Option<bool> {
     if left.is_null() || right.is_null() {
         return match op {
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Some(false),
             _ => None,
         };
     }
+    let ordering = compare_affine(left, right, left_affinity, right_affinity);
     match op {
-        BinOp::Eq => Some(values_equal(left, right)),
-        BinOp::Ne => Some(!values_equal(left, right)),
-        BinOp::Lt => Some(cmp_values(left, right) == Ordering::Less),
-        BinOp::Le => Some(cmp_values(left, right) != Ordering::Greater),
-        BinOp::Gt => Some(cmp_values(left, right) == Ordering::Greater),
-        BinOp::Ge => Some(cmp_values(left, right) != Ordering::Less),
+        BinOp::Eq => Some(ordering == Ordering::Equal),
+        BinOp::Ne => Some(ordering != Ordering::Equal),
+        BinOp::Lt => Some(ordering == Ordering::Less),
+        BinOp::Le => Some(ordering != Ordering::Greater),
+        BinOp::Gt => Some(ordering == Ordering::Greater),
+        BinOp::Ge => Some(ordering != Ordering::Less),
         _ => None,
     }
 }
@@ -1225,10 +1284,24 @@ fn eval_scan_predicate(
                     }
                 }
             }
+            let affinity_at = |idx: usize| -> Option<Affinity> {
+                let mut offset = 0usize;
+                for table in tables {
+                    let width = table.columns.len();
+                    if idx < offset + width {
+                        if table.column_affinities.is_empty() {
+                            return None;
+                        }
+                        return Some(table.column_affinity(idx - offset));
+                    }
+                    offset += width;
+                }
+                None
+            };
             let resolved = match (left.as_ref(), right.as_ref()) {
                 (Expr::Column(idx), Expr::Literal(value)) => row
                     .get(*idx)
-                    .map(|actual| (actual, *op, value))
+                    .map(|actual| (actual, *op, value, affinity_at(*idx)))
                     .ok_or(ExecError::ColumnOutOfRange(*idx))?,
                 (Expr::Literal(value), Expr::Column(idx)) => {
                     let actual = row.get(*idx).ok_or(ExecError::ColumnOutOfRange(*idx))?;
@@ -1239,15 +1312,15 @@ fn eval_scan_predicate(
                         BinOp::Ge => BinOp::Le,
                         other => *other,
                     };
-                    (actual, reversed, value)
+                    (actual, reversed, value, affinity_at(*idx))
                 }
                 _ => {
                     return Ok(eval_expr_ctx(predicate, row, tables, bindings, outer)?.truthy()
                         == Some(true));
                 }
             };
-            let (actual, op, value) = resolved;
-            match fast_compare(actual, op, value) {
+            let (actual, op, value, affinity) = resolved;
+            match fast_compare(actual, op, value, affinity, None) {
                 Some(result) => Ok(result),
                 None => Ok(eval_expr_ctx(predicate, row, tables, bindings, outer)?.truthy()
                     == Some(true)),
@@ -2658,6 +2731,120 @@ mod tests {
             execute(&legacy, &[users()]).unwrap(),
             vec![vec![Value::Int(4)]]
         );
+    }
+
+    #[test]
+    fn text_column_affinity_coerces_numeric_literal_like_sqlite() {
+        let mut tbl = users();
+        tbl.columns = vec![
+            "id".to_string(),
+            "timestamp".to_string(),
+            "stop_seen".to_string(),
+            "note".to_string(),
+        ];
+        tbl.rows = vec![
+            vec![Value::Int(1), t("-137921505368"), Value::Text("yes".to_string()), t("a")],
+            vec![Value::Int(2), t("0"), Value::Null, t("b")],
+            vec![Value::Int(3), t("250"), Value::Null, t("c")],
+        ];
+        tbl.set_column_affinities(vec![
+            Affinity::Integer,
+            Affinity::Text,
+            Affinity::Text,
+            Affinity::Text,
+        ]);
+
+        // `timestamp <= 0`: TEXT affinity coerces 0 to '0'; '-137...' <= '0'.
+        let le_zero = Plan::Filter {
+            input: Box::new(Plan::Scan("users".to_string())),
+            predicate: bin(col(1), BinOp::Le, lit(Value::Int(0))),
+        };
+        let rows = execute(&le_zero, &[tbl.clone()]).unwrap();
+        assert_eq!(rows.len(), 2, "'-137...' and '0' are both <= '0'");
+        let ids: Vec<&Value> = rows.iter().map(|row| &row[0]).collect();
+        assert!(ids.contains(&&Value::Int(1)) && ids.contains(&&Value::Int(2)));
+
+        // `stop_seen is null and timestamp <= 0` -> the null stop_seen '0' row.
+        let null_and_le = Plan::Filter {
+            input: Box::new(Plan::Scan("users".to_string())),
+            predicate: bin(
+                Expr::IsNull(Box::new(col(2))),
+                BinOp::And,
+                bin(col(1), BinOp::Le, lit(Value::Int(0))),
+            ),
+        };
+        let rows = execute(&null_and_le, &[tbl.clone()]).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][0], Value::Int(2));
+
+        // `timestamp >= 0` counts '0' and '250' (2), not the negative text.
+        let ge_zero_count = Plan::AggregateRows {
+            input: Box::new(Plan::Filter {
+                input: Box::new(Plan::Scan("users".to_string())),
+                predicate: bin(col(1), BinOp::Ge, lit(Value::Int(0))),
+            }),
+            group_by: vec![],
+            aggregates: vec![AggArg {
+                func: "count".to_string(),
+                arg: None,
+            }],
+        };
+        assert_eq!(
+            execute(&ge_zero_count, &[tbl.clone()]).unwrap(),
+            vec![vec![Value::Int(2)]]
+        );
+
+        // A text literal matches without coercion; explicit CAST still works.
+        let text_lit = Plan::Filter {
+            input: Box::new(Plan::Scan("users".to_string())),
+            predicate: bin(col(1), BinOp::Le, lit(t("0"))),
+        };
+        assert_eq!(execute(&text_lit, &[tbl.clone()]).unwrap().len(), 2);
+        let cast_le = Plan::Filter {
+            input: Box::new(Plan::Scan("users".to_string())),
+            predicate: bin(
+                Expr::Cast(Box::new(col(1)), "INTEGER".to_string()),
+                BinOp::Le,
+                lit(Value::Int(0)),
+            ),
+        };
+        assert_eq!(execute(&cast_le, &[tbl.clone()]).unwrap().len(), 2);
+
+        // An OR falls through to eval_expr_ctx; the affinity still applies.
+        let or_plan = Plan::Filter {
+            input: Box::new(Plan::Scan("users".to_string())),
+            predicate: bin(
+                bin(col(1), BinOp::Le, lit(Value::Int(0))),
+                BinOp::Or,
+                bin(col(3), BinOp::Eq, lit(t("zzz"))),
+            ),
+        };
+        assert_eq!(execute(&or_plan, &[tbl.clone()]).unwrap().len(), 2);
+
+        // INTEGER column vs numeric text literal applies numeric affinity.
+        let mut nums = users();
+        nums.rows = vec![vec![
+            Value::Int(1),
+            t("a"),
+            Value::Int(5),
+            t("x"),
+        ]];
+        nums.set_column_affinities(vec![
+            Affinity::Integer,
+            Affinity::Text,
+            Affinity::Integer,
+            Affinity::Text,
+        ]);
+        let text_eq = Plan::Filter {
+            input: Box::new(Plan::Scan("users".to_string())),
+            predicate: bin(col(2), BinOp::Eq, lit(t("5"))),
+        };
+        assert_eq!(execute(&text_eq, &[nums.clone()]).unwrap().len(), 1);
+
+        // No declared affinities keeps the old type-rank behaviour.
+        let mut untyped = tbl;
+        untyped.column_affinities.clear();
+        assert_eq!(execute(&le_zero, &[untyped]).unwrap().len(), 0);
     }
 
     #[test]

@@ -1054,8 +1054,10 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         let loaded: LoadedTable = reader.load_table(&canonical, &wanted)?;
         let column_names: Vec<String> = loaded.columns.iter().map(|c| c.name.clone()).collect();
         let column_refs: Vec<&str> = column_names.iter().map(|s| s.as_str()).collect();
+        let declared_refs: Vec<&str> = loaded.columns.iter().map(|c| c.declared.as_str()).collect();
         let table = Table::new(&loaded.name, &column_refs, loaded.rows)
-            .map_err(|e| format!("executor table {}: {e}", loaded.name))?;
+            .map_err(|e| format!("executor table {}: {e}", loaded.name))?
+            .with_column_types(&declared_refs);
         let index = tables.len();
         table_index.insert(canonical.to_ascii_lowercase(), index);
         loaded_summary.insert(

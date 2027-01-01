@@ -2211,6 +2211,8 @@ Phase 2 umbrella 00001083 (post-cutover): 8b/11/13 as above; open members on the
 
 ## Implementation notes — part landings (2026-12-29)
 
+- **TEXT-affinity comparison fix (2026-12-31, job 00001158, Elara).** SQLite applies column affinity before a comparison; jawnql compared by storage-class rank only, so a TEXT column (`appointments.timestamp VARCHAR(25)`) against a numeric literal returned wrong rows (`timestamp <= 0`: jawnql 0 vs SQLite 2; `stop_seen is null and timestamp <= 0`: 0 rows vs 1). `jawnql-functions` adds `Affinity` (`affinity_from_declared`, `apply_affinity`, `compare_affine`) implementing SQLite's declared-type affinity mapping and comparison rules (numeric affinity to the other operand, TEXT affinity to a no-affinity operand). `jawnql-exec` carries declared column affinities on the executor table (`with_column_types`, `set_column_affinities`, `column_affinity`), uses `compare_affine` in `eval_expr_ctx` and the scan predicate fast path (`fast_compare`), and converts the range-seek probe by the column affinity in `seek_subset`. `jawnql-bench` attaches the loaded SQLite declared types via `.with_column_types(&declared_refs)` so `jawnql bench` applies the same rules. Existing callers that supply no declared types keep the old type-rank comparison. Tests: `jawnql-functions` `affinity_tests`; `jawnql-exec` `text_column_affinity_coerces_numeric_literal_like_sqlite` (repros + explicit CAST + text literal + OR/eval_expr_ctx path + INTEGER column vs numeric text + untyped fallback).
+
 The slices below landed as green part-1s through the landing queue on
 2026-12-29 (team 00000003, job 698); each job stays open until its
 storage/IR-backed remainder lands. Crate headers carry the detail.

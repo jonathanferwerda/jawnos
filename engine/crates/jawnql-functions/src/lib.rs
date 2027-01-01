@@ -161,6 +161,109 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
     cmp_values(a, b) == Ordering::Equal
 }
 
+/// SQLite column affinity: how a column's declared type converts operands
+/// before a comparison (job 00001158).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Affinity {
+    /// BLOB affinity or no declared type: no conversion.
+    Blob,
+    /// TEXT affinity: numbers are compared as text.
+    Text,
+    /// INTEGER affinity.
+    Integer,
+    /// REAL affinity.
+    Real,
+    /// NUMERIC affinity.
+    Numeric,
+}
+
+/// Derive SQLite column affinity from a declared column type, in SQLite's
+/// rule order: `INT` -> INTEGER; `CHAR`/`CLOB`/`TEXT` -> TEXT; `BLOB` or no
+/// type -> BLOB; `REAL`/`FLOA`/`DOUB` -> REAL; anything else -> NUMERIC.
+pub fn affinity_from_declared(declared: &str) -> Affinity {
+    let ty = declared.trim().to_ascii_uppercase();
+    if ty.is_empty() {
+        return Affinity::Blob;
+    }
+    if ty.contains("INT") {
+        Affinity::Integer
+    } else if ty.contains("CHAR") || ty.contains("CLOB") || ty.contains("TEXT") {
+        Affinity::Text
+    } else if ty.contains("BLOB") {
+        Affinity::Blob
+    } else if ty.contains("REAL") || ty.contains("FLOA") || ty.contains("DOUB") {
+        Affinity::Real
+    } else {
+        Affinity::Numeric
+    }
+}
+
+fn parse_sqlite_number(text: &str) -> Option<Value> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(int) = trimmed.parse::<i64>() {
+        return Some(Value::Int(int));
+    }
+    if let Ok(real) = trimmed.parse::<f64>() {
+        if real.is_finite() {
+            return Some(Value::Real(real));
+        }
+    }
+    None
+}
+
+/// Apply a column affinity to an operand the way SQLite does before a
+/// comparison: TEXT turns numbers into their text form; INTEGER/REAL/NUMERIC
+/// turn a well-formed numeric text into a number and leave other text alone;
+/// BLOB changes nothing.
+pub fn apply_affinity(affinity: Affinity, value: &Value) -> Value {
+    if value.is_null() {
+        return Value::Null;
+    }
+    match affinity {
+        Affinity::Blob => value.clone(),
+        Affinity::Text => match value {
+            Value::Int(_) | Value::Real(_) => Value::Text(value.to_text()),
+            other => other.clone(),
+        },
+        Affinity::Integer | Affinity::Real | Affinity::Numeric => match value {
+            Value::Text(text) => parse_sqlite_number(text).unwrap_or_else(|| value.clone()),
+            other => other.clone(),
+        },
+    }
+}
+
+/// Compare two values under SQLite's comparison affinity rules: an operand
+/// with INTEGER/REAL/NUMERIC affinity gives the other (TEXT/BLOB/no affinity)
+/// operand numeric affinity; a TEXT-affinity operand gives a no-affinity
+/// operand TEXT affinity. Without affinities this is [`cmp_values`].
+pub fn compare_affine(
+    a: &Value,
+    b: &Value,
+    a_affinity: Option<Affinity>,
+    b_affinity: Option<Affinity>,
+) -> Ordering {
+    let a_aff = a_affinity.unwrap_or(Affinity::Blob);
+    let b_aff = b_affinity.unwrap_or(Affinity::Blob);
+    let numeric = |affinity: Affinity| {
+        matches!(affinity, Affinity::Integer | Affinity::Real | Affinity::Numeric)
+    };
+    let (av, bv) = if numeric(a_aff) && matches!(b_aff, Affinity::Text | Affinity::Blob) {
+        (a.clone(), apply_affinity(Affinity::Numeric, b))
+    } else if numeric(b_aff) && matches!(a_aff, Affinity::Text | Affinity::Blob) {
+        (apply_affinity(Affinity::Numeric, a), b.clone())
+    } else if a_aff == Affinity::Text && b_aff == Affinity::Blob {
+        (a.clone(), apply_affinity(Affinity::Text, b))
+    } else if b_aff == Affinity::Text && a_aff == Affinity::Blob {
+        (apply_affinity(Affinity::Text, a), b.clone())
+    } else {
+        (a.clone(), b.clone())
+    };
+    cmp_values(&av, &bv)
+}
+
 /// Why a function call was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FuncError {
@@ -2308,4 +2411,73 @@ mod tests {
         );
     }
 
+}
+
+#[cfg(test)]
+mod affinity_tests {
+    use super::*;
+
+    #[test]
+    fn declared_types_map_to_sqlite_affinities() {
+        assert_eq!(affinity_from_declared("VARCHAR(25)"), Affinity::Text);
+        assert_eq!(affinity_from_declared("TEXT"), Affinity::Text);
+        assert_eq!(affinity_from_declared("CLOB"), Affinity::Text);
+        assert_eq!(affinity_from_declared("INTEGER"), Affinity::Integer);
+        assert_eq!(affinity_from_declared("BIGINT"), Affinity::Integer);
+        assert_eq!(affinity_from_declared("REAL"), Affinity::Real);
+        assert_eq!(affinity_from_declared("DOUBLE"), Affinity::Real);
+        assert_eq!(affinity_from_declared("NUMERIC"), Affinity::Numeric);
+        assert_eq!(affinity_from_declared("DECIMAL(10,2)"), Affinity::Numeric);
+        assert_eq!(affinity_from_declared("BLOB"), Affinity::Blob);
+        assert_eq!(affinity_from_declared(""), Affinity::Blob);
+    }
+
+    #[test]
+    fn text_column_vs_numeric_literal_compares_as_text() {
+        let cell = Value::Text("-137921505368".to_string());
+        let ordering = compare_affine(&cell, &Value::Int(0), Some(Affinity::Text), None);
+        assert_eq!(ordering, Ordering::Less, "'-137921505368' <= '0' is true");
+        let ordering = compare_affine(&cell, &Value::Int(0), None, None);
+        assert_eq!(ordering, Ordering::Greater, "without affinity text ranks above numbers");
+        assert_eq!(
+            compare_affine(&Value::Text("0".to_string()), &Value::Int(0), Some(Affinity::Text), None),
+            Ordering::Equal
+        );
+        assert_eq!(
+            compare_affine(&Value::Int(0), &Value::Text("0".to_string()), None, Some(Affinity::Text)),
+            Ordering::Equal
+        );
+        assert_eq!(
+            compare_affine(&Value::Text("250".to_string()), &Value::Int(0), Some(Affinity::Text), None),
+            Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn integer_column_vs_text_literal_applies_numeric_affinity() {
+        assert_eq!(
+            compare_affine(&Value::Int(5), &Value::Text("5".to_string()), Some(Affinity::Integer), None),
+            Ordering::Equal
+        );
+        assert_eq!(
+            compare_affine(&Value::Real(2.5), &Value::Text("2.5".to_string()), Some(Affinity::Real), None),
+            Ordering::Equal
+        );
+        assert_eq!(
+            compare_affine(&Value::Int(5), &Value::Text("x".to_string()), Some(Affinity::Integer), None),
+            Ordering::Less,
+            "non-numeric text keeps BLOB/none rank above numbers"
+        );
+        assert_eq!(apply_affinity(Affinity::Text, &Value::Int(0)), Value::Text("0".to_string()));
+        assert_eq!(apply_affinity(Affinity::Integer, &Value::Text("12".to_string())), Value::Int(12));
+        assert_eq!(
+            apply_affinity(Affinity::Numeric, &Value::Text("1.5".to_string())),
+            Value::Real(1.5)
+        );
+        assert_eq!(
+            apply_affinity(Affinity::Integer, &Value::Text("abc".to_string())),
+            Value::Text("abc".to_string())
+        );
+        assert_eq!(apply_affinity(Affinity::Text, &Value::Null), Value::Null);
+    }
 }
