@@ -253,6 +253,24 @@ fn composite_pixel(op: CompositeOp, dst: Color, src: Color) -> Color {
     if src.a == 255 && matches!(op, CompositeOp::SourceOver) {
         return src;
     }
+    // Source-over onto an opaque destination is a plain per-channel mix:
+    // out = src * sa + dst * (1 - sa), with the destination alpha unchanged.
+    // The screensaver's vignette and alpha overlays cover opaque frames.
+    if matches!(op, CompositeOp::SourceOver) && dst.a == 255 {
+        let sa = src.a as f64 / 255.0;
+        let inv = 1.0 - sa;
+        let mix = |cs: u8, cd: u8| -> u8 {
+            // Non-negative mix; adding 0.5 before the cast rounds without the
+            // out-of-line f64::round libm call (job 00001150).
+            (cs as f64 * sa + cd as f64 * inv + 0.5).min(255.0) as u8
+        };
+        return Color::rgba(
+            mix(src.r, dst.r),
+            mix(src.g, dst.g),
+            mix(src.b, dst.b),
+            255,
+        );
+    }
     let sa = src.a as f64 / 255.0;
     let da = dst.a as f64 / 255.0;
     let (sr, sg, sb) = (src.r as f64 / 255.0, src.g as f64 / 255.0, src.b as f64 / 255.0);
@@ -588,7 +606,45 @@ impl Canvas {
         if width <= 0 || height <= 0 || color.a == 0 {
             return;
         }
-        self.fill_rect_paint(x, y, width, height, |_, _| color);
+        let x0 = x.max(0);
+        let y0 = y.max(0);
+        let x1 = x.saturating_add(width).min(self.width as i32);
+        let y1 = y.saturating_add(height).min(self.height as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        // Opaque source-over with no clip mask writes the colour straight into
+        // the pixel buffer, skipping the destination read and blend per pixel
+        // (job 00001150: the screensaver's full-screen fills).
+        if color.a == 255
+            && matches!(self.composite, CompositeOp::SourceOver)
+            && self.clip_mask.is_none()
+        {
+            let (cx0, cy0, cx1, cy1) = self
+                .clip
+                .unwrap_or((0, 0, self.width as i32, self.height as i32));
+            let sx0 = x0.max(cx0);
+            let sy0 = y0.max(cy0);
+            let sx1 = x1.min(cx1);
+            let sy1 = y1.min(cy1);
+            if sx0 < sx1 && sy0 < sy1 {
+                let rgba = [color.r, color.g, color.b, 255];
+                let row_len = (sx1 - sx0) as usize * 4;
+                for row in sy0..sy1 {
+                    let start = ((row as u32 * self.width + sx0 as u32) * 4) as usize;
+                    let slice = &mut self.pixels[start..start + row_len];
+                    for pixel in slice.chunks_exact_mut(4) {
+                        pixel.copy_from_slice(&rgba);
+                    }
+                }
+            }
+            return;
+        }
+        for row in y0..y1 {
+            for column in x0..x1 {
+                self.blend_pixel(column, row, color);
+            }
+        }
     }
 
     /// Fill a rectangle with a per-pixel colour (gradients, patterns).
@@ -790,7 +846,62 @@ impl Canvas {
         if color.a == 0 {
             return;
         }
-        self.fill_subpaths_paint(subpaths, rule, |_, _| color);
+        let mut min_y = i32::MAX;
+        let mut max_y = i32::MIN;
+        for sub in subpaths {
+            for &(_, y) in *sub {
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+        if min_y == i32::MAX {
+            return;
+        }
+        let y_start = min_y.max(0);
+        let y_end = max_y.min(self.height as i32);
+        for y in y_start..y_end {
+            let sample = y as f64 + 0.5;
+            let mut crossings: Vec<(f64, i32)> = Vec::new();
+            for points in subpaths {
+                if points.len() < 2 {
+                    continue;
+                }
+                for index in 0..points.len() {
+                    let (x0, y0) = points[index];
+                    let (x1, y1) = points[(index + 1) % points.len()];
+                    let y0f = y0 as f64;
+                    let y1f = y1 as f64;
+                    let delta = if y0f <= sample && y1f > sample {
+                        1
+                    } else if y1f <= sample && y0f > sample {
+                        -1
+                    } else {
+                        continue;
+                    };
+                    let x = x0 as f64 + (sample - y0f) * (x1 as f64 - x0 as f64) / (y1f - y0f);
+                    crossings.push((x, delta));
+                }
+            }
+            crossings.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut winding: i32 = 0;
+            for index in 0..crossings.len() {
+                winding += crossings[index].1;
+                let Some((left, _)) = crossings.get(index) else { break };
+                let Some((right, _)) = crossings.get(index + 1) else { break };
+                let inside = match rule {
+                    FillRule::Nonzero => winding != 0,
+                    FillRule::EvenOdd => index % 2 == 0,
+                };
+                if !inside {
+                    continue;
+                }
+                let start = ((*left - 0.5).ceil() as i32).max(0);
+                let end = ((*right - 0.5).ceil() as i32).min(self.width as i32);
+                for x in start..end {
+                    self.blend_pixel(x, y, color);
+                }
+            }
+        }
     }
 
     fn blend_pixel(&mut self, x: i32, y: i32, src: Color) {
@@ -806,6 +917,13 @@ impl Canvas {
             return;
         }
         let index = ((y as u32 * self.width + x as u32) * 4) as usize;
+        if src.a == 255 && matches!(self.composite, CompositeOp::SourceOver) {
+            self.pixels[index] = src.r;
+            self.pixels[index + 1] = src.g;
+            self.pixels[index + 2] = src.b;
+            self.pixels[index + 3] = 255;
+            return;
+        }
         let dst = Color::rgba(
             self.pixels[index],
             self.pixels[index + 1],
@@ -989,6 +1107,145 @@ impl Gradient {
         self.color_at_offset(self.parameter_at(x, y))
     }
 
+    /// Fill an axis-aligned device rectangle where the pixel centre
+    /// `(px + 0.5, py + 0.5)` maps to user space
+    /// `((px + 0.5 - e) / a, (py + 0.5 - f) / d)` (the inverse of an
+    /// axis-aligned transform). The gradient is sampled into a 256-entry LUT
+    /// once per fill so the pixel loop does no colour interpolation, and
+    /// linear gradients step the parameter across each row (job 00001150:
+    /// the screensaver's full-screen sky/ground/vignette fills).
+    fn fill_device_rect(
+        &self,
+        canvas: &mut Canvas,
+        min_x: i32,
+        min_y: i32,
+        max_x: i32,
+        max_y: i32,
+        inv_a: f64,
+        inv_d: f64,
+        e: f64,
+        f: f64,
+        alpha: u8,
+    ) {
+        let mut x_start = min_x.max(0);
+        let mut y_start = min_y.max(0);
+        let mut x_end = max_x.min(canvas.width as i32);
+        let mut y_end = max_y.min(canvas.height as i32);
+        if let Some((cx0, cy0, cx1, cy1)) = canvas.clip {
+            x_start = x_start.max(cx0);
+            y_start = y_start.max(cy0);
+            x_end = x_end.min(cx1);
+            y_end = y_end.min(cy1);
+        }
+        if x_start >= x_end || y_start >= y_end {
+            return;
+        }
+        let mut lut = [Color::TRANSPARENT; 256];
+        for (index, slot) in lut.iter_mut().enumerate() {
+            let mut color = self.color_at_offset(index as f64 / 255.0);
+            if alpha != 255 {
+                color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+            }
+            *slot = color;
+        }
+        let sample = |t: f64| -> Color { lut[((t.clamp(0.0, 1.0) * 255.0 + 0.5) as usize).min(255)] };
+        let clip_mask = canvas.clip_mask.take();
+        let opaque_over = matches!(canvas.composite, CompositeOp::SourceOver);
+        let dst_width = canvas.width as usize;
+        let paint = |canvas: &mut Canvas, px: i32, py: i32, color: Color| {
+            if color.a == 0 {
+                return;
+            }
+            let dst_index = py as usize * dst_width + px as usize;
+            if let Some(mask) = &clip_mask {
+                if mask.get(dst_index).copied().unwrap_or(0) == 0 {
+                    return;
+                }
+            }
+            let index = dst_index * 4;
+            if color.a == 255 && opaque_over {
+                canvas.pixels[index] = color.r;
+                canvas.pixels[index + 1] = color.g;
+                canvas.pixels[index + 2] = color.b;
+                canvas.pixels[index + 3] = 255;
+                return;
+            }
+            let dst = Color::rgba(
+                canvas.pixels[index],
+                canvas.pixels[index + 1],
+                canvas.pixels[index + 2],
+                canvas.pixels[index + 3],
+            );
+            let out = composite_pixel(canvas.composite, dst, color);
+            canvas.pixels[index] = out.r;
+            canvas.pixels[index + 1] = out.g;
+            canvas.pixels[index + 2] = out.b;
+            canvas.pixels[index + 3] = out.a;
+        };
+        match self.kind {
+            GradientKind::Linear { x0, y0, x1, y1 } => {
+                let dx = x1 - x0;
+                let dy = y1 - y0;
+                let length_sq = dx * dx + dy * dy;
+                if length_sq <= 0.0 {
+                    let color = lut[0];
+                    for py in y_start..y_end {
+                        for px in x_start..x_end {
+                            paint(canvas, px, py, color);
+                        }
+                    }
+                } else {
+                    let step_x = (inv_a * dx) / length_sq;
+                    let step_y = (inv_d * dy) / length_sq;
+                    let user_x0 = (x_start as f64 + 0.5 - e) * inv_a;
+                    let user_y0 = (y_start as f64 + 0.5 - f) * inv_d;
+                    let row0 = ((user_x0 - x0) * dx + (user_y0 - y0) * dy) / length_sq;
+                    for py in y_start..y_end {
+                        let mut t = row0 + step_y * (py - y_start) as f64;
+                        for px in x_start..x_end {
+                            let color = sample(t);
+                            paint(canvas, px, py, color);
+                            t += step_x;
+                        }
+                    }
+                }
+            }
+            GradientKind::Radial { x0, y0, r0, x1, y1, r1 } => {
+                let span = r1 - r0;
+                if span <= 0.0 {
+                    let color = lut[0];
+                    for py in y_start..y_end {
+                        for px in x_start..x_end {
+                            paint(canvas, px, py, color);
+                        }
+                    }
+                } else if (x1 - x0).abs() < 1e-12 && (y1 - y0).abs() < 1e-12 {
+                    // Concentric radial gradient: t = (distance - r0) / span,
+                    // the same root the general quadratic gives with d = 0.
+                    for py in y_start..y_end {
+                        let uy = (py as f64 + 0.5 - f) * inv_d - y0;
+                        let uy2 = uy * uy;
+                        for px in x_start..x_end {
+                            let ux = (px as f64 + 0.5 - e) * inv_a - x0;
+                            let color = sample(((ux * ux + uy2).sqrt() - r0) / span);
+                            paint(canvas, px, py, color);
+                        }
+                    }
+                } else {
+                    for py in y_start..y_end {
+                        let uy = (py as f64 + 0.5 - f) * inv_d;
+                        for px in x_start..x_end {
+                            let ux = (px as f64 + 0.5 - e) * inv_a;
+                            let color = sample(self.parameter_at(ux, uy));
+                            paint(canvas, px, py, color);
+                        }
+                    }
+                }
+            }
+        }
+        canvas.clip_mask = clip_mask;
+    }
+
     fn parameter_at(&self, x: f64, y: f64) -> f64 {
         let t = match self.kind {
             GradientKind::Linear { x0, y0, x1, y1 } => {
@@ -1047,6 +1304,28 @@ impl Gradient {
         };
         if t <= first.offset {
             return first.color;
+        }
+        if self.stops.len() == 2 {
+            let (left, right) = (&self.stops[0], &self.stops[1]);
+            if t >= right.offset {
+                return right.color;
+            }
+            let span = right.offset - left.offset;
+            let fraction = if span <= 0.0 {
+                0.0
+            } else {
+                (t - left.offset) / span
+            };
+            let lerp = |a: u8, b: u8| -> u8 {
+                (a as f64 + (b as f64 - a as f64) * fraction + 0.5)
+                    .min(255.0) as u8
+            };
+            return Color::rgba(
+                lerp(left.color.r, right.color.r),
+                lerp(left.color.g, right.color.g),
+                lerp(left.color.b, right.color.b),
+                lerp(left.color.a, right.color.a),
+            );
         }
         for pair in self.stops.windows(2) {
             let (left, right) = (pair[0], pair[1]);
@@ -1898,26 +2177,34 @@ impl Canvas2D {
         let clip_mask = self.canvas.clip_mask.take();
         let composite = self.canvas.composite;
         let dst_width = self.canvas.width as usize;
+        let opaque_over = matches!(composite, CompositeOp::SourceOver);
+        // Nearest-neighbour source columns do not change between rows:
+        // precompute them once instead of dividing per pixel (job 00001150:
+        // the screensaver blits ~100 scaled sprites a frame).
+        let columns: Vec<Option<usize>> = (x0..x1)
+            .map(|px| {
+                let u = sx + (px - min_x) * sw / width;
+                if u < 0 || u >= source_width {
+                    None
+                } else {
+                    Some(u as usize)
+                }
+            })
+            .collect();
+        let source_width = source_width as usize;
         for py in y0..y1 {
             let row = py - min_y;
             let v = sy + row * sh / height;
             if v < 0 || v >= source_height {
                 continue;
             }
-            for px in x0..x1 {
-                let column = px - min_x;
-                let u = sx + column * sw / width;
-                if u < 0 || u >= source_width {
-                    continue;
-                }
-                let src_index = ((v as u32 * source.width + u as u32) * 4) as usize;
-                let mut color = Color::rgba(
-                    source_pixels[src_index],
-                    source_pixels[src_index + 1],
-                    source_pixels[src_index + 2],
-                    source_pixels[src_index + 3],
-                );
-                if color.a == 0 {
+            let row_base = v as usize * source_width;
+            for (offset, source_column) in columns.iter().enumerate() {
+                let Some(u) = *source_column else { continue };
+                let px = x0 + offset as i32;
+                let src_index = (row_base + u) * 4;
+                let sa = source_pixels[src_index + 3];
+                if sa == 0 {
                     continue;
                 }
                 let dst_index = py as usize * dst_width + px as usize;
@@ -1926,18 +2213,28 @@ impl Canvas2D {
                         continue;
                     }
                 }
-                color.a = (color.a as u32 * alpha as u32 / 255) as u8;
-                if color.a == 0 {
+                let scaled_a = (sa as u32 * alpha as u32 / 255) as u8;
+                if scaled_a == 0 {
                     continue;
                 }
                 let index = dst_index * 4;
+                let sr = source_pixels[src_index];
+                let sg = source_pixels[src_index + 1];
+                let sb = source_pixels[src_index + 2];
+                if scaled_a == 255 && opaque_over {
+                    self.canvas.pixels[index] = sr;
+                    self.canvas.pixels[index + 1] = sg;
+                    self.canvas.pixels[index + 2] = sb;
+                    self.canvas.pixels[index + 3] = 255;
+                    continue;
+                }
                 let dst = Color::rgba(
                     self.canvas.pixels[index],
                     self.canvas.pixels[index + 1],
                     self.canvas.pixels[index + 2],
                     self.canvas.pixels[index + 3],
                 );
-                let out = composite_pixel(composite, dst, color);
+                let out = composite_pixel(composite, dst, Color::rgba(sr, sg, sb, scaled_a));
                 self.canvas.pixels[index] = out.r;
                 self.canvas.pixels[index + 1] = out.g;
                 self.canvas.pixels[index + 2] = out.b;
@@ -1961,8 +2258,102 @@ impl Canvas2D {
         dw: i32,
         dh: i32,
     ) {
-        let source = Canvas::from_image_data(image);
-        self.draw_canvas(&source, sx, sy, sw, sh, dx, dy, dw, dh);
+        if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 {
+            return;
+        }
+        let corners = self.transformed_rect(dx, dy, dw, dh);
+        let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
+        let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
+        let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
+        let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
+        let width = (max_x - min_x).max(1);
+        let height = (max_y - min_y).max(1);
+        let source_width = image.width as i32;
+        let source_height = image.height as i32;
+        let alpha = self.global_alpha;
+        self.apply_clip();
+        let (x0, y0, x1, y1) = match self.canvas.clip {
+            Some((cx0, cy0, cx1, cy1)) => (
+                min_x.max(cx0),
+                min_y.max(cy0),
+                (min_x + width).min(cx1),
+                (min_y + height).min(cy1),
+            ),
+            None => (min_x, min_y, min_x + width, min_y + height),
+        };
+        let x0 = x0.max(0);
+        let y0 = y0.max(0);
+        let x1 = x1.min(self.canvas.width as i32);
+        let y1 = y1.min(self.canvas.height as i32);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let clip_mask = self.canvas.clip_mask.take();
+        let composite = self.canvas.composite;
+        let opaque_over = matches!(composite, CompositeOp::SourceOver);
+        let dst_width = self.canvas.width as usize;
+        // Blit straight from the decoded image pixels: the old path copied the
+        // whole source image into a temporary Canvas on every drawImage
+        // (job 00001150: the screensaver blits ~100 sprites a frame).
+        let columns: Vec<Option<usize>> = (x0..x1)
+            .map(|px| {
+                let u = sx + (px - min_x) * sw / width;
+                if u < 0 || u >= source_width {
+                    None
+                } else {
+                    Some(u as usize)
+                }
+            })
+            .collect();
+        let source_width = source_width as usize;
+        for py in y0..y1 {
+            let row = py - min_y;
+            let v = sy + row * sh / height;
+            if v < 0 || v >= source_height {
+                continue;
+            }
+            let row_base = v as usize * source_width;
+            for (offset, source_column) in columns.iter().enumerate() {
+                let Some(u) = *source_column else { continue };
+                let Some(src) = image.pixels.get(row_base + u) else {
+                    continue;
+                };
+                if src.a == 0 {
+                    continue;
+                }
+                let px = x0 + offset as i32;
+                let dst_index = py as usize * dst_width + px as usize;
+                if let Some(mask) = &clip_mask {
+                    if mask.get(dst_index).copied().unwrap_or(0) == 0 {
+                        continue;
+                    }
+                }
+                let scaled_a = (src.a as u32 * alpha as u32 / 255) as u8;
+                if scaled_a == 0 {
+                    continue;
+                }
+                let index = dst_index * 4;
+                if scaled_a == 255 && opaque_over {
+                    self.canvas.pixels[index] = src.r;
+                    self.canvas.pixels[index + 1] = src.g;
+                    self.canvas.pixels[index + 2] = src.b;
+                    self.canvas.pixels[index + 3] = 255;
+                    continue;
+                }
+                let dst = Color::rgba(
+                    self.canvas.pixels[index],
+                    self.canvas.pixels[index + 1],
+                    self.canvas.pixels[index + 2],
+                    self.canvas.pixels[index + 3],
+                );
+                let out = composite_pixel(composite, dst, Color::rgba(src.r, src.g, src.b, scaled_a));
+                self.canvas.pixels[index] = out.r;
+                self.canvas.pixels[index + 1] = out.g;
+                self.canvas.pixels[index + 2] = out.b;
+                self.canvas.pixels[index + 3] = out.a;
+            }
+        }
+        self.canvas.clip_mask = clip_mask;
     }
 
     /// The current transform as `[a, b, c, d, e, f]`.
@@ -2186,18 +2577,34 @@ impl Canvas2D {
             return;
         }
         if let Some(gradient) = gradient {
-            let paint = move |px: i32, py: i32| {
-                let (ux, uy) = inv
-                    .map(|m| m.apply(px as f64 + 0.5, py as f64 + 0.5))
-                    .unwrap_or((px as f64 + 0.5, py as f64 + 0.5));
-                let mut color = gradient.color_at_point(ux, uy);
-                color.a = (color.a as u32 * alpha as u32 / 255) as u8;
-                color
-            };
-            if self.transform.is_axis_aligned() {
-                self.canvas
-                    .fill_rect_paint(min_x, min_y, max_x - min_x, max_y - min_y, paint);
+            if self.transform.is_axis_aligned()
+                && self.transform.a != 0.0
+                && self.transform.d != 0.0
+            {
+                // Axis-aligned transform: sample the gradient directly with no
+                // inverse matrix per pixel; linear gradients step the parameter
+                // across the row (job 00001150: screensaver sky/ground/vignette).
+                gradient.fill_device_rect(
+                    &mut self.canvas,
+                    min_x,
+                    min_y,
+                    max_x,
+                    max_y,
+                    1.0 / self.transform.a,
+                    1.0 / self.transform.d,
+                    self.transform.e,
+                    self.transform.f,
+                    alpha,
+                );
             } else {
+                let paint = move |px: i32, py: i32| {
+                    let (ux, uy) = inv
+                        .map(|m| m.apply(px as f64 + 0.5, py as f64 + 0.5))
+                        .unwrap_or((px as f64 + 0.5, py as f64 + 0.5));
+                    let mut color = gradient.color_at_point(ux, uy);
+                    color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+                    color
+                };
                 self.canvas.fill_polygon_paint(&corners, paint);
             }
             return;
@@ -2628,15 +3035,33 @@ impl Canvas2D {
             return;
         }
         if let Some(gradient) = self.fill_gradient.clone() {
-            let paint = move |px: i32, py: i32| {
-                let (ux, uy) = inv
-                    .map(|m| m.apply(px as f64 + 0.5, py as f64 + 0.5))
-                    .unwrap_or((px as f64 + 0.5, py as f64 + 0.5));
-                let mut color = gradient.color_at_point(ux, uy);
-                color.a = (color.a as u32 * alpha as u32 / 255) as u8;
-                color
-            };
-            self.canvas.fill_subpaths_paint(&poly_refs, rule, paint);
+            if self.transform.is_axis_aligned()
+                && self.transform.a != 0.0
+                && self.transform.d != 0.0
+            {
+                let inv_a = 1.0 / self.transform.a;
+                let inv_d = 1.0 / self.transform.d;
+                let e = self.transform.e;
+                let f = self.transform.f;
+                let paint = move |px: i32, py: i32| {
+                    let ux = (px as f64 + 0.5 - e) * inv_a;
+                    let uy = (py as f64 + 0.5 - f) * inv_d;
+                    let mut color = gradient.color_at_point(ux, uy);
+                    color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+                    color
+                };
+                self.canvas.fill_subpaths_paint(&poly_refs, rule, paint);
+            } else {
+                let paint = move |px: i32, py: i32| {
+                    let (ux, uy) = inv
+                        .map(|m| m.apply(px as f64 + 0.5, py as f64 + 0.5))
+                        .unwrap_or((px as f64 + 0.5, py as f64 + 0.5));
+                    let mut color = gradient.color_at_point(ux, uy);
+                    color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+                    color
+                };
+                self.canvas.fill_subpaths_paint(&poly_refs, rule, paint);
+            }
             return;
         }
         let color = self.applied(self.fill_style);

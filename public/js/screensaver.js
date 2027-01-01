@@ -38,6 +38,17 @@
 	// rare enough that the one-frame rebuild is never noticed.
 	var FLUSH_MS = 90000;
 
+	// The animated looks (cartoon, art) settle from a smooth opening into a
+	// slow drift: a full-rate canvas frame is far too much CPU to sustain on
+	// an idle screensaver (the QA box measured ~99% of one core at 30fps,
+	// job 00001150). Both renderers expose nextDelay(t) so the screensaver
+	// runs on the timer path instead of a continuous animation frame.
+	function settleDelay(t) {
+		if (t < 6) { return 33; }
+		if (t < 20) { return 250; }
+		return 3000;
+	}
+
 	// The slideshow's own timing: how long a photo holds and how long the
 	// crossfade takes. The manifest may name a different hold within 60-120s.
 	// The slideshow draws every free-licensed photograph the wallpaper picker
@@ -292,7 +303,9 @@
 			ctx = canvas.getContext('2d');
 		}
 
-		return { resize: resize, reset: reset, draw: draw, flush: flush };
+		function nextDelay(t) { return settleDelay(t); }
+
+		return { resize: resize, reset: reset, draw: draw, nextDelay: nextDelay, flush: flush };
 	}
 
 	// ------------------------------------------------------------------
@@ -618,31 +631,38 @@
 			ctx.fill();
 			ctx.strokeStyle = 'rgba(255,232,107,0.35)';
 			ctx.lineWidth = Math.max(2, r * 0.18);
+			// One path and one stroke for all ten rays (job 00001150).
+			ctx.beginPath();
 			for (var i = 0; i < 10; i++) {
 				var a = (i / 10) * Math.PI * 2;
-				ctx.beginPath();
 				ctx.moveTo(x + Math.cos(a) * r * 1.35, y + Math.sin(a) * r * 1.35);
 				ctx.lineTo(x + Math.cos(a) * r * 1.75, y + Math.sin(a) * r * 1.75);
-				ctx.stroke();
 			}
+			ctx.stroke();
 			ctx.restore();
 		}
 
-		function drawCloud(x, y, s) {
+		function drawClouds(camX) {
+			if (!clouds.length) { return; }
+			// All clouds live in one path with one fill (job 00001150).
 			ctx.save();
 			ctx.globalAlpha = 0.82;
 			ctx.fillStyle = '#ffffff';
 			ctx.beginPath();
-			ctx.arc(x, y, 28 * s, 0, Math.PI * 2);
-			ctx.arc(x + 30 * s, y - 10 * s, 36 * s, 0, Math.PI * 2);
-			ctx.arc(x + 68 * s, y, 28 * s, 0, Math.PI * 2);
-			ctx.arc(x + 34 * s, y + 12 * s, 30 * s, 0, Math.PI * 2);
+			for (var i = 0; i < clouds.length; i++) {
+				var x = wrap(clouds[i].x * (w + 220) - camX * 0.08, w + 220) - 110;
+				var y = clouds[i].y * h;
+				var s = clouds[i].s;
+				ctx.arc(x, y, 28 * s, 0, Math.PI * 2);
+				ctx.arc(x + 30 * s, y - 10 * s, 36 * s, 0, Math.PI * 2);
+				ctx.arc(x + 68 * s, y, 28 * s, 0, Math.PI * 2);
+				ctx.arc(x + 34 * s, y + 12 * s, 30 * s, 0, Math.PI * 2);
+			}
 			ctx.fill();
 			ctx.restore();
 		}
 
 		function drawHills(camX, colour, amp, base, parallax, phase) {
-			ctx.save();
 			ctx.fillStyle = colour;
 			ctx.beginPath();
 			ctx.moveTo(-20, h);
@@ -653,7 +673,6 @@
 			ctx.lineTo(w + 20, h);
 			ctx.closePath();
 			ctx.fill();
-			ctx.restore();
 		}
 
 		function drawTree(x, ground, scale) {
@@ -695,10 +714,7 @@
 					ctx.fill();
 					ctx.restore();
 				}
-				for (var i = 0; i < clouds.length; i++) {
-					var cx = wrap(clouds[i].x * (w + 220) - camX * 0.08, w + 220) - 110;
-					drawCloud(cx, clouds[i].y * h, clouds[i].s);
-				}
+				drawClouds(camX);
 				drawHills(camX, pal.hill, h * 0.045, horizon - h * 0.02, 0.12, 0.0);
 				drawHills(camX, pal.hill2, h * 0.06, horizon + h * 0.015, 0.24, 1.7);
 				g = ctx.createLinearGradient(0, horizon, 0, h);
@@ -712,14 +728,15 @@
 				}
 				ctx.strokeStyle = 'rgba(30,80,25,0.35)';
 				ctx.lineWidth = 2;
+				// All the grass tufts share one path and one stroke (job 00001150).
+				ctx.beginPath();
 				for (var gr = 0; gr < 46; gr++) {
 					var gx = wrap(gr * 97 - camX * 0.9, w + 40) - 20;
 					var gy = ground + Math.sin(gr * 1.7) * h * 0.03;
-					ctx.beginPath();
 					ctx.moveTo(gx, gy);
 					ctx.lineTo(gx + 7, gy - 14 - (gr % 3) * 5);
-					ctx.stroke();
 				}
+				ctx.stroke();
 			}
 			else if (key === 'cave') {
 				g = ctx.createLinearGradient(0, 0, 0, h);
@@ -1208,20 +1225,19 @@
 				ground = horizon + f * camY / rz;
 				top = ground - ph - f * (p.y || 0) / rz;
 				alpha = clamp(1 - (rz - 3) / 75, 0.20, 1);
+				// One globalAlpha write per sprite instead of a save/restore pair
+				// (job 00001150: ~100 sprites a frame).
 				if (!p.sky && !p.y) {
-					ctx.save();
 					ctx.globalAlpha = alpha * 0.22;
 					ctx.fillStyle = '#000';
 					ctx.beginPath();
 					ctx.ellipse ? ctx.ellipse(sx, ground, pw * 0.30, ph * 0.05, 0, 0, Math.PI * 2) : ctx.arc(sx, ground, pw * 0.3, 0, Math.PI * 2);
 					ctx.fill();
-					ctx.restore();
 				}
-				ctx.save();
 				ctx.globalAlpha = alpha;
 				ctx.drawImage(p.img, sx - pw / 2, top, pw, ph);
-				ctx.restore();
 			}
+			ctx.globalAlpha = 1;
 
 			// bubbles and motes carry into the first-person view, whichever
 			// family the place belongs to
@@ -1249,11 +1265,16 @@
 			}
 		}
 
+		var vignetteGrad = null, vignetteW = 0, vignetteH = 0;
 		function drawVignette() {
-			var g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.30, w / 2, h / 2, Math.max(w, h) * 0.72);
-			g.addColorStop(0, 'rgba(0,0,0,0)');
-			g.addColorStop(1, 'rgba(0,0,0,0.45)');
-			ctx.fillStyle = g;
+			if (!vignetteGrad || vignetteW !== w || vignetteH !== h) {
+				vignetteGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.30, w / 2, h / 2, Math.max(w, h) * 0.72);
+				vignetteGrad.addColorStop(0, 'rgba(0,0,0,0)');
+				vignetteGrad.addColorStop(1, 'rgba(0,0,0,0.45)');
+				vignetteW = w;
+				vignetteH = h;
+			}
+			ctx.fillStyle = vignetteGrad;
 			ctx.fillRect(0, 0, w, h);
 		}
 
@@ -1290,7 +1311,9 @@
 			ctx = canvas.getContext('2d');
 		}
 
-		return { resize: resize, reset: reset, draw: draw, flush: flush };
+		function nextDelay(t) { return settleDelay(t); }
+
+		return { resize: resize, reset: reset, draw: draw, nextDelay: nextDelay, flush: flush };
 	}
 
 	// ------------------------------------------------------------------
@@ -1352,8 +1375,9 @@
 		if (style === 'slideshow') { renderer = slideshowRenderer(canvas, layer); }
 		else if (style === 'art') { renderer = artRenderer(canvas, layer); }
 		else { renderer = cartoonRenderer(canvas); }
-		// The slideshow draws only when its next moment arrives; the animated
-		// looks keep the 30fps animation-frame path.
+		// Every look exposes nextDelay(t): the slideshow draws only on a slide
+		// moment, and the animated looks settle from 30fps into a slow drift on
+		// the timer path (no continuous animation frame, job 00001150).
 		var timed = typeof renderer.nextDelay === 'function';
 		var managerDelay = parseInt(layer.getAttribute('data-manager-delay'), 10);
 		if (!(managerDelay > 0)) { managerDelay = 120000; }

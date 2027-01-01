@@ -811,6 +811,159 @@ fn first_mousemove_after_the_screensaver_is_up_is_cheap() {
     );
 }
 
+/// Job 00001150: the screensaver canvas alone (no 400-row Manager header) so
+/// the frame-budget test stays light and does not disturb the layout-budget
+/// tests in the same binary.
+fn screensaver_canvas_page() -> String {
+    let saver = include_str!("../../../../public/js/screensaver.js");
+    let mut html = String::from(
+        "<html><head><style>body{margin:0} canvas{display:block}</style></head><body>",
+    );
+    html.push_str(
+        "<div id=\"locked_screen\"><div id=\"padlock\" class=\"padlock_frame\">\
+         <div id=\"layer\" class=\"padlock_screensaver\" data-style=\"cartoon\"\
+         style=\"position:fixed;left:0;top:0;width:1366px;height:738px;z-index:9999;pointer-events:none\">\
+         <canvas id=\"saver\" width=\"1366\" height=\"738\"></canvas>\
+         </div></div></div>",
+    );
+    html.push_str(&format!("<script>{saver}</script>"));
+    html.push_str("</body></html>");
+    html
+}
+
+/// Job 00001150: the real cartoon screensaver must run on the timed step
+/// path (no continuous animation frame) and its settled frame must stay
+/// within the frame budget.
+#[test]
+fn screensaver_runs_timed_steps_and_its_frame_stays_within_budget() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&screensaver_canvas_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    let base = 1_000_000_000_000u64;
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        base,
+    )
+    .expect("page runs");
+    let saver = include_str!("../../../../public/js/screensaver.js");
+    assert!(
+        saver.contains("function settleDelay(t)"),
+        "the animated looks expose a settle cadence"
+    );
+    assert!(
+        saver.contains("nextDelay: nextDelay"),
+        "the cartoon renderer opts into the timed step path"
+    );
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "window.JawnoScreensaverInit && window.JawnoScreensaverInit(); 'ok'",
+    );
+    page.pump_async_at(&mut *runtime, 1 << 20, base + 15_100)
+        .expect("show pump");
+    let shown = page
+        .eval_with_dom(
+            &mut *runtime,
+            "document.getElementById('layer').parentNode === document.body ? 'shown' : 'hidden'",
+        )
+        .map(|value| format!("{value:?}"))
+        .unwrap_or_default();
+    assert!(shown.contains("shown"), "screensaver shown: {shown}");
+    let dims = page
+        .eval_with_dom(
+            &mut *runtime,
+            "var c = document.getElementById('saver'); c.width + 'x' + c.height + ' inner ' + window.innerWidth + 'x' + window.innerHeight",
+        )
+        .map(|value| format!("{value:?}"))
+        .unwrap_or_default();
+    eprintln!("job 00001150 screensaver canvas dims: {dims}");
+
+    // Timed path: a pump 1 ms later fires nothing, because no animation frame
+    // is scheduled (the old rAF loop fired on every pump).
+    let fired = page
+        .pump_async_at(&mut *runtime, 1 << 20, base + 15_101)
+        .expect("idle pump");
+    assert_eq!(
+        fired, 0,
+        "the screensaver must not keep a continuous animation frame scheduled"
+    );
+
+    // Count the canvas ops one timed frame issues: a deterministic budget that
+    // does not depend on machine load.
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        r#"(function () {
+          var ctx = document.getElementById('saver').getContext('2d');
+          window.__ops = {};
+          window.__opTotal = 0;
+          var names = ['fillRect','drawImage','createLinearGradient','createRadialGradient',
+            'beginPath','moveTo','lineTo','arc','ellipse','fill','stroke','save','restore','clearRect'];
+          for (var i = 0; i < names.length; i++) {
+            (function (name) {
+              var orig = ctx[name];
+              if (typeof orig !== 'function') { return; }
+              window.__ops[name] = 0;
+              ctx[name] = function () {
+                window.__ops[name] += 1;
+                window.__opTotal += 1;
+                return orig.apply(this, arguments);
+              };
+            })(names[i]);
+          }
+        })(); 'ok'"#,
+    );
+    let start = Instant::now();
+    let fired = page
+        .pump_async_at(&mut *runtime, 1 << 20, base + 15_100 + 33)
+        .expect("step pump");
+    let frame_us = start.elapsed().as_micros() as u64;
+    assert!(fired >= 1, "the timed step fired");
+    use jawn_web::JsValue;
+    let summary = page
+        .eval_with_dom(
+            &mut *runtime,
+            "window.__opTotal + ',' + (window.__ops.save || 0) + ',' + (window.__ops.restore || 0) + ',' + (window.__ops.fillRect || 0) + ',' + (window.__ops.drawImage || 0)",
+        )
+        .unwrap();
+    let text = match summary {
+        JsValue::String(text) => text.to_string(),
+        other => format!("{other:?}"),
+    };
+    let counts: Vec<u64> = text
+        .split(',')
+        .filter_map(|part| part.trim().parse::<u64>().ok())
+        .collect();
+    assert_eq!(counts.len(), 5, "op summary: {text}");
+    let total = counts[0];
+    let saves = counts[1];
+    let restores = counts[2];
+    let fill_rects = counts[3];
+    let draw_images = counts[4];
+    eprintln!(
+        "job 00001150 screensaver timed frame: frame_us={frame_us} ops_total={total} save={saves} restore={restores} fillRect={fill_rects} drawImage={draw_images}"
+    );
+    if let Ok(JsValue::String(ops_json)) = page.eval_with_dom(&mut *runtime, "JSON.stringify(window.__ops || {})") {
+        eprintln!("job 00001150 screensaver timed frame op mix: {ops_json}");
+    }
+    // A settled frame stays a small fixed set of canvas ops: the background
+    // gradients, one vignette and the character/prop work - never a
+    // save/restore pair or a stroke/path per sprite, ray or grass tuft.
+    assert!(
+        restores <= 14 && saves <= 14,
+        "the timed frame must not save/restore per sprite (save={saves}, restore={restores})"
+    );
+    assert!(
+        fill_rects <= 10,
+        "the timed frame paints at most the background and vignette fills (fillRect={fill_rects})"
+    );
+    assert!(
+        total <= 360,
+        "the timed frame stays within a small canvas-op budget (total={total})"
+    );
+}
+
 /// Job 00000981: the Locked page's own `.background` mousemove handler
 /// (`printerBackgroundMouseMove` in public/js/chunks/printer_common.js) on a
 /// full-screen `.background` canvas. The handler must not rewrite the inline
