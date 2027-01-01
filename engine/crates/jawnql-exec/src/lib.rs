@@ -2612,12 +2612,24 @@ fn execute_inner(
             ))
         }
         Plan::Rowid { input } => {
+            // A scanned table carries its real SQLite rowids (the bench loader and
+            // store scan keep them on the Table); the implicit rowid column must
+            // report those, not the 1-based row position, or joins and
+            // predicates on rowid miss rows after any rowid gap (job 00001196).
+            let rowids = match input.as_ref() {
+                Plan::Scan(name) => find_table(tables, name)?.rowids.clone(),
+                _ => None,
+            };
             let (rows, width) = execute_inner(input, tables, bindings, outer)?;
             let out = rows
                 .into_iter()
                 .enumerate()
                 .map(|(idx, mut row)| {
-                    row.push(Value::Int(idx as i64 + 1));
+                    let rowid = rowids
+                        .as_ref()
+                        .and_then(|ids| ids.get(idx).copied())
+                        .unwrap_or(idx as i64 + 1);
+                    row.push(Value::Int(rowid));
                     row
                 })
                 .collect();

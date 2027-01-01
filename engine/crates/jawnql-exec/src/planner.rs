@@ -3244,6 +3244,73 @@ mod tests {
     }
 
     #[test]
+    fn rowid_reports_loaded_rowids_when_the_table_has_gaps() {
+        // Job 00001196: the implicit rowid column must report the table's
+        // loaded SQLite rowids, not the 1-based row position.
+        let mut catalog = Catalog::new();
+        ddl(&mut catalog, "create table notes (text VARCHAR(50))");
+        let notes = Table::with_rowids(
+            "notes",
+            &["text"],
+            vec![vec![t("a")], vec![t("b")], vec![t("c")]],
+            vec![5, 9, 20],
+        )
+        .unwrap();
+        let tables = [notes];
+        assert_eq!(
+            run_sql(
+                "select rowid, text from notes order by rowid",
+                &catalog,
+                &tables
+            ),
+            vec![
+                vec![Value::Int(5), t("a")],
+                vec![Value::Int(9), t("b")],
+                vec![Value::Int(20), t("c")],
+            ]
+        );
+        assert_eq!(
+            run_sql("select text from notes where rowid = 9", &catalog, &tables),
+            vec![vec![t("b")]]
+        );
+    }
+
+    #[test]
+    fn fts_join_uses_rowids_across_gapped_content_rowids() {
+        // Job 00001196: an FTS content scan reports the content rowids, so a
+        // join on `t.rowid = fts.rowid` must match the same gapped rowids.
+        let mut catalog = Catalog::new();
+        ddl(&mut catalog, "create table posts (body VARCHAR(50))");
+        ddl(&mut catalog, "create table posts_fts (body VARCHAR(50))");
+        let posts = Table::with_rowids(
+            "posts",
+            &["body"],
+            vec![vec![t("music night")], vec![t("music day")]],
+            vec![4, 11],
+        )
+        .unwrap();
+        let fts = Table::with_rowids(
+            "posts_fts",
+            &["body"],
+            vec![vec![t("music night")], vec![t("music day")]],
+            vec![4, 11],
+        )
+        .unwrap();
+        let tables = [posts, fts];
+        assert_eq!(
+            run_sql(
+                "select p.rowid, p.body from posts_fts f join posts p on p.rowid = f.rowid where posts_fts match 'music' order by p.rowid",
+                &catalog,
+                &tables
+            ),
+            vec![
+                vec![Value::Int(4), t("music night")],
+                vec![Value::Int(11), t("music day")]
+            ]
+        );
+    }
+
+    #[test]
     fn rowid_reference_inside_in_subquery_resolves() {
         let catalog = catalog();
         let tables = [users(), orders()];

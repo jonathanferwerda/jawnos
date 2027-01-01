@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8537 - fix(jawnql): implicit rowid reports the table's loaded SQLite rowids, not the row position
 - v0.1.8536 - jawnql(vfs): phase 3 remainder closeout — Opcode::Vfs/transport, FUSE session ring + live measurement, synced xattrs, Backup/IDE paths verified
 - v0.1.8535 - Design app Guide capabilities: packs + document reads, sketch and kernel confirmed writes
 - v0.1.8534 - feat(j-kernel): J parallel slice 6a - media buffer descriptors and DMA ring (j-media); SMP AP picker fix
