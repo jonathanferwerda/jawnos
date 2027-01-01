@@ -1228,7 +1228,9 @@ pub const DOM_SHIM_JS: &str = r#"
 
   function invoke(nodeId, event, phase) {
     var key = nodeId + ':' + event.type.toLowerCase();
-    var list = (listeners[key] || []).slice();
+    var list = listeners[key];
+    if (!list || list.length === 0) return;
+    list = list.slice();
     event.currentTarget = wrap(nodeId);
     for (var i = 0; i < list.length; i++) {
       var entry = list[i];
@@ -1260,7 +1262,7 @@ pub const DOM_SHIM_JS: &str = r#"
     }
   }
 
-  function dispatch(targetId, event, fromNative) {
+  function dispatch(targetId, event, fromNative, precomputedPath) {
     if (!event || typeof event !== 'object') event = new Event(String(event));
     if (typeof event.type !== 'string') event.type = String(event.type || '');
     event.target = wrap(targetId);
@@ -1295,11 +1297,13 @@ pub const DOM_SHIM_JS: &str = r#"
     if (typeof event.stopPropagation !== 'function') {
       event.stopPropagation = function () { event._stopped = true; };
     }
-    var path = [];
-    var current = Number(targetId);
-    while (isFinite(current) && current >= 0) {
-      path.push(current);
-      current = Number(__jawn_dom_parent(current));
+    var path = precomputedPath || [];
+    if (!precomputedPath) {
+      var current = Number(targetId);
+      while (isFinite(current) && current >= 0) {
+        path.push(current);
+        current = Number(__jawn_dom_parent(current));
+      }
     }
     for (var i = path.length - 1; i > 0; i--) {
       invoke(path[i], event, 'capture');
@@ -1353,6 +1357,32 @@ pub const DOM_SHIM_JS: &str = r#"
       key, modifiers, inputType, data, button, buttons, clientX, clientY, screenX, screenY,
       deltaX, deltaY, pointerId, pointerType, isPrimary, relatedTarget, submitter,
       timeStamp, isTrusted) {
+    // Path walk first: an event with no listener on its ancestor path and no
+    // inline handler does nothing, so skip building the Event, the offset rect
+    // and the invoke loops (job 00001118). The path is reused by dispatch().
+    var eventType = String(type);
+    var lower = eventType.toLowerCase();
+    var path = [];
+    var listening = false;
+    var walk = Number(nodeId);
+    while (isFinite(walk) && walk >= 0) {
+      path.push(walk);
+      if (!listening) {
+        var at = listeners[walk + ':' + lower];
+        if (at && at.length > 0) listening = true;
+      }
+      walk = Number(__jawn_dom_parent(walk));
+    }
+    if (!listening) {
+      var inlineCode = null;
+      if (typeof __jawn_dom_inline_handlers_allowed === 'function' &&
+          __jawn_dom_inline_handlers_allowed()) {
+        inlineCode = __jawn_dom_inline_handler(Number(nodeId), eventType);
+      }
+      if (inlineCode === null || inlineCode === undefined || String(inlineCode).trim() === '') {
+        return true;
+      }
+    }
     var init = { bubbles: !!bubbles, cancelable: !!cancelable };
     if (timeStamp !== undefined && timeStamp !== null) init.timeStamp = Number(timeStamp);
     init.isTrusted = isTrusted === true;
@@ -1382,7 +1412,7 @@ pub const DOM_SHIM_JS: &str = r#"
     if (submitter !== undefined && submitter !== null && Number(submitter) >= 0) {
       init.submitter = wrap(Number(submitter));
     }
-    return dispatch(Number(nodeId), new Event(String(type), init), true);
+    return dispatch(Number(nodeId), new Event(eventType, init), true, path);
   };
   (function () {
     var nav = globalThis.navigator;

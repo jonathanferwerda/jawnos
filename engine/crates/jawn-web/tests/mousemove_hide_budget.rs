@@ -908,7 +908,79 @@ fn printer_background_mousemove_does_not_rewrite_the_cursor_style_per_move() {
         revision,
         "a mousemove that stays over the item must not rewrite the cursor style"
     );
+    // Is the dispatch cost warm-up or steady state? Print six consecutive moves.
+    let mut move_us: Vec<u64> = Vec::new();
+    for i in 0..6 {
+        let start = Instant::now();
+        let _ = page.handle_input_to_js(
+            &mut *runtime,
+            boxes.as_slice(),
+            &jawn_ui::InputEvent::pointer_move(20 + i, 20),
+        );
+        move_us.push(start.elapsed().as_micros() as u64);
+    }
+    eprintln!("job 00001118 six consecutive pointer_moves us: {move_us:?}");
+    // Count and time the JS dispatches a single PointerMove triggers: the JS
+    // share against the whole handle_input_to_js cost names the split.
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "(function(){ var orig = globalThis.__jawn_dom_dispatch_js; window.__origDispatch = orig; window.__events = []; window.__jsMs = 0; \
+         globalThis.__jawn_dom_dispatch_js = function(n, type){ var t0 = performance.now(); var r = orig.apply(this, arguments); window.__jsMs += performance.now() - t0; window.__events.push(type); return r; }; })(); 'ok'",
+    );
+    let start = Instant::now();
+    let _ = page.handle_input_to_js(
+        &mut *runtime,
+        boxes.as_slice(),
+        &jawn_ui::InputEvent::pointer_move(16, 16),
+    );
+    let wrapped_us = start.elapsed().as_micros() as u64;
+    let wrapped = page
+        .eval_with_dom(
+            &mut *runtime,
+            "window.__events.join(',') + ' jsMs=' + window.__jsMs.toFixed(2)",
+        )
+        .map(|value| format!("{value:?}"))
+        .unwrap_or_default();
+    eprintln!(
+        "job 00001118 one pointer_move: wrapped_us={wrapped_us} events/js {wrapped}"
+    );
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "globalThis.__jawn_dom_dispatch_js = window.__origDispatch; 'ok'",
+    );
     let rebuild_us = fair_rebuild_us(&mut page, rebuild_us);
+    // Name the split: the JS __jawn_dom_dispatch_js cost for one mousemove on
+    // the .background canvas (offset/page rect reads, parent walk, listener
+    // scans, inline-handler probe) against the whole handle_input_to_js cost.
+    let js_move = page.eval_with_dom(
+        &mut *runtime,
+        "var deskId = document.getElementById('desk')._id; \
+         var t0 = performance.now(); \
+         for (var i = 0; i < 5; i++) { __jawn_dom_dispatch_js(deskId, 'mousemove', true, true, null, null, 0, null, null, 0, 0, 14 + i, 14, 0, 0, 0, 0, null, null, null, null, null, 0, true); } \
+         var t1 = performance.now(); \
+         'dispatchJs ' + ((t1 - t0) / 5).toFixed(2)",
+    );
+    eprintln!("job 00001118 js dispatch probe (handler bound): {js_move:?}");
+    let _ = page.eval_with_dom(&mut *runtime, "$(document).off('mousemove'); 'ok'");
+    let js_move_unbound = page.eval_with_dom(
+        &mut *runtime,
+        "var deskId = document.getElementById('desk')._id; \
+         var t0 = performance.now(); \
+         for (var i = 0; i < 5; i++) { __jawn_dom_dispatch_js(deskId, 'mousemove', true, true, null, null, 0, null, null, 0, 0, 14 + i, 14, 0, 0, 0, 0, null, null, null, null, null, 0, true); } \
+         var t1 = performance.now(); \
+         'dispatchJs ' + ((t1 - t0) / 5).toFixed(2)",
+    );
+    eprintln!("job 00001118 js dispatch probe (handler unbound): {js_move_unbound:?}");
+    let js_parts = page.eval_with_dom(
+        &mut *runtime,
+        "var d = document.getElementById('desk'); \
+         var t0 = performance.now(); var r = d.getBoundingClientRect(); var t1 = performance.now(); \
+         var a = d.tagName; var b = d.width; var c = d.height; var t2 = performance.now(); \
+         var p = d.parentNode; var p2 = p.parentNode; var p3 = p2.parentNode; var t3 = performance.now(); \
+         var allowed = __jawn_dom_inline_handlers_allowed(); var h = __jawn_dom_inline_handler(d._id, 'mousemove'); var t4 = performance.now(); \
+         'rect ' + (t1 - t0).toFixed(2) + ' attrs ' + (t2 - t1).toFixed(2) + ' parents ' + (t3 - t2).toFixed(2) + ' inline ' + (t4 - t3).toFixed(2)",
+    );
+    eprintln!("job 00001118 js dispatch parts ms: {js_parts:?}");
     let js = page.eval_with_dom(
         &mut *runtime,
         "var d=document.getElementById('desk'); \
@@ -936,6 +1008,10 @@ fn printer_background_mousemove_does_not_rewrite_the_cursor_style_per_move() {
     assert!(
         second_us * 2 < rebuild_us,
         "a background mousemove ({second_us} us) is not cheap against a {rebuild_us} us full rebuild"
+    );
+    assert!(
+        unbound_us * 20 < rebuild_us,
+        "a move with no JS listeners ({unbound_us} us) must skip the JS dispatch machinery against a {rebuild_us} us full rebuild"
     );
 }
 
