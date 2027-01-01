@@ -3,7 +3,9 @@
 **Status:** design note, 2027-01-01, owner-approved research; work packages live on the job board under
 umbrella job **00001313** (`vpn-engine`, team `vpn`). Owner decisions recorded in section 8 (dedicated
 house zone `house.internal`, public names fail cleanly in a blackout, no DNS for guests). Slice 1
-(`j-dns` wire codec, job 00001324) is built: `kernel/crates/j-dns`.
+(`j-dns` wire codec, job 00001324) is built: `kernel/crates/j-dns`; the resolver core (zone, split
+horizon, PTR/SRV, cache, guest and upstream refusals, job 00001323) is built: `lib/JawnOS/Domain/Dns.pm`.
+Still open on 00001323: the `:53` daemon and the wire bridge to the Rust codec, and the client wiring.
 **Single home:** the house name service — the wire codec, the zone built from the roster, the resolver
 service, and how peers and the phone get their names.
 **Read with:** `docs/home-vpn-engine.md` (the VPN engine that carries it), `docs/j-kernel.md` (kernel
@@ -109,7 +111,10 @@ Under umbrella **00001313** (task `vpn-engine`):
 - `j-dns` wire codec crate — header, QNAME with compression pointers and loop guard, A/AAAA/PTR/SRV/TXT/OPT,
   truncation flag, bounded `DnsError`, host tests; sits beside `j-net` and `j-route`.
 - House DNS service — authoritative zone built from `remote_machines` + the VPN address table, PTR, SRV/TXT,
-  split horizon, TTL from roster freshness, cache + upstream forwarder, `:53` UDP/TCP listener.
+  split horizon, TTL from roster freshness, cache + upstream forwarder, `:53` UDP/TCP listener. Core built
+  in `lib/JawnOS/Domain/Dns.pm` (house_dns_zone_build / house_dns_lookup / house_dns_lookup_ptr /
+  house_dns_client_allowed / house_dns_refuse_guest / house_dns_upstream_refusal / house_dns_cache_*); the
+  `:53` daemon, the wire bridge to `j-dns` and the client wiring remain.
 - Client wiring — Linux resolver setup, Android `VpnService` DNS setting, `/manager/network/status` and the
   `network` help topic.
 - Kernel endpoint — the `j-socket` port-53 capability path once slice 4 lands.
