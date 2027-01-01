@@ -38,13 +38,19 @@ is_deeply( subs::media_range_plan('bytes=-1000', 100), [ 0, 100 ],
 	'a suffix longer than the file starts at 0' );
 is_deeply( subs::media_range_plan('bytes=-100000000', 200_000_000), [ 197_902_848, $cap ],
 	'a long suffix is the last cap, not its first bytes' );
+is_deeply( subs::media_range_plan('bytes=0-', 100_000_000, 100_000_000), [ 0, 100_000_000 ],
+	'a whole-file cap serves the whole file' );
+is_deeply( subs::media_range_plan('bytes=0-', 300_000, 300_000), [ 0, 300_000 ],
+	'a capped whole-file plan still ends at the file end' );
 
 # --- the route uses the plan, and does not hold the body forever -------------
 my $root = JawnOSTest::root();
 my $rock = read_file("$root/lib/JawnOS/Manager/Part04.pm");
 my $music = read_file("$root/perl/Music.pl");
-like($rock, qr/&subs::media_range_plan\(\$c->req->headers->range, \$play_total\)/,
-	'/play asks for the bounded slice plan');
+like($rock, qr/\$play_range = &subs::media_range_plan\(\$c->req->headers->range, \$play_total, \$play_whole \? \$play_total : undef\)/,
+	'/play asks for the bounded slice plan, whole for the ahead tap');
+like($rock, qr/my \$play_whole = \(\(\$c->param\('ahead'\) \/\/ \$c->param\('clone'\) \/\/ ''\) eq '1'\) \? 1 : 0;/,
+	'the ahead/clone tap keeps the whole file so decoding is not cut at the cap');
 like($rock, qr/if \(\$file && \$is_play && \$play_range\)/,
 	'the plain media path answers that slice');
 like($rock, qr/content_range\('bytes ' \. \$start/,

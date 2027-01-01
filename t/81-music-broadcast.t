@@ -32,8 +32,10 @@ my $language = language_source();
 my $help = help_source();
 
 # --- a long track keeps its body --------------------------------------------
-like($rock, qr/&subs::media_range_plan\(\$c->req->headers->range, \$play_total\)/,
+like($rock, qr/&subs::media_range_plan\(\$c->req->headers->range, \$play_total, \$play_whole \? \$play_total : undef\)/,
 	'/play plans a bounded media slice instead of holding the whole file');
+like($rock, qr/my \$play_whole = \(\(\$c->param\('ahead'\) \/\/ \$c->param\('clone'\) \/\/ ''\) eq '1'\) \? 1 : 0;/,
+	'the ahead/clone tap keeps the whole file so the decoded buffer is not cut at the cap');
 like($rock, qr/if \(\$file && \$is_play && \$play_range\)/,
 	'the plain media path answers that slice');
 like($rock, qr/!\$c->param\('duty'\) && !\$c->req->headers->range && \$c->req->url->path ne '\/play' && \$file && -e \$file/,

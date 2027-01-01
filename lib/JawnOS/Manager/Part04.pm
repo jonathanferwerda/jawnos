@@ -401,13 +401,19 @@ sub rock_and_roll($c) {
 		# bounded slice so each response completes and its connection is reused.
 		# The browser aborts a whole-file response after a couple of megabytes and
 		# then waits for the next range; a held response is what starved the video.
+		# The ahead/clone tap is the exception: its reader (the gapless preload
+		# element and the fetch/decode that buffer-leads crossfade 0) asks for one
+		# fixed whole-file range and treats the body as the entire track, so a
+		# slice there cuts every audio track off at the cap (~87 s at 192 kbps) and
+		# the queue advances early. It keeps the whole file.
 		my $is_play = ($c->req->url->path eq '/play') ? 1 : 0;
+		my $play_whole = (($c->param('ahead') // $c->param('clone') // '') eq '1') ? 1 : 0;
 		my $play_range;
 		my $play_total;
 		if ($is_play && -e $file && ($c->param('remoted') // '') ne 'yes' && !$c->param('duty') && !$c->param('loudness') && !$wants_thumb && $file !~ /\.pdf(?:\.enc)?$/i) {
 			$play_total = (-s $file || 0);
 			$play_total -= 16 if $file =~ /\.enc$/i && $play_total > 16;
-			$play_range = &subs::media_range_plan($c->req->headers->range, $play_total);
+			$play_range = &subs::media_range_plan($c->req->headers->range, $play_total, $play_whole ? $play_total : undef);
 			unless ($play_range) {
 				$c->res->code(416);
 				$c->res->headers->content_range('bytes */' . $play_total);

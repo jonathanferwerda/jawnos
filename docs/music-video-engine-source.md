@@ -139,7 +139,8 @@ whole-file temp and the key stays server-side.
 The pieces exist. The sealing layer opens a range and streams it: `sealed_file_open` takes a `$range`, and
 `stream_sealed_file` / `sealed_file_to_path` decrypt a chunk at a time (`lib/JawnOS/Manager/Part04.pm:380-418`;
 `stream_sealed_file` at `Part02.pm:718-766`), and `/play` already plans a bounded plaintext range (`play_range`,
-`Part04.pm:300-310`). A loopback endpoint can reuse that machinery and answer `Range` like `/play`, so `ffmpeg`
+`Part04.pm:409-424`; the `ahead=1`/`clone=1` tap is the exception and keeps the whole file because its reader
+decodes the response as the entire track). A loopback endpoint can reuse that machinery and answer `Range` like `/play`, so `ffmpeg`
 reads a seekable URL instead of a sealed path.
 
 Two constraints, both visible in the sealing code. **CTR allows random-access decrypt; CBC does not** —
