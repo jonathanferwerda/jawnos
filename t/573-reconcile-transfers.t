@@ -17,6 +17,7 @@ use JawnOSTest;
 use File::Temp qw(tempfile);
 use File::Slurp qw(read_file);
 use Mojo::SQLite;
+use Time::Local qw(timelocal);
 
 # A throwaway database, never the live one. The reconcile reads and writes the
 # real tables, so the test drives the real functions against a copy.
@@ -264,5 +265,29 @@ ok($ow_item && $ow_item->{'source_uuid'} eq $ow_main->{'uuid'}, 'the basic_shelt
 ok($ow_vendor && $ow_vendor->{'source_uuid'} eq $ow_main->{'uuid'}, 'the vendor child app rides on the transaction');
 is($ow_item->{'type'}, 'sale', 'an income child is a sale');
 is($ow_item->{'total'}, 333, 'the child carries the amount');
+
+# --- a date-only line reconciled on its own day takes the recorded time ----
+reset_db();
+seed_accounts();
+my @now = localtime(int(&subs::rightNow() / 1000));
+my $today_noon = timelocal(0, 0, 12, $now[3], $now[4], $now[5]) * 1000;
+my $before_record = &subs::rightNow();
+Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
+	{ action => 'record', amount => -12, timestamp => $today_noon, movement => 'expense',
+	  app => 'coffee', description => 'COFFEE SHOP' }
+]);
+my ($today_row) = @{ $db->query("select timestamp from warehouse where kind='money'")->hashes };
+ok(abs(($today_row->{'timestamp'} || 0) - $before_record) < 10000,
+	'a same-day date-only line is stamped with the recording time, not noon');
+reset_db();
+seed_accounts();
+my $yesterday_noon = $today_noon - 24 * 3600 * 1000;
+Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
+	{ action => 'record', amount => -12, timestamp => $yesterday_noon, movement => 'expense',
+	  app => 'coffee', description => 'COFFEE SHOP' }
+]);
+my ($old_row) = @{ $db->query("select timestamp from warehouse where kind='money'")->hashes };
+is(($old_row->{'timestamp'} || 0) + 0, $yesterday_noon,
+	'a date-only line from another day keeps its noon default');
 
 done_testing();

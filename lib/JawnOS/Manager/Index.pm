@@ -95,6 +95,7 @@ our %SUB = (
 	'bank_merchant_memory'                   => 'JawnOS/Manager/Part18.pm',
 	'bank_merchant_tokens'                   => 'JawnOS/Manager/Part18.pm',
 	'bank_reconcile_match'                   => 'JawnOS/Manager/Part18.pm',
+	'bank_reconcile_line_timestamp'          => 'JawnOS/Manager/Part18.pm',
 	'bank_line_date'                         => 'JawnOS/Manager/Part18.pm',
 	'bank_transaction_rescale'               => 'JawnOS/Manager/Part18.pm',
 	'bank_transaction_amount_update'         => 'JawnOS/Manager/Part18.pm',

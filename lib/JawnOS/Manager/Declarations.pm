@@ -287,6 +287,7 @@ sub bank_statement_parse_ofx;
 sub bank_statement_parse;
 sub bank_ledger_balance;
 sub bank_reconcile_match;
+sub bank_reconcile_line_timestamp;
 sub bank_line_date;
 sub bank_transaction_rescale;
 sub bank_transaction_amount_update;

@@ -1412,6 +1412,23 @@ sub bank_transaction_rescale {
 	};
 }
 
+# A statement line that carries only a date (Libro writes no time of day) is
+# stamped noon by bank_date_ms. When it is reconciled on that same day, the
+# recorded moment is a better timestamp than noon (which can sit in the
+# future); on any other day the noon default stays.
+sub bank_reconcile_line_timestamp {
+	my ($line,$recorded_at) = @_;
+	my $ts = (($line && $line->{'timestamp'}) || 0) + 0;
+	return $ts unless $ts > 0;
+	my $at = (defined $recorded_at ? $recorded_at : 0) + 0;
+	return $ts unless $at > 0;
+	my @l = localtime(int($ts / 1000));
+	my @r = localtime(int($at / 1000));
+	my $noon = $l[0] == 0 && $l[1] == 0 && $l[2] == 12;
+	my $same_day = $l[3] == $r[3] && $l[4] == $r[4] && $l[5] == $r[5];
+	return ($noon && $same_day) ? $at : $ts;
+}
+
 # Apply a settled amount to the recorded transaction it belongs to: the
 # appointment row and its warehouse mirror move together, and the purchase/
 # sale children linked by source_uuid (the vendor mirror and the per-item
@@ -2105,6 +2122,7 @@ sub budget_reconcile_apply {
 			next;
 		}
 		next unless (($line->{'action'} || '') eq 'record');
+		$line = { %{$line}, timestamp => &bank_reconcile_line_timestamp($line, $server_time) };
 		my $amount = (defined $line->{'record_amount'} && $line->{'record_amount'} ne '') ? &bank_amount_value($line->{'record_amount'}) : &bank_amount_value($line->{'amount'});
 		next unless defined $amount && $amount != 0;
 		my $movement = $line->{'movement'} || ($amount < 0 ? 'expense' : 'income');
