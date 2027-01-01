@@ -170,23 +170,23 @@ $(document).on('click', '.edit_app_delete', function() {
 	var uuid = b.attr('uuid');
 	// This editor edits one record, so its trash deletes that record and only it.
 	// Deleting a whole app lives in Configure -> the app's card, where the name
-	// has to be typed first.
-	jawnosConfirm('Delete this record?', function() {
-		jawnosConfirm('Delete it for good? This is copied to every machine.', function() {
-			var ea = b.closest('.appointment_edit_area');
-			var status = ea.find('.edit_app_status');
-			status.text('Deleting...');
-			$.ajax({
-				url: '/manager/delete_app',
-				type: 'POST',
-				data: { app: app, uuid: uuid, timestamp: b.attr('timestamp'), type: b.attr('type'), server_time: Date.now() },
-				success: function() {
-					ea.html('').hide();
-				},
-				error: function() { status.text('Could not delete.'); }
-			});
+	// has to be typed first. It arms first: the first press turns the trash red
+	// (the Ferwerda Charm armed delete, jawnosArmDelete) and the second press
+	// deletes; the record is copied to every machine, so the armed label says so.
+	jawnosArmDelete(b, function() {
+		var ea = b.closest('.appointment_edit_area');
+		var status = ea.find('.edit_app_status');
+		status.text('Deleting...');
+		$.ajax({
+			url: '/manager/delete_app',
+			type: 'POST',
+			data: { app: app, uuid: uuid, timestamp: b.attr('timestamp'), type: b.attr('type'), server_time: Date.now() },
+			success: function() {
+				ea.html('').hide();
+			},
+			error: function() { status.text('Could not delete.'); }
 		});
-	});
+	}, { label: 'Press again to delete on every machine' });
 });
 
 $(document).on('click', '.delete_app', function() {

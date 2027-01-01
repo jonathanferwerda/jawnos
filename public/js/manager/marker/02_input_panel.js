@@ -295,9 +295,12 @@ $(document).on('click', '.marker_layer_add', function() {
 });
 
 $(document).on('click', '.marker_layer_delete', function() {
+	var b = $(this);
 	var layer = markerActiveLayer();
 	if (markerLayers.length <= 1 || !layer) { return; }
-	jawnosConfirm('Delete layer: ' + layer.name + '?', function() {
+	// Armed delete (Ferwerda Charm): the first press turns the button red and
+	// labels it, the second press deletes the layer.
+	jawnosArmDelete(b, function() {
 		markerHistoryPush(markerStructureRecord());
 		markerLayers.splice(markerLayerActive, 1);
 		markerLayerActive = Math.min(markerLayerActive, markerLayers.length - 1);
@@ -305,7 +308,7 @@ $(document).on('click', '.marker_layer_delete', function() {
 		if (typeof markerStatusRefresh === 'function') { markerStatusRefresh(); }
 		markerCompose();
 		markerAutosaveSoon();
-	});
+	}, { label: 'Press again to delete the layer' });
 });
 
 $(document).on('click', '.marker_layer_up', function() {
