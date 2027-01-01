@@ -589,6 +589,8 @@ packet from the same general primitives, with no product-specific kernel code.
 Exit: a new pack can be declared (schema + primitives + rules + exporters) and pass a fixture
 test without kernel edits, and the pack contract is documented and pinned.
 
+**Status:** built — the contract is pinned by `subs::design_pack_contract` / `subs::design_pack_validate` (`lib/JawnOS/Domain/Design.pm`) and every shipped pack declaration (house, board, network, sewing, vehicle) validates against it, with its JS part registering in `jawnosDesignPacks` and matching `public/js/manager/design/packs/<id>.js`. The example pack is `lib/JawnOS/Domain/Design/Pack/Demo.pm` + `public/js/manager/design/packs/demo.js` (entities, `mass_cg` through the kernel, advisory rules, CSV exporter, dispatcher; no kernel edit). `docs/design-pack-authoring.md` is the authoring guide (contract table, what a pack ships, worked example, checklist, when the kernel itself must change and which slices must land first). Tests: `t/2352-design-pack-authoring.t` (contract shape, validator refusals, all six declarations, the example pack's ops and golden mass/CG, CSV parse-back).
+
 ---
 
 ## 6. Build order and parallel tracks

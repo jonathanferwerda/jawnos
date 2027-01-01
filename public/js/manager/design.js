@@ -17,6 +17,8 @@
      02_ingest.js - the underlay picture, two-point calibration, deterministic trace and the candidate geometry list (accept/correct/discard)
      packs/vehicle.js - the vehicle pack: tube sweeps, assembly tree,
                     envelope clearance, fastener roll-up, mass/CG and analyses.
+     packs/demo.js - the example pack: the smallest complete pack a new domain
+                    can copy (see docs/design-pack-authoring.md).
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 
