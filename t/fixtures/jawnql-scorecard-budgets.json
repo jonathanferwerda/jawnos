@@ -78,7 +78,7 @@
       "hits": 4,
       "p50_ms": 0.046,
       "p95_ms": 0.084,
-      "durable_import_limit": "TXN_BATCH_TOO_LARGE at row 12 (7,611 bytes of row JSONL; transaction needs 8,462 bytes, page holds 8,148)"
+      "durable_import_limit": "fixed (job 00001100): the per-Put retrieval_index_meta manifest rewrite is removed; each row is its own retrieval_index collection row and reopen scans the collection (was TXN_BATCH_TOO_LARGE at row 12)"
     },
     "sqlite_baseline": {
       "memory_local_p50_ms": 30.7,

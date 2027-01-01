@@ -828,7 +828,7 @@ and `model`. The native bridge reports its own change-feed maintenance, so
 (85 assertions) pins the stub-driven freshness report; the standalone index DB
 migration/change-feed and the retrieval latency/memory scorecard row stay open.
 
-**Slice 11 native retrieval body and socket bridge (2026-12-31, job 00001030, partial).** The service now owns the native retrieval body the Perl seam bridges to: `engine/crates/jawnql-service/src/retrieval.rs` adds `RetrievalDoc` (deterministic JSONL change-feed row, key `index:pointer`) and `RetrievalStore` over `jawnql_fts::RetrievalIndex` with the seam's structured filters (uuid, app, kind/doc_type, action_kind, from/to epoch ms, include_private, index selector) and visibility contract (private only on request, sealed/tombstoned never); `retrieval_wire.rs` adds the `Opcode::Retrieval = 16` request/reply codecs; `ServiceCore`, `ServiceHandler::retrieval` (SVC_UNSUPPORTED default), `PeerHandler` forwarding, the transport client `retrieval_search`, and both embedded handlers serve it. A `Commit` `Put` to `retrieval_index` upserts a doc and a `Delete` removes it; the durable handler keeps a `retrieval_index_meta` manifest (`rows`) and rebuilds the store on open, so a search answers identically after a reopen. On the Perl side `lib/DBD/JawnQL.pm` adds `OP_RETRIEVAL = 16` plus `_encode_retrieval_search`/`_decode_retrieval_reply`/`jawnql_retrieval_search`, and `SemanticIndex.pm` adds `jawnql_retrieval_socket_path/install/query/auto` + `jawnql_retrieval_items` to install the bridge coderef into `jawnql_retrieval_service_set` (lazy auto-install once per process when a socket is configured, local index fallback on absent/unreachable socket or refusal); `Loader.pm` maps the new subs. Tests: `cargo test -p jawnql-service` (74 passed, including retrieval JSONL round-trip, filters/visibility, core `Opcode::Retrieval` through MemoryHandler and DurableHandler reopen persistence, wire request/reply round-trip/truncation/flag refusal) and `t/2295-jawnql-retrieval-seam.t` (wire bytes, reply decode, bridge item shapes for memory/code/semantic, socket install/fallback). Remaining on 00000716: migrating the standalone index DB rows into `retrieval_index` (child 00001035), the retrieval latency/memory scorecard row, and any FFI bridge.
+**Slice 11 native retrieval body and socket bridge (2026-12-31, job 00001030, partial).** The service now owns the native retrieval body the Perl seam bridges to: `engine/crates/jawnql-service/src/retrieval.rs` adds `RetrievalDoc` (deterministic JSONL change-feed row, key `index:pointer`) and `RetrievalStore` over `jawnql_fts::RetrievalIndex` with the seam's structured filters (uuid, app, kind/doc_type, action_kind, from/to epoch ms, include_private, index selector) and visibility contract (private only on request, sealed/tombstoned never); `retrieval_wire.rs` adds the `Opcode::Retrieval = 16` request/reply codecs; `ServiceCore`, `ServiceHandler::retrieval` (SVC_UNSUPPORTED default), `PeerHandler` forwarding, the transport client `retrieval_search`, and both embedded handlers serve it. A `Commit` `Put` to `retrieval_index` upserts a doc and a `Delete` removes it; the durable handler keeps each doc as its own `retrieval_index` collection row and rebuilds the store on open by scanning the collection (a legacy `retrieval_index_meta` manifest is still read when the collection is empty), so a search answers identically after a reopen. On the Perl side `lib/DBD/JawnQL.pm` adds `OP_RETRIEVAL = 16` plus `_encode_retrieval_search`/`_decode_retrieval_reply`/`jawnql_retrieval_search`, and `SemanticIndex.pm` adds `jawnql_retrieval_socket_path/install/query/auto` + `jawnql_retrieval_items` to install the bridge coderef into `jawnql_retrieval_service_set` (lazy auto-install once per process when a socket is configured, local index fallback on absent/unreachable socket or refusal); `Loader.pm` maps the new subs. Tests: `cargo test -p jawnql-service` (74 passed, including retrieval JSONL round-trip, filters/visibility, core `Opcode::Retrieval` through MemoryHandler and DurableHandler reopen persistence, wire request/reply round-trip/truncation/flag refusal) and `t/2295-jawnql-retrieval-seam.t` (wire bytes, reply decode, bridge item shapes for memory/code/semantic, socket install/fallback). Remaining on 00000716: migrating the standalone index DB rows into `retrieval_index` (child 00001035), the retrieval latency/memory scorecard row, and any FFI bridge.
 
 **Slice 11 socket bridge answer shape (2026-12-31, job 00001030).** The socket-installed jawnql retrieval bridge now answers the seam's bridge shape: `jawnql_retrieval_socket_install` returns `{ ok => 1, backend => 'jawnql', pointers => [...] }` carrying the raw hit items, so `retrieval_service_query` accepts it and each seam's builder normalises the hits (a bare item list was ignored and fell back to the local index). `t/2295-jawnql-retrieval-seam.t` drives the real codec end to end over a fake jawnqld Unix socket (Hello/Auth/`Opcode::Retrieval` 16/Bye), asserting the request fields and that `memory_index_retrieve` keeps the bridge hit through the structured filter and live-row read-back.
 
@@ -857,16 +857,37 @@ the derived-index fixture (64,618 rows: memory 237 + code 63,953 + semantic 428,
 383.6 / 6,183.8 ms, code 295.7 / 4,095.2 ms, semantic 117.2 / 2,701.8 ms);
 subset 12.9 ms, 4.7 MB, p50 0.009 ms / p95 0.076 ms. End-to-end over a real
 `jawnqld` (`Opcode::Retrieval`, 10 memory rows): daemon 4.3 MB, p50 0.046 ms /
-p95 0.084 ms. The durable import stops at 12 rows (`TXN_BATCH_TOO_LARGE`, page
-8,148 bytes) because each `retrieval_index` Put rewrites the whole manifest;
-the full-corpus search excerpting every candidate and post-filtering by index
+p95 0.084 ms. Job 00001100 fixed the durable import that stopped at 12 rows
+(`TXN_BATCH_TOO_LARGE`, page 8,148 bytes): the per-Put `retrieval_index_meta`
+manifest rewrite is gone, each row is its own durable `retrieval_index` row,
+and a reopen scans the collection so the imported corpus reopens identically
+(the full-corpus socket import throughput is measured below); the
+full-corpus search excerpting every candidate and post-filtering by index
 puts p50/p95 above the recorded SQLite memory baseline (30.7 / 268.6 ms), so no
-latency budget cell is added and two follow-up jobs cover the import manifest
-and search hot path. The retrieval latency/memory scorecard row is recorded in
+latency budget cell is added and follow-up job 00001101 covers the search hot
+path. The retrieval latency/memory scorecard row is recorded in
 `docs/jawnql-scorecard.md` and `t/fixtures/jawnql-scorecard-budgets.json`
 (`retrieval`); memory is 221.2 MB (under desktop 256 MB, over leaf 96 MB). This
 records the slice 11 scorecard item; the parent 00000716 keeps the standalone
 index DB migration/change-feed items open.
+
+**Slice 11 durable retrieval import fix (2026-12-31, job 00001100).** The
+durable handler no longer rewrites a `retrieval_index_meta` manifest on each
+`retrieval_index` Put: each document is its own collection row and
+`load_retrieval_index` scans `retrieval_index` on open (a legacy manifest row
+is still read when the collection is empty). `retrieval_upsert_line` and
+`retrieval_remove` store and delete the same collection row. Importing the
+derived corpus over the socket into a fresh release `jawnqld` pushed 65,088
+rows (30.4 MB JSONL) in 22 s (~2,960 rows/s); the database grew to 509 MB
+(one 8 KB page per row Commit) and reopening the daemon on that database took
+2.5 s (65,024 page cache misses) before serving status. Tests: the crate test
+`durable_retrieval_index_imports_many_rows_beyond_one_page_and_reopens`
+imports 40 rows beyond one page and reopens, and the daemon CLI integration
+test `daemon_imports_more_than_a_page_of_retrieval_rows_and_reopens` imports
+20 rows over the socket, searches, restarts `jawnqld` and searches again;
+`t/jawnql-service.t` pins both and the fixed `durable_import_limit` fixture
+note. Follow-up: the 509 MB database growth from one page per row Commit is a
+known cost of per-row import.
 
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**

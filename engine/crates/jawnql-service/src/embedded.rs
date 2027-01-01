@@ -723,8 +723,19 @@ impl DurableHandler {
     }
 
     /// Rebuild the native retrieval store from the durable
-    /// `retrieval_index_meta` manifest row (run on open).
+    /// `retrieval_index` collection rows (run on open). Old databases that
+    /// only carry the legacy `retrieval_index_meta` manifest row still load
+    /// from that manifest when the collection is empty.
     fn load_retrieval_index(&mut self) {
+        let rows = self.store.scan_table(RETRIEVAL_INDEX);
+        if !rows.is_empty() {
+            for (_key, bytes) in rows {
+                if let Ok(text) = String::from_utf8(bytes) {
+                    let _ = self.retrieval.upsert_json_line(text.trim());
+                }
+            }
+            return;
+        }
         let mut txn = self.store.begin(Isolation::Snapshot);
         if let Some(bytes) = self.store.get(&mut txn, RETRIEVAL_META, RETRIEVAL_MANIFEST_KEY) {
             if let Ok(text) = String::from_utf8(bytes) {
@@ -809,26 +820,27 @@ impl DurableHandler {
         &self.jawncode
     }
 
-    /// Upsert one native retrieval row and rewrite the durable manifest.
+    /// Upsert one native retrieval row as its own `retrieval_index` collection
+    /// row (no manifest rewrite, so the transaction stays one page).
     pub fn retrieval_upsert_line(&mut self, line: &str) -> Result<(), ServiceError> {
         let doc = crate::retrieval::RetrievalDoc::from_json_line(line)?;
-        self.retrieval.upsert(doc);
-        let manifest = self.retrieval.manifest_jsonl();
+        let key = doc.key();
         let mut txn = self.store.begin(Isolation::Snapshot);
         self.store
-            .put(&mut txn, RETRIEVAL_META, RETRIEVAL_MANIFEST_KEY, manifest.into_bytes());
+            .put(&mut txn, RETRIEVAL_INDEX, &key, line.as_bytes().to_vec());
         self.store.commit_txn(txn).map_err(map_durable)?;
+        self.retrieval.upsert(doc);
         Ok(())
     }
 
     /// Remove one native retrieval row by its `index:pointer` key.
     pub fn retrieval_remove(&mut self, key: &str) -> bool {
         let removed = self.retrieval.remove(key);
-        let manifest = self.retrieval.manifest_jsonl();
-        let mut txn = self.store.begin(Isolation::Snapshot);
-        self.store
-            .put(&mut txn, RETRIEVAL_META, RETRIEVAL_MANIFEST_KEY, manifest.into_bytes());
-        let _ = self.store.commit_txn(txn);
+        if removed {
+            let mut txn = self.store.begin(Isolation::Snapshot);
+            self.store.delete(&mut txn, RETRIEVAL_INDEX, key);
+            let _ = self.store.commit_txn(txn);
+        }
         removed
     }
 
@@ -1291,6 +1303,16 @@ impl ServiceHandler for DurableHandler {
             Request::Delete { table, key } => (table, key, None),
             _ => return Err(bad("a commit body must be a put or delete")),
         };
+        if table == RETRIEVAL_INDEX {
+            // Validate the retrieval row before it lands so a malformed row
+            // never commits; the in-memory store updates only after the
+            // durable commit succeeds.
+            if let Some(bytes) = value.as_deref() {
+                let text = std::str::from_utf8(bytes)
+                    .map_err(|_| bad("retrieval_index row is not UTF-8 JSONL"))?;
+                crate::retrieval::RetrievalDoc::from_json_line(text)?;
+            }
+        }
         let mut txn = self.store.begin(Isolation::Snapshot);
         match &value {
             Some(value) => self.store.put(&mut txn, &table, &key, value.clone()),
@@ -1312,14 +1334,14 @@ impl ServiceHandler for DurableHandler {
                 manifest.into_bytes(),
             );
         }
-        if table == RETRIEVAL_INDEX {
-            self.apply_retrieval_commit(&key, value.as_deref())?;
-            let manifest = self.retrieval.manifest_jsonl();
-            self.store
-                .put(&mut txn, RETRIEVAL_META, RETRIEVAL_MANIFEST_KEY, manifest.into_bytes());
-        }
         let id: CommitId = self.store.commit_txn(txn).map_err(map_durable)?;
         self.commits += 1;
+        if table == RETRIEVAL_INDEX {
+            // The row itself is the durable copy in the `retrieval_index`
+            // collection; a reopen scans the collection instead of a manifest,
+            // so the transaction stays one page however many rows exist.
+            self.apply_retrieval_commit(&key, value.as_deref())?;
+        }
         Ok(id)
     }
 
@@ -2542,8 +2564,8 @@ mod tests {
             assert_eq!(hits[0].pointer, "note:u-9");
         }
 
-        // Reopening rebuilds the store from the durable retrieval_index_meta
-        // manifest row.
+        // Reopening rebuilds the store from the durable retrieval_index
+        // collection rows.
         {
             let mut core =
                 ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 37);
@@ -2608,6 +2630,90 @@ mod tests {
             assert!(crate::retrieval_wire::decode_retrieval_reply(&reply.payload)
                 .unwrap()
                 .is_empty());
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn durable_retrieval_index_imports_many_rows_beyond_one_page_and_reopens() {
+        let path = temp_path("retrieval-many");
+        let key = [7u8; 32];
+        let n = 40u32;
+        let mut request = crate::retrieval::RetrievalSearchRequest::new("garden gate");
+        request.limit = 64;
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 43);
+            let (session, token) = hello(&mut core);
+            for i in 0..n {
+                let doc = retrieval_doc(
+                    "memory",
+                    &format!("note:u-{i}"),
+                    &format!("u-{i}"),
+                    "notes",
+                    "note",
+                    1_700_000_000_000 + i as i64,
+                    &format!("Garden note {i}"),
+                    &format!("the garden gate code for note {i} is {}", "x".repeat(400)),
+                );
+                let line = doc.to_json_line();
+                let put = Frame::new(
+                    Opcode::Commit,
+                    2 + i,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &encode_put(RETRIEVAL_INDEX, &doc.key(), line.as_bytes()),
+                    ),
+                );
+                let reply = core.handle(&put).unwrap();
+                assert_eq!(
+                    reply.opcode,
+                    Opcode::Result,
+                    "row {i} commits even though all rows together exceed one durable page"
+                );
+            }
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    100,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::retrieval_wire::encode_retrieval_search(&request),
+                    ),
+                ))
+                .unwrap();
+            let hits = crate::retrieval_wire::decode_retrieval_reply(&reply.payload).unwrap();
+            assert_eq!(hits.len(), n as usize);
+        }
+
+        // Reopening rebuilds the store by scanning the durable retrieval_index
+        // collection, not a manifest, so every imported row is searchable.
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 47);
+            let (session, token) = hello(&mut core);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    2,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::retrieval_wire::encode_retrieval_search(&request),
+                    ),
+                ))
+                .unwrap();
+            let hits = crate::retrieval_wire::decode_retrieval_reply(&reply.payload).unwrap();
+            assert_eq!(hits.len(), n as usize);
+            for i in 0..n {
+                let pointer = format!("note:u-{i}");
+                assert!(
+                    hits.iter().any(|hit| hit.pointer == pointer),
+                    "row {pointer} must survive reopen"
+                );
+            }
         }
         let _ = fs::remove_file(&path);
     }

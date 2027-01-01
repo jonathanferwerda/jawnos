@@ -13,8 +13,10 @@
 //! [`RETRIEVAL_INDEX`] (`retrieval_index`) as one deterministic JSONL line per
 //! document, keyed by `index:pointer`; a committed Put upserts by that key, a
 //! committed Delete removes it. The durable handler rebuilds the store from
-//! the [`RETRIEVAL_META`] manifest row on open, so a reopen answers the same
-//! lookup without a rebuild.
+//! the [`RETRIEVAL_INDEX`] collection rows on open (one row per document, so
+//! a transaction stays within one page however many documents exist); a
+//! legacy [`RETRIEVAL_META`] manifest row is still read when the collection is
+//! empty. A reopen answers the same lookup without a rebuild.
 //!
 //! Visibility is the `jawnql-fts` contract: private documents only when the
 //! caller asks (`include_private`), sealed and tombstoned documents never.
@@ -504,8 +506,8 @@ impl RetrievalStore {
         Ok(())
     }
 
-    /// Every document's JSONL line in key order: the durable manifest body a
-    /// reopen rebuilds from.
+    /// Every document's JSONL line in key order: the legacy manifest body
+    /// (`retrieval_index_meta`) an old database's reopen may still read.
     pub fn manifest_jsonl(&self) -> String {
         let mut docs: Vec<&RetrievalDoc> = self.docs.values().collect();
         docs.sort_by(|a, b| a.key().cmp(&b.key()));

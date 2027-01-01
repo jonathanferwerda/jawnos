@@ -286,8 +286,11 @@ These bodies are after the auth prefix.
   change-feed collection `retrieval_index` as one deterministic JSONL line
   per doc keyed `index:pointer` (keys action_kind, app, index, kind,
   pointer, text, title, ts, uuid, vector, visibility); the durable handler
-  keeps a `retrieval_index_meta` manifest (`rows`) and rebuilds the store
-  on open. Private docs are excluded unless `include_private`, sealed and
+  keeps each row as its own `retrieval_index` collection row and rebuilds the
+  store on open by scanning that collection (a legacy `retrieval_index_meta`
+  manifest is still read when the collection is empty), so no `Commit`
+  rewrites an ever-growing manifest. Private docs are excluded unless
+  `include_private`, sealed and
   tombstoned never; the Perl seam still re-reads every pointer live.
   `ServiceHandler::retrieval` has an `SVC_UNSUPPORTED` default and
   `PeerHandler` forwards it; the transport client exposes
@@ -299,12 +302,14 @@ These bodies are after the auth prefix.
   `t/2295-jawnql-retrieval-seam.t`.
   The retrieval latency/memory measurement (job 00001096) uses the additive
   `engine/crates/jawnql-service/examples/retrieval_bench.rs` runner over the
-  imported derived corpus; the durable import currently stops after ~12 rows
-  because each `retrieval_index` `Commit` `Put` rewrites the entire
-  `retrieval_index_meta` manifest in one transaction (`TXN_BATCH_TOO_LARGE`
-  when the manifest exceeds the 8,148-byte page), and a full-corpus search
-  excerpts every candidate before the post-ranked `index` filter (follow-ups
-  filed from job 00001096).
+  imported derived corpus; job 00001100 removed the per-Put
+  `retrieval_index_meta` manifest rewrite that hit `TXN_BATCH_TOO_LARGE` at
+  ~12 rows, so every row is its own durable `retrieval_index` row and a
+  reopen scans the collection (the legacy manifest is still read when the
+  collection is empty); the socket import of the full derived corpus is
+  measured in docs/jawnql.md. A full-corpus search
+  excerpts every candidate before the post-ranked `index` filter (follow-up
+  00001101).
 - **IrQuery (`IrQuery` opcode):** `[u16 version=1][u32 plan_len][plan]`
   canonical-JSON logical IR plan (the `DBD::JawnQL::Backend::run_ir` shape).
   The service decodes scan/filter/project/order/limit/aggregate plans into

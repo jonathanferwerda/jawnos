@@ -254,3 +254,104 @@ fn a_stale_lock_does_not_strand_the_daemon() {
     let _ = child.wait();
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn spawn_daemon(bin: &str, db: &std::path::Path, sock: &std::path::Path, key_hex: &str) -> Child {
+    let mut child = Command::new(bin)
+        .arg("--db")
+        .arg(db)
+        .arg("--key-hex")
+        .arg(key_hex)
+        .arg("--socket")
+        .arg(sock)
+        .arg("--device-class")
+        .arg("leaf")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn jawnqld");
+    wait_for_socket(&mut child, sock);
+    child
+}
+
+#[test]
+fn daemon_imports_more_than_a_page_of_retrieval_rows_and_reopens() {
+    use jawnql_service::retrieval::{RetrievalDoc, RetrievalSearchRequest, RETRIEVAL_INDEX};
+
+    let dir = temp_dir("retrieval-import");
+    let db = dir.join("house.jawnql");
+    let sock = dir.join("jawnqld.sock");
+    let key_hex = "88".repeat(32);
+    let bin = env!("CARGO_BIN_EXE_jawnqld");
+    let n = 20u32;
+    let docs: Vec<RetrievalDoc> = (0..n)
+        .map(|i| RetrievalDoc {
+            index: "memory".to_string(),
+            pointer: format!("note:u-{i}"),
+            uuid: format!("u-{i}"),
+            app: "notes".to_string(),
+            kind: "note".to_string(),
+            action_kind: String::new(),
+            ts: 1_700_000_000_000 + i as i64,
+            title: format!("Garden note {i}"),
+            text: format!("the garden gate code for note {i} is {}", "x".repeat(400)),
+            visibility: "house".to_string(),
+            vector: None,
+        })
+        .collect();
+    let request = || {
+        let mut request = RetrievalSearchRequest::new("garden gate");
+        request.limit = 64;
+        request
+    };
+
+    // Push every row over the socket, one Commit per row; together the rows
+    // exceed one durable page, so the old full-manifest rewrite refused at
+    // row 12 with TXN_BATCH_TOO_LARGE.
+    let mut child = spawn_daemon(bin, &db, &sock, &key_hex);
+    {
+        let mut client = transport::connect(&sock).expect("connect");
+        let (session, token) = client.hello("retrieval-import").expect("hello");
+        for (i, doc) in docs.iter().enumerate() {
+            let line = doc.to_json_line();
+            let id = client
+                .commit(
+                    session,
+                    &token,
+                    &encode_put(RETRIEVAL_INDEX, &doc.key(), line.as_bytes()),
+                )
+                .unwrap_or_else(|e| panic!("row {i} commit failed: {e}"));
+            assert_eq!(id, i as u64 + 1, "row {i} commits with its own id");
+        }
+        let hits = client
+            .retrieval_search(session, &token, &request())
+            .expect("search");
+        assert_eq!(hits.len(), n as usize);
+        let _ = client.bye(session, &token);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_file(&sock);
+
+    // Reopen: the daemon rescans the retrieval_index collection on open, so
+    // every imported row is searchable again without a manifest.
+    let mut child = spawn_daemon(bin, &db, &sock, &key_hex);
+    {
+        let mut client = transport::connect(&sock).expect("reconnect");
+        let (session, token) = client.hello("retrieval-reopen").expect("hello");
+        let hits = client
+            .retrieval_search(session, &token, &request())
+            .expect("search after reopen");
+        assert_eq!(hits.len(), n as usize);
+        for i in 0..n {
+            let pointer = format!("note:u-{i}");
+            assert!(
+                hits.iter().any(|hit| hit.pointer == pointer),
+                "row {pointer} must survive reopen"
+            );
+        }
+        let _ = client.bye(session, &token);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_dir_all(&dir);
+}

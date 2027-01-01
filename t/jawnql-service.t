@@ -329,7 +329,11 @@ like($scorecard_budgets, qr/"retrieval": \{/, 'the scorecard budgets fixture car
 like($scorecard_budgets, qr/"latency_cell": "not added: full-corpus native search regresses/, 'the retrieval latency budget cell records the honest non-parity note');
 like($scorecard_budgets, qr/"memory_desktop": "pass: 221\.2 MB VmHWM <= 256 MB"/, 'the retrieval desktop memory cell records the measurement');
 like($scorecard_budgets, qr/"memory_leaf": "not met: 221\.2 MB > 96 MB"/, 'the retrieval leaf memory cell records the measurement');
-like($scorecard_budgets, qr/TXN_BATCH_TOO_LARGE at row 12/, 'the retrieval durable import limit is recorded');
+like($scorecard_budgets, qr/fixed \(job 00001100\).*reopen scans the collection/, 'the retrieval durable import fix is recorded');
+like($embedded, qr/fn durable_retrieval_index_imports_many_rows_beyond_one_page_and_reopens/, 'a crate test imports more than a page of retrieval rows and reopens');
+like($embedded, qr/scan_table\(RETRIEVAL_INDEX\)/, 'reopen rebuilds the retrieval store by scanning the collection');
+my $daemon_cli_src = slurp($daemon_test);
+like($daemon_cli_src, qr/fn daemon_imports_more_than_a_page_of_retrieval_rows_and_reopens/, 'an end-to-end test imports more than a page of retrieval rows over the socket and reopens');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
