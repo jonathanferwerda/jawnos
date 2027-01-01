@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8623 - fix(t/2344): pin j-vpn-l3 in j-core's dependency list
+- feat(j-kernel): kernel L3 VPN interface (j-vpn-l3, peer routes, exit node, NAT boundary)
 - v0.1.8622 - jawn-web: native jQuery global ajax events and a 32 MiB page-thread stack for the real Manager bundle (job 00001165 partial)
 - v0.1.8621 - claims relay: connect timeout, plain failure cause and host log (job 00001341)
 - v0.1.8620 - jawnql usability slice 2: rebase onto v0.1.8614, LIKE ESCAPE/COLLATE NOCASE now pass (job 00001337)
