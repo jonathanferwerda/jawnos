@@ -163,26 +163,26 @@ One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/
 
 ## Skills (task-specific procedures)
 
-Task-specific procedures live in `.agents/skills/<name>/SKILL.md` (tracked in the repo). Read the
-matching one before you start that kind of work — Zed loads it with the `skill` tool, the Coding
-agent reads the file.
+Task-specific procedures live in `.agents/skills/<name>/SKILL.md`. Read the matching one
+before that work — Zed loads it with the `skill` tool; Coding reads the file.
 
 - `firmware-ota` — build, bump and stage firmware/OTA (`docs/AGENTS-firmware.md`).
 - `app-releases` — build and publish the Android APK store.
 - `web-interface` — Qt WebEngine UI checks, ticket login, labels.
-- `login-ticket` — mint/rotate/apply the login ticket here or laptop (`--apply`, Zed ssh, `host`).
+- `login-ticket` — mint/rotate/apply the login ticket here or laptop (`--apply`).
 - `desktop-webui-diagnostics` — structured jawnos-desktop page facts, not screenshots (`docs/AGENTS-web.md`).
 - `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh.
-- `remote-machine` — resolve a peer by signatorial and ssh to it (`scripts/remote_machine.pl`), not `.secrets/ssh.txt`.
-- `webui-asset-border-diagnostics` — diagnose unexpected borders, white frames and colours on the live WebUI: computed styles, color-less `border: solid`, and the WebP icon-mirror cache.
+- `remote-machine` — resolve a peer by signatorial and ssh to it (`scripts/remote_machine.pl`).
+- `webui-asset-border-diagnostics` — diagnose unexpected borders, white frames and colours on the live WebUI (computed styles, color-less `border: solid`, WebP icon-mirror cache).
 - `phone-reception` — screened calls: setup, limits, code.
-- `update-docs` — keep every doc the change touches current in the same commit (`docs_for_change.pl`, single-home table, release notes).
-- `agent-write` — write or patch a worktree file through `scripts/agent_write.pl` when edit_file/write_file cannot find it.
-- `small-steps` — one verified step at a time for a multi-step build; keep going.
+- `update-docs` — keep every doc the change touches current in the same commit (`docs_for_change.pl`, release notes).
+- `agent-write` — write/patch a worktree file via `scripts/agent_write.pl` when edit_file/write_file miss it.
+- `small-steps` — one verified step at a time; keep going.
 - `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output).
-- `claim-board` — read roadmaps, slices and jobs via MCP `jawnos_jobs` or Coding `job` (`docs/roadmap-slices.md`).
+- `claim-board` — read roadmaps, slices and jobs via `jawnos_jobs` or `job` (`docs/roadmap-slices.md`).
 - `team-leader` — brief a team leader ("Your name is Picard, you are team leader for the jawnql team"): cycle, delegate, land, keep boards current.
 - `team-member` — brief a team member ("you are to join the jawnql team"): join, name yourself, take queued or board work, land, report, loiter.
+- `team-manager` — Manager over all running agents: `overlords` team + assistant, themed teams per area, assign/loops/claims, speed+security review, landing + tidy.
 - `tidy` — expire stale agents/teams/names, stop stray tests, land work, sweep worktrees.
 
 ## Languages and translation
