@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8563 - ferwerda charm armed delete: W1 budget payables, embedded proxies, health wardrobe
 - v0.1.8562 - Fix dead defined-&subs:: guards on lazy Domain Loader names (job 00001233 wave 1)
 - v0.1.8561 - feat(ide): chat panel sends from the left rail and every modal fits the web UI
 - v0.1.8560 - ferwerda charm: the armed delete rule (helper, gate rule, docs, tests)

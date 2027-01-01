@@ -166,21 +166,19 @@ function embeddedProxyMoveHere(uuid) {
 }
 
 function embeddedProxyDelete(uuid, name) {
-	jawnosConfirm(jawnosT('Delete') + ' ' + (name || jawnosT('this proxy')) + '?', function() {
-		var ctx = embeddedProxyCtx();
-		$.ajax({
-			url: '/manager/embedded/proxy/delete',
-			type: 'POST',
-			dataType: 'json',
-			data: { edt: ctx.edt, chip_id: ctx.chip_id, uuid: uuid, timestamp: Date.now() },
-			success: function(r) {
-				if (!r || r.error) { embeddedProxyNote((r && r.error) || jawnosT('Could not delete that proxy.'), true); return; }
-				embeddedProxyNote(jawnosT('Deleted the proxy.'));
-				if ($('#embedded_proxy_editor').data('uuid') === uuid) { $('#embedded_proxy_editor').empty().removeData('uuid'); }
-				embeddedProxyRefresh();
-			},
-			error: function() { embeddedProxyNote(jawnosT('Could not delete that proxy.'), true); }
-		});
+	var ctx = embeddedProxyCtx();
+	$.ajax({
+		url: '/manager/embedded/proxy/delete',
+		type: 'POST',
+		dataType: 'json',
+		data: { edt: ctx.edt, chip_id: ctx.chip_id, uuid: uuid, timestamp: Date.now() },
+		success: function(r) {
+			if (!r || r.error) { embeddedProxyNote((r && r.error) || jawnosT('Could not delete that proxy.'), true); return; }
+			embeddedProxyNote(jawnosT('Deleted the proxy.'));
+			if ($('#embedded_proxy_editor').data('uuid') === uuid) { $('#embedded_proxy_editor').empty().removeData('uuid'); }
+			embeddedProxyRefresh();
+		},
+		error: function() { embeddedProxyNote(jawnosT('Could not delete that proxy.'), true); }
 	});
 }
 
@@ -246,7 +244,9 @@ $(document).on('click', '.embedded_proxy_edit', function() {
 });
 $(document).on('click', '.embedded_proxy_delete', function() {
 	var $card = $(this).closest('.embedded_settings_card');
-	embeddedProxyDelete($card.attr('data-uuid'), $card.find('.embedded_proxy_head b').first().text());
+	var uuid = $card.attr('data-uuid');
+	var name = $card.find('.embedded_proxy_head b').first().text();
+	jawnosArmDelete(this, function() { embeddedProxyDelete(uuid, name); });
 });
 
 $(document).on('click', '#embedded .embedded_pill[data-pill="proxies"]', function() { embeddedProxyRefresh(); });

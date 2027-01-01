@@ -144,13 +144,9 @@ $(document).on('click', '#health_wardrobe_list [data-wardrobe-unwear]', function
 $(document).on('click', '#health_wardrobe_list [data-wardrobe-remove]', function() {
 	var id = $(this).attr('data-wardrobe-remove') || '';
 	if (!id) { return; }
-	if (typeof jawnosConfirm === 'function') {
-		jawnosConfirm(healthT('Remove this garment?'), function() {
-			healthWardrobePost({ op: 'remove', id: id });
-		});
-		return;
-	}
-	healthWardrobePost({ op: 'remove', id: id });
+	jawnosArmDelete(this, function() {
+		healthWardrobePost({ op: 'remove', id: id });
+	});
 });
 
 $(document).on('click', '#health_wardrobe_add', function() {

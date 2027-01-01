@@ -413,7 +413,7 @@ $(document).on('click', '.budget_payable_delete', function() {
 	var button = $(this);
 	var message = $('#budget_payable_message');
 	message.text('');
-	jawnosConfirm(jawnosT('Delete this bill and any payments against it?'), function() {
+	jawnosArmDelete(button, function() {
 		button.attr('disabled', 'disabled');
 		$.ajax({
 			url: '/manager/budget/payable/delete',
@@ -456,7 +456,7 @@ var save = function() {
 	});
 };
 if (button.hasClass('budget_schedule_delete')) {
-	jawnosConfirm(jawnosT('Delete this scheduled bill? Bills it already made are kept.'), save);
+	jawnosArmDelete(button, save);
 	return;
 }
 save();
