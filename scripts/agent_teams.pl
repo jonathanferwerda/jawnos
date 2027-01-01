@@ -171,7 +171,7 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   result  --id T --from A --corr C --text "..." [--to leader] [--json]
   heartbeat --id T --agent A [--status S] [--correlation-id C] [--json]
   reap    [--id T] [--from A] [--json]   # requeue expired leases, notify leaders
-  retire  [--id T] [--stale SECS] [--json]   # retire roster members unseen for > 1h (or SECS)
+  retire  [--id T] [--stale SECS] [--json]   # retire members unseen > 1h (IDE/mcp > 7m unless running a command; or SECS)
   close   --id T --from A [--text "..."] [--json]   # graceful shutdown message
   close-team --id T --from A [--text "..."] [--json]   # close team: remove team, retire members, release claims
   prune   [--messages-days N] [--teams-days N] [--feedback-days N] [--dry-run] [--json]   # team/mailbox/feedback TTL prune

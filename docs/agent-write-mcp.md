@@ -275,7 +275,7 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   keeps the claim's lease alive. The same pulse also renews the active team assignment leases
   held by that agent (and its roster member last_seen) through `agent_team_extend_agent_leases`,
   so a working agent is not reaped as a lost worker while its 300 s assignment lease counts down
-  mid-job. `agent_claim.pl pulse --phase landing` keeps the same one-hour lease a queued landing uses, and a stale claim's unfinished linked job returns to open unless it has landed; stale_reason says `no pulse for N over lease M`.
+  mid-job. Each scoped tool call also writes an in-flight running-command marker (`<board>/running/<sha1>.json`, with pid and heartbeat) and clears it when the call returns, so an IDE (mcp) agent running a long command is not retired as stale while an idle thread with no marker is retired after seven minutes; a walked-away agent keeps its name record and agent id. `agent_claim.pl pulse --phase landing` keeps the same one-hour lease a queued landing uses, and a stale claim's unfinished linked job returns to open unless it has landed; stale_reason says `no pulse for N over lease M`.
 
   Priority-independent delivery: after a tool result is built, the server
   appends at most one compact suffix (`[claim board] ...`, privacy filtered) for

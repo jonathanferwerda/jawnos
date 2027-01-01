@@ -720,6 +720,47 @@ sub agent_peasant_reap_expired {
 			next unless ref $rec eq 'HASH' && agent_peasant_valid_agent($rec->{'agent'});
 			my $agent = $rec->{'agent'};
 			my $status = $rec->{'status'} // 'idle';
+			# A busy pool record for an IDE (mcp) agent that has not been seen for
+			# seven minutes and is not running a command is an active worker that
+			# no longer exists: drop the record so the Teams board and leaders stop
+			# treating it as a live worker. Its name record and agent id (uuid) are
+			# left untouched so it keeps the same identity when it returns.
+			if ($agent =~ m{^mcp(?:[:/]|$)}) {
+				my $tin = $rec->{'team_id'} // '';
+				my ($in_team, $rmem) = (0, undef);
+				if (length $tin) {
+					my $roster = agent_team_read_json(agent_team_teams_dir($common) . "/$tin.json");
+					if (ref $roster eq 'HASH' && ref $roster->{'members'} eq 'HASH'
+						&& ref $roster->{'members'}{$agent} eq 'HASH') {
+						$in_team = 1;
+						$rmem = $roster->{'members'}{$agent};
+					}
+				}
+				my $stale = 0;
+				if ($in_team) {
+					$stale = 1 if defined &subs::agent_team_member_is_stale
+						&& &subs::agent_team_member_is_stale($common, $agent, $rmem, now => $now);
+				}
+				else {
+					my $seen = int($rec->{'last_seen'} || $rec->{'updated_at'} || 0);
+					my $window = defined &subs::agent_team_ide_stale_secs
+						? &subs::agent_team_ide_stale_secs() : 420;
+					$stale = 1 if $seen > 0 && ($now - $seen) > $window;
+					$stale = 0 if defined &subs::agent_team_agent_running_command
+						&& &subs::agent_team_agent_running_command($common, $agent, now => $now);
+				}
+				if ($stale && $status ne 'idle') {
+					unlink $path;
+					push @expired, {
+						agent => $agent,
+						(defined $rec->{'name'} ? (name => $rec->{'name'}) : ()),
+						(defined $rec->{'team_id'} ? (team => $rec->{'team_id'}) : ()),
+						expired_at => $now,
+						reason => 'stale_ide',
+					};
+					next;
+				}
+			}
 			if ($status eq 'reserved') {
 				my $until = int($rec->{'reserved_until'} || 0);
 				next unless $until && $until <= $now;

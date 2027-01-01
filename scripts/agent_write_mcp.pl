@@ -222,6 +222,10 @@ my $KEEP_WARM_DEFAULT = 120;
 my %JOBS :shared;
 my $JOBS_LOCK :shared;
 my $JOB_SEQ :shared = 0;
+# In-flight tool calls/commands per agent, so the stale sweep can tell a long
+# running command from an editor thread that has gone away.
+my %RUNNING_COUNT :shared;
+my $RUNNING_LOCK :shared;
 
 # Every read-side tool returns text through the privacy filter. A scope is the
 # unique identifier for one agent thread: placeholders and the sealed vault are
@@ -6920,6 +6924,60 @@ sub claim_args_worktree {
 # working lease is 1800s, so a busy agent stays well inside it. The phase is
 # never changed here (claim and pulse tools own that); a landing claim keeps
 # its slow lease.
+sub mcp_running_agent_for {
+	my ($args) = @_;
+	my $scope = privacy_scope_arg($args);
+	my $agent = (defined $scope && length $scope) ? claim_default_agent($scope) : mcp_agent_label();
+	return (defined $agent && length $agent) ? "$agent" : '';
+}
+
+sub mcp_running_ensure_module {
+	return 1 if defined &subs::agent_team_running_mark;
+	return 0 unless defined $AGENT_TEAMS_MODULE && length $AGENT_TEAMS_MODULE && -f $AGENT_TEAMS_MODULE;
+	return eval { require $AGENT_TEAMS_MODULE; 1 } ? 1 : 0;
+}
+
+sub mcp_running_begin {
+	my ($args, $tool) = @_;
+	return unless defined $GIT_COMMON && length $GIT_COMMON;
+	my $agent = mcp_running_agent_for($args);
+	return unless length $agent;
+	lock($RUNNING_LOCK);
+	my $n = ($RUNNING_COUNT{$agent} || 0) + 1;
+	$RUNNING_COUNT{$agent} = $n;
+	mcp_running_ensure_module();
+	eval {
+		subs::agent_team_running_mark($GIT_COMMON, $agent, tool => $tool, count => $n)
+			if defined &subs::agent_team_running_mark;
+	};
+	return;
+}
+
+sub mcp_running_end {
+	my ($args, $tool) = @_;
+	return unless defined $GIT_COMMON && length $GIT_COMMON;
+	my $agent = mcp_running_agent_for($args);
+	return unless length $agent;
+	lock($RUNNING_LOCK);
+	my $n = ($RUNNING_COUNT{$agent} || 0) - 1;
+	if ($n > 0) {
+		$RUNNING_COUNT{$agent} = $n;
+		mcp_running_ensure_module();
+		eval {
+			subs::agent_team_running_mark($GIT_COMMON, $agent, tool => $tool, count => $n)
+				if defined &subs::agent_team_running_mark;
+		};
+		return;
+	}
+	delete $RUNNING_COUNT{$agent};
+	mcp_running_ensure_module();
+	eval {
+		subs::agent_team_running_clear($GIT_COMMON, $agent)
+			if defined &subs::agent_team_running_clear;
+	};
+	return;
+}
+
 sub claim_pulse_this_thread {
 	my ($args, $tool) = @_;
 	return unless defined $GIT_COMMON && length $GIT_COMMON;
@@ -8199,7 +8257,12 @@ sub call_tool {
 		my $scope = privacy_scope_arg($args);
 		return (tool_result(privacy_filter_text($survey->{'refused'}, $scope), 0), undef);
 	}
-	my ($result, $error) = call_tool_direct($name, $args, $opts);
+	mcp_running_begin($args, $name);
+	my ($result, $error);
+	my $direct_ok = eval { ($result, $error) = call_tool_direct($name, $args, $opts); 1 };
+	my $direct_die = $@;
+	mcp_running_end($args, $name);
+	die $direct_die unless $direct_ok;
 	if ($exempt_time) {
 		my $el = Time::HiRes::time() - $call_t0;
 		if (ref $opts eq 'HASH' && defined $opts->{'job'} && length "$opts->{'job'}") {

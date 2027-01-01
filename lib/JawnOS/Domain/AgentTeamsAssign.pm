@@ -43,6 +43,12 @@ sub agent_team_assign_job {
 	return (undef, 'worker required') unless length $worker;
 	my $mem = (ref $roster->{'members'} eq 'HASH') ? $roster->{'members'} : {};
 	return (undef, "$worker is not in team $id") unless $mem->{$worker};
+	if (defined &subs::agent_team_member_is_stale
+		&& &subs::agent_team_member_is_stale($common, $worker, $mem->{$worker}, now => time())) {
+		return (undef, "$worker is stale (not seen for over "
+			. (&subs::agent_team_ide_stale_secs() // 420)
+			. "s and not running a command); retire it and assign a live worker");
+	}
 	my $job = _assign_trim($o{'job'});
 	return (undef, 'job required') unless length $job;
 	return (undef, "invalid job id $job") unless $job =~ /^\d{1,12}$/;
@@ -705,12 +711,15 @@ sub agent_team_loitering_members {
 	return (undef, 'team id required') unless length $team;
 	my ($roster, $lerr) = agent_team_load($common, $team);
 	return (undef, $lerr || "no team $team") unless ref $roster eq 'HASH';
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
 	my $member = ref $roster->{'members'} eq 'HASH' ? $roster->{'members'} : {};
 	my $open = _team_open_assignments($roster);
 	my @rows;
 	for my $agent (sort keys %$member) {
 		my $m = $member->{$agent};
 		next unless ref $m eq 'HASH';
+		next if defined &subs::agent_team_member_is_stale
+			&& &subs::agent_team_member_is_stale($common, $agent, $m, now => $now);
 		next if $open->{$agent} && @{ $open->{$agent} };
 		my $rec = eval { &subs::agent_peasant_load($common, $agent) };
 		my $p_loiter = 0;

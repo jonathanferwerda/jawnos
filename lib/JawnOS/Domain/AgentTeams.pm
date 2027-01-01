@@ -16,6 +16,7 @@ package subs;
 
 use strict;
 use warnings;
+use Digest::SHA qw(sha1_hex);
 use JSON::PP ();
 use Fcntl qw(:flock);
 use File::Path qw(make_path);
@@ -859,10 +860,101 @@ sub agent_team_remove_member {
 	});
 }
 
-# A roster member seen longer ago than this is retired from its team. The
-# Teams board and the lifecycle sweep use one hour so a closed or crashed
-# agent thread stops showing as a running member.
+# A roster member seen longer ago than this is retired from its team. IDE
+# (MCP) threads get a faster seven-minute window: no call for seven minutes
+# and no command in flight means the editor thread is gone, so team leaders
+# stop assigning work to it. House Coding threads keep the one-hour window.
+# A retired IDE agent keeps its name record and agent id (uuid); only its team
+# membership and worker pool record are retired, so walking away and coming
+# back keeps the same name and uuid.
 sub agent_team_stale_secs { return 3600; }
+sub agent_team_ide_stale_secs { return 420; }
+
+sub agent_team_ide_agent {
+	my ($agent) = @_;
+	return (defined $agent && !ref $agent && "$agent" =~ m{^mcp(?:[:/]|$)}) ? 1 : 0;
+}
+
+sub agent_team_running_dir {
+	my ($common) = @_;
+	my $dir = agent_team_board_dir($common) . '/running';
+	make_path($dir) unless -d $dir;
+	return $dir;
+}
+
+sub agent_team_running_path {
+	my ($common, $agent) = @_;
+	return undef unless defined $agent && !ref $agent && length "$agent";
+	return agent_team_running_dir($common) . '/' . sha1_hex("$agent") . '.json';
+}
+
+# Mark an in-flight MCP tool call/command for one agent. The marker carries the
+# process id and a heartbeat time so the stale sweep can tell a long-running
+# command from a dead thread.
+sub agent_team_running_mark {
+	my ($common, $agent, %o) = @_;
+	my $path = agent_team_running_path($common, $agent);
+	return 0 unless defined $path;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $old = agent_team_read_json($path);
+	my $started = (ref $old eq 'HASH' && ($old->{'agent'} // '') eq "$agent" && defined $old->{'started'})
+		? int($old->{'started'}) : $now;
+	my $rec = {
+		agent => "$agent",
+		tool => (defined $o{'tool'} && !ref $o{'tool'} ? "$o{'tool'}" : ''),
+		pid => $$,
+		started => $started,
+		updated => $now,
+		count => (defined $o{'count'} && !ref $o{'count'} && "$o{'count'}" =~ /^\d+$/ ? int($o{'count'}) : 1),
+	};
+	eval { agent_team_write_json_atomic($path, $rec); 1 } or return 0;
+	return 1;
+}
+
+sub agent_team_running_clear {
+	my ($common, $agent) = @_;
+	my $path = agent_team_running_path($common, $agent);
+	return 0 unless defined $path;
+	return -f $path ? (unlink($path) ? 1 : 0) : 1;
+}
+
+# True when the agent has a live running-command marker: its process is alive
+# or its marker is inside the grace window (a board written on another host).
+sub agent_team_agent_running_command {
+	my ($common, $agent, %o) = @_;
+	my $path = agent_team_running_path($common, $agent);
+	return 0 unless defined $path && -f $path;
+	my $m = agent_team_read_json($path);
+	return 0 unless ref $m eq 'HASH' && (($m->{'agent'} // '') eq "$agent");
+	my $pid = int($m->{'pid'} || 0);
+	if ($pid > 0) {
+		my $alive = eval { kill 0, $pid };
+		return 1 if $alive;
+	}
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $updated = int($m->{'updated'} || $m->{'started'} || 0);
+	my $grace = (defined $o{'grace'} && !ref $o{'grace'} && "$o{'grace'}" =~ /^\d+$/)
+		? int($o{'grace'}) : agent_team_ide_stale_secs();
+	return ($updated > 0 && ($now - $updated) <= $grace) ? 1 : 0;
+}
+
+# Whether one roster member is stale under the IDE or house window, unless a
+# command is in flight for it.
+sub agent_team_member_is_stale {
+	my ($common, $agent, $m, %o) = @_;
+	return 0 unless ref $m eq 'HASH';
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $seen = $m->{'last_seen'};
+	return 0 unless defined $seen && !ref $seen && "$seen" =~ /^\d+(?:[.]\d+)?$/;
+	my $base = (defined $o{'max_age'} && !ref $o{'max_age'} && "$o{'max_age'}" =~ /^\d+$/)
+		? int($o{'max_age'}) : agent_team_stale_secs();
+	my $ide_age = (defined $o{'ide_max_age'} && !ref $o{'ide_max_age'} && "$o{'ide_max_age'}" =~ /^\d+$/)
+		? int($o{'ide_max_age'}) : agent_team_ide_stale_secs();
+	my $limit = (agent_team_ide_agent($agent) && $ide_age < $base) ? $ide_age : $base;
+	return 0 unless ($now - int($seen)) > $limit;
+	return 0 if agent_team_agent_running_command($common, $agent, now => $now);
+	return 1;
+}
 
 # Retire roster members whose last_seen is older than max_age (default one
 # hour) from the team (and from one team when id is given). A retired member
@@ -891,6 +983,8 @@ sub agent_team_retire_stale {
 			@ids = sort map { /^([A-Za-z0-9_.-]+)[.]json$/ ? $1 : () } readdir($dh);
 			closedir $dh;
 		}
+		my $ide_max_age = (defined $o{'ide_max_age'} && !ref $o{'ide_max_age'} && "$o{'ide_max_age'}" =~ /^\d+$/)
+			? int($o{'ide_max_age'}) : agent_team_ide_stale_secs();
 		my @retired;
 		for my $tid (@ids) {
 			my $roster = agent_team_read_json("$tdir/$tid.json");
@@ -899,21 +993,31 @@ sub agent_team_retire_stale {
 			for my $who (sort keys %{ $roster->{'members'} }) {
 				my $m = $roster->{'members'}{$who};
 				next unless ref $m eq 'HASH';
-				my $seen = $m->{'last_seen'};
-				next unless defined $seen && !ref $seen && "$seen" =~ /^\d+(?:[.]\d+)?$/;
-				next unless ($now - int($seen)) > $max_age;
+				next unless agent_team_member_is_stale($common, $who, $m,
+					now => $now, max_age => $max_age, ide_max_age => $ide_max_age);
 				push @gone, $who;
 			}
 			next unless @gone;
 			for my $who (@gone) {
 				my $m = $roster->{'members'}{$who};
+				my $name = (ref $m eq 'HASH' && defined $m->{'name'} && length "$m->{'name'}") ? "$m->{'name'}"
+					: (defined &subs::agent_name_for ? (eval { &subs::agent_name_for($common, $who) } // '') : '');
 				push @retired, {
 					team => $tid,
 					agent => $who,
 					role => (ref $m eq 'HASH' ? ($m->{'role'} // 'worker') : 'worker'),
 					last_seen => (ref $m eq 'HASH' ? int($m->{'last_seen'} || 0) : 0),
+					(name => $name),
+					ageless => (agent_team_ide_agent($who) ? 1 : 0),
 				};
 				delete $roster->{'members'}{$who};
+				# Remove the retired worker's pool record so it is no longer an
+				# active worker; the name record and agent id (uuid) stay for its return.
+				my $ppath = agent_team_board_dir($common) . '/peasants/' . sha1_hex("$who") . '.json';
+				unlink $ppath if -f $ppath;
+				if (defined &subs::agent_name_touch) {
+					eval { &subs::agent_name_touch($common, $who, now => $now) };
+				}
 			}
 			my $lead = $roster->{'leader'} // '';
 			if (length $lead && !$roster->{'members'}{$lead}) {
