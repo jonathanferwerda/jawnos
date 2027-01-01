@@ -2738,6 +2738,18 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   runtime dependencies kept by design (slice 10)", pinned by t/jawnql-runtime-deps.t,
   docs/jawnql.md "Slice 10 cutover closeout"), so the umbrella's Done clause holds in the
   recorded cutover sense. Umbrella job 00001083 is completed with this closeout.
+  **jawnql-bench non-UTF-8 TEXT byte fidelity (2027-01-01, job 00001256, Worf).**
+  `engine/crates/jawnql-bench/src/sqlite.rs` keeps a SQLite TEXT cell whose
+  bytes are not valid UTF-8 byte-exact (as a `Value::Blob` cell) instead of
+  replacing the bytes with U+FFFD; `bench.rs` `rows_to_json` exports those bytes
+  and BLOBs as Latin-1 and the digest path hashes each byte as `\u00xx`. On a
+  fresh house copy `select uuid, app, context, subcontext, warranty, data from
+  cache` matches SQLite: 15,941 rows, digest
+  `1a071aef5bef0f2d3cd92a36f3550ae695868c214200a894a7771b5ade82d770`. Crate
+  tests `non_utf8_text_records_keep_raw_bytes_as_a_blob_cell` and
+  `binary_text_bytes_stay_byte_exact_in_canonical_json_and_rows` plus
+  `t/jawnql-bench.t` pin it; the BLOB storage-class caveat for `typeof()` is a
+  follow-up job.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);

@@ -149,6 +149,13 @@ fn escape_jsonpp_ascii(bytes: &[u8]) -> String {
     out
 }
 
+/// Decode bytes as Latin-1 (one char per byte) — the shape Perl's byte
+/// strings take through `JSON::PP` with `ascii`: each byte > 0x7f becomes
+/// `\u00xx`.
+fn latin1_string(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| b as char).collect()
+}
+
 fn value_to_canonical_json(value: &Value) -> String {
     match value {
         Value::Null => "null".to_string(),
@@ -214,7 +221,10 @@ pub fn rows_to_json(rows: &[Vec<Value>]) -> Json {
                     None => Json::Null,
                 },
                 Value::Text(text) => Json::String(text.clone()),
-                Value::Blob(bytes) => Json::String(String::from_utf8_lossy(bytes).into_owned()),
+                // Non-UTF-8 text bytes (and BLOBs) are exported Latin-1 so
+                // the JSON value matches the Perl byte string SQLite returns
+                // instead of losing the bytes to U+FFFD (job 00001256).
+                Value::Blob(bytes) => Json::String(latin1_string(bytes)),
             });
         }
         out.push(Json::Array(cells));
@@ -1959,6 +1969,23 @@ mod tests {
         ];
         let exported = rows_to_json(&rows);
         assert_eq!(exported, json!([[1, "alpha", null], [2.5, "AB"]]));
+    }
+
+    #[test]
+    fn binary_text_bytes_stay_byte_exact_in_canonical_json_and_rows() {
+        // SQLite TEXT with invalid UTF-8 is carried as Value::Blob bytes: the
+        // canonical JSON (hash input) escapes them as \u00xx and the exported
+        // row value is Latin-1, matching what Perl's SQLite byte strings see
+        // through JSON::PP ascii (job 00001256).
+        let rows = vec![vec![Value::Blob(vec![0xff, 0x00, 0xfe])]];
+        assert_eq!(
+            rows_canonical_json(&rows),
+            "[[\"\\u00ff\\u0000\\u00fe\"]]"
+        );
+        let exported = rows_to_json(&rows);
+        let encoded = serde_json::to_string(&exported).unwrap();
+        assert!(encoded.contains("\u{ff}"), "latin-1 chars: {encoded}");
+        assert!(!encoded.contains('\u{fffd}'), "no replacement char: {encoded}");
     }
 
     #[test]

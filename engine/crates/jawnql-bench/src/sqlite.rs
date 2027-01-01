@@ -8,7 +8,9 @@
 //! `jawnql-exec`.
 //!
 //! Scope (docs/jawnql-scorecard.md slice 3 bench): standard SQLite 3 files
-//! with UTF-8 text, rowid tables and ordinary table b-trees (leaf 0x0d,
+//! (TEXT cells are kept byte-exact: valid UTF-8 as `Cell::Text`, non-UTF-8
+//! bytes as `Cell::Blob` so the row bytes and hashes match SQLite — job
+//! 00001256), rowid tables and ordinary table b-trees (leaf 0x0d,
 //! interior 0x05), including overflow payload chains. Index b-trees, WITHOUT
 //! ROWID tables, virtual tables and UTF-16 databases are not read; a query
 //! that needs one is reported as pending by the bench instead of crashing.
@@ -236,7 +238,11 @@ fn decode_record(payload: &[u8]) -> Result<Vec<Cell>, String> {
                 if is_text {
                     match String::from_utf8(bytes.to_vec()) {
                         Ok(text) => Cell::Text(text),
-                        Err(_) => Cell::Text(String::from_utf8_lossy(bytes).into_owned()),
+                        // SQLite TEXT is a byte string: non-UTF-8 bytes are
+                        // kept byte-exact as a Blob cell instead of being
+                        // replaced with U+FFFD, so values and row hashes match
+                        // SQLite for binary-in-TEXT columns (job 00001256).
+                        Err(_) => Cell::Blob(bytes.to_vec()),
                     }
                 } else {
                     Cell::Blob(bytes.to_vec())
@@ -1192,6 +1198,23 @@ mod tests {
                 Value::Real(1.5),
                 Value::Text(long_text),
             ]]
+        );
+    }
+
+    #[test]
+    fn non_utf8_text_records_keep_raw_bytes_as_a_blob_cell() {
+        // A record whose single TEXT column holds invalid UTF-8 bytes (serial
+        // type 17 = 2-byte TEXT) is carried byte-exact instead of losing the
+        // bytes to U+FFFD (job 00001256); valid UTF-8 stays Cell::Text.
+        let record = [0x02u8, 17, 0xff, 0xfe];
+        assert_eq!(
+            decode_record(&record).unwrap(),
+            vec![Cell::Blob(vec![0xff, 0xfe])]
+        );
+        let record = [0x02u8, 15, b'h'];
+        assert_eq!(
+            decode_record(&record).unwrap(),
+            vec![Cell::Text("h".to_string())]
         );
     }
 }

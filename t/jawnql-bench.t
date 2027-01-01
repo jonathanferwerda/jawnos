@@ -41,6 +41,15 @@ like(slurp("$crate/src/sqlite.rs"), qr/pub fn master_rows\(/, 'the reader keeps 
 like(slurp("$crate/src/bench.rs"), qr/set_sqlite_master_rows\(master_rows\)/, 'the bench schema map installs the source sqlite_master rows');
 like(slurp("$crate/src/bench.rs"), qr/Table::with_rowids\(&loaded\.name, &column_refs, loaded\.rows, loaded\.rowids\)/, 'loaded tables preserve their SQLite rowids');
 
+# Non-UTF-8 TEXT byte fidelity (job 00001256).
+like(slurp("$crate/src/sqlite.rs"), qr/Err\(_\) => Cell::Blob\(bytes\.to_vec\(\)\)/, 'non-UTF-8 TEXT is carried byte-exact as a Blob cell, not U+FFFD');
+like(slurp("$crate/src/sqlite.rs"), qr/fn non_utf8_text_records_keep_raw_bytes_as_a_blob_cell/, 'a crate test pins byte-exact non-UTF-8 TEXT decoding');
+like(slurp("$crate/src/bench.rs"), qr/fn latin1_string\(/, 'non-UTF-8 bytes and BLOBs export Latin-1 like Perl byte strings');
+like(slurp("$crate/src/bench.rs"), qr/fn binary_text_bytes_stay_byte_exact_in_canonical_json_and_rows/, 'a crate test pins byte-exact canonical JSON and row export');
+my $text_scorecard = slurp("$root/docs/jawnql-scorecard.md");
+like($text_scorecard, qr/jawnql-bench non-UTF-8 TEXT byte fidelity \(job 00001256\)/, 'the scorecard records the non-UTF-8 TEXT fidelity row');
+like($text_scorecard, qr/1a071aef5bef0f2d3cd92a36f3550ae695868c214200a894a7771b5ade82d770/, 'the scorecard records the matching cache digest');
+
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
 	my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{'PATH'} || '');
