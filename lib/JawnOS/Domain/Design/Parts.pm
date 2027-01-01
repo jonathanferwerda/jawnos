@@ -8,6 +8,17 @@ package subs;
 # accepts it before it is saved. Changing a saved part marks the analyses that
 # read it stale. Loaded on demand by lib/JawnOS/Domain/Loader.pm.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 
@@ -640,7 +651,7 @@ sub design_part_analyses_stale {
 	my $loaded = eval { &subs::design_load($session_uuid) };
 	return { ok => 0, error => 'load_failed' } unless ref $loaded eq 'HASH' && ref $loaded->{'document'} eq 'HASH';
 	my $doc = $loaded->{'document'};
-	my $res = eval { defined &subs::design_analysis_stale ? &subs::design_analysis_stale($doc, undef, reason => $reason) : undef };
+	my $res = eval { ($_subs_provides->('design_analysis_stale')) ? &subs::design_analysis_stale($doc, undef, reason => $reason) : undef };
 	$res = { ok => 1, stale => [], document => $doc } unless ref $res eq 'HASH';
 	my $saved = eval { &subs::design_save($session_uuid, $doc) };
 	return {

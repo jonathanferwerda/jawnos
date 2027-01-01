@@ -22,6 +22,17 @@ package subs;
 # job, so those helpers are there; a test that only exercises the job record
 # does not need them.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 
@@ -338,7 +349,7 @@ sub coding_survey_limits {
 			(defined $subs::coding_repo_override && length $subs::coding_repo_override)
 				? $subs::coding_repo_override : &subs::coding_repo());
 		length($agent || '') && length($common || '')
-			&& defined &subs::agent_team_agent_leads
+			&& ($_subs_provides->('agent_team_agent_leads'))
 			&& length(&subs::agent_team_agent_leads($common, $agent));
 	};
 	return (99_999, 99_999) if $leads;
@@ -1842,10 +1853,10 @@ sub coding_agent_title {
 		$common = eval { &subs::claim_message_common_dir(&subs::coding_repo()) } // '';
 	}
 	return $title unless defined $common && length $common;
-	my $name = (defined &subs::agent_name_for) ? eval { &subs::agent_name_for($common, $agent) } : '';
+	my $name = (($_subs_provides->('agent_name_for'))) ? eval { &subs::agent_name_for($common, $agent) } : '';
 	$name = '' unless defined $name && !ref $name;
 	return $title unless length $name;
-	my $short = (defined &subs::shorthand_name) ? eval { &subs::shorthand_name($name, 7) } : '';
+	my $short = (($_subs_provides->('shorthand_name'))) ? eval { &subs::shorthand_name($name, 7) } : '';
 	$short = '' unless defined $short && !ref $short;
 	return $title unless length $short;
 	# Already prefixed (a peer's row relayed through /manager/agents/list):
@@ -1866,7 +1877,7 @@ sub coding_agent_name {
 		$common = eval { &subs::claim_message_common_dir(&subs::coding_repo()) } // '';
 	}
 	return '' unless defined $common && length $common;
-	my $name = (defined &subs::agent_name_for) ? eval { &subs::agent_name_for($common, $agent) } : '';
+	my $name = (($_subs_provides->('agent_name_for'))) ? eval { &subs::agent_name_for($common, $agent) } : '';
 	return defined $name && !ref $name ? "$name" : '';
 }
 
@@ -1883,9 +1894,9 @@ sub coding_agent_line {
 		$common = eval { &subs::claim_message_common_dir(&subs::coding_repo()) } // '';
 	}
 	return "Agent identity: $agent" unless defined $common && length $common;
-	my $name = (defined &subs::agent_name_for) ? eval { &subs::agent_name_for($common, $agent) } : '';
+	my $name = (($_subs_provides->('agent_name_for'))) ? eval { &subs::agent_name_for($common, $agent) } : '';
 	$name = '' unless defined $name;
-	my $rows = (defined &subs::agent_name_list) ? eval { &subs::agent_name_list($common) } : [];
+	my $rows = (($_subs_provides->('agent_name_list'))) ? eval { &subs::agent_name_list($common) } : [];
 	$rows = [] unless ref $rows eq 'ARRAY';
 	my @bits = map { "$_->{'name'} ($_->{'agent'})" } grep { ref $_ eq 'HASH' } @$rows;
 	if (@bits > 30) { my $more = @bits - 30; @bits = @bits[0 .. 29]; push @bits, "+$more more"; }
@@ -1893,7 +1904,7 @@ sub coding_agent_line {
 	if (length $name) {
 		return "Agent identity: $agent; your name is \"$name\". Active names: $active. Other agents can address you by that name in team messages (team:<id>/<name> or to <name>) and claim messages.";
 	}
-	my $sugg = (defined &subs::agent_name_suggestions) ? eval { &subs::agent_name_suggestions($common, seed => $agent) } : undef;
+	my $sugg = (($_subs_provides->('agent_name_suggestions'))) ? eval { &subs::agent_name_suggestions($common, seed => $agent) } : undef;
 	my $rec = (ref $sugg eq 'HASH' && ref $sugg->{'recommended'} eq 'HASH') ? $sugg->{'recommended'} : {};
 	my $rf = (defined $rec->{'female'} && !ref $rec->{'female'}) ? "$rec->{'female'}" : '';
 	my $rm = (defined $rec->{'male'} && !ref $rec->{'male'}) ? "$rec->{'male'}" : '';
@@ -2144,7 +2155,7 @@ sub coding_message_wake_tick {
 	my $current = ref $o{'current'} eq 'CODE' ? $o{'current'} : \&coding_run_current;
 	my $config  = ref $o{'config'}  eq 'CODE' ? $o{'config'}  : \&coding_conversation_config;
 	my $registry = ref $o{'registry'} eq 'CODE' ? $o{'registry'} : sub {
-		return [] unless defined &subs::agent_store_registry;
+		return [] unless ($_subs_provides->('agent_store_registry'));
 		my $rows = eval { &subs::agent_store_registry() };
 		return ref $rows eq 'ARRAY' ? $rows : [];
 	};

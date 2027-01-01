@@ -903,7 +903,7 @@ sub _guide_program_execute($c, $action, $opts) {
 	# through untouched. A refused step stops here before anything is staged.
 	my $preview = '';
 	my $prepared;
-	if (eval { &subs::provides('batch_plan_prepare_steps') } || defined &subs::batch_plan_prepare_steps) {
+	if (eval { &subs::provides('batch_plan_prepare_steps') }) {
 		$prepared = eval { &subs::batch_plan_prepare_steps($steps) };
 		my $died = $@;
 		if ($died) {

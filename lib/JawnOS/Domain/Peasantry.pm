@@ -17,6 +17,17 @@ package subs;
 # refuses a reserved/busy record or an agent already on a team.
 
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 
 use Digest::SHA qw(sha1_hex);
@@ -95,7 +106,7 @@ sub _peasant_name_for {
 
 sub _peasant_touch_name {
 	my ($common, $agent) = @_;
-	eval { &subs::agent_name_touch($common, $agent) } if defined &subs::agent_name_touch;
+	eval { &subs::agent_name_touch($common, $agent) } if ($_subs_provides->('agent_name_touch'));
 	return;
 }
 
@@ -738,15 +749,15 @@ sub agent_peasant_reap_expired {
 				}
 				my $stale = 0;
 				if ($in_team) {
-					$stale = 1 if defined &subs::agent_team_member_is_stale
+					$stale = 1 if ($_subs_provides->('agent_team_member_is_stale'))
 						&& &subs::agent_team_member_is_stale($common, $agent, $rmem, now => $now);
 				}
 				else {
 					my $seen = int($rec->{'last_seen'} || $rec->{'updated_at'} || 0);
-					my $window = defined &subs::agent_team_ide_stale_secs
+					my $window = ($_subs_provides->('agent_team_ide_stale_secs'))
 						? &subs::agent_team_ide_stale_secs() : 420;
 					$stale = 1 if $seen > 0 && ($now - $seen) > $window;
-					$stale = 0 if defined &subs::agent_team_agent_running_command
+					$stale = 0 if ($_subs_provides->('agent_team_agent_running_command'))
 						&& &subs::agent_team_agent_running_command($common, $agent, now => $now);
 				}
 				if ($stale && $status ne 'idle') {
@@ -1124,10 +1135,10 @@ sub agent_peasant_resolve_model {
 		if (grep { $_ eq 'vision' } @caps) { $score += $vision >= 3 ? 3 : 1; }
 		else { $score -= 3 if $vision >= 4; }
 		my $thinks = 0;
-		if (defined &subs::ai_model_thinks) { my $r = eval { &subs::ai_model_thinks($val) }; $thinks = $r ? 1 : 0; }
+		if (($_subs_provides->('ai_model_thinks'))) { my $r = eval { &subs::ai_model_thinks($val) }; $thinks = $r ? 1 : 0; }
 		$score += (($profile->{'reasoning'} // 3) >= 4) ? 2 : 1 if $thinks;
 		$score -= 2 if ($profile->{'reasoning'} // 3) <= 2 && $name =~ /(?:reason|think|opus|max|pro)\b/;
-		if (defined &subs::ai_qualify_cached) {
+		if (($_subs_provides->('ai_qualify_cached'))) {
 			my $q = eval { &subs::ai_qualify_cached($role, $val) } || eval { &subs::ai_qualify_cached('coding_assistant', $val) };
 			if (ref $q eq 'HASH' && defined $q->{'score'}) {
 				$score += $q->{'score'} * 1.5;

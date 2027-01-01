@@ -12,6 +12,17 @@ package subs;
 #
 # Loaded on demand by lib/JawnOS/Domain/Loader.pm.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 use Cwd ();
@@ -950,7 +961,7 @@ sub power_idle_state {
 		my $stored = $text ? eval { decode_json($text) } : undef;
 		return ref $stored eq 'HASH' ? $stored : {};
 	}
-	my $stored = defined(&subs::cache_get)
+	my $stored = ($_subs_provides->('cache_get'))
 		? eval { &subs::cache_get({ app => 'power', context => 'idle' }) }
 		: undef;
 	return ref $stored eq 'HASH' ? $stored : {};
@@ -965,7 +976,7 @@ sub power_idle_state_save {
 		return $state;
 	}
 	eval { &subs::cache_set({ app => 'power', context => 'idle', warranty => '-7d' }, $state) }
-		if defined(&subs::cache_set);
+		if $_subs_provides->('cache_set');
 	return $state;
 }
 

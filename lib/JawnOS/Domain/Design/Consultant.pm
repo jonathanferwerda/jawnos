@@ -17,6 +17,17 @@ package subs;
 # the Guide's 'help_assistant' role (subs::ai_chat_role / ai_role_models).
 # Loaded on demand by lib/JawnOS/Domain/Loader.pm.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 
@@ -413,7 +424,7 @@ sub _c_apply_one {
 		$cand->{'fields'} = ref $cand->{'fields'} eq 'HASH' ? $cand->{'fields'} : {};
 		$cand->{'provenance'} = ref $cand->{'provenance'} eq 'HASH' ? $cand->{'provenance'} : {};
 		return { ok => 0, error => 'empty_candidate', message => 'propose_part needs candidate fields' } unless scalar keys %{ $cand->{'fields'} };
-		if (defined &subs::design_part_candidate_validate) {
+		if ($_subs_provides->('design_part_candidate_validate')) {
 			my $res = eval { &subs::design_part_candidate_validate($cand) };
 			if (ref $res eq 'HASH') {
 				return { ok => 0, error => ($res->{'error'} // 'invalid_candidate'), message => ($res->{'message'} // 'the candidate part was refused') } unless $res->{'ok'};

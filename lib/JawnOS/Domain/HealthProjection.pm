@@ -9,6 +9,17 @@ package subs;
 # then turns them into short words per surface. The fact list is byte-for-byte
 # identical for every surface; only the words differ.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 
 # Surfaces that may read the projection. A name outside this set is a typo, not
@@ -47,7 +58,7 @@ sub _health_projection_field {
 
 sub _health_projection_ui {
 	my ($text) = @_;
-	return defined &subs::ui ? &subs::ui($text) : $text;
+	return ($_subs_provides->('ui')) ? &subs::ui($text) : $text;
 }
 
 sub _health_projection_suggest_sentence {

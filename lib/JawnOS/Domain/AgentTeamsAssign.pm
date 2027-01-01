@@ -11,6 +11,17 @@ package subs;
 # the assignment state machine in agent_team_send.
 
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use JSON::PP ();
 
@@ -43,7 +54,7 @@ sub agent_team_assign_job {
 	return (undef, 'worker required') unless length $worker;
 	my $mem = (ref $roster->{'members'} eq 'HASH') ? $roster->{'members'} : {};
 	return (undef, "$worker is not in team $id") unless $mem->{$worker};
-	if (defined &subs::agent_team_member_is_stale
+	if (($_subs_provides->('agent_team_member_is_stale'))
 		&& &subs::agent_team_member_is_stale($common, $worker, $mem->{$worker}, now => time())) {
 		return (undef, "$worker is stale (not seen for over "
 			. (&subs::agent_team_ide_stale_secs() // 420)
@@ -718,7 +729,7 @@ sub agent_team_loitering_members {
 	for my $agent (sort keys %$member) {
 		my $m = $member->{$agent};
 		next unless ref $m eq 'HASH';
-		next if defined &subs::agent_team_member_is_stale
+		next if ($_subs_provides->('agent_team_member_is_stale'))
 			&& &subs::agent_team_member_is_stale($common, $agent, $m, now => $now);
 		next if $open->{$agent} && @{ $open->{$agent} };
 		my $rec = eval { &subs::agent_peasant_load($common, $agent) };

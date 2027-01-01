@@ -14,6 +14,17 @@ package subs;
 # a database. health_logic_facts/1 is the thin impure wrapper: it reads the DB
 # and settings the way Feel.pm does, inside eval, and never writes.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 
 use Mojo::JSON qw(decode_json);
@@ -336,8 +347,8 @@ sub health_logic_derive {
 	$opts = {} unless ref $opts eq 'HASH';
 	my $facts = health_logic_facts($opts);
 	_health_logic_load_datalog();
-	return { ok => 0, error => 'datalog_missing' } unless defined &subs::datalog_eval;
-	my $eval = &subs::datalog_eval(health_logic_program(), $facts, $opts);
+	my $eval = eval { &subs::datalog_eval(health_logic_program(), $facts, $opts) };
+	return { ok => 0, error => 'datalog_missing' } unless ref $eval eq 'HASH';
 	return { ok => 0, error => $eval->{error} // 'datalog_error', detail => $eval->{detail} }
 		unless $eval->{ok};
 	my $by = $eval->{by_pred} || {};
@@ -360,7 +371,7 @@ sub health_logic_explain {
 	my $who = _health_logic_text($person);
 	my $facts = health_logic_facts($opts);
 	_health_logic_load_datalog();
-	return '' unless defined &subs::datalog_eval && defined &subs::datalog_explain;
+	return '' unless $_subs_provides->('datalog_eval') && subs::provides('datalog_explain');
 	my $eval = &subs::datalog_eval(health_logic_program(), $facts, $opts);
 	return '' unless $eval->{ok};
 	my $by = $eval->{by_pred} || {};

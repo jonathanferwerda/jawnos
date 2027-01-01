@@ -12,6 +12,17 @@ package subs;
 # list in hand and applies the returned id to its own rows, which keeps the
 # window's whole-list write authoritative.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 use Mojo::JSON qw(decode_json encode_json);
@@ -93,7 +104,7 @@ sub health_symptom_custom_note {
 	my $now = $opts->{'now'};
 	$now = &subs::rightNow() unless defined $now && "$now" =~ /^\d+$/;
 	my $kind = $opts->{'kind'} // '';
-	$kind = '' unless defined &subs::health_kind_names && &subs::health_kind_names()->{$kind};
+	$kind = '' unless ($_subs_provides->('health_kind_names')) && &subs::health_kind_names()->{$kind};
 	$kind = 'pain' unless length $kind;
 	my $zone = $opts->{'zone'} // '';
 	$zone = '' if ref $zone;

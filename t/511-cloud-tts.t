@@ -30,6 +30,14 @@ my %fixture = (
 	local *subs::suds_grabber    = sub { return {} };
 	local *subs::note_decrypter  = sub { return $_[1] };
 	local *subs::settings_grabber = sub { return { %fixture } };
+	# A process with the Domain Loader loaded reads settings through setting_grabber
+	# (Device2's live branch now loads Name.pm instead of taking the dead fallback),
+	# so stub that reader with the same fixture too.
+	local *subs::setting_grabber = sub {
+		my ($o) = @_;
+		my $key = ref($o) eq 'HASH' ? ($o->{'setting'} // '') : '';
+		return exists $fixture{$key} ? $fixture{$key} : undef;
+	};
 
 	# --- the registry lists every known model, keyed by provider ---------------
 	is( scalar @{ $subs::ai_tts_models{'openai'} }, 3, 'OpenAI offers three speech models' );
@@ -113,6 +121,7 @@ my %fixture = (
 		like( $value{'openai:tts-1'}{'label'}, qr/^OpenAI · /, 'the label names the provider' );
 
 		local *subs::settings_grabber = sub { return {} };
+		local *subs::setting_grabber = sub { return undef };
 		is_deeply( subs::ai_tts_options(), [], 'no keys means no speech options' );
 	}
 

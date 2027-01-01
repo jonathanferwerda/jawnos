@@ -25,6 +25,17 @@ package subs;
 #   (ge a b) (eq a b) (ne a b)    both look numeric, otherwise string compare
 #   (within a b N)                true when b-a is in [0, N] (the only arithmetic)
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 
 my $DEFAULT_MAX_STEPS = 50_000;
@@ -36,7 +47,7 @@ my $DEFAULT_MAX_FACTS = 20_000;
 # statement) and a test that requires this file directly both work. In the app
 # the Loader's AUTOLOAD would find it anyway.
 sub _datalog_reader {
-	return \&subs::capability_lang_read if defined &subs::capability_lang_read;
+	return \&subs::capability_lang_read if $_subs_provides->('capability_lang_read');
 	eval { require JawnOS::Domain::CapabilityLang; 1 };
 	return defined &subs::capability_lang_read ? \&subs::capability_lang_read : undef;
 }

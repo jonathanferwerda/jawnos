@@ -17,6 +17,17 @@ package subs;
 # pick a fresh one instead of duplicating another agent.
 
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 
@@ -502,7 +513,7 @@ sub agent_name_set {
 		# never fails the naming itself; the claim sweep still parks stragglers.
 		eval {
 			&subs::agent_peasant_park_named($common, "$agent")
-				if defined &subs::agent_peasant_park_named;
+				if $_subs_provides->('agent_peasant_park_named');
 		};
 	}
 	return wantarray ? ($out, $err) : $out;

@@ -15,6 +15,17 @@ package subs;
 # messages/ directory; team fields are additive and old readers ignore them.
 
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use Digest::SHA qw(sha1_hex);
 use JSON::PP ();
@@ -1001,7 +1012,7 @@ sub agent_team_retire_stale {
 			for my $who (@gone) {
 				my $m = $roster->{'members'}{$who};
 				my $name = (ref $m eq 'HASH' && defined $m->{'name'} && length "$m->{'name'}") ? "$m->{'name'}"
-					: (defined &subs::agent_name_for ? (eval { &subs::agent_name_for($common, $who) } // '') : '');
+					: (($_subs_provides->('agent_name_for')) ? (eval { &subs::agent_name_for($common, $who) } // '') : '');
 				push @retired, {
 					team => $tid,
 					agent => $who,
@@ -1015,7 +1026,7 @@ sub agent_team_retire_stale {
 				# active worker; the name record and agent id (uuid) stay for its return.
 				my $ppath = agent_team_board_dir($common) . '/peasants/' . sha1_hex("$who") . '.json';
 				unlink $ppath if -f $ppath;
-				if (defined &subs::agent_name_touch) {
+				if (($_subs_provides->('agent_name_touch'))) {
 					eval { &subs::agent_name_touch($common, $who, now => $now) };
 				}
 			}
@@ -1314,7 +1325,7 @@ sub agent_team_push_message {
 	my $mod = __FILE__;
 	$mod =~ s{[^/]+$}{ClaimMessages.pm};
 	return 0 unless -f $mod;
-	unless (defined &subs::claim_message_push) {
+	unless (($_subs_provides->('claim_message_push'))) {
 		my $ok = eval { require $mod; 1 };
 		return 0 unless $ok;
 	}
@@ -1448,13 +1459,13 @@ sub agent_team_send {
 		# The person (Me → My name) is a message target too: `to` naming me,
 		# owner, you or their name marks the note person => 1 so the Teams board
 		# shows it in the personal chat log and the house notifies them.
-		if (!defined &subs::claim_message_person_target) {
+		if (!($_subs_provides->('claim_message_person_target'))) {
 			my $cm = __FILE__;
 			$cm =~ s{[^/]+$}{ClaimMessages.pm};
 			eval { require $cm; 1 } if -f $cm;
 		}
 		my $to_person = 0;
-		if (defined &subs::claim_message_person_target) {
+		if (($_subs_provides->('claim_message_person_target'))) {
 			my $pname = &subs::claim_message_person_name($common);
 			$to_person = 1 if &subs::claim_message_person_target($to, $pname);
 		}

@@ -17,6 +17,17 @@ package subs;
 #
 # Loaded on demand by lib/JawnOS/Domain/Loader.pm.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 use feature 'signatures';
@@ -1043,7 +1054,7 @@ sub accessibility_suggestions_settle($arg = undef) {
 	# settled the line. The caller may name it; otherwise read the row that
 	# was just written for this account, instant and amount.
 	my $movement = lc(defined $arg->{'movement'} && !ref $arg->{'movement'} ? "$arg->{'movement'}" : '');
-	if (!length $movement && $timestamp && eval { defined &subs::db_query }) {
+	if (!length $movement && $timestamp && eval { $_subs_provides->('db_query') }) {
 		my $rec = eval {
 			&subs::db_query("select movement from appointments where type='transaction' and account=? and abs(cast(total as real) - ?) < 0.005 and abs(cast(timestamp as integer) - ?) <= 2 * 86400000 order by cast(server_time as integer) desc limit 1", $account, $amount, $timestamp)->hashes->[0]
 		};

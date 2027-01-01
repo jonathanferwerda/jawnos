@@ -4,6 +4,17 @@ package subs;
 # Evaluation: extracted from subroutines.pl (package subs). Loaded on
 # demand by lib/JawnOS/Domain/Loader.pm.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 use feature 'signatures';
@@ -1055,7 +1066,7 @@ sub ai_image_edit {
 	$ask = $safe_ask;
 	# The uploaded picture may carry EXIF/GPS/text metadata; strip it before a
 	# remote edit call, the same way the model wire cleans an image part.
-	my $pf_policy = eval { defined &subs::privacy_filter_policy ? &subs::privacy_filter_policy($provider, 'image_edit', {}) : undef };
+	my $pf_policy = eval { ($_subs_provides->('privacy_filter_policy')) ? &subs::privacy_filter_policy($provider, 'image_edit', {}) : undef };
 	if (ref $pf_policy eq 'HASH' && $pf_policy->{'enabled'}) {
 		eval { require 'JawnOS/Domain/PrivacyFilter.pm' } unless defined &subs::_pf_clean_image_data;
 		if (defined &subs::_pf_clean_image_data) {

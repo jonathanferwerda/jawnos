@@ -2,6 +2,17 @@
 package subs;
 
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 use Mojo::JSON qw(decode_json encode_json);
@@ -2942,7 +2953,7 @@ sub coding_run_job {
 			return 0 if $claim_pulse_at > 0 && $now - $claim_pulse_at < 20;
 			$claim_pulse_at = $now;
 			my $ok = 0;
-			if (defined &subs::claim_pulse_touch) {
+			if (($_subs_provides->('claim_pulse_touch'))) {
 				my $r = eval { &subs::claim_pulse_touch($claim_common, agent => $claim_agent,
 					tool => (defined $what && length $what ? $what : 'coding')) };
 				$ok = ref $r eq 'HASH' && $r->{'ok'} ? 1 : 0;
@@ -2950,10 +2961,10 @@ sub coding_run_job {
 			# The same life sign extends the team assignments this Coding agent
 			# holds, so a worker in a long turn is not reaped as lost while its
 			# 300 s assignment lease counts down mid-job.
-			unless (defined &subs::agent_team_extend_agent_leases) {
+			unless (($_subs_provides->('agent_team_extend_agent_leases'))) {
 				eval { require "$claim_common/../lib/JawnOS/Domain/AgentTeams.pm"; 1 };
 			}
-			if (defined &subs::agent_team_extend_agent_leases) {
+			if (($_subs_provides->('agent_team_extend_agent_leases'))) {
 				eval { &subs::agent_team_extend_agent_leases($claim_common, $claim_agent,
 					tool => (defined $what && length $what ? $what : 'coding')) };
 			}

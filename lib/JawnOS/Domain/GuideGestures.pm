@@ -10,6 +10,17 @@ package subs;
 # Loaded on demand by lib/JawnOS/Domain/Loader.pm.
 
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 
@@ -48,7 +59,7 @@ my $COMPILED_MAX = 4000;
 sub _guide_gestures_text {
 	my ($text) = @_;
 	return '' unless defined $text && !ref $text;
-	$text = &subs::text_chars($text) if defined &subs::text_chars;
+	$text = &subs::text_chars($text) if $_subs_provides->('text_chars');
 	$text = "$text";
 	$text =~ s/\s+/ /g;
 	$text =~ s/^ //;

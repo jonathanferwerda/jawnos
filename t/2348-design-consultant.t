@@ -167,7 +167,10 @@ ok( $rval->{ok}, 'run_rules validates' );
 my $rapply = subs::design_consultant_apply_op($doc, $rval->{ops}[0]);
 ok( $rapply->{ok}, 'apply run_rules' );
 is( $rapply->{result}{summary}{total}, 7, 'the rules run reports seven rules' );
-my $part_plan = { ops => [ { op => 'propose_part', candidate => { fields => { name => 'resistor 10k', resistance_kohm => 10 }, provenance => { resistance_kohm => { kind => 'guessed', source => 'consultant' } }, source => 'consultant' } } ] };
+# The candidate's field is measured from its source: design_part_candidate_validate
+# is live now (it was behind a dead defined-&subs:: guard, job 00001233), and a
+# bare guess is refused until it is accepted.
+my $part_plan = { ops => [ { op => 'propose_part', candidate => { fields => { name => 'resistor 10k', resistance_kohm => 10 }, provenance => { name => { kind => 'measured', source => 'consultant' }, resistance_kohm => { kind => 'measured', source => 'consultant' } }, source => 'consultant' } } ] };
 my $pval = subs::design_consultant_plan_validate($doc, $part_plan);
 ok( $pval->{ok}, 'propose_part validates' ) or diag(join('; ', map { $_->{message} } @{ $pval->{errors} || [] }));
 my $papply = subs::design_consultant_apply_op($doc, $pval->{ops}[0]);

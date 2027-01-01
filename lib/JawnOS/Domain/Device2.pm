@@ -4,6 +4,17 @@ package subs;
 # Device2: extracted from subroutines.pl (package subs). Loaded on
 # demand by lib/JawnOS/Domain/Loader.pm.
 use strict;
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD,
+# so it reads false in a fresh worker until the module happens to load. Ask the
+# Loader map (subs::provides) when the Loader is loaded; in a bare harness with
+# no Loader fall back to the symbol table.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return subs::provides($name) ? 1 : 0 if defined &subs::provides;
+	no strict "refs";
+	return defined &{"subs::$name"} ? 1 : 0;
+};
 use warnings;
 use utf8;
 use feature 'signatures';
@@ -950,7 +961,7 @@ sub ai_custom_endpoints {
 	my $read = sub {
 		my ($device) = @_;
 		my %opts;
-		if (defined &subs::setting_grabber) {
+		if ($_subs_provides->('setting_grabber')) {
 			%opts = ( app => 'mail', setting => 'ai_custom_endpoints' );
 			$opts{'device'} = $device if defined $device && length $device;
 			return eval { &subs::setting_grabber(\%opts) };
