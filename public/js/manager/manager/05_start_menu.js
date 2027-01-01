@@ -704,25 +704,48 @@ function startMenuFavouriteLabels() {
 
 function startMenuFavouritePaint() {
 	var labels = startMenuFavouriteLabels();
-	$('.start_menu_all_group .start_menu_item').each(function () {
-		var el = this;
+	// Read the favourites list once for the whole paint; calling
+	// startMenuFavouriteHas per row re-read the display attribute 59 times and
+	// each jQuery attr/text/class call is a host round trip in jawnjs.
+	var favs = startMenuFavourites();
+	var favset = {};
+	for (var fi = 0; fi < favs.length; fi++) { favset[favs[fi]] = 1; }
+	var rows = (typeof document != 'undefined' && typeof document.querySelectorAll == 'function')
+		? document.querySelectorAll('.start_menu_all_group .start_menu_item')
+		: $('.start_menu_all_group .start_menu_item').get();
+	for (var i = 0; i < rows.length; i++) {
+		var el = rows[i];
 		// read the row's own attributes first; only wrap it when a key or star is
 		// missing, and write only what actually changed (job 00001135)
 		var key = (el && typeof el.getAttribute == 'function') ? (el.getAttribute('data-start-menu-key') || '') : '';
 		if (!key) { key = startMenuRowKey($(el)); }
-		var on = startMenuFavouriteHas(key);
-		var star_el = (el && typeof el.querySelector == 'function') ? el.querySelector('.start_menu_favourite_toggle') : null;
-		var star = star_el ? $(star_el) : $(el).find('.start_menu_favourite_toggle').first();
-		if (!star.length) { return; }
+		var on = !!favset[key];
+		var star = (el && typeof el.querySelector == 'function') ? el.querySelector('.start_menu_favourite_toggle') : null;
+		if (!star) { star = el ? $(el).find('.start_menu_favourite_toggle').first()[0] : null; }
+		if (!star) { continue; }
 		var text = on ? '★' : '☆';
-		if (star.text() !== text) { star.text(text); }
-		if (star.hasClass('is_favourite') !== on) { star.toggleClass('is_favourite', on); }
+		if (star.textContent !== text) { star.textContent = text; }
+		if (star.classList) {
+			if (star.classList.contains('is_favourite') !== on) { star.classList.toggle('is_favourite', on); }
+		}
+		else {
+			var $star_cls = $(star);
+			if ($star_cls.hasClass('is_favourite') !== on) { $star_cls.toggleClass('is_favourite', on); }
+		}
 		var pressed = on ? 'true' : 'false';
-		if (star.attr('aria-pressed') !== pressed) { star.attr('aria-pressed', pressed); }
 		var label = on ? labels.remove : labels.add;
-		if (star.attr('aria-label') !== label) { star.attr('aria-label', label); }
-		if (star.attr('title') !== label) { star.attr('title', label); }
-	});
+		if (typeof star.getAttribute == 'function' && typeof star.setAttribute == 'function') {
+			if (star.getAttribute('aria-pressed') !== pressed) { star.setAttribute('aria-pressed', pressed); }
+			if (star.getAttribute('aria-label') !== label) { star.setAttribute('aria-label', label); }
+			if (star.getAttribute('title') !== label) { star.setAttribute('title', label); }
+		}
+		else {
+			var $star = $(star);
+			if ($star.attr('aria-pressed') !== pressed) { $star.attr('aria-pressed', pressed); }
+			if ($star.attr('aria-label') !== label) { $star.attr('aria-label', label); }
+			if ($star.attr('title') !== label) { $star.attr('title', label); }
+		}
+	}
 }
 
 function startMenuFavouriteSet(key, on) {

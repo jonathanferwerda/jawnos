@@ -15,6 +15,7 @@ use warnings;
 use Cwd qw(abs_path);
 use FindBin;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
 use Test::More;
 
 my $root = abs_path("$FindBin::Bin/..");
@@ -67,5 +68,73 @@ like($src, qr/var found = by_key\[key\];/, 'favourites and recent lookups use th
 unlike($src, qr/all_group\.find\('\.start_menu_item'\)\.filter\(function \(\) \{\s*return startMenuRowKey/, 'no per-key full row scan remains');
 like($src, qr/if \(!wanted\[app\]\) \{ return; \}/, 'hide-private only queries the hidden app ids');
 like($src, qr/data-start-menu-label/, 'startMenuNativeSync sets the cached row label too');
+
+# job 00001163: startMenuFavouritePaint was ~2.4 s of a start-menu open (59 rows
+# x ~5 jQuery/DOM writes plus startMenuFavourites() re-read per row). It now reads
+# the favourites list once, walks the rows natively and writes only changed
+# values through raw DOM calls.
+my ($favpaint) = $src =~ /(^function startMenuFavouritePaint\(\) \{.*?^\})/ms;
+ok(defined $favpaint, 'startMenuFavouritePaint is defined in 05_start_menu.js');
+like($favpaint, qr/var favs = startMenuFavourites\(\);/, 'favouritePaint reads the favourites list once per paint');
+like($favpaint, qr/var favset = \{\};/, 'and builds a set for the row loop');
+unlike($favpaint, qr/startMenuFavouriteHas\(/, 'no per-row favourites attribute read remains');
+like($favpaint, qr/document\.querySelectorAll\('\.start_menu_all_group \.start_menu_item'\)/, 'favouritePaint walks the rows natively');
+unlike($favpaint, qr/\$\('\.start_menu_all_group \.start_menu_item'\)\.each/, 'no jQuery each over the rows remains');
+like($favpaint, qr/if \(star\.textContent !== text\) \{ star\.textContent = text; \}/, 'the star text is compared and written natively');
+like($favpaint, qr/star\.setAttribute\('aria-pressed', pressed\)/, 'the star attributes are written natively only when changed');
+
+my $node = (grep { -x $_ } map { "$_/node" } split /:/, ($ENV{PATH} || ''))[0];
+SKIP: {
+	skip 'node is needed to play the favourite paint budget', 7 unless $node;
+	my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh <<'JS';
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const m = src.match(/function startMenuFavouritePaint\(\) \{[\s\S]*?\n\}/);
+if (!m) { console.log('FAIL missing startMenuFavouritePaint'); process.exit(1); }
+let bad = 0;
+function check(ok, name) { if (!ok) { bad++; console.log('FAIL ' + name); } }
+let writes = 0, jqCalls = 0, rowCalls = 0;
+const stars = [];
+const rows = [];
+for (let i = 0; i < 60; i++) {
+	const star = { _text: '☆', classes: {}, attrs: {} };
+	Object.defineProperty(star, 'textContent', { get() { return star._text; }, set(v) { writes++; star._text = v; } });
+	star.classList = {
+		contains(c) { return !!star.classes[c]; },
+		toggle(c, on) { writes++; if (on) { star.classes[c] = true; } else { delete star.classes[c]; } return !!on; }
+	};
+	star.getAttribute = function (n) { return Object.prototype.hasOwnProperty.call(star.attrs, n) ? star.attrs[n] : null; };
+	star.setAttribute = function (n, v) { writes++; star.attrs[n] = String(v); };
+	stars.push(star);
+	rows.push({
+		key: 'k' + i,
+		getAttribute: function (n) { return n === 'data-start-menu-key' ? this.key : ''; },
+		querySelector: function (sel) { return sel === '.start_menu_favourite_toggle' ? star : null; }
+	});
+}
+global.document = { querySelectorAll: function (sel) { rowCalls++; check(sel === '.start_menu_all_group .start_menu_item', 'native row selector'); return rows; } };
+function $(x) { jqCalls++; return { get: function () { return []; }, find: function () { return { first: function () { return []; } }; } }; }
+function startMenuFavouriteLabels() { return { add: 'Add to favourites', remove: 'Remove from favourites' }; }
+function startMenuFavourites() { return ['k0', 'k3', 'k59']; }
+function startMenuRowKey() { throw new Error('row key fallback should not run when data-start-menu-key exists'); }
+eval(m[0]);
+startMenuFavouritePaint();
+const firstWrites = writes;
+check(jqCalls === 0, 'the native path makes no jQuery calls');
+check(firstWrites > 0 && firstWrites < 400, 'the first paint writes changed values only');
+check(stars[0].textContent === '★' && stars[0].classes.is_favourite === true && stars[0].attrs['aria-pressed'] === 'true', 'a favourite row paints its star and pressed state');
+check(stars[1].textContent === '☆' && !stars[1].classes.is_favourite && stars[1].attrs['aria-pressed'] === 'false', 'a non-favourite row paints the empty star');
+check(stars[0].attrs['aria-label'] === 'Remove from favourites' && stars[1].attrs['aria-label'] === 'Add to favourites', 'labels follow the favourite state');
+writes = 0;
+startMenuFavouritePaint();
+check(writes === 0, 'a repeat paint writes nothing when nothing changed');
+console.log(bad ? 'bad' : 'ok');
+process.exit(bad ? 1 : 0);
+JS
+	close $fh;
+	my $out = `$node $harness $root/public/js/manager/manager/05_start_menu.js 2>&1`;
+	is($? >> 8, 0, 'favouritePaint over 60 rows uses native calls and writes only changes');
+}
 
 done_testing();
