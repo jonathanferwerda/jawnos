@@ -152,7 +152,7 @@ jobs:
       - name: Seed config and test database
         run: |
           cp -n config.json.example config.json
-          sqlite3 database/jawnos.db < database/schema.sql
+          perl -Ilib -MJawnOS::Database::Bootstrap -e 'my ($ok, $err) = JawnOS::Database::Bootstrap::build_from_schema("database/schema.sql", "database/jawnos.db"); die "seed database/jawnos.db failed: " . ($err // "unknown") . "\n" unless $ok;'
           test -s config.json
           test -s database/jawnos.db
 

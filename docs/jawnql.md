@@ -2727,6 +2727,17 @@ backend). Tests: `t/jawnos-db.t` (no eager SQLite open, lazy open on demand,
 missing dbfile ok). Step 2 (the `docs/install.md` runtime SQLite removal
 checklist) stays gated on the scorecard budgets (00001100/00001101/00001103).
 
+**Slice 10 runtime SQLite removal, safe piece (2026-12-31, job 00001111 step 2).**
+The CI schema seed in `.github/workflows/platform-p0.yml` and
+`.github/workflows/test-suite.yml` no longer calls the `sqlite3` CLI: both build
+`database/jawnos.db` from `database/schema.sql` with
+`JawnOS::Database::Bootstrap::build_from_schema` (Perl, DBD::SQLite). The
+`sqlite3` package, the installer module probes, the `docs/install.md` package
+lists and the `docs/runtime-parts.md` core boot set stay until the scorecard
+budget gate is green (00001101 is still in flight): the suite
+(`t/139-firstboot-seed.t`) and `scripts/jawnos_deps.pl` still use the CLI and
+the CPAN SQLite modules are still installed.
+
 - **Slice 2/3 WAL-LSN recycle fix (702 remainder, branch `agent/jawnql-wal`):**
   `jawnql-storage` open now floors the reopened WAL append counter at
   `max(scanned_lsn, superblock.checkpoint_lsn)`. After a checkpoint truncates the
