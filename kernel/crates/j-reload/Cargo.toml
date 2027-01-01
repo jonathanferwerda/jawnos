@@ -1,0 +1,10 @@
+[package]
+name = "j-reload"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J kernel hot reload: update slot descriptor, build id and A/B slot image verification"
+
+[lib]
+name = "j_reload"
+crate-type = ["rlib"]

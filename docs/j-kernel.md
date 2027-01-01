@@ -113,6 +113,38 @@ Kernel mechanism vs service:
 The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slice 0 is built;
 the remaining slices are proposed open work.
 
+## Kernel hot reload
+
+<a id="hot-reload"></a>
+
+A running J kernel can be replaced from a compiled update without reinstalling the
+house: build a new kernel image, stage it into an A/B slot with a verified
+descriptor, hand off or swap the core with ABI/build compatibility checked, roll
+back if the new image fails to come up, and reconnect privileged services. The
+update slot format is shared by userland and the kernel: `kernel/crates/j-reload`
+(host-testable, no_std) owns the descriptor, build id and slot verification;
+`scripts/j_kernel_reload.pl` builds, stages and verifies a slot image.
+
+Slices:
+
+- **H1 Build, verify and stage a J update image** — ready now, no slice 1 dependency; built (see below).
+- **H2 Warm handoff to the new kernel** — kexec-lite; depends on slice 1 and storage.
+- **H3 Live core swap with state transfer, ABI check and rollback** — depends on H2.
+- **H4 Services reconnect and the one-command reload trigger** — depends on H2/H3.
+
+<a id="hot-reload-h1"></a>
+### Hot reload H1 — Build, verify and stage a J update image
+
+**Estimate:** 1w
+
+**Status:** built 2026-12-31 — `kernel/crates/j-reload` (`JRELOAD1` 128-byte slot descriptor: format version, A/B slot, version text, image length, FNV-1a 32 image checksum, 64-bit build id of two FNV-1a 32 passes, descriptor checksum; `stage_image`/`verify_image`/`descriptor_encode`/`descriptor_decode`/`pack_slot_image`/`verify_slot_image`, no allocation, bounded `ReloadError`; a staged image must be non-empty, <= 16 MiB and start with the `MZ` kernel magic, and verification refuses corruption, oversize, wrong size/magic/checksum/build id and a corrupted descriptor) and `scripts/j_kernel_reload.pl`: `--stage` builds `j-boot` for `x86_64-unknown-uefi` release via cargo (or takes `--image PATH`), computes the build id/checksum, packs the A/B slot image, verifies it and prints the slot descriptor; `--verify` re-checks an existing slot image. Host tests `cargo test -p j-reload`, runner test `t/2350-j-kernel-reload-stage.t` (also checks the Rust crate and the Perl runner agree on the slot bytes via `examples/verify_slot.rs`).
+
+- **Slot image:** 128-byte descriptor (`JRELOAD1`, format version 1, slot A=0/B=1, version length and 32-byte text, image length, FNV-1a 32 checksum, 64-bit build id, descriptor checksum) followed by the kernel image.
+- **Build id:** high 32 bits = FNV-1a 32 checksum, low 32 bits = an independent FNV-1a 32 pass with offset basis `0x811c9dc5 ^ 0x9e3779b9`.
+- **Tests:** `t/2350-j-kernel-reload-stage.t` claims the crate and script and runs the crate tests, the runner's stage/verify/refusal cases and the Rust cross-check.
+
+Exit: `perl scripts/j_kernel_reload.pl --stage` builds the J kernel image, stages it into a verified A/B slot descriptor, refuses corrupted or oversized images, and `cargo test -p j-reload` plus `t/2350-j-kernel-reload-stage.t` pass.
+
 ### Slice 0 — Boot skeleton in QEMU
 
 **Estimate:** 2w
