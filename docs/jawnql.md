@@ -1581,6 +1581,35 @@ narrow its `--paths` to the disjoint window it actually owns:
 child jobs to peasant workers: heavy Coding threads queue behind the two-run
 limit anyway (team feedback #00000001, job 00000857).
 
+## Night closeout status — 2026-12-31 (job 00001106)
+
+Root job 00000698 closeout audit on origin/working (v0.1.8390 + this note). Each slice checked against its acceptance text above and the claims board:
+
+| Slice | Job | Status | Evidence / remaining gap |
+| --- | --- | --- | --- |
+| 0 | 00000699 | done | SQL/dialect corpus, differential oracle (`t/jawnql-differential.t`, 53 dialect cases/5 error/12 probes), format spec, scorecard baseline (slice 0 auto row) |
+| 0b | 00000700 | done (closed 2026-12-29 by owner decision, not taken) | SQLite stays plaintext until jawnql |
+| 0d | 00000713 | done | modular workspace crates, feature flags, `scripts/build_jawnql.pl --if-stale`, `t/jawnql-workspace.t` |
+| 1 | 00000701 | done | encrypted pages/redo WAL/recovery/DEK/codecs; `t/jawnql-storage-*.t` and crate tests |
+| 2 | 00000702 | done | MVCC/conflicts/serializable/group commit; `t/jawnql-txn.t`, `t/jawnql-wal-group-commit.t` |
+| 3 | 00000703 | done | acceptance closeout (00000942 + 00000785/00000703): DDL/ALTER/planner/exec/direct CRUD/JawnOS::DB adapter; `t/jawnql-planner.t`, `t/jawnql-exec.t`, `t/jawnql-db-adapter.t`, `t/jawnos-db.t`, `t/jawnql-planner-path-index.t` |
+| 6b | 00000719 | done | JDoc/DOCUMENT/path indexes; child bench gap 00000926 done |
+| 4 | 00000704 | done | acceptance closeout: SQL breadth (CTE/views/pragma/sqlite_master/subqueries/unions/row values/params/DML bindings/functions/JSON1); `t/jawnql-exec.t`, `t/jawnql-planner.t`, `t/jawnql-functions*.t`, `t/jawnql-differential.t` |
+| 5 | 00000705 | in progress (building) | FTS5 MATCH lowering/exec/bench landed (00001047, v0.1.8374); FTS search latency parity budget tracked by 00001103 (claimed); slice 5 closeout claim `jawnql-s5-closeout` in progress; vector/index DB migration moved to slice 11 (00000716, post-cutover) |
+| 6 | 00000706 | done | service acceptance verified (00000783 closeout): ops/auth/key isolation/foreground shun/protocol; `t/jawnql-service.t`, `t/jawnql-daemon-smoke.t` |
+| 7 | 00000707 | done | replication/offline (00000784, 00000810): change feed/outbox/LWW/TLS rail/durable segments; `t/jawnql-repl.t` |
+| 8 | 00000708 | done | hybrid roles/placement/chunks/envelope keys; `t/jawnql-hybrid-roles.t`, `t/jawnql-chunk.t` |
+| 12 | 00000717 | done | device shun acceptance verified; `t/jawnql-device-shun.t` (145 assertions), `t/2294-jawnql-peer-route.t` |
+| 9 | 00000709 | open | closeout audit v0.1.8388: `database_grabber`/`db_*` + direct CRUD PASS; scripts/CLI/Minion/desktop paths landed; gap tracked by 00001104 (claimed; remaining lib direct DBI callers and type imports) and slice-10 budgets |
+| 10 | 00000710 | open | child 00000957 open + 00001105 claimed (default flip + runtime SQLite removal); dual-read 10/10 typed-row parity (v0.1.8320/v0.1.8380) and rollback drill recorded; default still SQLite, runtime SQLite removal pending |
+| 8b | 00000714 | open (post-cutover) | cold columnar typed rows/measurements landed; live enablement (power_bucket first) waits on slice 10 cutover and is tracked by the open slice job |
+| 11 | 00000716 | open (post-cutover) | retrieval seam/native service/import/measurement landed (00001030/00001035/00001096); gaps tracked: 00001100 (testing; durable import `TXN_BATCH_TOO_LARGE`), 00001101 (claimed; search latency regression); standalone index DB migration/change-feed remains part of the open slice |
+| 13 | 00000723 | done | closeout 00001099 (v0.1.8387): lookup bench 412 us/lookup, crate/service tests; leaf/hub capability-index follow-up 00001102 open |
+
+Phase 2 umbrella 00001083 (post-cutover): 8b/11/13 as above; backlog/design members 00001004 (Eastman Standard Time calendar), 00001082 (pooled VFS design) and 00001102 are open on the board.
+
+**Verdict (2026-12-31, Data):** every slice is either done (0, 0b, 0d, 1, 2, 3, 4, 6, 6b, 7, 8, 12, 13) or has its remaining gap tracked on the board: slices 5 (00001103), 9 (00001104) and 10 (00000957 + 00001105) remain open slice jobs with claimed child gaps, and phase-2 8b/11 remain open (00001100/00001101/00001102). The root acceptance's cutover is the one item not yet complete: SQLite is still the default/fallback and runtime SQLite removal waits on 00001105/00000957. Root job 00000698 is completed with this closeout under the tracked-gap rule; the open slice/gap jobs above carry the remaining work.
+
 ## Risks and guards
 
 - **SQLite semantics drift** (dynamic typing/affinity, `CAST`, `LIKE`/`GLOB`, NULL ordering,

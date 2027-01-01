@@ -62,7 +62,7 @@ navigation applied at most every five seconds.
 |---|---|
 | Perl server | **kept** — no rewrite this season |
 | Full rewrite (Go or Rust) | **deferred**; revisit only on the triggers below |
-| Database engine and at-rest encryption | **jawnql planned — SQLite replaced behind an adapter** (`docs/jawnql.md`) |
+| Database engine and at-rest encryption | **jawnql built — direct path; slices 0–4, 6, 6b, 7, 8, 12, 13 done; 5 in progress, 9/10 open with tracked gaps (00001103, 00001104, 00000957 + 00001105); cutover in flight, SQLite still the default/fallback** (`docs/jawnql.md`) |
 | Windows roadmap | **active** (`docs/platform-roadmap.md`) |
 | Native UI / engine | **B checkpoint now; A long-term** — Rust engine spine in `engine/crates/jawn-ui`; A is JawnOS's own `jawn-web` engine in `engine/crates/jawn-web`; language-neutral seam, see `docs/compositor-backed-engine.md` |
 | OS image (`desktop/mkosi`) | **built**; VM103 runs the installed image (install evidence above); further image work not this season |
@@ -111,7 +111,7 @@ this file; an existing task slug is skipped.
 | Doc | Status | Read it for |
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows native install (current work) |
-| `docs/jawnql.md` | **active — direct path: finish S3 (00000703/785) → S4 (00000704) → S5 core FTS (00000705/881) → S9 (00000709) → S10 cutover (00000710); 8b/11/13 are post-cutover follow-ups (2026-12-30 audit)** | sealed jawnql engine replacing SQLite, IR-first typed query core with SQL as a compatibility front-end, per-machine `jawnqld` service, offline leaves (about a month back/forward), dynamic hub selection, concurrent MVCC writers, adaptive compression, cold columnar storage, modular per-crate builds, native JDoc document type, SQLite comparison scorecard, Guide/voice retrieval, native jawncode capabilities and lost/stolen device shun |
+| `docs/jawnql.md` | **active — 2026-12-31 closeout audit (00001106): slices 0–4, 6, 6b, 7, 8, 12, 13 done; 5/9/10 open with tracked gaps (00001103, 00001104, 00000957 + 00001105); phase-2 8b/11 open with gaps (00001100/00001101); SQLite still default/fallback until 00001105 lands** | sealed jawnql engine replacing SQLite, IR-first typed query core with SQL as a compatibility front-end, per-machine `jawnqld` service, offline leaves (about a month back/forward), dynamic hub selection, concurrent MVCC writers, adaptive compression, cold columnar storage, modular per-crate builds, native JDoc document type, SQLite comparison scorecard, Guide/voice retrieval, native jawncode capabilities and lost/stolen device shun |
 | `docs/roadmap-slices.md` | **complete — 2026-12-24** | IDE Roadmap detail, slice tree, prompts and coding threads: all six phases landed |
 | `docs/agent-teams.md` | **active — Peasantry S1–S11 landed; runtime wake open (2026-12-25)** | dynamic leader/worker teams and the peasantry idle pool around a running agent, non-preemptive realtime messaging (tool-result piggyback plus idle wake, never a mid-turn interrupt), team roster, correlated mailboxes, mixed Zed-MCP + Coding runtime and worker lifecycle; the IDE Teams board adds workers and teams, drags/reassigns, removes idle workers and deletes empty teams over its illustrated village-green drawing; runtime idle wake/tee-fold open under job 00000031 / 00000258 |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
