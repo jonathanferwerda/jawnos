@@ -225,5 +225,16 @@ like($part14, qr/my \$gallery_appt = \(\(\$c->param\('account'\) \/\/ ''\) eq 'g
 	'the reset names the gallery appointment case');
 like($part14, qr/\$relay_params->\{'relay_key'\} = '__president\/gallery_appts' if \$gallery_appt;/,
 	'and gives it the priority relay key so an away peer holds it on the relay queue');
+# The gallery_appts gate governs only this machine's own Music press: a relayed
+# copy (dissemination / targeted remoted / relay_id / source_signatorial) is
+# another machine's play and must be mirrored even when this machine's
+# device-class row says off (the phone's mobile row is off while the house row is on).
+my ($gallery_gate) = $part14 =~ /(my \$gallery_relayed = .*?return \{ 'cv' => 'inapplicable' \};\n\t\})/s;
+ok($gallery_gate, 'the gallery_appts gate is one block');
+like($gallery_gate // '', qr/\$c->param\('remoted'\)/, 'a targeted relay is recognised as relayed');
+like($gallery_gate // '', qr/\$c->param\('dissemination'\)/, 'a disseminated relay is recognised as relayed');
+like($gallery_gate // '', qr/\$c->param\('relay_id'\)/, 'a gossip relay is recognised as relayed');
+like($gallery_gate // '', qr/\$c->param\('source_signatorial'\)/, 'a peer-signed relay is recognised as relayed');
+like($gallery_gate // '', qr/if \(!\$gallery_relayed &&/, 'and only a local press is refused when the setting is off');
 
 done_testing();

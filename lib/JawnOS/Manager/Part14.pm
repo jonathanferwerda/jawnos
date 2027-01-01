@@ -61,7 +61,15 @@ our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal
 
 sub manager_reset($c) {
 
-	if (($c->param('account') eq 'gallery' && &subs::setting_grabber({ app => 'me', setting => 'gallery_appts' }) eq 'off' )) {
+	# A relayed copy is another machine's press, already judged by its own
+	# gallery_appts setting: this machine mirrors it whatever its own device-class
+	# row says (a phone's mobile row is off while the house row is on, and that
+	# used to drop every relayed play, stop and played mark).
+	my $gallery_relayed = (($c->param('remoted') // '') eq 'yes'
+		|| ($c->param('dissemination') // '') eq 'yes'
+		|| ($c->param('relay_id') // '') ne ''
+		|| ($c->param('source_signatorial') // '') ne '') ? 1 : 0;
+	if (!$gallery_relayed && ($c->param('account') eq 'gallery' && &subs::setting_grabber({ app => 'me', setting => 'gallery_appts' }) eq 'off' )) {
 		return { 'cv' => 'inapplicable' };
 	}
 	my $timestamp = &timestamp_adjuster($c);

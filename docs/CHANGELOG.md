@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8367 - gallery_appts: relayed music plays mirror on a peer whose device-class row is off The gallery_appts gate in manager_reset read the receiving machine's device-class setting, so a phone whose mobile row is off (while the house row is on) dropped every relayed gallery=gallery request from the laptop, including the music stop; its appointment stayed open with server_time frozen at the played mark. Exempt relayed/disseminated requests from the gate so only a local press is refused; update docs/sync-transport.md. Tests: t/2094-appointment-restore-relay.t and the 44-test gate. Jawn-Job: 00001089
 - v0.1.8366 - jawnql S9: migrate second batch of script DBI callers onto JawnOS::DB (job 00000954)
 - v0.1.8365 - jawnql slice 13: close child 00001029 (program execution, policy dispatch, wire ops verified; native retrieval via 00001041)
 

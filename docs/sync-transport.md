@@ -91,6 +91,9 @@ app measures, NFC actions, the padlock opens, the utility controller schedule,
 and alarm edits. Gallery appointments (account gallery: music plays, including the
 `played` mark) use the same priority queue under the relay key
 `__president/gallery_appts`, so an away peer receives the play when it returns.
+The gate that keeps a machine's own Music app from filing a gallery appointment
+when its `gallery_appts` setting is off applies only to a local press: a relayed
+copy is mirrored whatever the receiving machine's device-class row says.
 A change to one of these is sent to every active peer now; for
 a peer that is inactive, or whose send failed, the same request is held on the
 headless relay queue (`__president/remote_relay_queue`, local to the machine
