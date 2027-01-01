@@ -1,0 +1,10 @@
+[package]
+name = "j-hal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J HAL: x86_64 port I/O, control-register, timer and interrupt primitives used by j-core (no_std, no dependencies)"
+
+[lib]
+name = "j_hal"
+crate-type = ["rlib"]

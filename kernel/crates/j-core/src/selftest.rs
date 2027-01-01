@@ -1,0 +1,816 @@
+//! Slice 1 in-kernel self-tests, run at boot under QEMU before the kernel idles.
+//!
+//! Each check prints `J: selftest <name> ok` or `J: selftest <name> FAIL ...`,
+//! and the run ends with `J: selftest done passed=N failed=M`, which
+//! `scripts/j_kernel.pl --selftest` and `t/2345-j-kernel-slice1.t` wait for.
+//!
+//! The policy, frame, paging, IPC and ELF checks are synchronous and
+//! deterministic; `preempt` enables the PIT timer and real kernel threads to
+//! prove RT preemption, weighted share, touch-lease decay and bottom-up
+//! shedding on the real scheduler.
+use core::ptr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use crate::arch;
+use crate::elf::{load_elf, ElfError};
+use crate::frame::{FrameAllocator, FRAME_SIZE};
+use crate::ipc::{Ipc, IpcError, RIGHT_RECV, RIGHT_SEND};
+use crate::paging::{AddressSpace, PTE_NX, PTE_USER, PTE_WRITE};
+use crate::priority::{self, LoadSnapshot, TouchLease};
+use crate::sched::{self, Sched, ThreadState};
+
+static mut SMALL_FRAMES: FrameAllocator = FrameAllocator::new();
+
+struct Report {
+	passed: u32,
+	failed: u32,
+}
+
+impl Report {
+	fn new() -> Report {
+		Report { passed: 0, failed: 0 }
+	}
+
+	fn record(&mut self, name: &str, result: Result<(), &'static str>) {
+		use core::fmt::Write;
+		match result {
+			Ok(()) => {
+				self.passed += 1;
+				let _ = writeln!(crate::serial::Console, "J: selftest {} ok", name);
+			}
+			Err(why) => {
+				self.failed += 1;
+				let _ = writeln!(crate::serial::Console, "J: selftest {} FAIL {}", name, why);
+			}
+		}
+	}
+
+	fn finish(self) {
+		use core::fmt::Write;
+		let _ = writeln!(
+			crate::serial::Console,
+			"J: selftest done passed={} failed={}",
+			self.passed, self.failed
+		);
+	}
+}
+
+/// Run every slice-1 self-test in order and print the summary.
+pub fn run_all() {
+	let mut report = Report::new();
+	report.record("frame", test_frame());
+	report.record("paging", test_paging());
+	report.record("priority", test_priority());
+	report.record("sched_policy", test_sched_policy());
+	report.record("ipc", test_ipc());
+	report.record("elf", test_elf());
+	report.record("preempt", test_preempt());
+	report.finish();
+}
+
+// --- frames -----------------------------------------------------------------
+
+fn test_frame() -> Result<(), &'static str> {
+	let frames = crate::frame::global();
+	let before = frames.free_count();
+	if before < 8 {
+		return Err("too few free frames");
+	}
+	let a = frames.alloc().ok_or("alloc a")?;
+	let b = frames.alloc().ok_or("alloc b")?;
+	let c = frames.alloc().ok_or("alloc c")?;
+	if a & (FRAME_SIZE - 1) != 0 || b & (FRAME_SIZE - 1) != 0 || c & (FRAME_SIZE - 1) != 0 {
+		return Err("unaligned frame");
+	}
+	if a == b || b == c || a == c {
+		return Err("duplicate frame");
+	}
+	if !frames.contains(a) {
+		return Err("outside region");
+	}
+	if frames.is_allocated(a) != Some(true) {
+		return Err("bitmap not set");
+	}
+	unsafe {
+		ptr::write_volatile(a as *mut u64, 0x1234_5678_9ABC_DEF0);
+		if ptr::read_volatile(a as *const u64) != 0x1234_5678_9ABC_DEF0 {
+			return Err("frame not readable");
+		}
+	}
+	if frames.free(b).is_err() {
+		return Err("free b");
+	}
+	if frames.free(b).is_ok() {
+		return Err("double free accepted");
+	}
+	let d = frames.alloc().ok_or("realloc")?;
+	if d != b {
+		return Err("freed frame not reused");
+	}
+	if frames.free(a).is_err() || frames.free(c).is_err() || frames.free(d).is_err() {
+		return Err("free a/c/d");
+	}
+	if frames.free_count() != before {
+		return Err("frame leak");
+	}
+
+	// A small isolated allocator pins capacity, contiguous runs and OOB checks.
+	let small = unsafe { &mut *ptr::addr_of_mut!(SMALL_FRAMES) };
+	small.init(0x10_0000, FRAME_SIZE * 4);
+	let mut addrs = [0u64; 4];
+	for slot in addrs.iter_mut() {
+		*slot = small.alloc().ok_or("small alloc")?;
+	}
+	if small.alloc().is_some() {
+		return Err("over-allocated capacity");
+	}
+	if small.free(addrs[1]).is_err() {
+		return Err("small free");
+	}
+	if small.alloc() != Some(addrs[1]) {
+		return Err("small reuse");
+	}
+	if small.free(0x10_0000 + FRAME_SIZE * 9).is_ok() {
+		return Err("out-of-range free accepted");
+	}
+	if small.alloc_contiguous(5).is_some() {
+		return Err("contiguous over-alloc accepted");
+	}
+	Ok(())
+}
+
+// --- paging -----------------------------------------------------------------
+
+fn test_paging() -> Result<(), &'static str> {
+	let frames = crate::frame::global();
+	let mut a = AddressSpace::new(frames).map_err(|_| "space a")?;
+	let mut b = AddressSpace::new(frames).map_err(|_| "space b")?;
+	let fa = frames.alloc_zeroed().ok_or("frame a")?;
+	let fb = frames.alloc_zeroed().ok_or("frame b")?;
+	let va = 0x0000_0080_0000_4000u64; // PML4 slot 1, away from the identity map
+	if a.map_page(frames, va, fa, PTE_WRITE | PTE_USER).is_err() {
+		return Err("map a");
+	}
+	if b.map_page(frames, va, fb, PTE_WRITE).is_err() {
+		return Err("map b");
+	}
+	if a.translate(va) != Some(fa) || b.translate(va) != Some(fb) {
+		return Err("translate");
+	}
+	if a.translate(va + FRAME_SIZE).is_some() {
+		return Err("unmapped page translates");
+	}
+	let (_, flags_a) = a.translate_flags(va).ok_or("flags a")?;
+	let (_, flags_b) = b.translate_flags(va).ok_or("flags b")?;
+	if flags_a & PTE_USER == 0 || flags_b & PTE_USER != 0 {
+		return Err("permission flags");
+	}
+	unsafe {
+		ptr::write_volatile(fa as *mut u64, 0xAAAA_0000);
+		ptr::write_volatile(fb as *mut u64, 0xBBBB_0000);
+		if ptr::read_volatile(fa as *const u64) != 0xAAAA_0000
+			|| ptr::read_volatile(fb as *const u64) != 0xBBBB_0000
+		{
+			return Err("address-space isolation");
+		}
+	}
+	if a.map_page(frames, va, fa, PTE_WRITE).is_ok() {
+		return Err("duplicate map accepted");
+	}
+	if a.map_page(frames, va + 1, fa, PTE_WRITE).is_ok() {
+		return Err("unaligned map accepted");
+	}
+	if a.unmap_page(va) != Ok(fa) {
+		return Err("unmap");
+	}
+	if a.translate(va).is_some() || b.translate(va) != Some(fb) {
+		return Err("unmap isolation");
+	}
+	if a.unmap_page(va).is_ok() {
+		return Err("double unmap accepted");
+	}
+
+	// Kernel identity map: 2 MiB pages, low 4 GiB, and shareable into a space.
+	let kroot = unsafe { j_hal::x86::read_cr3() };
+	let kernel = AddressSpace::from_root(kroot);
+	if kernel.translate(0x10_0000) != Some(0x10_0000) {
+		return Err("kernel identity low");
+	}
+	if kernel.translate(0x8000_0000) != Some(0x8000_0000) {
+		return Err("kernel identity high");
+	}
+	let mut shared = AddressSpace::new(frames).map_err(|_| "space shared")?;
+	shared.share_kernel_half(kroot);
+	if shared.translate(0x20_0000) != Some(0x20_0000) {
+		return Err("shared kernel half");
+	}
+	if shared.translate(va).is_some() {
+		return Err("shared space leaked user mapping");
+	}
+	Ok(())
+}
+
+// --- priority ---------------------------------------------------------------
+
+fn test_priority() -> Result<(), &'static str> {
+	if priority::weight(priority::PRIO_HOUSE) != 1024 {
+		return Err("house weight");
+	}
+	if priority::weight(priority::PRIO_TOUCH) != 4096 {
+		return Err("touch weight");
+	}
+	if priority::weight(priority::PRIO_VISIBLE) != 2048 {
+		return Err("visible weight");
+	}
+	if priority::weight(priority::PRIO_AGENT) != 256 {
+		return Err("agent weight");
+	}
+	if priority::weight(priority::PRIO_BATCH) != 64 {
+		return Err("batch weight");
+	}
+	if priority::weight(priority::PRIO_IDLE) != 16 {
+		return Err("idle weight");
+	}
+	if priority::weight(priority::PRIO_DEFERRED) != 4 {
+		return Err("deferred weight");
+	}
+	if priority::weight(priority::PRIO_KERNEL) != 16_384 {
+		return Err("rt weight");
+	}
+	if priority::band(25) != priority::BAND_VISIBLE || priority::grade(25) != 5 {
+		return Err("band/grade");
+	}
+	if !priority::is_rt(5) || priority::is_rt(10) {
+		return Err("is_rt");
+	}
+	let mut lease = TouchLease::NONE;
+	lease.grant(priority::PRIO_TOUCH, 0, priority::TOUCH_LEASE_TICKS);
+	if lease.effective(priority::PRIO_AGENT, 0) != priority::PRIO_TOUCH {
+		return Err("lease grant");
+	}
+	if lease.effective(priority::PRIO_AGENT, 199) != priority::PRIO_TOUCH {
+		return Err("lease early expiry");
+	}
+	if !lease.expire(200) {
+		return Err("lease did not expire");
+	}
+	if lease.effective(priority::PRIO_AGENT, 200) != priority::PRIO_AGENT {
+		return Err("lease did not decay");
+	}
+	if lease.expire(201) {
+		return Err("lease expired twice");
+	}
+	let mut snap = LoadSnapshot::EMPTY;
+	snap.add(priority::PRIO_TOUCH);
+	snap.add(priority::PRIO_HOUSE);
+	snap.add(priority::PRIO_AGENT);
+	if snap.total_weight != 4096 + 1024 + 256 {
+		return Err("load total");
+	}
+	if snap.interactive_weight() != 4096 + 1024 {
+		return Err("load interactive");
+	}
+	if snap.background_weight() != 256 {
+		return Err("load background");
+	}
+	if snap.load_milli() != 5376 * 1000 / priority::LOAD_UNIT {
+		return Err("load milli");
+	}
+	let cap = priority::capacity_weight(1);
+	if cap != 1024 {
+		return Err("capacity");
+	}
+	if !priority::should_shed(1024, cap, priority::BAND_AGENT) {
+		return Err("shed agent at full");
+	}
+	if priority::should_shed(1024, cap, priority::BAND_HOUSE) {
+		return Err("shed house at full");
+	}
+	if priority::should_shed(768, cap, priority::BAND_AGENT) {
+		return Err("shed agent at 3/4");
+	}
+	if !priority::should_shed(768, cap, priority::BAND_BATCH) {
+		return Err("shed batch at 3/4");
+	}
+	if priority::should_shed(512, cap, priority::BAND_BATCH) {
+		return Err("shed batch at 1/2");
+	}
+	if !priority::should_shed(512, cap, priority::BAND_IDLE) {
+		return Err("shed idle at 1/2");
+	}
+	if priority::should_shed(256, cap, priority::BAND_IDLE) {
+		return Err("shed idle at 1/4");
+	}
+	if !priority::should_shed(256, cap, priority::BAND_DEFERRED) {
+		return Err("shed deferred at 1/4");
+	}
+	if priority::should_shed(0, cap, priority::BAND_DEFERRED) {
+		return Err("shed while idle");
+	}
+	Ok(())
+}
+
+// --- scheduler policy simulation -------------------------------------------
+
+fn sim_entry() {}
+
+fn sim_ticks(s: &mut Sched, ticks: u64) {
+	let mut dummy: u64 = 0;
+	let frame = &mut dummy as *mut u64;
+	for _ in 0..ticks {
+		let _ = s.on_tick(frame);
+	}
+}
+
+fn test_sched_policy() -> Result<(), &'static str> {
+	// Weighted fair share: Touch (4096) vs House (1024) = 4:1.
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let touch = s
+		.spawn_simulated(sim_entry, priority::PRIO_TOUCH, 1)
+		.ok_or("sim spawn touch")?;
+	sim_ticks(&mut s, 100);
+	let main_ticks = s.threads[0].cpu_ticks;
+	let touch_ticks = s.threads[touch].cpu_ticks;
+	if main_ticks + touch_ticks != 100 {
+		return Err("tick accounting");
+	}
+	if touch_ticks < 60 || main_ticks == 0 || touch_ticks <= main_ticks * 2 {
+		return Err("weighted share touch/house");
+	}
+
+	// RT band runs ahead of weighted work.
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let rt = s
+		.spawn_simulated(sim_entry, priority::PRIO_MEDIA_RT, 1)
+		.ok_or("sim spawn rt")?;
+	let house = s
+		.spawn_simulated(sim_entry, priority::PRIO_HOUSE, 2)
+		.ok_or("sim spawn house")?;
+	sim_ticks(&mut s, 20);
+	if s.threads[rt].cpu_ticks < 18 {
+		return Err("rt not ahead");
+	}
+	if s.threads[house].cpu_ticks != 0 {
+		return Err("weighted thread ran during rt");
+	}
+
+	// Interactive demand sheds Agents/Batch/Idle bottom-up.
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let touch = s
+		.spawn_simulated(sim_entry, priority::PRIO_TOUCH, 1)
+		.ok_or("sim spawn touch")?;
+	let agent = s
+		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 2)
+		.ok_or("sim spawn agent")?;
+	let batch = s
+		.spawn_simulated(sim_entry, priority::PRIO_BATCH, 3)
+		.ok_or("sim spawn batch")?;
+	let idle = s
+		.spawn_simulated(sim_entry, priority::PRIO_IDLE, 4)
+		.ok_or("sim spawn idle")?;
+	sim_ticks(&mut s, 100);
+	if s.threads[touch].cpu_ticks == 0 {
+		return Err("touch starved");
+	}
+	if s.threads[agent].cpu_ticks != 0
+		|| s.threads[batch].cpu_ticks != 0
+		|| s.threads[idle].cpu_ticks != 0
+	{
+		return Err("background not shed under touch load");
+	}
+
+	// Quiet box: background gets weighted share (Agent 256 vs Batch 64).
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_AGENT);
+	let agent2 = s
+		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 2)
+		.ok_or("sim spawn agent2")?;
+	let batch = s
+		.spawn_simulated(sim_entry, priority::PRIO_BATCH, 3)
+		.ok_or("sim spawn batch")?;
+	sim_ticks(&mut s, 100);
+	let agent_ticks = s.threads[agent2].cpu_ticks;
+	let batch_ticks = s.threads[batch].cpu_ticks;
+	if agent_ticks == 0 || batch_ticks == 0 || agent_ticks <= batch_ticks {
+		return Err("background share");
+	}
+
+	// A touch lease raises an agent to Touch, then decays to its base band.
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let agent = s
+		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 1)
+		.ok_or("sim spawn agent")?;
+	if !s.grant_touch(agent, priority::PRIO_TOUCH, 10) {
+		return Err("grant touch");
+	}
+	if s.threads[agent].effective_priority != priority::PRIO_TOUCH
+		|| s.threads[agent].weight != 4096
+	{
+		return Err("lease raise");
+	}
+	sim_ticks(&mut s, 11);
+	if s.threads[agent].effective_priority != priority::PRIO_AGENT
+		|| s.threads[agent].weight != 256
+	{
+		return Err("lease decay");
+	}
+	Ok(())
+}
+
+// --- capability IPC ---------------------------------------------------------
+
+fn test_ipc() -> Result<(), &'static str> {
+	let mut ipc = Ipc::new();
+	// A (process 0) owns the bootstrap endpoint ep1 and the reply endpoint ep3.
+	let (ep1, a_ep1) = ipc.create_endpoint(0).map_err(|_| "create ep1")?;
+	let (ep3, a_ep3) = ipc.create_endpoint(0).map_err(|_| "create ep3")?;
+	let b_recv = ipc.grant(0, a_ep1, 1, RIGHT_RECV).map_err(|_| "grant b recv")?;
+	if ipc.capability_count(1) != 1 {
+		return Err("unexpected B capability count");
+	}
+	// A sends a capability to ep3 (SEND only) with a message on ep1.
+	if ipc
+		.send_cap(0, a_ep1, [0x1111, 0x2222, 0x3333], a_ep3, RIGHT_SEND)
+		.is_err()
+	{
+		return Err("send_cap");
+	}
+	let got = ipc.recv(1, b_recv).map_err(|_| "b recv")?;
+	if got.words != [0x1111, 0x2222, 0x3333] {
+		return Err("payload mismatch");
+	}
+	let b_send = got.cap_handle.ok_or("no delegated capability")?;
+	if ipc.rights_of(1, b_send) != Some(RIGHT_SEND) {
+		return Err("delegated rights not clipped");
+	}
+	// B cannot receive on the send-only handle, nor grant it onward.
+	if ipc.recv(1, b_send) != Err(IpcError::RightsDenied) {
+		return Err("recv on send-only handle");
+	}
+	if ipc.grant(1, b_send, 2, RIGHT_SEND) != Err(IpcError::RightsDenied) {
+		return Err("grant without RIGHT_GRANT");
+	}
+	// B sends "pong" on the delegated capability; A receives on its own handle.
+	if ipc.send(1, b_send, [0xAAAA, 0xBBBB, 0xCCCC]).is_err() {
+		return Err("b send on delegated cap");
+	}
+	let pong = ipc.recv(0, a_ep3).map_err(|_| "a recv pong")?;
+	if pong.words != [0xAAAA, 0xBBBB, 0xCCCC] {
+		return Err("pong payload mismatch");
+	}
+	// No ambient authority: process 2 holds no handles.
+	if ipc.send(2, 0, [0; 3]) != Err(IpcError::InvalidCapability) {
+		return Err("ambient send accepted");
+	}
+	if ipc.recv(2, 0) != Err(IpcError::InvalidCapability) {
+		return Err("ambient recv accepted");
+	}
+	// Rights: B cannot send on a receive-only handle.
+	if ipc.send(1, b_recv, [0; 3]) != Err(IpcError::RightsDenied) {
+		return Err("send on recv-only handle");
+	}
+	// Bounded queue.
+	for i in 0..4u64 {
+		if ipc.send(0, a_ep1, [i, 0, 0]).is_err() {
+			return Err("queue fill");
+		}
+	}
+	if ipc.send(0, a_ep1, [9, 0, 0]) != Err(IpcError::QueueFull) {
+		return Err("queue overflow accepted");
+	}
+	// Destroying ep3 revokes every handle to it.
+	if ipc.destroy_endpoint(ep3).is_err() {
+		return Err("destroy ep3");
+	}
+	if ipc.send(1, b_send, [0; 3]) != Err(IpcError::InvalidCapability) {
+		return Err("revoked capability still usable");
+	}
+	// A closed handle is invalid too.
+	if ipc.close(0, a_ep1).is_err() {
+		return Err("close");
+	}
+	if ipc.recv(0, a_ep1) != Err(IpcError::InvalidCapability) {
+		return Err("closed capability usable");
+	}
+	let _ = ep1;
+	Ok(())
+}
+
+// --- ELF64 loader -----------------------------------------------------------
+
+fn put_u16(buf: &mut [u8], at: usize, value: u16) {
+	buf[at] = value as u8;
+	buf[at + 1] = (value >> 8) as u8;
+}
+
+fn put_u32(buf: &mut [u8], at: usize, value: u32) {
+	for i in 0..4 {
+		buf[at + i] = (value >> (8 * i)) as u8;
+	}
+}
+
+fn put_u64(buf: &mut [u8], at: usize, value: u64) {
+	for i in 0..8 {
+		buf[at + i] = (value >> (8 * i)) as u8;
+	}
+}
+
+fn build_test_elf() -> [u8; 0x100] {
+	let mut buf = [0u8; 0x100];
+	buf[0] = 0x7F;
+	buf[1] = b'E';
+	buf[2] = b'L';
+	buf[3] = b'F';
+	buf[4] = 2; // ELFCLASS64
+	buf[5] = 1; // little endian
+	buf[6] = 1; // version
+	put_u16(&mut buf, 16, 2); // ET_EXEC
+	put_u16(&mut buf, 18, 62); // EM_X86_64
+	put_u64(&mut buf, 24, 0x40_0000); // entry
+	put_u64(&mut buf, 32, 64); // e_phoff
+	put_u16(&mut buf, 52, 64); // e_ehsize
+	put_u16(&mut buf, 54, 56); // e_phentsize
+	put_u16(&mut buf, 56, 2); // e_phnum
+	// PT_LOAD 1: RX code at 0x400000, file offset 0xC0, 4 bytes, 1 page.
+	put_u32(&mut buf, 64, 1);
+	put_u32(&mut buf, 68, 1 | 4); // PF_X | PF_R
+	put_u64(&mut buf, 72, 0xC0);
+	put_u64(&mut buf, 80, 0x40_0000);
+	put_u64(&mut buf, 96, 4);
+	put_u64(&mut buf, 104, 4096);
+	put_u64(&mut buf, 112, 0x1000);
+	// PT_LOAD 2: RW data at 0x401000, file offset 0xD0, 8 bytes, 2 pages.
+	put_u32(&mut buf, 120, 1);
+	put_u32(&mut buf, 124, 2 | 4); // PF_W | PF_R
+	put_u64(&mut buf, 128, 0xD0);
+	put_u64(&mut buf, 136, 0x401000);
+	put_u64(&mut buf, 152, 8);
+	put_u64(&mut buf, 160, 8192);
+	put_u64(&mut buf, 168, 0x1000);
+	buf[0xC0] = 0x90;
+	buf[0xC1] = 0x90;
+	buf[0xC2] = 0xC3;
+	buf[0xC3] = 0xCC;
+	put_u64(&mut buf, 0xD0, 0x1122_3344_5566_7788);
+	buf
+}
+
+fn test_elf() -> Result<(), &'static str> {
+	let buf = build_test_elf();
+	let image = &buf[..0xD8];
+	let frames = crate::frame::global();
+	let mut space = AddressSpace::new(frames).map_err(|_| "elf space")?;
+	let loaded = load_elf(frames, &mut space, image, true).map_err(|e| match e {
+		ElfError::TooSmall => "elf too small",
+		ElfError::BadFormat => "elf bad format",
+		ElfError::BadHeader => "elf bad header",
+		ElfError::BadSegment => "elf bad segment",
+		ElfError::MapFailed => "elf map failed",
+	})?;
+	if loaded.entry != 0x40_0000 || loaded.pages != 3 {
+		return Err("elf entry/pages");
+	}
+	if loaded.start != 0x40_0000 || loaded.end != 0x40_3000 {
+		return Err("elf range");
+	}
+	let code_phys = space.translate(0x40_0000).ok_or("code unmapped")?;
+	let (_, code_flags) = space.translate_flags(0x40_0000).ok_or("code flags")?;
+	if code_flags & PTE_USER == 0 || code_flags & PTE_WRITE != 0 || code_flags & PTE_NX != 0 {
+		return Err("code permissions");
+	}
+	unsafe {
+		if ptr::read_volatile(code_phys as *const u8) != 0x90 {
+			return Err("code bytes");
+		}
+	}
+	let data_phys = space.translate(0x40_1000).ok_or("data unmapped")?;
+	let (_, data_flags) = space.translate_flags(0x40_1000).ok_or("data flags")?;
+	if data_flags & PTE_WRITE == 0 || data_flags & PTE_NX == 0 || data_flags & PTE_USER == 0 {
+		return Err("data permissions");
+	}
+	unsafe {
+		if ptr::read_volatile(data_phys as *const u64) != 0x1122_3344_5566_7788 {
+			return Err("data bytes");
+		}
+	}
+	let tail_phys = space.translate(0x40_2000).ok_or("bss page unmapped")?;
+	unsafe {
+		if ptr::read_volatile(tail_phys as *const u8) != 0 {
+			return Err("bss page not zeroed");
+		}
+	}
+	// Bad magic, truncated image and out-of-bounds segment are refused.
+	let mut bad = build_test_elf();
+	bad[0] = 0;
+	let mut other = AddressSpace::new(frames).map_err(|_| "elf bad space")?;
+	if load_elf(frames, &mut other, &bad[..0xD8], true) != Err(ElfError::BadFormat) {
+		return Err("bad magic accepted");
+	}
+	if load_elf(frames, &mut other, &buf[..10], true) != Err(ElfError::TooSmall) {
+		return Err("truncated image accepted");
+	}
+	let mut oob = build_test_elf();
+	put_u64(&mut oob, 96, 0x1000); // seg1 filesz runs past the image
+	if load_elf(frames, &mut other, &oob[..0xD8], true) != Err(ElfError::BadSegment) {
+		return Err("out-of-bounds segment accepted");
+	}
+	if other.translate(0x40_0000).is_some() {
+		return Err("failed load left mappings");
+	}
+	Ok(())
+}
+
+// --- real preemption --------------------------------------------------------
+
+static STOP_HOUSE: AtomicBool = AtomicBool::new(false);
+static HOUSE_CNT: AtomicU64 = AtomicU64::new(0);
+static STOP_HOUSE2: AtomicBool = AtomicBool::new(false);
+static HOUSE2_CNT: AtomicU64 = AtomicU64::new(0);
+static STOP_TOUCH: AtomicBool = AtomicBool::new(false);
+static TOUCH_CNT: AtomicU64 = AtomicU64::new(0);
+static STOP_TOUCH2: AtomicBool = AtomicBool::new(false);
+static TOUCH2_CNT: AtomicU64 = AtomicU64::new(0);
+static STOP_AGENT: AtomicBool = AtomicBool::new(false);
+static AGENT_CNT: AtomicU64 = AtomicU64::new(0);
+static STOP_BATCH: AtomicBool = AtomicBool::new(false);
+static BATCH_CNT: AtomicU64 = AtomicU64::new(0);
+static RT_HOUSE_ID: AtomicU64 = AtomicU64::new(0);
+static RT_END: AtomicU64 = AtomicU64::new(0);
+static RT_HOUSE_DELTA: AtomicU64 = AtomicU64::new(u64::MAX);
+
+macro_rules! spinner {
+	($name:ident, $stop:ident, $cnt:ident) => {
+		fn $name() {
+			while !$stop.load(Ordering::Relaxed) {
+				$cnt.fetch_add(1, Ordering::Relaxed);
+				core::hint::spin_loop();
+			}
+		}
+	};
+}
+spinner!(house_thread, STOP_HOUSE, HOUSE_CNT);
+spinner!(house2_thread, STOP_HOUSE2, HOUSE2_CNT);
+spinner!(touch_thread, STOP_TOUCH, TOUCH_CNT);
+spinner!(touch2_thread, STOP_TOUCH2, TOUCH2_CNT);
+spinner!(agent_thread, STOP_AGENT, AGENT_CNT);
+spinner!(batch_thread, STOP_BATCH, BATCH_CNT);
+
+fn rt_thread() {
+	let house_id = RT_HOUSE_ID.load(Ordering::Relaxed) as usize;
+	let before = {
+		let s = sched::sched();
+		s.threads[house_id].cpu_ticks
+	};
+	let end = RT_END.load(Ordering::Relaxed);
+	while sched::now_tick() < end {
+		core::hint::spin_loop();
+	}
+	let after = {
+		let s = sched::sched();
+		s.threads[house_id].cpu_ticks
+	};
+	RT_HOUSE_DELTA.store(after.wrapping_sub(before), Ordering::Relaxed);
+}
+
+fn wait_done(id: usize, limit_ticks: u64) -> bool {
+	let start = sched::now_tick();
+	loop {
+		let state = {
+			let s = sched::sched();
+			unsafe { core::ptr::read_volatile(core::ptr::addr_of!(s.threads[id].state)) }
+		};
+		if state == ThreadState::Done {
+			return true;
+		}
+		if sched::now_tick() >= start + limit_ticks {
+			return false;
+		}
+		let next = (sched::now_tick() + 3).min(start + limit_ticks);
+		sched::sleep_until(next);
+	}
+}
+
+fn test_preempt() -> Result<(), &'static str> {
+	sched::sched().init_main(priority::PRIO_HOUSE);
+	arch::init_interrupts();
+	let spin_start = sched::now_tick();
+	let mut guard = 0u64;
+	while sched::now_tick() == spin_start && guard < 50_000_000 {
+		guard += 1;
+		core::hint::spin_loop();
+	}
+	if sched::now_tick() == spin_start {
+		return Err("timer interrupt never fired");
+	}
+
+	// Phase A: RT preempts a running House thread for its whole window.
+	STOP_HOUSE.store(false, Ordering::Relaxed);
+	HOUSE_CNT.store(0, Ordering::Relaxed);
+	let house = sched::sched()
+		.spawn(house_thread, priority::PRIO_HOUSE, 1)
+		.ok_or("spawn house")?;
+	sched::sleep_until(sched::now_tick() + 5);
+	if sched::sched().threads[house].cpu_ticks == 0 {
+		return Err("house never ran");
+	}
+	RT_HOUSE_ID.store(house as u64, Ordering::Relaxed);
+	let rt_end = sched::now_tick() + 15;
+	RT_END.store(rt_end, Ordering::Relaxed);
+	RT_HOUSE_DELTA.store(u64::MAX, Ordering::Relaxed);
+	let rt = sched::sched()
+		.spawn(rt_thread, priority::PRIO_MEDIA_RT, 1)
+		.ok_or("spawn rt")?;
+	sched::sleep_until(rt_end + 2);
+	if !wait_done(rt, 30) {
+		return Err("rt thread stuck");
+	}
+	let rt_ticks = sched::sched().threads[rt].cpu_ticks;
+	if rt_ticks < 10 {
+		return Err("rt did not run continuously");
+	}
+	let delta = RT_HOUSE_DELTA.load(Ordering::Relaxed);
+	if delta != u64::MAX && delta > 1 {
+		return Err("house ran during rt");
+	}
+	STOP_HOUSE.store(true, Ordering::Relaxed);
+	if !wait_done(house, 30) {
+		return Err("house thread stuck");
+	}
+	if HOUSE_CNT.load(Ordering::Relaxed) == 0 {
+		return Err("house counter zero");
+	}
+
+	// Phase B: Touch (4096) vs House (1024) weighted fair share ≈ 4:1.
+	STOP_TOUCH.store(false, Ordering::Relaxed);
+	STOP_HOUSE2.store(false, Ordering::Relaxed);
+	TOUCH_CNT.store(0, Ordering::Relaxed);
+	HOUSE2_CNT.store(0, Ordering::Relaxed);
+	let touch = sched::sched()
+		.spawn(touch_thread, priority::PRIO_TOUCH, 2)
+		.ok_or("spawn touch")?;
+	let house2 = sched::sched()
+		.spawn(house2_thread, priority::PRIO_HOUSE, 2)
+		.ok_or("spawn house2")?;
+	sched::sleep_until(sched::now_tick() + 80);
+	STOP_TOUCH.store(true, Ordering::Relaxed);
+	STOP_HOUSE2.store(true, Ordering::Relaxed);
+	if !wait_done(touch, 40) || !wait_done(house2, 40) {
+		return Err("weighted threads stuck");
+	}
+	let touch_ticks = sched::sched().threads[touch].cpu_ticks;
+	let house2_ticks = sched::sched().threads[house2].cpu_ticks;
+	if touch_ticks == 0 || house2_ticks == 0 || touch_ticks <= house2_ticks * 2 {
+		return Err("touch/house weighted share");
+	}
+	if TOUCH_CNT.load(Ordering::Relaxed) == 0 || HOUSE2_CNT.load(Ordering::Relaxed) == 0 {
+		return Err("spinner counters zero");
+	}
+
+	// Phase C: Touch demand sheds Agent/Batch; quiet box lets them run 4:1.
+	STOP_TOUCH2.store(false, Ordering::Relaxed);
+	STOP_AGENT.store(false, Ordering::Relaxed);
+	STOP_BATCH.store(false, Ordering::Relaxed);
+	TOUCH2_CNT.store(0, Ordering::Relaxed);
+	AGENT_CNT.store(0, Ordering::Relaxed);
+	BATCH_CNT.store(0, Ordering::Relaxed);
+	let touch2 = sched::sched()
+		.spawn(touch2_thread, priority::PRIO_TOUCH, 3)
+		.ok_or("spawn touch2")?;
+	let agent = sched::sched()
+		.spawn(agent_thread, priority::PRIO_AGENT, 4)
+		.ok_or("spawn agent")?;
+	let batch = sched::sched()
+		.spawn(batch_thread, priority::PRIO_BATCH, 5)
+		.ok_or("spawn batch")?;
+	sched::sleep_until(sched::now_tick() + 60);
+	if sched::sched().threads[agent].cpu_ticks != 0
+		|| sched::sched().threads[batch].cpu_ticks != 0
+	{
+		return Err("agent/batch ran under touch load");
+	}
+	STOP_TOUCH2.store(true, Ordering::Relaxed);
+	if !wait_done(touch2, 40) {
+		return Err("touch2 stuck");
+	}
+	let before_agent = sched::sched().threads[agent].cpu_ticks;
+	let before_batch = sched::sched().threads[batch].cpu_ticks;
+	sched::sleep_until(sched::now_tick() + 60);
+	let agent_delta = sched::sched().threads[agent].cpu_ticks.saturating_sub(before_agent);
+	let batch_delta = sched::sched().threads[batch].cpu_ticks.saturating_sub(before_batch);
+	if agent_delta == 0 || batch_delta == 0 || agent_delta <= batch_delta {
+		return Err("background weighted share");
+	}
+	STOP_AGENT.store(true, Ordering::Relaxed);
+	STOP_BATCH.store(true, Ordering::Relaxed);
+	if !wait_done(agent, 40) || !wait_done(batch, 40) {
+		return Err("background threads stuck");
+	}
+	if sched::sched().switches == 0 {
+		return Err("no context switches observed");
+	}
+	Ok(())
+}

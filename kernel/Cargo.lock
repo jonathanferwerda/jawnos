@@ -16,6 +16,9 @@ dependencies = [
 [[package]]
 name = "j-core"
 version = "0.1.0"
+dependencies = [
+ "j-hal",
+]
 
 [[package]]
 name = "j-fs"
@@ -26,6 +29,10 @@ dependencies = [
 
 [[package]]
 name = "j-grant"
+version = "0.1.0"
+
+[[package]]
+name = "j-hal"
 version = "0.1.0"
 
 [[package]]

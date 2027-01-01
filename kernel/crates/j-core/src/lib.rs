@@ -1,44 +1,72 @@
-//! J kernel core: the product-neutral boot mechanism.
+//! J kernel core: the product-neutral kernel mechanisms.
 //!
-//! Slice 0 owns only what the boot skeleton needs: a COM1 serial console, a
-//! monotonic tick read from the x86_64 time-stamp counter, a panic path that
-//! writes to the console and idles, and the boot loop that prints the banner
-//! and its ticks. No allocator, no drivers and no product code
-//! (`docs/j-kernel.md`).
+//! Slice 0 built the boot skeleton: COM1 serial, the time-stamp tick, the panic
+//! path and the UEFI entry. Slice 1 adds the memory, scheduler and
+//! capability-IPC mechanisms (`docs/j-kernel.md`):
+//!
+//! - `frame` — the physical frame allocator;
+//! - `paging` — four-level page tables, per-process address spaces and the
+//!   kernel identity map;
+//! - `priority` — the J priority number (JPN 0–99), weights, touch leases and
+//!   weighted CPU load;
+//! - `sched` — the preemptive weighted-fair scheduler, RT class and thread
+//!   model;
+//! - `arch` — GDT/IDT/PIC/PIT and the timer/trampoline stubs;
+//! - `ipc` — capability endpoints with no ambient authority;
+//! - `elf` — the ELF64 image loader;
+//! - `selftest` — the boot-time checks the QEMU test asserts.
 #![no_std]
 
+pub mod arch;
 pub mod cpu;
+pub mod elf;
+pub mod frame;
+pub mod ipc;
+pub mod paging;
 pub mod panics;
+pub mod priority;
+pub mod sched;
+pub mod selftest;
 pub mod serial;
 pub mod tick;
 
 use core::fmt::Write;
 
-/// Boot J: initialise the serial console, print the banner, report a few timer
-/// ticks and then idle. Slice 0 has no scheduler yet, so the CPU becomes the
-/// idle loop once the banner and ticks are out.
+/// Boot J without a physical-memory region hint (used by the bare entry and
+/// the slice-0 smoke path). The UEFI boot crate calls `boot_with_region`.
 pub fn boot_main() -> ! {
+	boot_with_region(None)
+}
+
+/// Boot J with the usable physical-memory region the loader found (base,
+/// length). Prints the slice-0 banner and ticks, initialises the frame
+/// allocator and kernel identity map, runs the slice-1 self-tests and idles.
+pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 	serial::init();
 	let _ = writeln!(serial::Console, "J: boot");
 	let mut last = tick::now();
 	let mut count: u32 = 0;
-	loop {
+	while count < tick::TICK_REPORT {
 		let now = tick::now();
 		if now.wrapping_sub(last) >= tick::TICK_CYCLES {
 			last = now;
 			count += 1;
 			let _ = writeln!(serial::Console, "J: tick {}", count);
 		}
-		if count >= tick::TICK_REPORT {
-			idle_forever();
-		}
 		cpu::idle();
 	}
+	match region {
+		Some((base, len)) => frame::global().init(base, len),
+		None => frame::global().init(16 * 1024 * 1024, 32 * 1024 * 1024),
+	}
+	let _kernel_root = paging::install_kernel_identity();
+	selftest::run_all();
+	idle_forever()
 }
 
-/// Park the CPU once slice 0 has printed its banner and ticks.
+/// Park the CPU after boot and its self-tests; the timer may still tick.
 fn idle_forever() -> ! {
 	loop {
-		cpu::idle();
+		j_hal::x86::hlt();
 	}
 }

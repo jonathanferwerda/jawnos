@@ -1,6 +1,7 @@
 # J — the JawnOS kernel. Its own workspace, separate from engine/ so kernel
 # work never touches the userland engines (docs/j-kernel.md). Slice 0 is the
-# boot skeleton: x86_64 UEFI entry, COM1 serial, panic path and a tick.
+# boot skeleton: x86_64 UEFI entry, COM1 serial, panic path and a tick. Slice 1
+# adds the memory, scheduler and capability-IPC mechanisms (j-core + j-hal).
 [workspace]
 resolver = "2"
 members = ["crates/*"]

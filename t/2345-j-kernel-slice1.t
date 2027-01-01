@@ -1,0 +1,166 @@
+# tests-for: kernel/Cargo.toml kernel/Cargo.lock kernel/crates/j-hal/Cargo.toml kernel/crates/j-hal/src/lib.rs kernel/crates/j-hal/src/x86.rs kernel/crates/j-core/Cargo.toml kernel/crates/j-core/src/lib.rs kernel/crates/j-core/src/cpu.rs kernel/crates/j-core/src/tick.rs kernel/crates/j-core/src/arch.rs kernel/crates/j-core/src/frame.rs kernel/crates/j-core/src/paging.rs kernel/crates/j-core/src/priority.rs kernel/crates/j-core/src/sched.rs kernel/crates/j-core/src/ipc.rs kernel/crates/j-core/src/elf.rs kernel/crates/j-core/src/selftest.rs kernel/crates/j-boot/src/main.rs scripts/j_kernel.pl docs/j-kernel.md docs/roadmap.md
+# covers:    J slice 1: the j-hal crate, the physical frame allocator, 4-level
+#            paging and per-process address spaces, the J priority number
+#            scheduler (RT class, weighted fairness, touch leases, shedding
+#            and weighted CPU load), capability IPC, the ELF64 loader and the
+#            QEMU boot-time selftests for isolation, preemption and IPC.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use File::Temp qw(tempdir);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root = abs_path("$FindBin::Bin/..");
+my $script = "$root/scripts/j_kernel.pl";
+
+# --- static contract --------------------------------------------------------
+my $hal_manifest = read_file("$root/kernel/crates/j-hal/Cargo.toml");
+like($hal_manifest, qr/^name = "j-hal"$/m, 'the j-hal crate exists');
+unlike($hal_manifest, qr/^\[dependencies\]/m, 'and has no dependencies');
+my $hal_lib = read_file("$root/kernel/crates/j-hal/src/lib.rs");
+like($hal_lib, qr/^#!\[no_std\]$/m, 'j-hal is no_std');
+my $hal_x86 = read_file("$root/kernel/crates/j-hal/src/x86.rs");
+like($hal_x86, qr/pub unsafe fn outb\(/, 'j-hal exposes port I/O');
+like($hal_x86, qr/pub fn rdtsc\(/, 'and the time-stamp counter');
+like($hal_x86, qr/pub unsafe fn read_cr3\(/, 'and CR3 access');
+like($hal_x86, qr/pub unsafe fn invlpg\(/, 'and TLB invalidation');
+
+my $lib = read_file("$root/kernel/crates/j-core/src/lib.rs");
+like($lib, qr/^pub mod frame;$/m, 'j-core exports the frame allocator');
+like($lib, qr/^pub mod paging;$/m, 'j-core exports paging');
+like($lib, qr/^pub mod priority;$/m, 'j-core exports the J priority module');
+like($lib, qr/^pub mod sched;$/m, 'j-core exports the scheduler');
+like($lib, qr/^pub mod ipc;$/m, 'j-core exports capability IPC');
+like($lib, qr/^pub mod elf;$/m, 'j-core exports the ELF loader');
+like($lib, qr/^pub mod arch;$/m, 'j-core exports the timer/interrupt arch code');
+like($lib, qr/pub fn boot_with_region\(/, 'the boot path takes a physical memory region');
+
+my $frame = read_file("$root/kernel/crates/j-core/src/frame.rs");
+like($frame, qr/pub struct FrameAllocator/, 'the frame allocator is a bitmap over a region');
+like($frame, qr/pub fn alloc\(&mut self\) -> Option<u64>/, 'alloc returns one 4 KiB frame');
+like($frame, qr/pub fn free\(&mut self, addr: u64\)/, 'free returns a frame');
+
+my $paging = read_file("$root/kernel/crates/j-core/src/paging.rs");
+like($paging, qr/pub struct AddressSpace/, 'per-process address spaces exist');
+like($paging, qr/pub fn map_page\(/, 'map_page walks the four-level tables');
+like($paging, qr/pub fn unmap_page\(/, 'unmap_page clears a leaf');
+like($paging, qr/pub fn translate\(/, 'translate resolves a virtual address');
+like($paging, qr/PTE_NX/, 'the page flags include no-execute');
+like($paging, qr/build_kernel_identity/, 'the kernel builds a 2 MiB identity map');
+
+my $priority = read_file("$root/kernel/crates/j-core/src/priority.rs");
+like($priority, qr/pub const MAX_PRIORITY: u8 = 99;/, 'the J priority number is 0–99');
+like($priority, qr/BAND_TOUCH: u8 = 1/, 'the touch band exists');
+like($priority, qr/BAND_AGENT: u8 = 4/, 'the agent band exists');
+like($priority, qr/pub struct TouchLease/, 'touch leases are time limited');
+like($priority, qr/pub fn should_shed\(/, 'bottom-up shedding is a pure rule');
+like($priority, qr/pub struct LoadSnapshot/, 'weighted CPU load is reported per band');
+
+my $sched = read_file("$root/kernel/crates/j-core/src/sched.rs");
+like($sched, qr/pub struct Sched/, 'the scheduler is a fixed thread table');
+like($sched, qr/pub fn pick_next\(/, 'with a JPN-weighted picker');
+like($sched, qr/pub fn grant_touch\(/, 'and a touch lease grant');
+like($sched, qr/FRAME_QWORDS: usize = 20/, 'a kernel context frame is 20 qwords (15 GPRs + 5 CPU words)');
+like($sched, qr/read_volatile/, 'sleep waits read scheduler state with a volatile load');
+
+my $arch = read_file("$root/kernel/crates/j-core/src/arch.rs");
+like($arch, qr/\.global j_isr_timer/, 'the timer ISR stub exists');
+like($arch, qr/\.global j_thread_trampoline/, 'the new-thread trampoline exists');
+like($arch, qr/TIMER_VECTOR: u64 = 0x20/, 'the timer vector is IRQ0 after the PIC remap');
+like($arch, qr/PIT_HZ: u16 = 100/, 'the PIT runs at 100 Hz');
+like($arch, qr/remap_pic/, 'the PIC is remapped');
+like($arch, qr/iretq/, 'the ISR restores a full frame with iretq');
+
+my $ipc = read_file("$root/kernel/crates/j-core/src/ipc.rs");
+like($ipc, qr/pub const RIGHT_SEND: u32/, 'capabilities carry a send right');
+like($ipc, qr/pub const RIGHT_RECV: u32/, 'and a receive right');
+like($ipc, qr/pub const RIGHT_GRANT: u32/, 'and a grant right');
+like($ipc, qr/pub fn create_endpoint\(/, 'endpoints are created with a capability');
+like($ipc, qr/pub fn send_cap\(/, 'messages can carry a capability');
+like($ipc, qr/pub fn recv\(/, 'receive installs a delegated handle');
+like($ipc, qr/pub fn destroy_endpoint\(/, 'destroying an endpoint revokes its handles');
+
+my $elf = read_file("$root/kernel/crates/j-core/src/elf.rs");
+like($elf, qr/const PT_LOAD: u32 = 1;/, 'the ELF loader maps PT_LOAD segments');
+like($elf, qr/pub fn load_elf\(/, 'load_elf maps an ET_EXEC image');
+like($elf, qr/PTE_NX/, 'and applies NX from the program flags');
+
+my $selftest = read_file("$root/kernel/crates/j-core/src/selftest.rs");
+like($selftest, qr/J: selftest done passed=/, 'the selftest reports a summary');
+like($selftest, qr/fn test_preempt\(/, 'including a real timer-preemption test');
+like($selftest, qr/fn test_ipc\(/, 'and a capability IPC test');
+like($selftest, qr/fn test_elf\(/, 'and an ELF loader test');
+
+my $doc = read_file("$root/docs/j-kernel.md");
+like($doc, qr/## 6\. Priority-based CPU load and user-touch classes/, 'the priority design is in the roadmap doc');
+like($doc, qr/### Slice 9 — Priority-based CPU load and user-touch classes/, 'which seeds Slice 9 for the userland mapping');
+like($doc, qr/Slice 1.*in progress/s, 'and records Slice 1 in progress');
+my $roadmap = read_file("$root/docs/roadmap.md");
+like($roadmap, qr/slices 0.{0,4}1 mechanisms built/, 'the roadmap status row names the built slice 1 mechanisms');
+
+my $runner = read_file("$script");
+like($runner, qr/'--selftest'/, 'the runner has a selftest mode');
+like($runner, qr/J: selftest done/, 'which waits for the selftest summary');
+
+# --- the QEMU selftest boot ------------------------------------------------
+sub find_exe {
+	my ($name, @extra) = @_;
+	my @dirs = split /:/, ($ENV{'PATH'} || '');
+	push @dirs, @extra;
+	for my $dir (@dirs) {
+		next unless length $dir;
+		return "$dir/$name" if -x "$dir/$name";
+	}
+	return '';
+}
+
+my $cargo = $ENV{'CARGO'} || find_exe('cargo', "$ENV{'HOME'}/.cargo/bin");
+my $rustc = $ENV{'RUSTC'} || find_exe('rustc', "$ENV{'HOME'}/.cargo/bin");
+my $qemu = $ENV{'QEMU'} || find_exe('qemu-system-x86_64', '/usr/bin');
+my $have_target = 0;
+if (length $rustc) {
+	my $sysroot = `'$rustc' --print sysroot 2>/dev/null`;
+	$sysroot =~ s/\s+\z//;
+	$have_target = 1 if length $sysroot && -d "$sysroot/lib/rustlib/x86_64-unknown-uefi";
+}
+my $ovmf = $ENV{'OVMF'} || '';
+if (!length $ovmf) {
+	for my $path (
+		'/usr/share/ovmf/OVMF.fd',
+		'/usr/share/OVMF/OVMF.fd',
+		'/usr/share/qemu/OVMF.fd',
+	) {
+		if (-f $path) { $ovmf = $path; last; }
+	}
+}
+my $why = '';
+$why ||= 'no cargo toolchain on this machine' unless length $cargo;
+$why ||= 'the x86_64-unknown-uefi target is not installed' unless $have_target;
+$why ||= 'qemu-system-x86_64 is not available' unless length $qemu;
+$why ||= 'no OVMF firmware found' unless length $ovmf;
+
+SKIP: {
+	skip $why, 10 if length $why;
+	my $target_dir = tempdir(CLEANUP => 1);
+	local $ENV{'CARGO_TARGET_DIR'} = $target_dir;
+	local $ENV{'CARGO_BUILD_JOBS'} = 2;
+	my $out = `'$^X' '$script' --selftest --timeout 40 2>&1`;
+	my $code = $? >> 8;
+	is($code, 0, 'the runner boots J and the selftests pass') or diag($out);
+	like($out, qr/^J: selftest frame ok$/m, 'frame allocator self-test passes');
+	like($out, qr/^J: selftest paging ok$/m, 'paging/address-space self-test passes');
+	like($out, qr/^J: selftest priority ok$/m, 'JPN priority/load self-test passes');
+	like($out, qr/^J: selftest sched_policy ok$/m, 'weighted scheduler and shedding self-test passes');
+	like($out, qr/^J: selftest ipc ok$/m, 'capability IPC self-test passes');
+	like($out, qr/^J: selftest elf ok$/m, 'ELF64 loader self-test passes');
+	like($out, qr/^J: selftest preempt ok$/m, 'real timer preemption and touch lease self-test passes');
+	unlike($out, qr/^J: selftest \S+ FAIL/m, 'no selftest failed');
+	like($out, qr/^J: selftest done/m, 'and the run reports completion');
+}
+
+done_testing();

@@ -1,6 +1,6 @@
 # J — the JawnOS kernel, the HAL and the boundary above it
 
-**Status:** planned — hypothetical design note, 2026-12-31; **slice 0 built** (`kernel/`, `scripts/j_kernel.pl`, `t/2344-j-kernel-boot.t`); **not this season**.
+**Status:** planned — hypothetical design note, 2026-12-31; **slices 0–1 mechanisms built** (`kernel/`, `scripts/j_kernel.pl`, `t/2344-j-kernel-boot.t`, `t/2345-j-kernel-slice1.t`; slice 1's ring-3 user-program integration remains); **not this season**.
 **Name:** J — we know J means kernel. Crates and paths use the `j-*` prefix so J stays a display name, not a bare identifier.
 **Single home:** the kernel-mechanism/device-HAL boundary, the OS storage split (seed filesystem +
 JawnQL state store) and media routing below the apps.
@@ -13,7 +13,8 @@ A/B root).
 This note answers a design question raised on 2026-12-31: could JawnOS grow its own kernel and
 stop depending on Linux, add a HAL so its devices run it, use JawnQL as the filesystem, and put the
 video and audio engines in the kernel? It records the boundary decisions and a bounded build
-ladder. No kernel code exists yet; every slice below is proposed.
+ladder. Slices 0 and 1 have their first mechanisms built and tested under QEMU; the
+remaining slices (and the rest of slice 1) are proposed.
 
 ## 1. What is hard
 
@@ -97,7 +98,75 @@ Kernel mechanism vs service:
 - A capture device (camera, mic, screen) is opened through a capability; the privacy filter and
   permissions decide who may receive buffers. The kernel never inspects payloads.
 
-## 6. Honest limits
+## 6. Priority-based CPU load and user-touch classes
+
+J does not treat every runnable thread as equal. Every thread carries one **J priority
+number (JPN), 0–99**: the tens digit is a band (lower number = more urgent) and the units
+digit is the grade inside the band (0 highest, 9 lowest). The number is the single
+priority vocabulary shared by the kernel scheduler and the JawnOS userland mapping, so a
+thread's class does not change meaning at the kernel boundary.
+
+| Band | Name | Who | Base weight |
+| --- | --- | --- | --- |
+| 00–09 | **Mechanism / RT** | kernel threads, IRQ work, driver services; audio/video DMA services at 05 while playing (real-time class) | 16384 |
+| 10–19 | **Touch** | the process the user is touching or waiting on right now: the focused input target, a call, a voice/Guide reply in flight, an interactive WebUI request whose response a person is waiting for | 4096 |
+| 20–29 | **Visible** | on-screen or audible response: the focused app, animation, audio/video playout, a streaming answer | 2048 |
+| 30–39 | **House** | Manager, Websocket, core house services and idle guides | 1024 |
+| 40–49 | **Agents** | Coding, Evaluation, Pen, subagents and other background workers | 256 |
+| 50–59 | **Batch** | land-queue tests, builds, index rebuilds, sync, firmware, audits | 64 |
+| 60–69 | **Idle** | prefetch, cleanup, training, opportunistic rebuilds (run only in spare CPU) | 16 |
+| 70–79 | **Deferred** | parked or advisory work; runs only when promoted or the box is idle | 4 |
+| 80–99 | reserved | future classes | — |
+
+**Weight inside a band.** `weight = base × (10 − grade) / 10`, so a band-10 thread carries
+4× a band-30 thread, 16× a band-40 agent and 64× a band-50 batch worker. One normal
+(house, grade 0) thread is the unit of CPU load.
+
+**Telling user-touched from background.** Base priority comes from the launch manifest
+(service role: kernel, interactive app, house service, agent, batch). It is then adjusted
+by signals the house already owns:
+
+- **Input and focus** from the compositor: a key, pointer or touch event grants the target
+  process a *touch lease* at band 10–19 for about 2 s, renewed on every event; the input
+  path itself stays in the mechanism band so it can never wait behind an app.
+- **Response in flight**: a voice wake word, a Guide turn, or a Manager/Websocket request
+  a person is waiting for holds the lease for the responder and renderer until the reply
+  is out, capped so a stalled request cannot hold Touch forever.
+- **Visible or audible**: the focused window becomes Visible while focused; an app with
+  an audible stream is Visible while playing; hidden apps fall back to House.
+- **Direct agent interaction**: typing in or watching an agent view leases that agent
+  worker to Touch only while the visible response is in flight; the agent's remaining work
+  stays at Agents.
+- **Decay**: when input stops and no response is pending the lease expires and the thread
+  returns to its base band; a hidden background process never keeps a Touch lease.
+- **Explicit pin**: the user may pin a service (a call, a video app) to a band from
+  Configure → System; the pin is a setting, not a per-thread override.
+
+**Who may set it.** Only a holder of the `PRIORITY_GRANT` capability — the input/
+compositor service and the session manager — can raise a process to Touch; a process may
+lower its own band or set its children at spawn, never raise itself. In J the kernel
+applies the lease expiry on the timer tick; no user lease survives beyond its deadline.
+
+**Priority-based CPU load.** Each runnable thread contributes its weight to the weighted
+CPU load, reported per band (`load = Σ weight / (1024 × cpus)`; 1.0 = one house thread).
+The scheduler allocates CPU by weight (weighted fair share inside a band and between
+bands), preempts a lower band immediately when a higher band wakes (touch latency target:
+wake to running in microseconds, one frame for Visible), and runs the RT class (00–09)
+ahead of all weighted work. Under overload it **sheds from the bottom up**: while
+Touch + Visible + House demand fills the box, Deferred, Idle, Batch and then Agents are
+not dispatched and their queued tasks stay queued; when interactive demand drops they
+resume at full idle CPU. A small floor per non-shed band keeps long builds and agents
+advancing when the box is quiet, and no RT stream may pin a core past its admitted budget
+(audio/video services yield their remainder).
+
+**Before J boots (today's Linux userland).** The same JPN runs now through
+`lib/JawnOS/Platform/Process.pm` and `Domain/Process.pm`: band → nice/cgroup weight
+(Mechanism = RT/nice −20, Touch/Visible = negative nice, House = 0, Agents = 10,
+Batch = 15, Idle/Deferred = 19/SCHED_IDLE), the UI/Manager/compositor report touch events
+to hold the lease, and Process Monitor shows the per-band weighted load. The userland
+implementation is Slice 9 below; the kernel scheduler in Slice 1 uses the same numbers.
+
+## 7. Honest limits
 
 - This is a bounded hobby/research ladder, not a plan to replace Linux for arbitrary hardware.
 - No in-kernel codecs, pipelines or product policy; no "kernel reads everything" model.
@@ -108,10 +177,10 @@ Kernel mechanism vs service:
   shrink it.
 - The note is architectural; estimates in section 1 are order-of-magnitude, not commitments.
 
-## 7. Build slices
+## 8. Build slices
 
-The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slice 0 is built;
-the remaining slices are proposed open work.
+The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 0 and 1 are
+built in part; the remaining slices are proposed open work.
 
 ## Kernel hot reload
 
@@ -177,6 +246,8 @@ the smoke test passes.
 ### Slice 1 — Memory, scheduler and capability IPC
 
 **Estimate:** 6w
+
+**Status:** in progress 2027-01-01 — `j-hal` primitives; bitmap physical frame allocator (`frame.rs`), four-level paging and per-process address spaces (`paging.rs`), the JPN scheduler with RT class, weighted fairness, touch leases, bottom-up shedding and weighted CPU load (`priority.rs`, `sched.rs`, `arch.rs`), capability IPC with no ambient authority (`kernel/crates/j-core/src/ipc.rs`), and the ELF64 loader (`elf.rs`). `scripts/j_kernel.pl --selftest` boots QEMU and runs the isolation, preemption and IPC selftests (`t/2345-j-kernel-slice1.t`). Remaining: ring-3 user mode with syscalls, two user programs exchanging capability messages under timer preemption, and SMP.
 
 **Paths:** `kernel/crates/j-core/`, `kernel/crates/j-hal/`
 
@@ -381,3 +452,25 @@ state partition, survives a power-cut injection and syncs to a peer; tests pass.
 Exit: the box boots J from disk to the JawnOS desktop, suspends and resumes, plays
 audio, networks and runs the compositor with measured idle cost at or below the Linux baseline;
 the laptop follows with the rollback kept.
+
+### Slice 9 — Priority-based CPU load and user-touch classes
+
+**Estimate:** 3w
+
+**Paths:** `kernel/crates/j-core/`, `kernel/crates/j-hal/`, `lib/JawnOS/Platform/Process.pm`, `lib/JawnOS/Domain/Process.pm`
+
+- Kernel scheduler policy: assign every thread a JPN 0–99 (band + grade), weighted fair
+  CPU share from the band weight table, RT class (00–09) ahead of weighted work, immediate
+  preemption when a higher band wakes, and bottom-up shedding under overload.
+- Touch leases granted only to a `PRIORITY_GRANT` capability holder (input/compositor and
+  session manager), with kernel-side deadline expiry and a `j_sched_set_priority` syscall.
+- Weighted CPU load accounting per band, readable from a proc-like query for Process Monitor
+  and the kernel console.
+- Userland mapping today: `Platform/Process.pm` and `Domain/Process.pm` map the same JPN to
+  nice/cgroup weights, the UI/Manager/compositor report touch events, and Process Monitor
+  shows the per-band weighted load; tests pin the band table, weight formula and lease decay.
+
+Exit: a touch lease raises the touched process to band 10–19 and decays back to its base
+band on time; under synthetic overload the weighted scheduler sheds Deferred/Idle/Batch then
+Agents while the Touch/Visible response meets its latency target; the J priority table and
+weights are identical in the kernel and the userland mapping; tests pass.

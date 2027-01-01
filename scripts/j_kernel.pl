@@ -1,8 +1,10 @@
 #!/usr/bin/perl
-# J kernel slice 0 runner: build the x86_64 UEFI boot skeleton and boot it
-# under OVMF/QEMU with -serial stdio, capturing the COM1 console. See
-# docs/j-kernel.md slice 0. Exit 0 when the serial output carries both the
-# banner ("J: boot") and the first timer tick ("J: tick 1").
+# J kernel runner: build the x86_64 UEFI image and boot it under OVMF/QEMU
+# with -serial stdio, capturing the COM1 console. See docs/j-kernel.md.
+#   --run       slice-0 smoke: banner ("J: boot") and first timer tick
+#   --selftest  slice-1 self-tests: wait for "J: selftest done" and fail on a FAIL
+#   --build     build only
+# Exit 0 when the requested boot contract holds.
 use strict;
 use warnings;
 use Cwd qw(abs_path);
@@ -22,7 +24,7 @@ my $timeout = 10;
 
 sub usage {
 	my ($code) = @_;
-	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--timeout SECONDS]\n";
+	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--timeout SECONDS]\n";
 	exit $code;
 }
 
@@ -90,7 +92,7 @@ sub boot_drive {
 
 # Boot the image under OVMF/QEMU and return the serial output.
 sub boot_qemu {
-	my ($qemu, $ovmf, $efi, $limit) = @_;
+	my ($qemu, $ovmf, $efi, $limit, $mode) = @_;
 	my $tmp = tempdir(CLEANUP => 1);
 	my $drive = boot_drive($tmp, $efi);
 	my $err = gensym;
@@ -110,7 +112,12 @@ sub boot_qemu {
 			if (defined $read && $read > 0) { $buffer .= $chunk; }
 			else { $selector->remove($fh); }
 		}
-		last if $buffer =~ /J: boot/ && $buffer =~ /J: tick\s+1\b/;
+		if (($mode // 'smoke') eq 'selftest') {
+			last if $buffer =~ /J: selftest done/;
+		}
+		else {
+			last if $buffer =~ /J: boot/ && $buffer =~ /J: tick\s+1\b/;
+		}
 	}
 	kill 'TERM', $pid if $pid > 0;
 	waitpid($pid, 0);
@@ -122,6 +129,7 @@ sub boot_qemu {
 while (my $arg = shift @ARGV) {
 	if ($arg eq '--build') { $mode = 'build'; }
 	elsif ($arg eq '--run' || $arg eq '--smoke') { $mode = 'smoke'; }
+	elsif ($arg eq '--selftest') { $mode = 'selftest'; }
 	elsif ($arg eq '--timeout') {
 		my $value = shift @ARGV;
 		$timeout = (defined $value && $value =~ /\A\d+\z/) ? int($value) : 10;
@@ -168,9 +176,20 @@ if (!length $ovmf) {
 }
 die "j_kernel: OVMF firmware not found (set OVMF)\n" unless length $ovmf;
 
-my $output = boot_qemu($qemu, $ovmf, $efi, $timeout);
+my $output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode);
 print $output;
 print "\n" if length($output) && $output !~ /\n\z/;
+if ($mode eq 'selftest') {
+	my $done = $output =~ /J: selftest done/ ? 1 : 0;
+	my $failed = () = $output =~ /^J: selftest \S+ FAIL/gm;
+	if ($done && !$failed) {
+		print "j_kernel: selftest ok (J: selftest done)\n";
+		exit 0;
+	}
+	print STDERR "j_kernel: selftest failed (done=" . ($done ? 'yes' : 'no')
+		. ", failed=$failed)\n";
+	exit 1;
+}
 my $booted = $output =~ /J: boot/ ? 1 : 0;
 my $ticked = $output =~ /J: tick\s+1\b/ ? 1 : 0;
 if ($booted && $ticked) {

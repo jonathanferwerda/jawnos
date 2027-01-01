@@ -22,13 +22,18 @@ my $script = "$root/scripts/j_kernel.pl";
 ok(-f $manifest, 'kernel/Cargo.toml exists');
 my $workspace = -f $manifest ? read_file($manifest) : '';
 like($workspace, qr/"crates\/(?:j-core|\*)"/, 'j-core joins the kernel workspace under the crates/* glob');
+like($workspace, qr/"crates\/(?:j-hal|\*)"/, 'j-hal joins the kernel workspace under the crates/* glob');
 like($workspace, qr/"crates\/(?:j-boot|\*)"/, 'j-boot joins the kernel workspace under the crates/* glob');
 like($workspace, qr/panic = "abort"/, 'the kernel profiles abort on panic');
 unlike($workspace, qr/jawnkernel/i, 'the kernel is named J, not jawnkernel');
 
 my $core_manifest = read_file("$root/kernel/crates/j-core/Cargo.toml");
 like($core_manifest, qr/^name = "j-core"$/m, 'j-core manifest names j-core');
-unlike($core_manifest, qr/^\[dependencies\]/m, 'j-core has no dependencies');
+my ($core_deps) = $core_manifest =~ /^\[dependencies\]\s*\n(.*?)(?:\n\[|\z)/ms;
+$core_deps //= '';
+my @core_dep_lines = grep { /\S/ } split /\n/, $core_deps;
+is_deeply(\@core_dep_lines, ['j-hal = { path = "../j-hal" }'],
+	'j-core depends only on the internal j-hal crate');
 like(read_file("$root/kernel/crates/j-boot/Cargo.toml"), qr/^name = "j-boot"$/m,
 	'j-boot manifest names j-boot');
 
@@ -52,7 +57,7 @@ my $entry = read_file("$root/kernel/crates/j-boot/src/main.rs");
 like($entry, qr/^#!\[no_std\]$/m, 'the boot crate is no_std');
 like($entry, qr/^#!\[no_main\]$/m, 'with no Rust main');
 like($entry, qr/extern "efiapi" fn efi_main/, 'the x86_64 UEFI entry is efi_main');
-like($entry, qr/j_core::boot_main\(\)/, 'which hands control to j-core');
+like($entry, qr/j_core::boot_with_region\(/, 'which hands control to j-core');
 
 ok(-f $script, 'scripts/j_kernel.pl exists');
 my $runner = -f $script ? read_file($script) : '';

@@ -3,8 +3,11 @@ name = "j-core"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "J kernel core: the COM1 serial console, the time-stamp tick source and the panic path (no_std, no dependencies)"
+description = "J kernel core: serial console, memory, scheduler, capability IPC and the image loader (no_std, depends only on j-hal)"
 
 [lib]
 name = "j_core"
 crate-type = ["rlib"]
+
+[dependencies]
+j-hal = { path = "../j-hal" }
