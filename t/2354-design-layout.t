@@ -106,6 +106,8 @@ like($css, qr/\.design_group\[data-open="no"\] > \.design_group_body \{ display:
 like($analysis, qr/#design_rail_right/, 'the analysis panel mounts in the right rail');
 like($library, qr/#design_rail_right/, 'the part library panel mounts in the right rail');
 like($ingest, qr/getElementById\('design_rail'\)/, 'the underlay/trace panel stays in the left tools rail');
+unlike($ingest, qr/window\.prompt\s*\(/, 'the underlay edit uses the house prompt, not window.prompt');
+like($ingest, qr/jawnosPrompt\(/, 'the underlay correction opens jawnosPrompt');
 unlike($consultant, qr/getElementById\('design_rail'\)/, 'the consultant no longer mounts in a side rail');
 unlike($consultant, qr/rail\.insertAdjacentHTML/, 'the consultant injects no rail fold');
 like($consultant, qr/function designConsultantLog\(/, 'the consultant defines a chat log row writer');
@@ -145,6 +147,91 @@ is_deeply(\@missing, [], 'every control the Design topic names is a fixed label 
 # --- roadmap names the layout rework ----------------------------------------
 like($roadmap, qr/Layout and projects/, 'the design roadmap records the layout and projects rework');
 like($roadmap, qr/two-rail|Toolbar|Tools rail/s, 'the roadmap describes the two-rail layout');
+
+# --- keyboard and focus-visible accessibility charm polish ------------------
+like($template, qr/id="design_toolbox_hide"[^\n]*aria-controls="design_rail"[^\n]*aria-expanded="true"/, 'the left rail hide button names its controlled rail');
+like($template, qr/id="design_toolbox_show"[^\n]*aria-controls="design_rail"[^\n]*aria-expanded="false"/, 'the left rail show button names its controlled rail');
+like($template, qr/id="design_rail_right_hide"[^\n]*aria-controls="design_rail_right"[^\n]*aria-expanded="true"/, 'the right rail hide button names its controlled rail');
+like($template, qr/id="design_rail_right_show"[^\n]*aria-controls="design_rail_right"[^\n]*aria-expanded="false"/, 'the right rail show button names its controlled rail');
+like($template, qr/view="sketch" role="tab" aria-selected="true" aria-controls="design_sketch_view"/, 'the sketch tab is a selected ARIA tab');
+like($template, qr/view="view3d" role="tab" aria-selected="false" aria-controls="design_view3d"/, 'the 3D tab is an ARIA tab');
+like($template, qr/view="sheet" role="tab" aria-selected="false" aria-controls="design_sheet"/, 'the Sheet tab is an ARIA tab');
+like($template, qr/view="graph" role="tab" aria-selected="false" aria-controls="design_graph"/, 'the Graph tab is an ARIA tab');
+my $tab_count = () = $template =~ /role="tab"/g;
+is($tab_count, 4, 'all four view tabs carry the tab role');
+for my $n (1 .. 4) {
+	like($template, qr/aria-keyshortcuts="Alt\+$n"/, "the stage bar names the Alt+$n view shortcut");
+}
+my $panel_count = () = $template =~ /role="tabpanel"/g;
+cmp_ok($panel_count, '>=', 4, 'the four view panels are tabpanels');
+like($template, qr/id="design_consultant_log"[^>]*role="log"/, 'the chat log is an ARIA log region');
+like($template, qr/id="design_consultant_log"[^>]*aria-live="polite"/, 'the chat log keeps aria-live');
+like($template, qr/id="design_consultant_prompt"[^\n]*aria-label="/, 'the chat prompt carries an accessible name');
+like($template, qr/id="design_project_open"[^>]*aria-expanded="false"[^>]*aria-controls="design_projects_dialog"/, 'Open project names the dialog it opens');
+like($template, qr/id="design_project_open"[^>]*aria-haspopup="dialog"/, 'Open project announces a dialog');
+like($template, qr/id="design_projects_dialog"[^>]*aria-labelledby="design_projects_title"/, 'the dialog is labelled by its title');
+like($template, qr/id="design_projects_dialog"[^>]*aria-hidden="true"/, 'the closed dialog starts aria-hidden');
+like($template, qr/id="design_projects_title"/, 'the dialog title has an id');
+like($template, qr/id="design_save"[^>]*aria-keyshortcuts="Control\+S Meta\+S"/, 'Save advertises Ctrl/Cmd+S');
+like($template, qr/id="design_project_save"[^>]*aria-keyshortcuts="Control\+Shift\+S Meta\+Shift\+S"/, 'Save project advertises Ctrl/Cmd+Shift+S');
+like($template, qr/id="design_project_open"[^>]*aria-keyshortcuts="Control\+O Meta\+O"/, 'Open project advertises Ctrl/Cmd+O');
+like($template, qr/id="design_new"[^>]*aria-keyshortcuts="Control\+N Meta\+N"/, 'New advertises Ctrl/Cmd+N');
+
+like($css, qr/\.design_rail_head \{[^}]*position: sticky/, 'the rail heads stick while the rail scrolls');
+like($css, qr/\.design_view_bar \.design_view\.selected \{[^}]*var\(--accent/, 'the active view tab uses the theme accent');
+unlike($css, qr/background: #2b4a6f/, 'the ask row drops the hard-coded dark blue plate');
+unlike($css, qr/background: #4a2424/, 'the error row drops the hard-coded dark red plate');
+like($css, qr/\.design_chat_row \{[^}]*color: var\(--ink/, 'chat rows use the theme ink for contrast');
+like($css, qr/\.design_chat_row\.error \{[^}]*border-left-color: #b42318/, 'the error row keeps a clear accent edge');
+like($css, qr/\.design_chat_row\.ask \{[^}]*border-left-color: var\(--accent/, 'the ask row uses the theme accent edge');
+like($css, qr/#design \.design_chat_log:focus-visible/, 'the chat log has a visible focus ring');
+like($css, qr/\@media \(prefers-reduced-motion: reduce\)/, 'the Design styles respect prefers-reduced-motion');
+like($css, qr/transition: none !important/, 'reduced motion turns transitions off');
+
+like($shell, qr/function designShortcutAllowed\(/, 'the shell scopes shortcuts to the Design app');
+like($shell, qr/function designTypingField\(/, 'the shell protects typing fields from single-key shortcuts');
+like($shell, qr/key === 's'/, 'the shell handles the Save shortcut');
+like($shell, qr/e\.shiftKey/, 'the shell distinguishes Save project with Shift');
+like($shell, qr/designProjectSave\(\)/, 'Ctrl+Shift+S calls Save project');
+like($shell, qr/key === 'o'/, 'the shell handles the Open project shortcut');
+like($shell, qr/designProjectsDialogShow\(\)/, 'Ctrl+O opens the project dialog');
+like($shell, qr/key === 'n'/, 'the shell handles the New shortcut');
+like($shell, qr/designNew\(\)/, 'Ctrl+N starts a new design');
+like($shell, qr/\^\[1-4\]\$/, 'the shell handles the Alt+1..4 view shortcuts');
+like($shell, qr/'sketch', 'view3d', 'sheet', 'graph'/, 'the shortcuts map to the four views');
+like($shell, qr/ArrowLeft/, 'the view tab bar handles ArrowLeft');
+like($shell, qr/ArrowRight/, 'the view tab bar handles ArrowRight');
+like($shell, qr/attr\('aria-selected', 'false'\)/, 'switching a view clears aria-selected on the other tabs');
+like($shell, qr/attr\('aria-selected', 'true'\)/, 'switching a view marks the chosen tab aria-selected');
+like($consultant, qr/keydown', '#design_consultant_prompt'/, 'the chat prompt handles Enter to ask');
+like($consultant, qr/e\.key === 'Enter' \&\& !e\.shiftKey/, 'Enter sends and Shift+Enter keeps a newline');
+like($consultant, qr/designConsultantAsk\(\)/, 'Enter runs designConsultantAsk');
+like($projects, qr/returnFocus/, 'the project dialog remembers where focus returns');
+like($projects, qr/aria-hidden', 'false'/, 'opening the dialog clears aria-hidden');
+like($projects, qr/aria-hidden', 'true'/, 'closing the dialog sets aria-hidden');
+like($projects, qr/e\.key === 'Tab'/, 'the project dialog traps Tab');
+like($projects, qr/e\.shiftKey \&\& document\.activeElement === first/, 'Shift+Tab wraps from the first control to the last');
+like($projects, qr/e\.key === 'ArrowDown'/, 'the project dialog handles ArrowDown');
+like($projects, qr/e\.key === 'ArrowUp'/, 'the project dialog handles ArrowUp');
+like($projects, qr/e\.key === 'Home'/, 'the project dialog handles Home');
+like($projects, qr/e\.key === 'End'/, 'the project dialog handles End');
+like($projects, qr/back\.focus\(\)|trigger\.focus\(\)/, 'closing the dialog restores focus to Open project');
+like($projects, qr/aria-expanded', left \? 'false' : 'true'/, 'the left rail toggle reflects aria-expanded');
+like($projects, qr/aria-expanded', right \? 'false' : 'true'/, 'the right rail toggle reflects aria-expanded');
+like($projects, qr/design_toolbox_show'\)\.focus\(\)/, 'hiding a rail moves focus to its show button');
+
+like($topic // '', qr/Keyboard and screen reader operation/, 'the help topic describes keyboard and screen reader use');
+like($topic // '', qr/Ctrl\+S saves/, 'the help topic names Ctrl+S');
+like($topic // '', qr/Ctrl\+Shift\+S saves the project/, 'the help topic names Ctrl+Shift+S');
+like($topic // '', qr/Ctrl\+O opens the project dialog/, 'the help topic names Ctrl+O');
+like($topic // '', qr/Ctrl\+N starts a new design/, 'the help topic names Ctrl+N');
+like($topic // '', qr/Alt\+1 to Alt\+4/, 'the help topic names the view shortcuts');
+like($topic // '', qr/Enter asks the consultant/, 'the help topic says Enter asks in the chat');
+like($topic // '', qr/Shift\+Enter adds a new line/, 'the help topic says Shift+Enter adds a line');
+like($topic // '', qr/Escape closes the Open project dialog/, 'the help topic names Escape');
+like($topic // '', qr/arrow keys move through the project list/, 'the help topic names the dialog arrow navigation');
+like($roadmap, qr/Keyboard and accessibility charm polish/, 'the design roadmap records the accessibility polish');
+like($roadmap, qr/named remainder/, 'the design roadmap records the keyboard_shortcuts row remainder');
 
 # --- node syntax for the new JS parts ---------------------------------------
 my $node = `command -v node 2>/dev/null`;

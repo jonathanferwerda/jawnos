@@ -6,7 +6,7 @@
 		<div id="design_rail" class="design_rail design_rail_left" data-open="yes">
 			<div class="design_rail_head">
 				<span class="design_rail_title"><%= &subs::ui('Tools') %></span>
-				<button class="button design_rail_toggle" id="design_toolbox_hide" hint="Hide the tools">&#171;</button>
+				<button class="button design_rail_toggle" id="design_toolbox_hide" hint="Hide the tools" aria-label="<%= &subs::ui('Hide the tools') %>" aria-controls="design_rail" aria-expanded="true">&#171;</button>
 			</div>
 			<section class="design_group" data-open="yes">
 				<button class="design_group_head" group="sketch"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Sketch') %></button>
@@ -70,18 +70,18 @@
 		<div id="design_center" class="design_center">
 			<div id="design_stage" class="design_stage">
 				<div id="design_view_bar" class="design_view_bar" role="tablist">
-					<button class="button design_view hover selected" view="sketch" hint="2D sketch">2D sketch</button>
-					<button class="button design_view hover" view="view3d" hint="3D view"><%= &subs::ui('3D view') %></button>
-					<button class="button design_view hover" view="sheet" hint="Sheet"><%= &subs::ui('Sheet') %></button>
-					<button class="button design_view hover" view="graph" hint="Graph"><%= &subs::ui('Graph') %></button>
+					<button class="button design_view hover selected" view="sketch" role="tab" aria-selected="true" aria-controls="design_sketch_view" aria-keyshortcuts="Alt+1" hint="2D sketch">2D sketch</button>
+					<button class="button design_view hover" view="view3d" role="tab" aria-selected="false" aria-controls="design_view3d" aria-keyshortcuts="Alt+2" hint="3D view"><%= &subs::ui('3D view') %></button>
+					<button class="button design_view hover" view="sheet" role="tab" aria-selected="false" aria-controls="design_sheet" aria-keyshortcuts="Alt+3" hint="Sheet"><%= &subs::ui('Sheet') %></button>
+					<button class="button design_view hover" view="graph" role="tab" aria-selected="false" aria-controls="design_graph" aria-keyshortcuts="Alt+4" hint="Graph"><%= &subs::ui('Graph') %></button>
 				</div>
-				<div id="design_sketch_view" class="design_view_panel design_sketch_view">
+				<div id="design_sketch_view" class="design_view_panel design_sketch_view" role="tabpanel">
 					<canvas id="design_underlay" class="design_underlay"></canvas>
 					<canvas id="design_sketch_canvas" class="design_sketch_canvas"></canvas>
 				</div>
-				<div id="design_view3d" class="design_view_panel" style="display:none;"></div>
-				<div id="design_sheet" class="design_view_panel" style="display:none;"></div>
-				<div id="design_graph" class="design_view_panel" style="display:none;"></div>
+				<div id="design_view3d" class="design_view_panel" role="tabpanel" style="display:none;"></div>
+				<div id="design_sheet" class="design_view_panel" role="tabpanel" style="display:none;"></div>
+				<div id="design_graph" class="design_view_panel" role="tabpanel" style="display:none;"></div>
 				<div id="design_status_bar" class="design_status_bar">
 					<span id="design_status_view" class="design_status_item" hint="Current view">2D sketch</span>
 					<span id="design_status_units" class="design_status_item" hint="Design unit"><%= $unit %></span>
@@ -95,10 +95,10 @@
 					<span class="design_chat_title"><%= &subs::ui('AI chat') %></span>
 					<span class="design_chat_sub" id="design_consultant_status" hint="Consultant status"></span>
 				</div>
-				<div id="design_consultant_log" class="design_chat_log" aria-live="polite"></div>
+				<div id="design_consultant_log" class="design_chat_log" role="log" aria-live="polite" aria-relevant="additions text" tabindex="0"></div>
 				<div id="design_consultant_plan" class="design_consultant_plan"></div>
 				<div class="design_chat_input_row">
-					<textarea id="design_consultant_prompt" class="design_consultant_prompt" rows="2" placeholder="<%= &subs::ui('Ask about the design or propose a change') %>" hint="Ask about the design or propose a change"></textarea>
+					<textarea id="design_consultant_prompt" class="design_consultant_prompt" rows="2" placeholder="<%= &subs::ui('Ask about the design or propose a change') %>" aria-label="<%= &subs::ui('Ask about the design or propose a change') %>" hint="Ask about the design or propose a change"></textarea>
 					<button class="button design_consultant_ask hover" hint="Ask the consultant for a plan"><%= &subs::ui('Ask') %></button>
 					<button class="button design_consultant_undo hover" hint="Undo the last applied operation"><%= &subs::ui('Undo') %></button>
 				</div>
@@ -110,7 +110,7 @@
 		<div id="design_rail_right" class="design_rail design_rail_right" data-open="yes">
 			<div class="design_rail_head">
 				<span class="design_rail_title"><%= &subs::ui('Project') %></span>
-				<button class="button design_rail_toggle" id="design_rail_right_hide" hint="Hide the project panel">&#187;</button>
+				<button class="button design_rail_toggle" id="design_rail_right_hide" hint="Hide the project panel" aria-label="<%= &subs::ui('Hide the project panel') %>" aria-controls="design_rail_right" aria-expanded="true">&#187;</button>
 			</div>
 			<section class="design_group" data-open="yes">
 				<button class="design_group_head" group="project"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Project') %></button>
@@ -131,12 +131,12 @@
 						<% } %>
 					</select>
 					<div class="design_button_row">
-						<button class="button design_save hover" id="design_save" hint="Save this design"><%= &subs::ui('Save') %></button>
-						<button class="button design_new hover" id="design_new" hint="Start a new design"><%= &subs::ui('New') %></button>
+						<button class="button design_save hover" id="design_save" hint="Save this design" aria-keyshortcuts="Control+S Meta+S"><%= &subs::ui('Save') %></button>
+						<button class="button design_new hover" id="design_new" hint="Start a new design" aria-keyshortcuts="Control+N Meta+N"><%= &subs::ui('New') %></button>
 					</div>
 					<div class="design_button_row">
-						<button class="button design_project_save hover" id="design_project_save" hint="Save this design as a project"><%= &subs::ui('Save project') %></button>
-						<button class="button design_project_open hover" id="design_project_open" hint="Open a saved design project"><%= &subs::ui('Open project') %></button>
+						<button class="button design_project_save hover" id="design_project_save" hint="Save this design as a project" aria-keyshortcuts="Control+Shift+S Meta+Shift+S"><%= &subs::ui('Save project') %></button>
+						<button class="button design_project_open hover" id="design_project_open" hint="Open a saved design project" aria-expanded="false" aria-controls="design_projects_dialog" aria-haspopup="dialog" aria-keyshortcuts="Control+O Meta+O"><%= &subs::ui('Open project') %></button>
 					</div>
 					<div class="design_button_row">
 						<button class="button design_open_drawing hover" id="design_open_drawing" hint="Open as drawing"><%= &subs::ui('Open as drawing') %></button>
@@ -151,12 +151,12 @@
 			</section>
 		</div>
 	</div>
-	<button class="button design_rail_show" id="design_toolbox_show" hint="Show the tools" style="position:absolute;left:2px;top:40px;display:none;z-index:120;">&#187;</button>
-	<button class="button design_rail_show" id="design_rail_right_show" hint="Show the project panel" style="position:absolute;right:2px;top:40px;display:none;z-index:120;">&#171;</button>
+	<button class="button design_rail_show" id="design_toolbox_show" hint="Show the tools" aria-label="<%= &subs::ui('Show the tools') %>" aria-controls="design_rail" aria-expanded="false" style="position:absolute;left:2px;top:40px;display:none;z-index:120;">&#187;</button>
+	<button class="button design_rail_show" id="design_rail_right_show" hint="Show the project panel" aria-label="<%= &subs::ui('Show the project panel') %>" aria-controls="design_rail_right" aria-expanded="false" style="position:absolute;right:2px;top:40px;display:none;z-index:120;">&#171;</button>
 
-	<div id="design_projects_dialog" class="design_dialog" style="display:none;" role="dialog" aria-modal="true" aria-label="<%= &subs::ui('Open a design project') %>">
+	<div id="design_projects_dialog" class="design_dialog" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="design_projects_title" aria-hidden="true" tabindex="-1">
 		<div class="design_dialog_bar">
-			<b><%= &subs::ui('Open a design project') %></b>
+			<b id="design_projects_title"><%= &subs::ui('Open a design project') %></b>
 			<button id="design_projects_close" class="hover" hint="Close this list"><%= &subs::ui('Close') %></button>
 		</div>
 		<div id="design_projects_list" class="design_dialog_list"></div>

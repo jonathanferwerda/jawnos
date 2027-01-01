@@ -270,8 +270,8 @@ function designSetView(view) {
 	$('#design_view3d').toggle(view === 'view3d');
 	$('#design_sheet').toggle(view === 'sheet');
 	$('#design_graph').toggle(view === 'graph');
-	$('.design_view').removeClass('selected');
-	$('.design_view[view="' + view + '"]').addClass('selected');
+	$('.design_view').removeClass('selected').attr('aria-selected', 'false');
+	$('.design_view[view="' + view + '"]').addClass('selected').attr('aria-selected', 'true');
 	$('#design_status_view').text(designViewLabel(view));
 	if (view === 'view3d') { designView3dOpen(); }
 	if (view === 'sheet') { designRenderSheet(); }
@@ -481,4 +481,68 @@ $(document).on('click', '.design_layer_add', function () {
 $(document).on('click', '.design_group_head', function () {
 	var body = $(this).next('.design_group_body');
 	body.toggle();
+});
+
+// ---- keyboard shortcuts and tab navigation --------------------------------
+function designShortcutAllowed() {
+	if (!$('#design').length) { return false; }
+	var active = document.activeElement;
+	if (active && $(active).closest('#design').length) { return true; }
+	var wind = $('#design').closest('.wind');
+	if (!wind.length || !wind.is(':visible')) { return false; }
+	if (active && active !== document.body) {
+		var other = $(active).closest('.wind');
+		if (other.length && !other.is(wind)) { return false; }
+	}
+	return true;
+}
+
+function designTypingField(el) {
+	if (!el) { return false; }
+	var tag = String(el.tagName || '').toLowerCase();
+	return tag === 'input' || tag === 'textarea' || tag === 'select' || !!el.isContentEditable;
+}
+
+$(document).on('keydown', function (e) {
+	if (!designShortcutAllowed()) { return; }
+	var key = String(e.key || '').toLowerCase();
+	var mod = e.ctrlKey || e.metaKey;
+	if (mod && !e.altKey) {
+		if (key === 's') {
+			e.preventDefault();
+			if (e.shiftKey) {
+				if (typeof designProjectSave === 'function') { designProjectSave(); }
+			}
+			else if (typeof designSave === 'function') { designSave(); }
+			return;
+		}
+		if (key === 'o' && !e.shiftKey) {
+			e.preventDefault();
+			if (typeof designProjectsDialogShow === 'function') { designProjectsDialogShow(); }
+			return;
+		}
+		if (key === 'n' && !e.shiftKey) {
+			e.preventDefault();
+			designNew();
+			return;
+		}
+	}
+	if (e.altKey && !mod && !e.shiftKey && /^[1-4]$/.test(String(e.key || ''))) {
+		if (designTypingField(document.activeElement)) { return; }
+		e.preventDefault();
+		var views = ['sketch', 'view3d', 'sheet', 'graph'];
+		designSetView(views[parseInt(e.key, 10) - 1]);
+	}
+});
+
+$(document).on('keydown', '.design_view_bar', function (e) {
+	if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') { return; }
+	var $tabs = $(this).find('.design_view');
+	if (!$tabs.length) { return; }
+	var i = $tabs.index(document.activeElement);
+	if (i < 0) { i = $tabs.index($tabs.filter('.selected')); }
+	if (i < 0) { i = 0; }
+	var next = e.key === 'ArrowRight' ? (i + 1) % $tabs.length : (i - 1 + $tabs.length) % $tabs.length;
+	e.preventDefault();
+	$tabs.eq(next).focus().trigger('click');
 });

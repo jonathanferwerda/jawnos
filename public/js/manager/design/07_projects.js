@@ -9,7 +9,8 @@
 var designProjectState = {
 	projects: [],
 	current: '',
-	busy: false
+	busy: false,
+	returnFocus: null
 };
 
 function designProjectT(text) {
@@ -99,7 +100,8 @@ function designProjectsRefresh(done) {
 function designProjectsDialogShow() {
 	var dialog = $('#design_projects_dialog');
 	if (!dialog.length) { return; }
-	dialog.show();
+	designProjectState.returnFocus = document.getElementById('design_project_open');
+	dialog.attr('aria-hidden', 'false').show();
 	$('#design_project_open').attr('aria-expanded', 'true');
 	designProjectsRefresh(function () {
 		var first = dialog.find('.design_open_row').first();
@@ -111,8 +113,12 @@ function designProjectsDialogShow() {
 function designProjectsDialogHide() {
 	var dialog = $('#design_projects_dialog');
 	if (!dialog.length || !dialog.is(':visible')) { return; }
-	dialog.hide();
+	dialog.attr('aria-hidden', 'true').hide();
 	$('#design_project_open').attr('aria-expanded', 'false');
+	var back = designProjectState.returnFocus;
+	designProjectState.returnFocus = null;
+	if (back && back.focus && document.body.contains(back)) { back.focus(); }
+	else { var trigger = document.getElementById('design_project_open'); if (trigger) { trigger.focus(); } }
 }
 
 function designProjectSave() {
@@ -249,8 +255,10 @@ function designRailsApply() {
 	var right = designRailHidden('right');
 	$('#design_rail').attr('data-hidden', left ? 'yes' : '');
 	$('#design_toolbox_show').toggle(left);
+	$('#design_toolbox_hide, #design_toolbox_show').attr('aria-expanded', left ? 'false' : 'true');
 	$('#design_rail_right').attr('data-hidden', right ? 'yes' : '');
 	$('#design_rail_right_show').toggle(right);
+	$('#design_rail_right_hide, #design_rail_right_show').attr('aria-expanded', right ? 'false' : 'true');
 	if (typeof designDrawSketch === 'function') {
 		try { designDrawSketch(); } catch (e) { /* repaint on next edit */ }
 	}
@@ -268,6 +276,7 @@ function designProjectsInit() {
 	var current = $('#design_project').val() || '';
 	designProjectSet(current);
 	$('#design_project_open').attr('aria-expanded', 'false');
+	$('#design_projects_dialog').attr('aria-hidden', 'true');
 	designRailsApply();
 	designProjectsRefresh();
 }
@@ -289,7 +298,35 @@ $(document).on('click', '.design_project_delete', function (e) {
 	designProjectDelete($(this).attr('data-uuid'));
 });
 $(document).on('keydown', function (e) {
-	if (e.key === 'Escape' || e.keyCode === 27) { designProjectsDialogHide(); }
+	var dialog = $('#design_projects_dialog');
+	var open = dialog.length && dialog.is(':visible');
+	if (e.key === 'Escape' || e.keyCode === 27) {
+		if (open) { e.preventDefault(); designProjectsDialogHide(); }
+		return;
+	}
+	if (!open) { return; }
+	if (e.key === 'Tab') {
+		var buttons = dialog.find('button:visible').filter(function () { return !$(this).prop('disabled'); });
+		if (!buttons.length) { e.preventDefault(); return; }
+		var first = buttons.get(0);
+		var last = buttons.get(buttons.length - 1);
+		if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+		else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+		return;
+	}
+	if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+		if (!$(document.activeElement).closest('#design_projects_dialog').length) { return; }
+		var rows = dialog.find('.design_open_row:visible');
+		if (!rows.length) { return; }
+		e.preventDefault();
+		var i = rows.index(document.activeElement);
+		var next = i;
+		if (e.key === 'ArrowDown') { next = i < 0 ? 0 : (i + 1) % rows.length; }
+		else if (e.key === 'ArrowUp') { next = i <= 0 ? rows.length - 1 : i - 1; }
+		else if (e.key === 'Home') { next = 0; }
+		else { next = rows.length - 1; }
+		rows.eq(next).focus();
+	}
 });
 $(document).on('pointerdown', function (e) {
 	var dialog = $('#design_projects_dialog');
@@ -297,10 +334,10 @@ $(document).on('pointerdown', function (e) {
 	if ($(e.target).closest('#design_projects_dialog, #design_project_open').length) { return; }
 	designProjectsDialogHide();
 });
-$(document).on('click', '#design_toolbox_hide', function () { designRailToggle(true, 'left'); });
-$(document).on('click', '#design_toolbox_show', function () { designRailToggle(false, 'left'); });
-$(document).on('click', '#design_rail_right_hide', function () { designRailToggle(true, 'right'); });
-$(document).on('click', '#design_rail_right_show', function () { designRailToggle(false, 'right'); });
+$(document).on('click', '#design_toolbox_hide', function () { designRailToggle(true, 'left'); $('#design_toolbox_show').focus(); });
+$(document).on('click', '#design_toolbox_show', function () { designRailToggle(false, 'left'); $('#design_toolbox_hide').focus(); });
+$(document).on('click', '#design_rail_right_hide', function () { designRailToggle(true, 'right'); $('#design_rail_right_show').focus(); });
+$(document).on('click', '#design_rail_right_show', function () { designRailToggle(false, 'right'); $('#design_rail_right_hide').focus(); });
 
 if (typeof designInit === 'function' && !designInit.designProjectsWrapped) {
 	var _designProjectsBaseInit = designInit;

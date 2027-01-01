@@ -335,6 +335,12 @@ $(document).on('click', '.design_consultant_reject', function () {
 	designConsultantLog('answer', designConsultantT('Plan discarded.'));
 });
 $(document).on('click', '.design_consultant_undo', function () { designConsultantUndo(); });
+$(document).on('keydown', '#design_consultant_prompt', function (e) {
+	if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+		e.preventDefault();
+		designConsultantAsk();
+	}
+});
 
 if (typeof designInit === 'function' && !designInit.designConsultantWrapped) {
 	var _designConsultantBaseInit = designInit;

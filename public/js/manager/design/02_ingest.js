@@ -444,15 +444,17 @@ function designIngestCorrect(id) {
 	var found = null;
 	list.forEach(function (c) { if (c && c.id === id) { found = c; } });
 	if (!found) { return; }
-	var text = window.prompt(designIngestT('Edit the primitives (JSON, millimetres) then OK to accept the correction'), JSON.stringify(found.primitives || []));
-	if (text == null) { return; }
-	var prims = null;
-	try { prims = JSON.parse(text); } catch (e) { prims = null; }
-	if (!prims || !prims.length) {
-		designIngestSay(designIngestT('That is not a JSON list of primitives; nothing was changed.'));
-		return;
-	}
-	designIngestAccept(id, prims);
+	if (typeof jawnosPrompt !== 'function') { return; }
+	jawnosPrompt(designIngestT('Edit the primitives (JSON, millimetres) then OK to accept the correction'), JSON.stringify(found.primitives || []), function (typed) {
+		if (typed == null) { return; }
+		var prims = null;
+		try { prims = JSON.parse(typed); } catch (e) { prims = null; }
+		if (!prims || !prims.length) {
+			designIngestSay(designIngestT('That is not a JSON list of primitives; nothing was changed.'));
+			return;
+		}
+		designIngestAccept(id, prims);
+	});
 }
 
 function designIngestDiscard(id) {

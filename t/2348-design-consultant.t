@@ -255,6 +255,9 @@ like( $js, qr/DESIGN_CONSULTANT_ROW_MAX\s*=\s*4096/, 'each saved chat row is bou
 like( $js, qr/designConsultantRemember\(/, 'logged rows are remembered in the document' ) if length $js;
 like( $js, qr/design_chat_time/, 'chat rows carry a quiet timestamp' ) if length $js;
 like( $js, qr/designConsultantSetRow\(thinking/, 'a pending row is updated in place rather than persisted twice' ) if length $js;
+like( $js, qr/keydown', '#design_consultant_prompt'/, 'the chat prompt handles keydown for Enter to ask' ) if length $js;
+like( $js, qr/e\.key === 'Enter' && !e\.shiftKey/, 'Enter sends and Shift+Enter keeps a newline' ) if length $js;
+like( $js, qr/designConsultantAsk\(\)/, 'Enter runs designConsultantAsk' ) if length $js;
 require "$root/lib/JawnOS/Domain/Design.pm";
 my $logdoc = subs::design_document_normalise({ version => 1, name => 'Chat log fixture', consultant_log => [ { kind => 'ask', text => 'Thicker wall', at => 123 } ] });
 is( ref $logdoc->{'consultant_log'}, 'ARRAY', 'the document normaliser keeps the saved chat log' );

@@ -264,6 +264,22 @@ like($template, qr/id="design_projects"/, 'the template carries the right-rail P
 like($template, qr/id="design_projects_dialog"/, 'the template carries the Studio-style Open dialog');
 like($template, qr/id="design_projects_list"/, 'the dialog carries the project list');
 like($template, qr/id="design_project"[^>]*value=""/, 'the template carries the current project uuid input');
+like($js, qr/returnFocus/, 'the project dialog remembers where focus returns');
+like($js, qr/aria-hidden', 'false'/, 'opening the project dialog clears aria-hidden');
+like($js, qr/aria-hidden', 'true'/, 'closing the project dialog sets aria-hidden');
+like($js, qr/e\.key === 'Tab'/, 'the project dialog traps Tab');
+like($js, qr/e\.shiftKey \&\& document\.activeElement === first/, 'Shift+Tab wraps to the last control');
+like($js, qr/e\.key === 'ArrowDown'/, 'the project dialog handles ArrowDown');
+like($js, qr/e\.key === 'ArrowUp'/, 'the project dialog handles ArrowUp');
+like($js, qr/e\.key === 'Home'/, 'the project dialog handles Home');
+like($js, qr/e\.key === 'End'/, 'the project dialog handles End');
+like($js, qr/back\.focus\(\)|trigger\.focus\(\)/, 'closing the project dialog restores focus to Open project');
+like($js, qr/aria-expanded', left \? 'false' : 'true'/, 'the left rail toggle reflects aria-expanded');
+like($js, qr/aria-expanded', right \? 'false' : 'true'/, 'the right rail toggle reflects aria-expanded');
+like($template, qr/id="design_project_open"[^>]*aria-expanded="false"[^>]*aria-controls="design_projects_dialog"/, 'Open project names the dialog it opens');
+like($template, qr/id="design_project_open"[^>]*aria-haspopup="dialog"/, 'Open project announces a dialog');
+like($template, qr/id="design_projects_dialog"[^>]*aria-labelledby="design_projects_title"/, 'the dialog is labelled by its title');
+like($template, qr/id="design_projects_dialog"[^>]*aria-hidden="true"/, 'the closed dialog starts aria-hidden');
 
 my $roadmap = read_file("$root/docs/design-roadmap.md");
 like($roadmap, qr/project\/save.*44908/s, 'the design roadmap names the project save route');
