@@ -39,6 +39,7 @@ use warnings;
 no warnings 'once';
 use File::Temp qw(tempfile);
 use POSIX ();
+use JSON::PP qw(decode_json);
 BEGIN {
 	require File::Basename;
 	require Cwd;
@@ -910,6 +911,40 @@ sub process_jpn_lease_record {
 		delete $leases->{$pid};
 	}
 	return $leases;
+}
+
+# ---- Kernel reload status (hot reload H4) ---------------------------------
+# scripts/j_kernel_reload.pl --apply writes the result of the last kernel
+# update (build id, version, outcome and the privileged services that
+# reconnected or restarted) as JSON. Process Monitor reads it through this sub
+# and shows the kernel build id and last reload result in the health strip.
+# A missing or malformed record is reported as absent, never as a crash.
+sub process_kernel_status {
+	my $path = $ENV{'JAWNOS_KERNEL_RELOAD_RECORD'} || 'kernel/target/kernel-reload.json';
+	my $out = {
+		present => 0, build_id => '', version => '', result => 'none',
+		services_reconnected => 0, services_restarted => 0, at => '',
+	};
+	return $out unless length $path && $path !~ /[\x00-\x1f]/ && -f $path && -r _;
+	open my $fh, '<', $path or return $out;
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my $rec = eval { decode_json($raw || '') };
+	return $out unless ref $rec eq 'HASH';
+	my $build = (defined $rec->{'build_id'} && !ref $rec->{'build_id'}) ? lc("$rec->{'build_id'}") : '';
+	$build = '' unless $build =~ /\A[0-9a-f]{16}\z/;
+	my $version = (defined $rec->{'version'} && !ref $rec->{'version'}) ? substr("$rec->{'version'}", 0, 32) : '';
+	my $result = (defined $rec->{'result'} && !ref $rec->{'result'}) ? "$rec->{'result'}" : 'failed';
+	$result = 'failed' unless $result =~ /\A(?:ready|rolled-back|refused|failed)\z/;
+	$out->{'present'} = 1;
+	$out->{'build_id'} = $build;
+	$out->{'version'} = $version;
+	$out->{'result'} = $result;
+	$out->{'services_reconnected'} = (defined $rec->{'services_reconnected'} && !ref $rec->{'services_reconnected'}) ? $rec->{'services_reconnected'} + 0 : 0;
+	$out->{'services_restarted'} = (defined $rec->{'services_restarted'} && !ref $rec->{'services_restarted'}) ? $rec->{'services_restarted'} + 0 : 0;
+	$out->{'at'} = (defined $rec->{'at'} && !ref $rec->{'at'}) ? "$rec->{'at'}" : '';
+	return $out;
 }
 
 1;

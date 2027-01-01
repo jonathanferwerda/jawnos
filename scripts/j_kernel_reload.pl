@@ -1,9 +1,14 @@
 #!/usr/bin/perl
-# J kernel hot reload H1 runner (docs/j-kernel.md#hot-reload-h1):
+# J kernel hot reload H1/H4 runner (docs/j-kernel.md#hot-reload-h1,
+# docs/j-kernel.md#hot-reload-h4):
 #   --stage   build j-boot (x86_64-unknown-uefi release) via cargo (or take
 #             --image PATH), compute the build id and checksum, pack the A/B
 #             update slot image (128-byte JRELOAD1 descriptor + kernel image),
 #             verify it and print the slot descriptor.
+#   --apply   stage the update, signal the running kernel for handoff through
+#             scripts/j_kernel.pl --handoff (fw_cfg opt/j/update), wait for the
+#             ready marker (or the rollback/refusal) and report the new build
+#             id and services; records the result for Process Monitor.
 #   --verify  verify an existing slot image (size, MZ magic, checksum, build id
 #             and the descriptor) and print the descriptor.
 # The slot format matches kernel/crates/j-reload exactly; t/2350 checks both
@@ -31,6 +36,7 @@ my $TARGET = 'x86_64-unknown-uefi';
 sub usage {
 	my ($code) = @_;
 	print STDERR "usage: perl scripts/j_kernel_reload.pl --stage [--slot a|b] [--version TEXT] [--image PATH] [--out PATH] [--max-bytes N] [--json]\n"
+		. "       perl scripts/j_kernel_reload.pl --apply [--slot a|b] [--version TEXT] [--image PATH] [--out PATH] [--expect ready|refused|aborted|rolled-back] [--timeout N] [--record PATH] [--json]\n"
 		. "       perl scripts/j_kernel_reload.pl --verify (--slot-file PATH | --out PATH) [--json]\n";
 	exit $code;
 }
@@ -205,13 +211,15 @@ sub write_binary {
 	close $fh;
 }
 
-my %opt = (slot => 'a', json => 0, max_bytes => $MAX_IMAGE_BYTES);
+my %opt = (slot => 'a', json => 0, max_bytes => $MAX_IMAGE_BYTES, expect => 'ready', timeout => 40, record => '');
 my ($action);
 while (my $arg = shift @ARGV) {
 	if ($arg eq '--stage') { $action = 'stage'; }
+	elsif ($arg eq '--apply') { $action = 'apply'; }
 	elsif ($arg eq '--verify') { $action = 'verify'; }
 	elsif ($arg eq '--slot' || $arg eq '--version' || $arg eq '--image' || $arg eq '--out'
-		|| $arg eq '--slot-file' || $arg eq '--max-bytes') {
+		|| $arg eq '--slot-file' || $arg eq '--max-bytes' || $arg eq '--expect'
+		|| $arg eq '--timeout' || $arg eq '--record') {
 		my $value = shift @ARGV;
 		usage(2) unless defined $value;
 		$opt{substr($arg, 2)} = $value;
@@ -248,7 +256,14 @@ if ($action eq 'verify') {
 	exit 0;
 }
 
-# --stage
+# --stage / --apply
+my $apply = ($action eq 'apply') ? 1 : 0;
+my $expect = $opt{'expect'} // 'ready';
+my $timeout = $opt{'timeout'} // 40;
+fail_with($action, 'JRELOAD_BAD_EXPECT', "expect '$expect' is not ready, refused, aborted or rolled-back", $json)
+	if $apply && $expect !~ /\A(?:ready|refused|aborted|rolled-back)\z/;
+fail_with($action, 'JRELOAD_BAD_TIMEOUT', "timeout '$timeout' is not 1..300 seconds", $json)
+	if $apply && !($timeout =~ /\A\d+\z/ && $timeout >= 1 && $timeout <= 300);
 my $max_bytes = defined $opt{'max-bytes'} ? $opt{'max-bytes'} : $MAX_IMAGE_BYTES;
 fail_with('stage', 'JRELOAD_TOO_LARGE', "max-bytes '$max_bytes' is not a positive integer", $json)
 	unless $max_bytes =~ /\A\d+\z/ && $max_bytes > 0;
@@ -296,18 +311,82 @@ my $slot_bytes = $descriptor . $image;
 my @checked = verify_slot_bytes($slot_bytes);
 fail_with('stage', $checked[0], $checked[1], $json) unless ref $checked[0] eq 'HASH';
 my $out = $opt{'out'};
-$out = "$root/.shots/j-reload/slot-$slot_name.jslot" unless defined $out && length $out;
+if (!defined $out || !length $out) {
+	$out = $apply
+		? "$root/kernel/target/j-reload-slot-$slot_name.slot"
+		: "$root/.shots/j-reload/slot-$slot_name.jslot";
+}
+fail_with($action, 'JRELOAD_BAD_PATH', 'slot path is not allowed', $json)
+	if length($out) > 512 || $out !~ /\A[A-Za-z0-9._\/-]+\z/ || $out =~ /(?:^|\/)\.\.(?:\/|$)/;
 write_binary($out, $slot_bytes);
 my $written = read_binary($out);
 my @rechecked = verify_slot_bytes($written);
-fail_with('stage', $rechecked[0], $rechecked[1], $json) unless ref $rechecked[0] eq 'HASH';
+fail_with($action, $rechecked[0], $rechecked[1], $json) unless ref $rechecked[0] eq 'HASH';
 my $result = $rechecked[0];
 $result->{ok} = JSON::PP::true;
-$result->{action} = 'stage';
+$result->{action} = $apply ? 'apply' : 'stage';
 $result->{staged} = JSON::PP::true;
 $result->{slot_file} = $out;
 $result->{image_source} = $built_efi ? 'cargo:j-boot' : $image_path;
 $result->{image_file} = $image_path;
+if ($apply) {
+	my $record_path = $opt{'record'};
+	$record_path = $ENV{'JAWNOS_KERNEL_RELOAD_RECORD'} || '' unless length $record_path;
+	$record_path = "$root/kernel/target/kernel-reload.json" unless length $record_path;
+	fail_with('apply', 'JRELOAD_BAD_PATH', 'record path is not allowed', $json)
+		if length($record_path) > 512 || $record_path !~ /\A[A-Za-z0-9._\/-]+\z/ || $record_path =~ /(?:^|\/)\.\.(?:\/|$)/;
+	my ($rc, $stdout, $stderr) = run_capture($timeout + 20,
+		$^X, "$root/scripts/j_kernel.pl", '--handoff', $out, '--expect', $expect, '--timeout', $timeout);
+	my $combined = $stdout . $stderr;
+	my ($warm_build) = $combined =~ /^J: warm boot build ([0-9a-f]{16})$/m;
+	my ($refused_code) = $combined =~ /^J: handoff refused (\S+)$/m;
+	my ($svc_a_re, $svc_a_rs) = $combined =~ /^J: services reconnected=(\d+) restarted=(\d+)$/m;
+	my ($svc_w_re, $svc_w_rs) = $combined =~ /^J: warm services reconnected=([0-9a-f]{16}) restarted=([0-9a-f]{16})$/m;
+	my $observed = 'failed';
+	if ($combined =~ /^J: warm ready$/m && $combined =~ /^J: swap ok$/m && $combined =~ /^J: handoff ok$/m) {
+		$observed = 'ready';
+	}
+	elsif ($combined =~ /^J: swap rolled back$/m) {
+		$observed = 'rolled-back';
+	}
+	elsif (defined $refused_code) {
+		$observed = 'refused';
+	}
+	my $ok = ($rc == 0 && $observed eq $expect) ? 1 : 0;
+	my $services_reconnected = defined $svc_a_re ? $svc_a_re + 0 : (defined $svc_w_re ? hex($svc_w_re) : 0);
+	my $services_restarted = defined $svc_a_rs ? $svc_a_rs + 0 : (defined $svc_w_rs ? hex($svc_w_rs) : 0);
+	my %record = (
+		at => int(time() * 1000),
+		build_id => $result->{'build_id'},
+		version => $result->{'version'},
+		slot => $result->{'slot'},
+		result => $observed,
+		expected => $expect,
+		refusal => defined $refused_code ? $refused_code : '',
+		warm_build_id => defined $warm_build ? $warm_build : '',
+		services_reconnected => $services_reconnected,
+		services_restarted => $services_restarted,
+	);
+	eval { write_binary($record_path, JSON::PP->new->canonical(1)->encode(\%record)) };
+	$result->{ok} = $ok ? JSON::PP::true : JSON::PP::false;
+	$result->{expected} = $expect;
+	$result->{observed} = $observed;
+	$result->{warm_build_id} = defined $warm_build ? $warm_build : '';
+	$result->{refusal} = defined $refused_code ? $refused_code : '';
+	$result->{services} = { reconnected => $services_reconnected, restarted => $services_restarted };
+	$result->{record} = $record_path;
+	$result->{kernel_exit} = $rc;
+	if ($json) {
+		print JSON::PP->new->canonical(1)->encode($result), "\n";
+	}
+	elsif ($ok) {
+		print "j_kernel_reload: applied $out build_id=$result->{'build_id'} result=$observed warm_build=$result->{'warm_build_id'} services=reconnected:$services_reconnected,restarted:$services_restarted record=$record_path\n";
+	}
+	else {
+		print STDERR "j_kernel_reload: apply expected $expect but observed $observed (build_id=$result->{'build_id'} exit=$rc)\n";
+	}
+	exit($ok ? 0 : 1);
+}
 if ($json) { print JSON::PP->new->canonical(1)->encode($result), "\n"; }
 else {
 	print "j_kernel_reload: staged $out slot=$result->{'slot'} version=$result->{'version'} build_id=$result->{'build_id'} checksum=$result->{'checksum'} image_bytes=$result->{'image_len'} slot_bytes=$result->{'slot_bytes'} from=$result->{'image_source'}\n";

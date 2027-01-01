@@ -668,6 +668,9 @@ sub action_4950 {
 		battery => &subs::battery_sample(),
 		latency => (eval { &subs::webui_latency_summary({}) } || { ok => 0 }),
 	};
+	# Kernel reload status (hot reload H4): the build id and last reload result
+	# from the record scripts/j_kernel_reload.pl --apply writes.
+	$health->{'kernel'} = &subs::process_kernel_status();
 	$c->render(json => { at => &subs::rightNow(), clk => $clk, mem_total => $mem_total, mem_avail => $mem_avail, cpus => $cpus, procs => \@procs, health => $health, jpn => $jpn_payload });
 }
 

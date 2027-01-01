@@ -290,6 +290,15 @@ function monitorRenderHealth(h, jawnShare) {
 		put('wal', '—');
 	}
 	put('version', h.version || '—');
+	var k = h.kernel || {};
+	if (k.present) {
+		put('kernel', (k.build_id || '—') + ' ' + (k.result || '—'));
+		$('#monitor_health [data-h="kernel"]').attr('title', 'J kernel build ' + (k.build_id || 'none') + (k.version ? ' (' + k.version + ')' : '') + ' · last reload ' + (k.result || 'none') + ' · services reconnected ' + (k.services_reconnected || 0) + ', restarted ' + (k.services_restarted || 0));
+	}
+	else {
+		put('kernel', '—');
+		$('#monitor_health [data-h="kernel"]').attr('title', 'no kernel reload recorded');
+	}
 	var last = h.last_job || {};
 	$('#monitor_health').attr('title', last.note ? ('last sync: ' + last.note) : '');
 }

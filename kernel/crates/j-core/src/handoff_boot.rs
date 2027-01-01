@@ -70,6 +70,8 @@ pub struct WarmParams {
 	pub flags: u64,
 	/// Physical pointer to the `live_swap` SwapState block (H3).
 	pub state_ptr: u64,
+	/// Physical pointer to the `services` ServiceBlock (H4).
+	pub services_ptr: u64,
 }
 
 extern "C" {
@@ -184,6 +186,35 @@ j_warm_record_start:
     jnz .Lw_sfnv
     cmp eax, dword ptr [r10 + 104]
     jne .Lw_refused_state
+    mov r11, qword ptr [r15 + 48]
+    test r11, r11
+    jz .Lw_refused_services
+    mov rax, qword ptr [r11]
+    mov rdx, 0x000000314356534A
+    cmp rax, rdx
+    jne .Lw_refused_services
+    cmp qword ptr [r11 + 8], 1
+    jne .Lw_refused_services
+    cmp qword ptr [r11 + 16], 1
+    jne .Lw_refused_services
+    cmp qword ptr [r11 + 24], 8
+    ja .Lw_refused_services
+    mov rax, qword ptr [r11 + 32]
+    add rax, qword ptr [r11 + 40]
+    cmp rax, qword ptr [r11 + 24]
+    jne .Lw_refused_services
+    mov eax, 0x811C9DC5
+    mov rdx, r11
+    mov rcx, 368
+.Lw_vfnv:
+    movzx r8d, byte ptr [rdx]
+    xor eax, r8d
+    imul eax, eax, 0x01000193
+    inc rdx
+    dec rcx
+    jnz .Lw_vfnv
+    cmp eax, dword ptr [r11 + 368]
+    jne .Lw_refused_services
     lea rsi, [rip + .Lw_msg_boot]
     call .Lw_puts
     mov rdi, qword ptr [rbx + 16]
@@ -205,6 +236,16 @@ j_warm_record_start:
     lea rsi, [rip + .Lw_msg_ready2]
     call .Lw_puts
     mov rdi, qword ptr [r10 + 96]
+    call .Lw_puthex
+    lea rsi, [rip + .Lw_msg_nl]
+    call .Lw_puts
+    lea rsi, [rip + .Lw_msg_svc_re]
+    call .Lw_puts
+    mov rdi, qword ptr [r11 + 32]
+    call .Lw_puthex
+    lea rsi, [rip + .Lw_msg_svc_rs]
+    call .Lw_puts
+    mov rdi, qword ptr [r11 + 40]
     call .Lw_puthex
     lea rsi, [rip + .Lw_msg_nl]
     call .Lw_puts
@@ -233,6 +274,10 @@ j_warm_record_start:
     jmp .Lw_idle
 .Lw_refused_state:
     lea rsi, [rip + .Lw_msg_refused_state]
+    call .Lw_puts
+    jmp .Lw_idle
+.Lw_refused_services:
+    lea rsi, [rip + .Lw_msg_refused_services]
     call .Lw_puts
     jmp .Lw_idle
 .Lw_putc:
@@ -296,6 +341,12 @@ j_warm_record_start:
     .asciz "J: warm refused abi\n"
 .Lw_msg_refused_state:
     .asciz "J: warm refused state\n"
+.Lw_msg_svc_re:
+    .asciz "J: warm services reconnected="
+.Lw_msg_svc_rs:
+    .asciz " restarted="
+.Lw_msg_refused_services:
+    .asciz "J: warm refused services\n"
 j_warm_record_end:
 "#
 );
@@ -516,6 +567,10 @@ pub fn boot_if_present() -> bool {
 		Some(frame) => frame,
 		None => return refuse("JWARM_NO_MEMORY"),
 	};
+	let services_frame = match frame::global().alloc_zeroed() {
+		Some(frame) => frame,
+		None => return refuse("JWARM_NO_MEMORY"),
+	};
 	let params = WarmParams {
 		handoff_ptr: block_frame,
 		handoff_len: block_len as u64,
@@ -523,6 +578,7 @@ pub fn boot_if_present() -> bool {
 		build_id: desc.build_id,
 		flags: 0,
 		state_ptr: state_frame,
+		services_ptr: services_frame,
 	};
 	unsafe {
 		ptr::write_volatile(params_frame as *mut WarmParams, params);
@@ -535,6 +591,10 @@ pub fn boot_if_present() -> bool {
 	let _ = smp::start_aps();
 	if smp::online_count() < 2 {
 		return refuse("JWARM_NO_AP");
+	}
+	let services = crate::services::prepare_handoff();
+	unsafe {
+		crate::services::write_block(services_frame as *mut u8, &services);
 	}
 	let swap = crate::live_swap::build(
 		desc.build_id,
@@ -553,6 +613,11 @@ pub fn boot_if_present() -> bool {
 		Console,
 		"J: swap state abi={} caps={} threads={} ready={}",
 		swap.state_layout_abi, swap.caps_total, swap.threads_total, swap.scheduler_ready
+	);
+	let _ = writeln!(
+		Console,
+		"J: services reconnected={} restarted={}",
+		services.reconnected, services.restarted
 	);
 	let _ = writeln!(Console, "J: handoff go");
 	smp::arm_ap_jump(entry, params_frame, stack_top);

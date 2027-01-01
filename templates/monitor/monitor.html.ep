@@ -71,6 +71,7 @@
 		<span class="monitor_health_item"><b>db</b><span data-h="db">&mdash;</span></span>
 		<span class="monitor_health_item"><b>wal</b><span data-h="wal">&mdash;</span></span>
 		<span class="monitor_health_item"><b>v</b><span data-h="version">&mdash;</span></span>
+		<span class="monitor_health_item"><b>kernel</b><span data-h="kernel">&mdash;</span></span>
 	</div>
 	<div class="monitor_history_bar" id="monitor_history_bar" style="display:none;">
 		<label for="monitor_history_range"><%= &subs::ui('Range') %></label>

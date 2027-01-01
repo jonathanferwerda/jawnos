@@ -68,6 +68,7 @@ pub fn run_all() {
 	report.record("preempt", test_preempt());
 	report.record("ring3", test_ring3());
 	report.record("handoff", crate::handoff_boot::selftest());
+	report.record("services", crate::services::selftest());
 	report.record("smp", test_smp());
 	report.record("storage", storage::selftest());
 	report.finish();

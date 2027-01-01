@@ -16,6 +16,7 @@
 //! - `elf` — the ELF64 image loader;
 //! - `handoff_boot` — warm handoff to a staged kernel image (hot reload H2);
 //! - `live_swap` — live core swap state transfer, ABI check and rollback (H3);
+//! - `services` — privileged service reconnect block for the handoff (H4);
 //! - `ring3` — ring-3 user mode: our GDT/TSS, user address spaces and the
 //!   `int 0x80` syscall path;
 //! - `smp` — SMP after UP: the local APIC, the AP INIT/SIPI trampoline and
@@ -39,6 +40,7 @@ pub mod ring3;
 pub mod sched;
 pub mod selftest;
 pub mod serial;
+pub mod services;
 pub mod smp;
 pub mod storage;
 pub mod tick;

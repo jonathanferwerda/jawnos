@@ -233,7 +233,7 @@ Slices:
 - **H2 Warm handoff to the new kernel** — kexec-lite; depends on slice 1 and storage; built (see below).
 - **H2a Handoff block format** — child of H2; built (see below).
 - **H3 Live core swap with state transfer, ABI check and rollback** — depends on H2; built (see below).
-- **H4 Services reconnect and the one-command reload trigger** — depends on H2/H3.
+- **H4 Services reconnect and the one-command reload trigger** — depends on H2/H3; built (see below).
 
 <a id="hot-reload-h1"></a>
 ### Hot reload H1 — Build, verify and stage a J update image
@@ -284,6 +284,20 @@ Exit: qemu boots kernel A, hands off to staged kernel B, and B prints its build 
 - **Tests:** `t/2352-j-kernel-live-swap.t` covers swap success, ABI refusal and rollback in QEMU.
 
 Exit: a staged compatible core receives the transferred state and reports ready, an incompatible state-layout ABI is refused before the switch, and a stalled new core is rolled back with the old core still serving; tests pass.
+
+<a id="hot-reload-h4"></a>
+### Hot reload H4 — Services reconnect and the one-command reload trigger
+
+**Estimate:** 2w
+
+**Status:** built 2027-01-01 — `kernel/crates/j-core/src/services.rs` keeps the bounded table of the eight privileged services (`jawnql-state`, `jawnql-service`, `media-router`, `display`, `compositor`, `driver-blk`, `driver-net`, `driver-input`). Before the handoff the kernel bootstraps the two stateful endpoints it can keep (`jawnql-state` on pid 1, `media-router` on pid 2) in the live IPC table and `prepare_handoff` reconnects every service whose capability endpoint is still live (`STATE_RECONNECTED`, handle kept) while a service with no live endpoint is marked `STATE_RESTARTED` (handle cleared); the sealed `ServiceBlock` (magic `JSVC1\0\0\0`, version, ABI, count, 40-byte entries, reconnected/restarted totals and FNV-1a checksum) travels in `WarmParams::services_ptr` (+48), A prints `J: services reconnected=… restarted=…`, the swap state's capability total includes the kept endpoints (`J: swap state abi=1 caps=2 threads=1 ready=1`), and the warm entry validates the block (magic/version/ABI/count/totals/checksum) and prints `J: warm services reconnected=<hex> restarted=<hex>` before `J: warm ready`. `scripts/j_kernel_reload.pl --apply [--slot a|b] [--version TEXT] [--image PATH] [--out PATH] [--expect ready|refused|aborted|rolled-back] [--timeout N] [--record PATH] [--json]` is the one-command trigger: it stages the verified slot image (the H1 path), runs `scripts/j_kernel.pl --handoff <slot> --expect … --timeout …` (strict path allowlist, list-form exec, no shell), parses the new build id, the ready/rollback/refusal outcome and the reconnected/restarted counts, writes a JSON record (`kernel/target/kernel-reload.json` by default, `JAWNOS_KERNEL_RELOAD_RECORD` override) and exits non-zero unless the expected outcome happened. Process Monitor reads the record through `subs::process_kernel_status()` (mapped in `Domain/Loader.pm`) in `/manager/process_monitor/data` and shows the J kernel build id and last reload result in the health strip (hover for version and service counts); the `process_monitor` help topic describes it. Rollback path: a stalled new core is aborted by the watchdog and the AP restarts into the old core (`J: swap rolled back`), which keeps serving; `--apply --expect rolled-back` reports the rollback and a default apply exits non-zero. State preservation: the SwapState block carries the capability total (kept endpoints), scheduler thread totals and the scheduler-ready flag across the swap, and the `--apply` run reports the preserved counts before (`J: swap state …`) and after (`J: warm state …`); live user threads/services are not migrated yet (H4 reconnects services by endpoint handle), which stays a later slice. Tests: `t/2353-j-kernel-reload-services.t` (services selftest under `--selftest`, `--apply` against a real staged kernel image including services reconnect, rollback and refusal outcomes, and the Process Monitor payload/JS/template/help pins).
+
+- **Services:** bounded reconnect table and sealed ServiceBlock (reconnected keeps its live endpoint handle, restarted clears it); printed by A and the warm entry.
+- **Trigger:** `scripts/j_kernel_reload.pl --apply` stages, hands off, waits for the ready marker, reports the new build id or rollback, and records the result.
+- **Monitor and help:** Process Monitor shows the J kernel build id and last reload result in the health strip; the `process_monitor` help topic describes it.
+- **Tests:** `t/2353-j-kernel-reload-services.t` covers the services block, the one-command apply, rollback/refusal and the monitor/help surface.
+
+Exit: a compiled kernel update replaces the running one from one command; stateful services reconnect and report; Process Monitor shows the new build id; rollback remains available; tests pass.
 
 ## Cross-device processes and the Crew
 
