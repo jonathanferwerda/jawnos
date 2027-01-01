@@ -125,7 +125,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - office_revision (9): uuid, document_uuid, version, summary, model, export_path, timestamp, server_time, ost
 - option (25): app, name, price, characteristics, timestamp, server_time, uuid, files, cost, description, discount, markup, ost, manufacturer, def, quantity, unit, save_app, file, delay_start, delay_stop, def_month, def_day, def_hour, def_wday
 - option_category (27): supplier, app, name, multi, timestamp, server_time, uuid, characteristics, price, category, cost, description, discount, markup, ost, manufacturer, def, quantity, unit, save_app, file, delay_start, delay_stop, def_month, def_day, def_hour, def_wday
-- paired_devices (14): uuid, name, pubkey, bio_pubkey, privilege, status, timestamp, server_time, ost, last_seen, agent, kind, person_uuid, share_pubkey
+- paired_devices (15): uuid, name, pubkey, bio_pubkey, privilege, status, timestamp, server_time, ost, last_seen, agent, kind, person_uuid, share_pubkey, share_pubkey_kem
 - parts (18): uuid, category, manufacturer, mpn, description, photo, parameters, interfaces, footprint, cost, provenance, source, revision, source_date, data, server_time, device, ost
 - pen_messages (16): uuid, timestamp, server_time, body, app, manager_file, status, contact, person, ost, subject, attachments, conversation_uuid, cc, seen, starred
 - people (14): uuid, name, privilege, status, created, ost, server_time, app, roles, pin_hash, pin_salt, pin_set_at, till_token_hash, till_token_at
@@ -181,7 +181,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 849 Manager helpers across 39 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-7553 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+7556 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware
