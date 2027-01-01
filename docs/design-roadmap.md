@@ -569,6 +569,8 @@ lengths, and the motion/power primitives run on a parameter set.
 Exit: an e-bike, speaker cabinet and shelf each compute their numbers and produce a build
 packet from the same general primitives, with no product-specific kernel code.
 
+**Status:** built — `lib/JawnOS/Domain/Design/Pack/Vehicle.pm` adds flat `panel` cut-sheet entities (holes per panel), `design_vehicle_cut_sheet` (ASCII DXF sheet layout, SVG and parse-back), `design_vehicle_bom_csv`, `design_vehicle_part_stl` (axis-aligned envelope mesh), `design_vehicle_engineering_summary`, the advisory e-bike class limit rules (`ebike_power_limit` 500 W, `ebike_speed_limit` 32 km/h, `fuse_undersized`) and the acceptance fixtures `design_vehicle_acceptance_doc` / `design_vehicle_acceptance_fixtures` for a workshop e-bike, a speaker cabinet (acoustic Helmholtz tuning) and a shelf (beam deflection). The packet carries the assembly sheet and engineering summary PDFs, cut-sheet DXF/PDF, the BOM CSV and part STLs; `public/js/manager/design/packs/vehicle.js` adds Panel, Cut sheet and Summary tools. `t/2351-design-vehicle-acceptance.t` pins the three fixtures' golden numbers (mass/CG, Tier-1 speed/range/energy, DC current draw, wire drop, thermal rise, Helmholtz tuning, beam deflection), the cut-sheet parse-back and the advisory rule failures.
+
 ### Slice 17 — Pack contract extraction and authoring doc
 
 **Estimate:** 2d

@@ -97,6 +97,9 @@ function designVehicleEnsureButtons() {
 	designVehicleAddButton('Analyses', 'analyses', 'Run the Tier-1 motion, power, wire and thermal analyses', 'design_vehicle_analyses');
 	designVehicleAddButton('Rules', 'rules', 'Check the vehicle rules', 'design_vehicle_rules');
 	designVehicleAddButton('Packet', 'packet', 'Build the assembly sheet PDF', 'design_vehicle_packet');
+	designVehicleAddButton('Panel', 'panel', 'Add a flat cut-sheet panel with holes', 'design_vehicle_panel');
+	designVehicleAddButton('Cut sheet', 'cut_sheet', 'Build the cut-sheet DXF', 'design_vehicle_cut_sheet');
+	designVehicleAddButton('Summary', 'summary', 'Build the engineering summary', 'design_vehicle_summary');
 	designVehicleAddButton('Delete', 'delete', 'Delete the selected part or tube', 'design_vehicle_delete');
 }
 
@@ -233,6 +236,33 @@ function designVehiclePacket() {
 	});
 }
 
+function designVehiclePanel() {
+	jawnosPrompt(designVehicleT('Panel name, width mm, height mm, thickness mm, material, qty'), 'Tray,200,120,3,aluminium,1', function (value) {
+		var p = designVehicleSplit(value, 6);
+		if (!p[0]) { return; }
+		designVehiclePost({
+			op: 'add_panel', name: p[0], width_mm: parseFloat(p[1]) || 0, height_mm: parseFloat(p[2]) || 0,
+			thickness_mm: parseFloat(p[3]) || 0, material: p[4] || '', qty: parseInt(p[5], 10) || 1, holes: []
+		}, function (res) {
+			designVehicleApply(res, function (r) { if (r.ok) { designVehicleStatus(designVehicleT('Panel added: ') + r.id); } });
+		});
+	});
+}
+
+function designVehicleCutSheet() {
+	designVehiclePost({ op: 'cut_sheet' }, function (res) {
+		if (!res || !res.ok) { designVehicleStatus(designVehicleT('The cut sheet did not build.')); return; }
+		designVehicleStatus(designVehicleT('Cut sheet: ') + (res.panel_count || 0) + designVehicleT(' panel(s), ') + (res.hole_count || 0) + designVehicleT(' hole(s), ') + Math.round(res.sheet_width_mm || 0) + ' x ' + Math.round(res.sheet_height_mm || 0) + ' mm');
+	});
+}
+
+function designVehicleSummary() {
+	designVehiclePost({ op: 'summary' }, function (res) {
+		if (!res || !res.ok) { designVehicleStatus(designVehicleT('The summary did not build.')); return; }
+		designVehicleStatus(designVehicleT('Engineering summary: ') + ((res.lines || []).length) + designVehicleT(' line(s)'));
+	});
+}
+
 function designVehicleDeleteSelected() {
 	if (!designVehicleState.selected) { designVehicleStatus(designVehicleT('Select a part or tube first.')); return; }
 	designVehiclePost({ op: 'delete', id: designVehicleState.selected }, function (res) {
@@ -285,6 +315,28 @@ function designVehicleDraw(ctx, doc) {
 		ctx.arc(c.x, c.y, 3, 0, Math.PI * 2);
 		ctx.fillStyle = parts[p].id === designVehicleState.selected ? '#1e88e5' : '#555';
 		ctx.fill();
+	}
+	var panels = designVehicleEntities(doc, 'panel');
+	var px = 0;
+	for (var n = 0; n < panels.length; n++) {
+		var pq = panels[n].props || {};
+		var pw = (pq.width_mm || 0) * designVehicleState.scale;
+		var ph = (pq.height_mm || 0) * designVehicleState.scale;
+		var p0 = designVehicleToPx({ x: px, y: 0 });
+		ctx.strokeStyle = '#00838f';
+		ctx.lineWidth = 1.5;
+		ctx.strokeRect(p0.x, p0.y, pw, ph);
+		ctx.fillStyle = '#00838f';
+		ctx.font = '11px sans-serif';
+		ctx.fillText((pq.name || panels[n].id), p0.x + 3, p0.y + 12);
+		for (var hI = 0; hI < (pq.holes || []).length; hI++) {
+			var hole = pq.holes[hI];
+			var hc = designVehicleToPx({ x: px + hole.x, y: hole.y });
+			ctx.beginPath();
+			ctx.arc(hc.x, hc.y, Math.max(1, (hole.diameter_mm || 0) * designVehicleState.scale / 2), 0, Math.PI * 2);
+			ctx.stroke();
+		}
+		px += (pq.width_mm || 0) + 10;
 	}
 	ctx.restore();
 }
@@ -375,4 +427,7 @@ $(document).on('click', '.design_vehicle_mass', function () { designVehicleMass(
 $(document).on('click', '.design_vehicle_analyses', function () { designVehicleAnalyses(); });
 $(document).on('click', '.design_vehicle_rules', function () { designVehicleRules(); });
 $(document).on('click', '.design_vehicle_packet', function () { designVehiclePacket(); });
+$(document).on('click', '.design_vehicle_panel', function () { designVehiclePanel(); });
+$(document).on('click', '.design_vehicle_cut_sheet', function () { designVehicleCutSheet(); });
+$(document).on('click', '.design_vehicle_summary', function () { designVehicleSummary(); });
 $(document).on('click', '.design_vehicle_delete', function () { designVehicleDeleteSelected(); });

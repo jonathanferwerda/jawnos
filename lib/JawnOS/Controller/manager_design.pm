@@ -466,7 +466,7 @@ sub action_44904 {
 		$req = $decoded if ref $decoded eq 'HASH';
 	}
 	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
-	for my $k (qw(op id name profile diameter_mm width_mm height_mm wall_mm hollow material density_kg_m3 mass_kg volume_mm3 kind assembly tube library_ref from_library part fastener size length_mm qty depth_mm through route motor_power efficiency rolling_coefficient drag_area speed_limit_kmh battery_energy voltage current duration wire_length wire_area acceptable_drop_percent thermal_power thermal_resistance ambient clearance_mm)) {
+	for my $k (qw(op id name profile diameter_mm width_mm height_mm wall_mm hollow material density_kg_m3 mass_kg volume_mm3 kind assembly tube library_ref from_library part fastener size length_mm qty depth_mm through thickness_mm route motor_power efficiency rolling_coefficient drag_area speed_limit_kmh battery_energy voltage current duration wire_length wire_area acceptable_drop_percent thermal_power thermal_resistance ambient clearance_mm gap_mm dxf)) {
 		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
 	}
 	my $document = $c->param('document');
@@ -475,7 +475,7 @@ sub action_44904 {
 		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
 	}
 	elsif (ref $document eq 'HASH') { $req->{'document'} = $document; }
-	for my $k (qw(path position envelope electrical)) {
+	for my $k (qw(path position envelope electrical holes)) {
 		next if defined $req->{$k} && ref $req->{$k};
 		my $v = $c->param($k);
 		next unless defined $v && !ref $v && length $v;

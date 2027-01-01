@@ -373,6 +373,47 @@ sub _veh_clean_drill {
 	};
 }
 
+sub _veh_clean_panel {
+	my ($e) = @_;
+	my $props = ref $e->{'props'} eq 'HASH' ? $e->{'props'} : {};
+	my $id = _veh_id( $e->{'id'} );
+	my $w = _veh_num( $props->{'width_mm'} );
+	my $h = _veh_num( $props->{'height_mm'} );
+	$w = 0 unless defined $w && $w > 0;
+	$h = 0 unless defined $h && $h > 0;
+	my $t = _veh_num( $props->{'thickness_mm'} );
+	$t = 0 unless defined $t && $t > 0;
+	my $qty = _veh_num( $props->{'qty'} );
+	$qty = 1 unless defined $qty && $qty >= 1;
+	$qty = int( $qty + 0.5 );
+	$qty = 999 if $qty > 999;
+	my @holes;
+	if ( ref $props->{'holes'} eq 'ARRAY' ) {
+		for my $hole ( @{ $props->{'holes'} } ) {
+			next unless ref $hole eq 'HASH';
+			my $x = _veh_num( $hole->{'x'} );
+			my $y = _veh_num( $hole->{'y'} );
+			my $d = _veh_num( $hole->{'diameter_mm'} );
+			next unless defined $x && defined $y && defined $d && $d > 0;
+			push @holes, { x => $x, y => $y, diameter_mm => $d };
+		}
+	}
+	return {
+		type => 'panel',
+		id => $id,
+		props => {
+			name => defined $props->{'name'} && !ref $props->{'name'} && length "$props->{'name'}" ? "$props->{'name'}" : $id,
+			width_mm => $w,
+			height_mm => $h,
+			thickness_mm => $t,
+			material => defined $props->{'material'} && !ref $props->{'material'} ? "$props->{'material'}" : '',
+			qty => $qty,
+			holes => \@holes,
+		},
+		relations => ref $e->{'relations'} eq 'ARRAY' ? [ @{ $e->{'relations'} } ] : [],
+	};
+}
+
 sub _veh_entities {
 	my ( $doc, $type ) = @_;
 	$doc = design_vehicle_normalise($doc);
@@ -511,6 +552,7 @@ sub design_vehicle_schema {
 			part => { required => [ 'id' ], props => { name => 'string', kind => [@VEH_PART_KINDS], assembly => 'string', position => 'hash', envelope => 'hash', mass_kg => 'number', material => 'string', density_kg_m3 => 'number', volume_mm3 => 'number', tube => 'string', library_ref => 'string', electrical => 'hash' } },
 			fastener => { required => [ 'id' ], props => { name => 'string', kind => 'string', size => 'string', length_mm => 'number', qty => 'number', material => 'string', part => 'string' } },
 			drill => { required => [ 'id' ], props => { name => 'string', part => 'string', diameter_mm => 'number', depth_mm => 'number', qty => 'number', through => 'boolean' } },
+			panel => { required => [ 'id', 'width_mm', 'height_mm' ], props => { name => 'string', width_mm => 'number', height_mm => 'number', thickness_mm => 'number', material => 'string', qty => 'number', holes => 'array' } },
 		},
 		primitives => [qw(mass_cg route_motion dc_power dc_circuit lumped_thermal beam_deflection geometry)],
 		rules => [
@@ -519,6 +561,9 @@ sub design_vehicle_schema {
 			{ id => 'tube_zero_length', severity => 'warning', check => 'design_vehicle_rules', message => 'A tube path has no length.' },
 			{ id => 'battery_voltage_mismatch', severity => 'warning', check => 'design_vehicle_rules', message => 'An electrical part voltage differs from the battery bus.' },
 			{ id => 'fuse_missing', severity => 'warning', check => 'design_vehicle_rules', message => 'A load has no fuse.' },
+			{ id => 'ebike_power_limit', severity => 'warning', check => 'design_vehicle_rules', message => 'A motor exceeds the 500 W advisory e-bike power limit.' },
+			{ id => 'ebike_speed_limit', severity => 'warning', check => 'design_vehicle_rules', message => 'A route analysis exceeds the 32 km/h advisory e-bike speed limit.' },
+			{ id => 'fuse_undersized', severity => 'warning', check => 'design_vehicle_rules', message => 'A circuit current exceeds its declared fuse.' },
 		],
 		views => [qw(sketch view3d sheet)],
 		libraries => {
@@ -528,6 +573,8 @@ sub design_vehicle_schema {
 		},
 		exporters => [
 			{ id => 'vehicle_bom', format => 'csv', label => 'Vehicle BOM', run => 'bom' },
+			{ id => 'vehicle_cut_sheet_dxf', format => 'dxf', label => 'Cut sheet DXF', run => 'cut_sheet' },
+			{ id => 'vehicle_engineering_summary', format => 'pdf', label => 'Engineering summary', run => 'summary' },
 			{ id => 'vehicle_assembly_packet', format => 'pdf', label => 'Assembly packet', run => 'packet' },
 		],
 	};
@@ -560,6 +607,10 @@ sub design_vehicle_normalise {
 		elsif ( $type eq 'drill' ) {
 			next unless length _veh_id( $e->{'id'} );
 			push @entities, _veh_clean_drill($e);
+		}
+		elsif ( $type eq 'panel' ) {
+			next unless length _veh_id( $e->{'id'} );
+			push @entities, _veh_clean_panel($e);
 		}
 		else {
 			push @entities, $e;
@@ -985,6 +1036,7 @@ sub design_vehicle_analyses {
 	my $thermal_r = $num->( 'thermal_resistance', 1.5 );
 	my $ambient = $num->( 'ambient', 25 );
 	my $battery_energy = $num->( 'battery_energy', 0 );
+	my $system_mass = $num->( 'system_mass', $rollup->{'mass_kg'} );
 	my @records;
 	my $target = ref $doc eq 'HASH' ? $doc : {};
 	$target->{'derived'} = {} unless ref $target->{'derived'} eq 'HASH';
@@ -999,10 +1051,10 @@ sub design_vehicle_analyses {
 	if ( scalar @{ $rollup->{'items'} } && length $rollup->{'items_expr'} ) {
 		$run->( 'vehicle_mass', 'mass_cg', { items => $rollup->{'items_expr'} } );
 	}
-	if ( $rollup->{'mass_kg'} > 0 ) {
+	if ( $system_mass > 0 ) {
 		$run->( 'vehicle_route', 'route_motion', {
 			route => $route,
-			system_mass => _veh_fmt_num( $rollup->{'mass_kg'} ) . ' kg',
+			system_mass => _veh_fmt_num($system_mass) . ' kg',
 			motor_power => _veh_fmt_num($motor_power) . ' W',
 			efficiency => _veh_fmt_num($efficiency) . ' %',
 			rolling_coefficient => _veh_fmt_num($crr),
@@ -1045,6 +1097,7 @@ sub design_vehicle_analyses {
 			motor_power => $motor_power, efficiency => $efficiency, rolling_coefficient => $crr,
 			route => $route, voltage => $voltage, current => $current,
 			wire_length => $wire_length, wire_area => $wire_area,
+			system_mass => $system_mass,
 		},
 	};
 }
@@ -1132,6 +1185,51 @@ sub design_vehicle_rules {
 		$push->( 'fuse_missing', 'warning', scalar(@fails) ? 0 : 1, scalar(@fails) ? join( '; ', @fails ) : 'a fuse is declared for the electrical load', [] );
 	}
 
+	# ebike_power_limit
+	{
+		my @fails;
+		for my $p (@parts) {
+			my $e = $p->{'props'}{'electrical'} || {};
+			my $pw = _veh_num( $e->{'power_w'} );
+			next unless defined $pw && $pw > 0;
+			my $ref = $p->{'props'}{'library_ref'} // '';
+			my $name = $p->{'props'}{'name'} // '';
+			next unless $ref =~ /motor/i || $name =~ /motor/i;
+			push @fails, "part $p->{'id'} motor power $pw W exceeds the 500 W advisory e-bike limit" if $pw > 500;
+		}
+		$push->( 'ebike_power_limit', 'warning', scalar(@fails) ? 0 : 1, scalar(@fails) ? join( '; ', @fails ) : 'motor power is within the 500 W advisory e-bike limit', [] );
+	}
+
+	# ebike_speed_limit
+	{
+		my @fails;
+		my $derived = ref $doc->{'derived'} eq 'HASH' ? $doc->{'derived'} : {};
+		for my $id ( sort keys %{$derived} ) {
+			my $rec = $derived->{$id};
+			next unless ref $rec eq 'HASH' && ( $rec->{'primitive'} // '' ) eq 'route_motion';
+			my $outs = ref $rec->{'outputs'} eq 'HASH' ? $rec->{'outputs'} : {};
+			my $v = $outs->{'max_speed_kmh'};
+			my $kmh = ref $v eq 'HASH' ? _veh_num( $v->{'value'} ) : undef;
+			if ( defined $kmh && $kmh > 32 + 1e-9 ) {
+				push @fails, sprintf( 'analysis %s max speed %.1f km/h exceeds the 32 km/h advisory e-bike limit', $id, $kmh );
+			}
+		}
+		$push->( 'ebike_speed_limit', 'warning', scalar(@fails) ? 0 : 1, scalar(@fails) ? join( '; ', @fails ) : 'assisted speed is within the 32 km/h advisory e-bike limit', [] );
+	}
+
+	# fuse_undersized
+	{
+		my @fails;
+		for my $p (@parts) {
+			my $e = $p->{'props'}{'electrical'} || {};
+			my $fuse = _veh_num( $e->{'fuse_a'} );
+			my $cur = _veh_num( $e->{'current_a'} );
+			next unless defined $fuse && $fuse > 0 && defined $cur && $cur > 0;
+			push @fails, sprintf( 'part %s current %.1f A exceeds its %.1f A fuse', $p->{'id'}, $cur, $fuse ) if $cur > $fuse;
+		}
+		$push->( 'fuse_undersized', 'warning', scalar(@fails) ? 0 : 1, scalar(@fails) ? join( '; ', @fails ) : 'every declared fuse carries its circuit current', [] );
+	}
+
 	my %count = ( total => scalar @results, passed => 0, failed => 0, warnings => 0, errors => 0 );
 	for my $r (@results) {
 		if ( $r->{'passed'} ) { $count{'passed'}++; next; }
@@ -1167,25 +1265,51 @@ sub design_vehicle_packet {
 	for my $d ( @{ $fast->{'drills'} } ) {
 		push @lines, sprintf( 'dia %.1f mm %s qty %d', $d->{'diameter_mm'}, ( $d->{'through'} ? 'through' : 'blind' ), $d->{'qty'} );
 	}
-	my $pdf = design_packet_pdf( \@lines, size => ( $opt{'size'} || 'a4' ) );
+	my $size = defined $opt{'size'} ? $opt{'size'} : 'a4';
+	my $pdf = design_packet_pdf( \@lines, size => $size );
 	require MIME::Base64;
 	my @files;
 	push @files, { name => 'vehicle_assembly.pdf', mime => 'application/pdf', encoding => 'base64', data => MIME::Base64::encode_base64( $pdf->{'data'} // '', '' ) } if ref $pdf eq 'HASH' && defined $pdf->{'data'};
+	my $cs = design_vehicle_cut_sheet( $doc, gap_mm => $opt{'gap_mm'} );
+	my $cs_pdf;
+	if ( $cs->{'panel_count'} ) {
+		push @files, { name => 'cut_sheet.dxf', mime => 'application/dxf', encoding => 'utf8', data => $cs->{'dxf'} };
+		my @cslines = ( 'Cut sheet', 'panel width_mm height_mm thickness_mm material qty holes' );
+		for my $p ( @{ $cs->{'panels'} } ) {
+			push @cslines, join( ' ', $p->{'id'}, _veh_fmt_num( $p->{'width_mm'} ), _veh_fmt_num( $p->{'height_mm'} ), _veh_fmt_num( $p->{'thickness_mm'} ), ( $p->{'material'} // '' ), $p->{'qty'}, scalar @{ $p->{'holes'} } );
+		}
+		$cs_pdf = design_packet_pdf( \@cslines, size => $size );
+		push @files, { name => 'cut_sheet.pdf', mime => 'application/pdf', encoding => 'base64', data => MIME::Base64::encode_base64( $cs_pdf->{'data'} // '', '' ) } if ref $cs_pdf eq 'HASH' && defined $cs_pdf->{'data'};
+	}
+	my $bom_csv = design_vehicle_bom_csv($doc);
+	push @files, { name => 'vehicle_bom.csv', mime => 'text/csv', encoding => 'utf8', data => $bom_csv->{'csv'} };
+	my $summary = design_vehicle_engineering_summary($doc);
+	my $sum_pdf = design_packet_pdf( $summary->{'lines'}, size => $size );
+	push @files, { name => 'engineering_summary.pdf', mime => 'application/pdf', encoding => 'base64', data => MIME::Base64::encode_base64( $sum_pdf->{'data'} // '', '' ) } if ref $sum_pdf eq 'HASH' && defined $sum_pdf->{'data'};
+	for my $part ( _veh_entities( $doc, 'part' ) ) {
+		my $stl = design_vehicle_part_stl( $doc, $part->{'id'} );
+		next unless $stl->{'ok'};
+		push @files, { name => $stl->{'filename'}, mime => 'model/stl', encoding => 'utf8', data => $stl->{'stl'} };
+	}
+	my @assumptions = (
+		'Envelope checks are axis-aligned bounding boxes: a clearance check, not a collision mesh.',
+		'Swept lengths come from the tube centreline polyline; corner bend allowance is not modelled.',
+		'Advisory e-bike class limits are 500 W motor power and 32 km/h assisted speed; check local rules.',
+		'Tier 1 motion, power, wire and thermal numbers guide decisions; they do not replace a prototype or a qualified reviewer.',
+	);
 	return {
 		ok => 1,
-		bom => { rows => $bom->{'rows'}, made_count => $bom->{'made_count'}, purchased_count => $bom->{'purchased_count'}, total_mass_kg => $bom->{'total_mass_kg'} },
+		bom => { rows => $bom->{'rows'}, made_count => $bom->{'made_count'}, purchased_count => $bom->{'purchased_count'}, total_mass_kg => $bom->{'total_mass_kg'}, csv => $bom_csv->{'csv'} },
 		mass => { mass_kg => $rollup->{'mass_kg'}, cg => $rollup->{'cg'} },
 		fasteners => $fast->{'fasteners'},
 		drills => $fast->{'drills'},
+		cut_sheet => { panel_count => $cs->{'panel_count'}, hole_count => $cs->{'hole_count'}, sheet_width_mm => $cs->{'sheet_width_mm'}, sheet_height_mm => $cs->{'sheet_height_mm'}, panels => $cs->{'panels'} },
+		summary => $summary->{'text'},
 		files => \@files,
 		pdf_bytes => ( ref $pdf eq 'HASH' ? $pdf->{'byte_length'} : 0 ),
 		pdf_sha256 => ( ref $pdf eq 'HASH' ? $pdf->{'sha256'} : '' ),
 		pages => ( ref $pdf eq 'HASH' ? $pdf->{'page_count'} : 0 ),
-		assumptions => [
-			'Envelope checks are axis-aligned bounding boxes: a clearance check, not a collision mesh.',
-			'Swept lengths come from the tube centreline polyline; corner bend allowance is not modelled.',
-			'Tier 1 motion, power, wire and thermal numbers guide decisions; they do not replace a prototype or a qualified reviewer.',
-		],
+		assumptions => \@assumptions,
 	};
 }
 
@@ -1217,6 +1341,8 @@ sub design_vehicle_handle {
 	return $finish->( design_vehicle_set_part( $doc, $req->{'id'}, %args ) ) if $op eq 'set_part';
 	return $finish->( design_vehicle_add_fastener( $doc, %args ) ) if $op eq 'add_fastener';
 	return $finish->( design_vehicle_add_drill( $doc, %args ) ) if $op eq 'add_drill';
+	return $finish->( design_vehicle_add_panel( $doc, %args ) ) if $op eq 'add_panel';
+	return $finish->( design_vehicle_set_panel( $doc, $req->{'id'}, %args ) ) if $op eq 'set_panel';
 	return $finish->( design_vehicle_delete( $doc, $req->{'id'} ) ) if $op eq 'delete';
 	return $finish->( design_vehicle_mass_rollup($doc) ) if $op eq 'mass';
 	return $finish->( design_vehicle_assembly_tree($doc) ) if $op eq 'tree';
@@ -1225,8 +1351,384 @@ sub design_vehicle_handle {
 	return $finish->( design_vehicle_bom($doc) ) if $op eq 'bom';
 	return $finish->( design_vehicle_analyses( $doc, %args ) ) if $op eq 'analyses';
 	return $finish->( design_vehicle_rules($doc) ) if $op eq 'rules';
-	return $finish->( design_vehicle_packet( $doc, size => ( $req->{'size'} || 'a4' ) ) ) if $op eq 'packet';
+	return $finish->( design_vehicle_packet( $doc, size => ( $req->{'size'} || 'a4' ), gap_mm => $req->{'gap_mm'} ) ) if $op eq 'packet';
+	return $finish->( design_vehicle_cut_sheet( $doc, gap_mm => $req->{'gap_mm'} ) ) if $op eq 'cut_sheet';
+	return $finish->( design_vehicle_cut_sheet_svg( $doc, gap_mm => $req->{'gap_mm'} ) ) if $op eq 'cut_sheet_svg';
+	return $finish->( design_vehicle_cut_sheet_parse( $req->{'dxf'} // $req->{'text'} ) ) if $op eq 'cut_sheet_parse';
+	return $finish->( design_vehicle_bom_csv($doc) ) if $op eq 'bom_csv';
+	return $finish->( design_vehicle_engineering_summary($doc) ) if $op eq 'summary';
+	return $finish->( design_vehicle_part_stl( $doc, $req->{'id'} ) ) if $op eq 'part_stl';
+	return $finish->( { ok => 1, fixtures => design_vehicle_acceptance_fixtures() } ) if $op eq 'acceptance';
+	return $finish->( design_vehicle_acceptance_doc( $req->{'name'} // $req->{'fixture'} ) || { ok => 0, error => 'unknown_fixture', message => 'no acceptance fixture by that name' } ) if $op eq 'acceptance_doc';
 	return { ok => 0, error => 'unknown vehicle op', reason => "unknown vehicle op '$op'", entities => design_vehicle_normalise($doc)->{'entities'} };
+}
+
+sub design_vehicle_add_panel {
+	my ( $doc, %a ) = @_;
+	$doc = design_vehicle_normalise($doc);
+	my $id = _veh_id( $a{'id'} // '' );
+	$id = _veh_next_id( $doc, 'pn' ) unless length $id;
+	return { ok => 0, error => 'duplicate_id', message => "a panel '$id' already exists" } if grep { ( $_->{'type'} // '' ) eq 'panel' && ( $_->{'id'} // '' ) eq $id } @{ $doc->{'entities'} };
+	my %props = %a;
+	delete $props{'document'};
+	delete $props{'op'};
+	my $panel = _veh_clean_panel( { id => $id, props => \%props } );
+	return { ok => 0, error => 'bad_panel', message => 'a panel needs a positive width and height' } unless $panel->{'props'}{'width_mm'} > 0 && $panel->{'props'}{'height_mm'} > 0;
+	my @entities = ( @{ $doc->{'entities'} }, $panel );
+	return { ok => 1, id => $id, panel => $panel, entities => \@entities };
+}
+
+sub design_vehicle_set_panel {
+	my ( $doc, $id, %a ) = @_;
+	$doc = design_vehicle_normalise($doc);
+	$id = _veh_id($id);
+	my @entities = @{ $doc->{'entities'} };
+	my ($idx) = grep { ( $entities[$_]{'type'} // '' ) eq 'panel' && ( $entities[$_]{'id'} // '' ) eq $id } 0 .. $#entities;
+	return { ok => 0, error => 'not_found', message => "no panel '$id'", entities => \@entities } unless defined $idx;
+	my %props = ( %{ $entities[$idx]{'props'} }, %a );
+	delete $props{'document'};
+	delete $props{'op'};
+	my $panel = _veh_clean_panel( { id => $id, props => \%props } );
+	return { ok => 0, error => 'bad_panel', message => 'a panel needs a positive width and height', entities => \@entities } unless $panel->{'props'}{'width_mm'} > 0 && $panel->{'props'}{'height_mm'} > 0;
+	$entities[$idx] = $panel;
+	return { ok => 1, id => $id, panel => $panel, entities => \@entities };
+}
+
+sub _veh_dxf_line {
+	my ( $layer, $x1, $y1, $x2, $y2 ) = @_;
+	return join( "\n", '0', 'LINE', '8', $layer,
+		'10', _veh_fmt_num($x1), '20', _veh_fmt_num($y1),
+		'11', _veh_fmt_num($x2), '21', _veh_fmt_num($y2) );
+}
+
+sub _veh_dxf_circle {
+	my ( $layer, $x, $y, $r ) = @_;
+	return join( "\n", '0', 'CIRCLE', '8', $layer,
+		'10', _veh_fmt_num($x), '20', _veh_fmt_num($y), '40', _veh_fmt_num($r) );
+}
+
+sub design_vehicle_cut_sheet {
+	my ( $doc, %opt ) = @_;
+	$doc = design_vehicle_normalise($doc);
+	my @panels = sort { ( $a->{'id'} // '' ) cmp ( $b->{'id'} // '' ) } _veh_entities( $doc, 'panel' );
+	my $gap = _veh_num( $opt{'gap_mm'} );
+	$gap = 10 unless defined $gap && $gap >= 0;
+	my $cursor = 0;
+	my $max_h = 0;
+	my $hole_count = 0;
+	my @laid;
+	my @dxf = ( '0', 'SECTION', '2', 'ENTITIES' );
+	for my $p (@panels) {
+		my $q = $p->{'props'};
+		my $w = $q->{'width_mm'};
+		my $h = $q->{'height_mm'};
+		next unless $w > 0 && $h > 0;
+		my $id = $p->{'id'};
+		my $ox = $cursor;
+		my $oy = 0;
+		my $layer = 'PANEL_' . $id;
+		push @dxf, _veh_dxf_line( $layer, $ox, $oy, $ox + $w, $oy );
+		push @dxf, _veh_dxf_line( $layer, $ox + $w, $oy, $ox + $w, $oy + $h );
+		push @dxf, _veh_dxf_line( $layer, $ox + $w, $oy + $h, $ox, $oy + $h );
+		push @dxf, _veh_dxf_line( $layer, $ox, $oy + $h, $ox, $oy );
+		my @holes;
+		for my $hole ( @{ $q->{'holes'} || [] } ) {
+			push @dxf, _veh_dxf_circle( 'HOLE_' . $id, $ox + $hole->{'x'}, $oy + $hole->{'y'}, $hole->{'diameter_mm'} / 2 );
+			push @holes, { x => $hole->{'x'}, y => $hole->{'y'}, diameter_mm => $hole->{'diameter_mm'} };
+			$hole_count++;
+		}
+		push @laid, {
+			id => $id, name => $q->{'name'}, x => $ox, y => $oy,
+			width_mm => $w, height_mm => $h, thickness_mm => $q->{'thickness_mm'},
+			material => $q->{'material'}, qty => $q->{'qty'}, holes => \@holes,
+		};
+		$max_h = $h if $h > $max_h;
+		$cursor += $w + $gap;
+	}
+	push @dxf, '0', 'ENDSEC', '0', 'EOF';
+	my $sheet_w = $cursor > 0 ? $cursor - $gap : 0;
+	return {
+		ok => 1,
+		panels => \@laid,
+		panel_count => scalar @laid,
+		hole_count => $hole_count,
+		sheet_width_mm => $sheet_w,
+		sheet_height_mm => $max_h,
+		dxf => join( "\n", @dxf ) . "\n",
+	};
+}
+
+sub design_vehicle_cut_sheet_svg {
+	my ( $doc, %opt ) = @_;
+	my $cs = design_vehicle_cut_sheet( $doc, %opt );
+	my $w = $cs->{'sheet_width_mm'} > 0 ? $cs->{'sheet_width_mm'} : 1;
+	my $h = $cs->{'sheet_height_mm'} > 0 ? $cs->{'sheet_height_mm'} : 1;
+	my @svg = ( '<?xml version="1.0" encoding="UTF-8"?>', sprintf( '<svg xmlns="http://www.w3.org/2000/svg" width="%smm" height="%smm" viewBox="0 0 %s %s">', _veh_fmt_num($w), _veh_fmt_num($h), _veh_fmt_num($w), _veh_fmt_num($h) ) );
+	for my $p ( @{ $cs->{'panels'} } ) {
+		push @svg, sprintf( '<rect data-panel="%s" x="%s" y="%s" width="%s" height="%s" fill="none" stroke="#000000"/>', $p->{'id'}, _veh_fmt_num( $p->{'x'} ), _veh_fmt_num( $p->{'y'} ), _veh_fmt_num( $p->{'width_mm'} ), _veh_fmt_num( $p->{'height_mm'} ) );
+		for my $hole ( @{ $p->{'holes'} } ) {
+			push @svg, sprintf( '<circle data-panel="%s" cx="%s" cy="%s" r="%s" fill="none" stroke="#000000"/>', $p->{'id'}, _veh_fmt_num( $p->{'x'} + $hole->{'x'} ), _veh_fmt_num( $p->{'y'} + $hole->{'y'} ), _veh_fmt_num( $hole->{'diameter_mm'} / 2 ) );
+		}
+	}
+	push @svg, '</svg>';
+	return {
+		ok => 1,
+		svg => join( "\n", @svg ) . "\n",
+		panel_count => $cs->{'panel_count'},
+		sheet_width_mm => $cs->{'sheet_width_mm'},
+		sheet_height_mm => $cs->{'sheet_height_mm'},
+	};
+}
+
+sub design_vehicle_cut_sheet_parse {
+	my ($dxf) = @_;
+	return { ok => 0, error => 'no_dxf', message => 'no DXF text to parse' } unless defined $dxf && !ref $dxf && length $dxf;
+	my @lines = split /\r?\n/, $dxf;
+	return { ok => 0, error => 'bad_dxf', message => 'the DXF text is too short' } if scalar @lines < 6;
+	my %panels;
+	my ( $cur, %attr );
+	my ( $line_count, $circle_count ) = ( 0, 0 );
+	my $commit = sub {
+		return unless defined $cur;
+		if ( $cur eq 'LINE' ) {
+			my $layer = $attr{'8'} // '';
+			if ( $layer =~ /\APANEL_(.+)\z/ ) {
+				my $id = $1;
+				my $x1 = _veh_num( $attr{'10'} );
+				my $y1 = _veh_num( $attr{'20'} );
+				my $x2 = _veh_num( $attr{'11'} );
+				my $y2 = _veh_num( $attr{'21'} );
+				if ( defined $x1 && defined $y1 && defined $x2 && defined $y2 ) {
+					$panels{$id} ||= { id => $id, minx => $x1, maxx => $x1, miny => $y1, maxy => $y1, lines => 0, holes => [] };
+					my $p = $panels{$id};
+					$p->{'minx'} = $x1 if $x1 < $p->{'minx'};
+					$p->{'maxx'} = $x1 if $x1 > $p->{'maxx'};
+					$p->{'minx'} = $x2 if $x2 < $p->{'minx'};
+					$p->{'maxx'} = $x2 if $x2 > $p->{'maxx'};
+					$p->{'miny'} = $y1 if $y1 < $p->{'miny'};
+					$p->{'maxy'} = $y1 if $y1 > $p->{'maxy'};
+					$p->{'miny'} = $y2 if $y2 < $p->{'miny'};
+					$p->{'maxy'} = $y2 if $y2 > $p->{'maxy'};
+					$p->{'lines'}++;
+					$line_count++;
+				}
+			}
+		}
+		elsif ( $cur eq 'CIRCLE' ) {
+			my $layer = $attr{'8'} // '';
+			if ( $layer =~ /\AHOLE_(.+)\z/ ) {
+				my $id = $1;
+				my $cx = _veh_num( $attr{'10'} );
+				my $cy = _veh_num( $attr{'20'} );
+				my $r = _veh_num( $attr{'40'} );
+				if ( defined $cx && defined $cy && defined $r && $r > 0 ) {
+					$panels{$id} ||= { id => $id, minx => $cx, maxx => $cx, miny => $cy, maxy => $cy, lines => 0, holes => [] };
+					push @{ $panels{$id}{'holes'} }, { abs_x => $cx, abs_y => $cy, diameter_mm => 2 * $r };
+					$circle_count++;
+				}
+			}
+		}
+	};
+	for ( my $i = 0; $i + 1 < @lines; $i += 2 ) {
+		my $code = $lines[$i];
+		my $val = $lines[$i + 1];
+		$code =~ s/^\s+|\s+$//g;
+		$val =~ s/^\s+|\s+$//g;
+		if ( $code eq '0' ) {
+			$commit->() if defined $cur;
+			$cur = uc $val;
+			%attr = ();
+		}
+		else {
+			$attr{$code} = $val;
+		}
+	}
+	$commit->() if defined $cur;
+	return { ok => 0, error => 'empty_dxf', message => 'the DXF carries no panel entities' } unless scalar keys %panels;
+	my @out;
+	for my $id ( sort keys %panels ) {
+		my $p = $panels{$id};
+		my @holes = map { { x => $_->{'abs_x'} - $p->{'minx'}, y => $_->{'abs_y'} - $p->{'miny'}, diameter_mm => $_->{'diameter_mm'} } } @{ $p->{'holes'} };
+		push @out, {
+			id => $id,
+			x_min => $p->{'minx'}, y_min => $p->{'miny'},
+			width_mm => $p->{'maxx'} - $p->{'minx'},
+			height_mm => $p->{'maxy'} - $p->{'miny'},
+			lines => $p->{'lines'},
+			holes => \@holes,
+			hole_count => scalar @holes,
+		};
+	}
+	return { ok => 1, panels => \@out, panel_count => scalar @out, line_count => $line_count, circle_count => $circle_count };
+}
+
+sub _veh_csv_cell {
+	my ($v) = @_;
+	$v = '' unless defined $v && !ref $v;
+	$v = "$v";
+	if ( $v =~ /[,"\r\n]/ ) {
+		$v =~ s/"/""/g;
+		return '"' . $v . '"';
+	}
+	return $v;
+}
+
+sub design_vehicle_bom_csv {
+	my ($doc) = @_;
+	$doc = design_vehicle_normalise($doc);
+	my $bom = design_vehicle_bom($doc);
+	my @lines = ('id,name,kind,mass_kg,material,library_ref');
+	for my $r ( @{ $bom->{'rows'} } ) {
+		push @lines, join( ',', map { _veh_csv_cell($_) } ( $r->{'id'}, $r->{'name'}, $r->{'kind'}, sprintf( '%.3f', $r->{'mass_kg'} ), $r->{'material'}, $r->{'library_ref'} ) );
+	}
+	return {
+		ok => 1,
+		csv => join( "\n", @lines ) . "\n",
+		rows => scalar @{ $bom->{'rows'} },
+		made_mass_kg => $bom->{'made_mass_kg'},
+		purchased_mass_kg => $bom->{'purchased_mass_kg'},
+		total_mass_kg => $bom->{'total_mass_kg'},
+	};
+}
+
+sub _veh_stl_box {
+	my ( $b, $name ) = @_;
+	my $x0 = $b->{'x'};
+	my $y0 = $b->{'y'};
+	my $z0 = $b->{'z'};
+	my $x1 = $x0 + $b->{'w'};
+	my $y1 = $y0 + $b->{'h'};
+	my $z1 = $z0 + $b->{'d'};
+	my @faces = (
+		[ 0, 0, -1, [ $x0, $y0, $z0 ], [ $x0, $y1, $z0 ], [ $x1, $y1, $z0 ], [ $x1, $y0, $z0 ] ],
+		[ 0, 0, 1, [ $x0, $y0, $z1 ], [ $x1, $y0, $z1 ], [ $x1, $y1, $z1 ], [ $x0, $y1, $z1 ] ],
+		[ 0, -1, 0, [ $x0, $y0, $z0 ], [ $x1, $y0, $z0 ], [ $x1, $y0, $z1 ], [ $x0, $y0, $z1 ] ],
+		[ 0, 1, 0, [ $x0, $y1, $z0 ], [ $x0, $y1, $z1 ], [ $x1, $y1, $z1 ], [ $x1, $y1, $z0 ] ],
+		[ -1, 0, 0, [ $x0, $y0, $z0 ], [ $x0, $y0, $z1 ], [ $x0, $y1, $z1 ], [ $x0, $y1, $z0 ] ],
+		[ 1, 0, 0, [ $x1, $y0, $z0 ], [ $x1, $y1, $z0 ], [ $x1, $y1, $z1 ], [ $x1, $y0, $z1 ] ],
+	);
+	my $solid = defined $name && !ref $name && length $name ? $name : 'part';
+	$solid =~ s/[^A-Za-z0-9_.-]/_/g;
+	$solid = 'part' unless length $solid;
+	my @out = ( "solid $solid" );
+	for my $f (@faces) {
+		my ( $nx, $ny, $nz, $a, $b2, $c, $d ) = @{$f};
+		for my $tri ( [ $a, $b2, $c ], [ $a, $c, $d ] ) {
+			push @out, sprintf( 'facet normal %s %s %s', _veh_fmt_num($nx), _veh_fmt_num($ny), _veh_fmt_num($nz) );
+			push @out, '  outer loop';
+			for my $v ( @{$tri} ) {
+				push @out, sprintf( '    vertex %s %s %s', _veh_fmt_num( $v->[0] ), _veh_fmt_num( $v->[1] ), _veh_fmt_num( $v->[2] ) );
+			}
+			push @out, '  endloop', 'endfacet';
+		}
+	}
+	push @out, "endsolid $solid";
+	return join( "\n", @out ) . "\n";
+}
+
+sub design_vehicle_part_stl {
+	my ( $doc, $id ) = @_;
+	$doc = design_vehicle_normalise($doc);
+	$id = _veh_id($id);
+	my ($part) = grep { ( $_->{'type'} // '' ) eq 'part' && ( $_->{'id'} // '' ) eq $id } @{ $doc->{'entities'} };
+	return { ok => 0, error => 'not_found', message => "no part '$id'" } unless $part;
+	my $box = _veh_part_envelope( $doc, $part );
+	return { ok => 0, error => 'no_envelope', message => "part '$id' has no envelope to mesh" } unless $box;
+	my $name = $part->{'props'}{'name'} // $id;
+	my $stl = _veh_stl_box( $box, $name );
+	return { ok => 1, id => $id, name => $name, stl => $stl, facets => 12, bytes => length $stl, filename => "part_$id.stl" };
+}
+
+sub design_vehicle_engineering_summary {
+	my ( $doc, %opt ) = @_;
+	$doc = design_vehicle_normalise($doc);
+	my $rollup = design_vehicle_mass_rollup($doc);
+	my $rules = design_vehicle_rules($doc);
+	my @lines = ( 'Engineering summary', '' );
+	push @lines, sprintf( 'Assembly mass %.3f kg', $rollup->{'mass_kg'} );
+	push @lines, sprintf( 'Centre of gravity %.1f, %.1f, %.1f mm', $rollup->{'cg'}{'x'}, $rollup->{'cg'}{'y'}, $rollup->{'cg'}{'z'} );
+	push @lines, '', 'Derived analyses';
+	my $derived = ref $doc->{'derived'} eq 'HASH' ? $doc->{'derived'} : {};
+	for my $id ( sort keys %{$derived} ) {
+		my $rec = $derived->{$id};
+		next unless ref $rec eq 'HASH';
+		push @lines, sprintf( '%s (%s)', $id, ( $rec->{'primitive'} // 'analysis' ) );
+		my $outs = ref $rec->{'outputs'} eq 'HASH' ? $rec->{'outputs'} : {};
+		for my $k ( sort keys %{$outs} ) {
+			my $o = $outs->{$k};
+			next unless ref $o eq 'HASH';
+			push @lines, sprintf( '  %s = %s %s', $k, _veh_fmt_num( $o->{'value'} ), ( defined $o->{'unit'} ? $o->{'unit'} : '' ) );
+		}
+		for my $a ( @{ ref $rec->{'assumptions'} eq 'ARRAY' ? $rec->{'assumptions'} : [] } ) { push @lines, "  assumption: $a"; }
+	}
+	push @lines, '', 'Rules';
+	for my $r ( @{ $rules->{'results'} || [] } ) {
+		push @lines, sprintf( '%s [%s] %s - %s', $r->{'id'}, $r->{'severity'}, ( $r->{'passed'} ? 'pass' : 'fail' ), $r->{'message'} );
+	}
+	push @lines, '', 'Assumptions';
+	push @lines,
+		'Envelope checks are axis-aligned bounding boxes: a clearance check, not a collision mesh.',
+		'Swept lengths come from the tube centreline polyline; corner bend allowance is not modelled.',
+		'Advisory e-bike class limits are 500 W motor power and 32 km/h assisted speed; check local rules.',
+		'Tier 1 motion, power, wire and thermal numbers guide decisions; they do not replace a prototype or a qualified reviewer.';
+	return { ok => 1, lines => \@lines, text => join( "\n", @lines ) . "\n" };
+}
+
+sub design_vehicle_acceptance_doc {
+	my ($name) = @_;
+	$name = lc( defined $name && !ref $name ? "$name" : '' );
+	$name =~ s/[^a-z0-9]+/_/g;
+	$name =~ s/\A_+|_+\z//g;
+	$name = 'ebike' if $name eq 'e_bike' || $name eq 'ebike_workshop';
+	$name = 'speaker_cabinet' if $name eq 'cabinet' || $name eq 'speaker';
+	my %docs = (
+		ebike => {
+			name => 'Workshop e-bike',
+			params => { system_mass => 100, motor_power => 500, efficiency => 80, rolling_coefficient => 0.012, route => '5000, 0; 1000, 5', speed_limit_kmh => 32, battery_energy => 624, voltage => 48, current => 15, duration => 1, wire_length => 1.5, wire_area => 1.5, acceptable_drop_percent => 3, thermal_power => 18, thermal_resistance => 1.5, ambient => 25 },
+			entities => [
+				{ type => 'assembly', id => 'a1', props => { name => 'E-bike frame' } },
+				{ type => 'panel', id => 'pn1', props => { name => 'Battery tray', width_mm => 200, height_mm => 120, thickness_mm => 3, material => 'aluminium', qty => 1, holes => [ { x => 20, y => 20, diameter_mm => 5.5 }, { x => 180, y => 20, diameter_mm => 5.5 }, { x => 20, y => 100, diameter_mm => 5.5 }, { x => 180, y => 100, diameter_mm => 5.5 } ] } },
+				{ type => 'part', id => 'p1', props => { name => 'Frame', kind => 'made', assembly => 'a1', mass_kg => 10, position => { x => 0, y => 0, z => 0 }, envelope => { x => -400, y => -40, z => 0, w => 800, h => 80, d => 80 }, material => 'aluminium' } },
+				{ type => 'part', id => 'p2', props => { name => 'Battery', kind => 'purchased', assembly => 'a1', mass_kg => 3.8, position => { x => 100, y => 50, z => 0 }, envelope => { x => -180, y => 55, z => 0, w => 360, h => 90, d => 120 }, library_ref => 'battery-48v-13ah', electrical => { voltage_v => 48, capacity_ah => 13, capacity_wh => 624, continuous_a => 18, fuse_a => 20 } } },
+				{ type => 'part', id => 'p3', props => { name => 'Hub motor', kind => 'purchased', assembly => 'a1', mass_kg => 3.2, position => { x => 0, y => -100, z => 0 }, envelope => { x => -60, y => -150, z => 0, w => 120, h => 95, d => 100 }, library_ref => 'hub-motor-500w', electrical => { voltage_v => 48, current_a => 12, power_w => 500 } } },
+				{ type => 'part', id => 'p4', props => { name => 'Controller', kind => 'purchased', assembly => 'a1', mass_kg => 0.45, position => { x => 200, y => 100, z => 0 }, envelope => { x => 100, y => 160, z => 0, w => 110, h => 60, d => 40 }, library_ref => 'controller-48v-18a', electrical => { voltage_v => 48, current_a => 18, fuse_a => 20 } } },
+				{ type => 'part', id => 'p5', props => { name => 'Front wheel', kind => 'purchased', assembly => 'a1', mass_kg => 1.6, position => { x => 480, y => 0, z => 0 }, envelope => { x => 420, y => -120, z => 0, w => 120, h => 240, d => 60 }, library_ref => 'wheel-26in' } },
+				{ type => 'part', id => 'p6', props => { name => 'Rear wheel', kind => 'purchased', assembly => 'a1', mass_kg => 1.6, position => { x => -480, y => 0, z => 0 }, envelope => { x => -540, y => -120, z => 0, w => 120, h => 240, d => 60 }, library_ref => 'wheel-26in' } },
+			],
+		},
+		speaker_cabinet => {
+			name => 'Speaker cabinet',
+			params => { cabinet_volume => 12, port_area => 50, port_length => 6 },
+			entities => [
+				{ type => 'assembly', id => 'a1', props => { name => 'Cabinet' } },
+				{ type => 'panel', id => 'pn1', props => { name => 'Front baffle', width_mm => 300, height_mm => 200, thickness_mm => 18, material => 'wood', qty => 1, holes => [ { x => 150, y => 100, diameter_mm => 90 } ] } },
+				{ type => 'panel', id => 'pn2', props => { name => 'Back panel', width_mm => 300, height_mm => 200, thickness_mm => 18, material => 'wood', qty => 1, holes => [] } },
+				{ type => 'part', id => 'p1', props => { name => 'Cabinet box', kind => 'made', assembly => 'a1', volume_mm3 => 1080000, material => 'wood', position => { x => 150, y => 100, z => 0 } } },
+				{ type => 'part', id => 'p2', props => { name => 'Driver', kind => 'purchased', assembly => 'a1', mass_kg => 1.2, position => { x => 150, y => 100, z => 0 } } },
+			],
+		},
+		shelf => {
+			name => 'Shelf',
+			params => { load => 200, span => 0.8, youngs_modulus => '10 GPa', second_moment => '1e6 mm4' },
+			entities => [
+				{ type => 'assembly', id => 'a1', props => { name => 'Shelf' } },
+				{ type => 'panel', id => 'pn1', props => { name => 'Shelf board', width_mm => 800, height_mm => 250, thickness_mm => 18, material => 'wood', qty => 1, holes => [ { x => 20, y => 20, diameter_mm => 5 }, { x => 780, y => 20, diameter_mm => 5 }, { x => 20, y => 230, diameter_mm => 5 }, { x => 780, y => 230, diameter_mm => 5 } ] } },
+				{ type => 'part', id => 'p1', props => { name => 'Shelf board', kind => 'made', assembly => 'a1', volume_mm3 => 3600000, material => 'wood', position => { x => 400, y => 125, z => 0 } } },
+				{ type => 'part', id => 'p2', props => { name => 'Bracket left', kind => 'made', assembly => 'a1', mass_kg => 0.2, position => { x => 50, y => 125, z => 0 } } },
+				{ type => 'part', id => 'p3', props => { name => 'Bracket right', kind => 'made', assembly => 'a1', mass_kg => 0.2, position => { x => 750, y => 125, z => 0 } } },
+			],
+		},
+	);
+	return $docs{$name} if $docs{$name};
+	return undef;
+}
+
+sub design_vehicle_acceptance_fixtures {
+	my %out;
+	for my $name (qw(ebike speaker_cabinet shelf)) {
+		$out{$name} = design_vehicle_acceptance_doc($name);
+	}
+	return \%out;
 }
 
 1;

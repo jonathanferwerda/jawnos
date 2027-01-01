@@ -52,7 +52,7 @@ is( $schema->{'id'}, 'vehicle', 'the vehicle pack declares id vehicle' );
 ok( $schema->{'entity_schema'}{'tube'} && $schema->{'entity_schema'}{'assembly'} && $schema->{'entity_schema'}{'part'}, 'the schema names tube, assembly and part' );
 ok( $schema->{'entity_schema'}{'fastener'} && $schema->{'entity_schema'}{'drill'}, 'the schema names fastener and drill' );
 ok( ( grep { $_ eq 'route_motion' } @{ $schema->{'primitives'} } ), 'the pack names the Tier-1 route_motion primitive' );
-is( scalar @{ $schema->{'rules'} }, 5, 'the pack declares five advisory rules' );
+is( scalar @{ $schema->{'rules'} }, 8, 'the pack declares eight advisory rules' );
 my $valid = subs::design_pack_validate( { id => 'vehicle', entity_schema => $schema->{'entity_schema'}, primitives => $schema->{'primitives'}, rules => $schema->{'rules'}, views => $schema->{'views'}, exporters => $schema->{'exporters'}, libraries => $schema->{'libraries'} } );
 ok( $valid->{'ok'}, 'the vehicle pack declaration passes the kernel pack contract' );
 
@@ -265,9 +265,10 @@ ok( ref $adoc->{'derived'}{'vehicle_route'} eq 'HASH', 'the route analysis lands
 # --- packet, handle, round trip and pins -----------------------------------------
 my $packet = doc_op( $adoc, 'packet' );
 ok( $packet->{'ok'}, 'the assembly packet builds' );
-is( scalar @{ $packet->{'files'} }, 1, 'the packet carries one PDF file' );
-is( $packet->{'files'}[0]{'name'}, 'vehicle_assembly.pdf', 'the assembly sheet file name' );
-like( decode_base64( $packet->{'files'}[0]{'data'} // '' ), qr/\A%PDF/, 'the assembly sheet decodes to a PDF' );
+my %pkt = map { $_->{'name'} => $_ } @{ $packet->{'files'} };
+is( scalar @{ $packet->{'files'} }, 3, 'the packet carries the assembly sheet, BOM CSV and engineering summary' );
+ok( $pkt{'vehicle_assembly.pdf'}, 'the assembly sheet file name' );
+like( decode_base64( $pkt{'vehicle_assembly.pdf'}{'data'} // '' ), qr/\A%PDF/, 'the assembly sheet decodes to a PDF' );
 ok( $packet->{'pdf_bytes'} > 100 && $packet->{'pages'} >= 1, 'the packet reports bytes and pages' );
 is( length( $packet->{'pdf_sha256'} ), 64, 'the packet carries a sha256' );
 approx( $packet->{'mass'}{'mass_kg'}, 5, 1e-6, 'the packet carries the mass roll-up' );
