@@ -361,7 +361,12 @@ sub design_project_save {
 	$uuid = '' unless $uuid =~ /\A[A-Za-z0-9_.-]{1,90}\z/;
 	$name = '' unless defined $name && !ref $name;
 	$name =~ s/\A\s+|\s+\z//g;
+	return { ok => 0, error => 'name_too_long', message => 'a design project name is at most 120 bytes' }
+		if length($name) > 120;
 	$name = 'Design' unless length $name;
+	my $raw_json = eval { JSON::PP::encode_json($doc) };
+	return { ok => 0, error => 'document_too_large', message => 'a design document is at most 1 MiB of JSON' }
+		if !defined $raw_json || ref $raw_json || length($raw_json) > 1048576;
 	my $normalised = design_document_normalise($doc);
 	$normalised->{'name'} = $name;
 	my $session = defined $opt{'session_uuid'} && !ref $opt{'session_uuid'} ? "$opt{'session_uuid'}" : '';

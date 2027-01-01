@@ -50,6 +50,15 @@ unknown rule severity, an exporter without an id, and a `js_part` outside the pa
    its own route in `lib/JawnOS/Routes/manager_design.pm` + `Controller/manager_design.pm` (a new
    free action index; the controller calls the handler directly — a `defined &subs::…` dynamic
    guard never triggers the Loader AUTOLOAD).
+   Controller rules in `Controller/manager_design.pm`: a failed call logs the error
+   server-side and answers only a stable code (`project_failed`, `library_failed`,
+   `kernel_failed`, ...), never a `detail` key; untrusted sizes are capped in the
+   domain sub (`design_project_save` refuses a name over 120 bytes with
+   `name_too_long` and a document JSON over 1 MiB with `document_too_large`); and
+   a read the Guide offers over GET gets a read-only GET route
+   (`GET /manager/design/kernel`, `/sketch`, `/graph`, `/library`, actions
+   44914-44917) that serves its read ops only and refuses write ops with
+   `read_only`, while the POST dispatcher stays the write path.
 7. **The JS part** — `public/js/manager/design/packs/<id>.js` calling
    `registerDesignPack('<id>', { title, entity_schema, primitives, rules, views, exporters, init,
    drawSketch, clickSketch })`, named in the `[[js-split]]` manifest of

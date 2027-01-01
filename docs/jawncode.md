@@ -1,7 +1,7 @@
 # Jawncode — the capability language
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
-**runtime flip** and the **condition/schedule VM** have landed. All 209
+**runtime flip** and the **condition/schedule VM** have landed. All 213
 `@gb::app_actions` rows, all 102 `@gb::guide_tools` entries, the 29
 `@gb::coding_tools` verbs and the five hand-written policy rows are emitted as
 jawncode, compiled, and compared with the live contract
@@ -21,11 +21,14 @@ data is now compiled from the checked-in `perl/gb/app_actions.jawncode`
 equivalence reference and the home of the speech coderefs. The office_app actions now include a
 `document` read action and read-back verify clauses on `create`, `import` and `export`
 (`t/office-guide-actions.t`). The Design app rows read its GET state routes
-(`design_packs`, `design_document`) and edit the sketch and analysis kernel
+(`design_packs`, `design_document`, `design_kernel_read`,
+`design_sketch_read`, `design_graph_read`, `design_library_read`) and edit the
+sketch and analysis kernel
 through their POST dispatchers as confirmed writes (`design_sketch_edit`,
 `design_kernel_edit`), with accepted verify reasons in
-`scripts/guide_test_accepted.json`; the POST-only read dispatchers (kernel,
-graph, library, sketch reads) wait on GET route aliases since a read must be a
+`scripts/guide_test_accepted.json`; the read actions call the read-only GET
+routes 44914-44917 (`GET /manager/design/kernel`, `/sketch`, `/graph`,
+`/library`), which refuse write ops with `read_only` because a read must be a
 GET. A declaration is also
 a checked contract: a slot carries a type plus an optional range, closed set and
 default; an `example` form carries a grounded utterance and the arguments it

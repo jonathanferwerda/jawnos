@@ -260,9 +260,27 @@
       },
       {
          "app" : "design",
+         "do" : "graph_read",
+         "name" : "design_graph_read",
+         "source" : "(define-capability (design_graph_read)\n  (words \"read the Design graph data or export the graph view as SVG or PDF\")\n  (desc \"read the Design graph data or export the graph view as SVG or PDF\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/design/graph\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the Design graph data or export the graph view as SVG or PDF?\" \"please read the Design graph data or export the graph view as SVG or PDF\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (op string \"data, layout, svg or pdf\")\n    (session string \"the design session uuid, optional\")\n  )\n  (does (app \"design\" \"graph_read\" (op $op) (session $session)))\n)\n"
+      },
+      {
+         "app" : "design",
          "do" : "kernel_edit",
          "name" : "design_kernel_edit",
          "source" : "(define-capability (design_kernel_edit)\n  (words \"change a Design parameter, or run, recompute, check the rules of, or compare a variant of the design analyses\")\n  (desc \"change a Design parameter, or run, recompute, check the rules of, or compare a variant of the design analyses\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/design/kernel\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you change a Design parameter, or run, recompute, check the rules of, or compare a variant of the design analyses?\" \"please change a Design parameter, or run, recompute, check the rules of, or compare a variant of the design analyses\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can change the design parameters or run its analyses. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (op string \"param_set, run, recompute, rules or variant\" required \"the kernel op to run\")\n    (request string \"a JSON object of the op's own fields (name, value, expr, analysis, variant), optional\")\n    (session string \"the design session uuid\")\n  )\n  (does (app \"design\" \"kernel_edit\" (op $op) (request $request) (session $session)))\n)\n"
+      },
+      {
+         "app" : "design",
+         "do" : "kernel_read",
+         "name" : "design_kernel_read",
+         "source" : "(define-capability (design_kernel_read)\n  (words \"read the Design analysis kernel: the registry, the evaluated parameters or the engineering summary\")\n  (desc \"read the Design analysis kernel: the registry, the evaluated parameters or the engineering summary\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/design/kernel\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the Design analysis kernel: the registry, the evaluated parameters or the engineering summary?\" \"please read the Design analysis kernel: the registry, the evaluated parameters or the engineering summary\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (op string \"registry, params or summary\")\n    (session string \"the design session uuid, optional\")\n  )\n  (does (app \"design\" \"kernel_read\" (op $op) (session $session)))\n)\n"
+      },
+      {
+         "app" : "design",
+         "do" : "library_read",
+         "name" : "design_library_read",
+         "source" : "(define-capability (design_library_read)\n  (words \"read the Design part library: starters, the part list, one part, a validation or the BOM\")\n  (desc \"read the Design part library: starters, the part list, one part, a validation or the BOM\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/design/library\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the Design part library: starters, the part list, one part, a validation or the BOM?\" \"please read the Design part library: starters, the part list, one part, a validation or the BOM\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (category string \"the part category, optional\")\n    (op string \"blank, starters, list, get, provenance_validate, candidate_validate or bom\")\n    (query string \"the part word to search for, optional\")\n    (session string \"the design session uuid for bom, optional\")\n    (uuid string \"the part uuid for get, optional\")\n  )\n  (does (app \"design\" \"library_read\" (category $category) (op $op) (query $query) (session $session) (uuid $uuid)))\n)\n"
       },
       {
          "app" : "design",
@@ -275,6 +293,12 @@
          "do" : "sketch_edit",
          "name" : "design_sketch_edit",
          "source" : "(define-capability (design_sketch_edit)\n  (words \"edit the Design 2D sketch: add a line, circle or arc, add a constraint, move, delete, trim or extend\")\n  (desc \"edit the Design 2D sketch: add a line, circle or arc, add a constraint, move, delete, trim or extend\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/design/sketch\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you edit the Design 2D sketch: add a line, circle or arc, add a constraint, move, delete, trim or extend?\" \"please edit the Design 2D sketch: add a line, circle or arc, add a constraint, move, delete, trim or extend\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can edit the design sketch. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (op string \"add, constrain, delete, move, trim or extend\" required \"the sketch edit to run\")\n    (request string \"a JSON object of the op's own fields (tool, from, to, points, centre, radius, id, other, constraint, sketch), optional\")\n    (session string \"the design session uuid\")\n  )\n  (does (app \"design\" \"sketch_edit\" (op $op) (request $request) (session $session)))\n)\n"
+      },
+      {
+         "app" : "design",
+         "do" : "sketch_read",
+         "name" : "design_sketch_read",
+         "source" : "(define-capability (design_sketch_read)\n  (words \"read the Design 2D sketch: tools, normalised geometry, solved positions, snaps or dimensions\")\n  (desc \"read the Design 2D sketch: tools, normalised geometry, solved positions, snaps or dimensions\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/design/sketch\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the Design 2D sketch: tools, normalised geometry, solved positions, snaps or dimensions?\" \"please read the Design 2D sketch: tools, normalised geometry, solved positions, snaps or dimensions\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (grid string \"the snap grid step, optional\")\n    (op string \"tools, normalise, solve, snap or dimensions\")\n    (radius string \"the snap radius, optional\")\n    (sketch string \"the sketch JSON to read, optional\")\n    (unit string \"the display unit, optional\")\n    (x string \"the point x for snap, optional\")\n    (y string \"the point y for snap, optional\")\n  )\n  (does (app \"design\" \"sketch_read\" (grid $grid) (op $op) (radius $radius) (sketch $sketch) (unit $unit) (x $x) (y $y)))\n)\n"
       },
       {
          "app" : "email",

@@ -25,6 +25,10 @@ our @routes = (
 	[44910, 'get', '/manager/design/project/load', 'action_44910'],
 	[44911, 'post', '/manager/design/project/delete', 'action_44911'],
 	[44912, 'get', '/manager/design/last_project', 'action_44912'],
+	[44914, 'get', '/manager/design/kernel', 'action_44914'],
+	[44915, 'get', '/manager/design/sketch', 'action_44915'],
+	[44916, 'get', '/manager/design/graph', 'action_44916'],
+	[44917, 'get', '/manager/design/library', 'action_44917'],
 );
 
 sub routes { return @routes; }

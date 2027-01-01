@@ -549,7 +549,8 @@ sub action_44907 {
 	}
 	my $out = eval { &subs::design_parts_handle($req) };
 	my $err = $@;
-	$out = { ok => 0, error => 'library_failed', detail => "$err" } unless ref $out eq 'HASH';
+	if ($err) { warn "design/library failed: $err\n"; }
+	$out = { ok => 0, error => 'library_failed' } unless ref $out eq 'HASH';
 	$c->render(json => $out);
 }
 
@@ -570,7 +571,8 @@ sub action_44908 {
 	my $timestamp = $c->param('timestamp') || &subs::rightNow();
 	my $out = eval { &subs::design_project_save($uuid, $name, $doc, session_uuid => $session, timestamp => $timestamp) };
 	my $err = $@;
-	$out = { ok => 0, error => 'project_failed', detail => "$err" } unless ref $out eq 'HASH';
+	if ($err) { warn "design/project/save failed: $err\n"; }
+	$out = { ok => 0, error => 'project_failed' } unless ref $out eq 'HASH';
 	$c->render(json => $out);
 }
 
@@ -581,9 +583,10 @@ sub action_44909 {
 	my $c = shift;
 	my $projects = eval { &subs::design_project_list() };
 	my $err = $@;
+	if ($err) { warn "design/projects failed: $err\n"; }
 	$projects = [] unless ref $projects eq 'ARRAY';
 	my %answer = ( ok => 1, projects => $projects );
-	if ($err) { $answer{'error'} = 'project_failed'; $answer{'detail'} = "$err"; }
+	$answer{'error'} = 'project_failed' if $err;
 	$c->render(json => \%answer);
 }
 
@@ -595,7 +598,8 @@ sub action_44910 {
 	my $uuid = $c->param('uuid') || '';
 	my $out = eval { &subs::design_project_load($uuid) };
 	my $err = $@;
-	$out = { ok => 0, error => 'project_failed', detail => "$err" } unless ref $out eq 'HASH';
+	if ($err) { warn "design/project/load failed: $err\n"; }
+	$out = { ok => 0, error => 'project_failed' } unless ref $out eq 'HASH';
 	$c->render(json => $out);
 }
 
@@ -606,7 +610,8 @@ sub action_44911 {
 	my $uuid = $c->param('uuid') || '';
 	my $out = eval { &subs::design_project_delete($uuid) };
 	my $err = $@;
-	$out = { ok => 0, error => 'project_failed', detail => "$err" } unless ref $out eq 'HASH';
+	if ($err) { warn "design/project/delete failed: $err\n"; }
+	$out = { ok => 0, error => 'project_failed' } unless ref $out eq 'HASH';
 	$c->render(json => $out);
 }
 
@@ -617,7 +622,153 @@ sub action_44912 {
 	my $c = shift;
 	my $out = eval { &subs::design_project_last() };
 	my $err = $@;
-	$out = { ok => 0, error => 'project_failed', detail => "$err" } unless ref $out eq 'HASH';
+	if ($err) { warn "design/last_project failed: $err\n"; }
+	$out = { ok => 0, error => 'project_failed' } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# GET /manager/design/kernel
+# The read-only side of the analysis kernel for the Guide's :read app action
+# (t/484: a read is a GET that cannot write). Only registry, params and
+# summary are served; param_set, run, recompute, stale, variant, packet and
+# derived_write stay on the POST route 44894.
+sub action_44914 {
+	my $c = shift;
+	my $req = {};
+	my $raw = $c->param('request');
+	if (defined $raw && !ref $raw && length $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	my $op = $c->param('op');
+	$op = $req->{'op'} unless defined $op && !ref $op && length $op;
+	$op = defined $op && !ref $op ? lc("$op") : 'registry';
+	my %read_op = map { $_ => 1 } qw(registry params summary);
+	return $c->render(json => { ok => 0, error => 'read_only', message => 'this route serves registry, params or summary; edits use the design kernel action' })
+		unless $read_op{$op};
+	$req->{'op'} = $op;
+	my $session = $c->param('session');
+	$req->{'session'} = "$session" if defined $session && !ref $session && length $session;
+	my $document = $c->param('document');
+	if (defined $document && !ref $document && length $document) {
+		my $decoded = eval { decode_json $document };
+		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
+	}
+	my $out = eval { &subs::design_kernel_handle($req) };
+	if ($@) { warn "design/kernel read failed: $@\n"; }
+	$out = { ok => 0, error => 'kernel_failed' } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# GET /manager/design/sketch
+# The read-only sketch ops for the Guide's :read app action: tools, normalise,
+# solve, snap and dimensions. The sketch edits (add, constrain, delete, move,
+# trim, extend) stay on the POST route 44895.
+sub action_44915 {
+	my $c = shift;
+	my $req = {};
+	my $raw = $c->param('request');
+	if (defined $raw && !ref $raw && length $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	my $op = $c->param('op');
+	$op = $req->{'op'} unless defined $op && !ref $op && length $op;
+	$op = defined $op && !ref $op ? lc("$op") : 'tools';
+	my %read_op = map { $_ => 1 } qw(tools normalise solve snap dimensions);
+	return $c->render(json => { ok => 0, error => 'read_only', message => 'this route serves tools, normalise, solve, snap or dimensions; edits use the design sketch action' })
+		unless $read_op{$op};
+	$req->{'op'} = $op;
+	for my $k (qw(unit x y radius grid)) {
+		my $v = $c->param($k);
+		$req->{$k} = "$v" if defined $v && !ref $v && length $v;
+	}
+	my $sketch = $c->param('sketch');
+	if (defined $sketch && !ref $sketch && length $sketch) {
+		my $decoded = eval { decode_json $sketch };
+		$req->{'sketch'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $sketch eq 'HASH') { $req->{'sketch'} = $sketch; }
+	my $out = eval { &subs::design_sketch_handle($req) };
+	if ($@) { warn "design/sketch read failed: $@\n"; }
+	$out = { ok => 0, error => 'sketch_failed' } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# GET /manager/design/graph
+# The read-only graph ops for the Guide's :read app action: data (nodes/edges),
+# layout, svg and pdf. Storing a dragged node position (op move) stays on the
+# POST route 44902.
+sub action_44916 {
+	my $c = shift;
+	my $req = {};
+	my $raw = $c->param('request');
+	if (defined $raw && !ref $raw && length $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	my $op = $c->param('op');
+	$op = $req->{'op'} unless defined $op && !ref $op && length $op;
+	$op = defined $op && !ref $op ? lc("$op") : 'data';
+	my %read_op = map { $_ => 1 } qw(data nodes edges layout svg export_svg pdf export_pdf);
+	return $c->render(json => { ok => 0, error => 'read_only', message => 'this route serves data, layout, svg or pdf; a moved node uses the design graph action' })
+		unless $read_op{$op};
+	$req->{'op'} = $op;
+	my $document = $c->param('document');
+	if (defined $document && !ref $document && length $document) {
+		my $decoded = eval { decode_json $document };
+		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $document eq 'HASH') { $req->{'document'} = $document; }
+	if (ref $req->{'document'} ne 'HASH') {
+		my $session = $c->param('session');
+		if (defined $session && !ref $session && $session =~ $DESIGN_SESSION_RE) {
+			my $loaded = eval { &subs::design_load($session) };
+			$req->{'document'} = $loaded->{'document'}
+				if ref $loaded eq 'HASH' && ref $loaded->{'document'} eq 'HASH';
+		}
+	}
+	my $out = eval { &subs::design_graph_handle($req) };
+	if ($@) { warn "design/graph read failed: $@\n"; }
+	$out = { ok => 0, error => 'graph_failed' } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# GET /manager/design/library
+# The read-only part library ops for the Guide's :read app action: blank,
+# starters, list, get, provenance_validate, candidate_validate and bom. Saving a
+# part, accepting a candidate and marking analyses stale stay on the POST
+# route 44907.
+sub action_44917 {
+	my $c = shift;
+	my $req = {};
+	my $raw = $c->param('request');
+	if (defined $raw && !ref $raw && length $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	my $op = $c->param('op');
+	$op = $req->{'op'} unless defined $op && !ref $op && length $op;
+	$op = defined $op && !ref $op ? lc("$op") : 'list';
+	my %read_op = map { $_ => 1 } qw(blank starters list get provenance_validate candidate_validate bom);
+	return $c->render(json => { ok => 0, error => 'read_only', message => 'this route serves blank, starters, list, get, provenance_validate, candidate_validate or bom; edits use the design library action' })
+		unless $read_op{$op};
+	$req->{'op'} = $op;
+	for my $k (qw(category query uuid session part_uuid)) {
+		my $v = $c->param($k);
+		$req->{$k} = "$v" if defined $v && !ref $v && length $v;
+	}
+	for my $k (qw(document part candidate)) {
+		my $v = $c->param($k);
+		if (defined $v && !ref $v && length $v) {
+			my $decoded = eval { decode_json $v };
+			$req->{$k} = $decoded if ref $decoded eq 'HASH';
+		}
+		elsif (ref $v eq 'HASH') { $req->{$k} = $v; }
+	}
+	my $out = eval { &subs::design_parts_handle($req) };
+	if ($@) { warn "design/library read failed: $@\n"; }
+	$out = { ok => 0, error => 'library_failed' } unless ref $out eq 'HASH';
 	$c->render(json => $out);
 }
 

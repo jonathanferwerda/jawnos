@@ -841,3 +841,94 @@ push @app_actions_fallback, (
 },
 );
 
+# Design app Guide read rows (job 00001236 remainder): the read-only ops of the
+# kernel, sketch, graph and library dispatchers over their GET routes
+# (actions 44914-44917). A GET serves only read ops, so a read action can never
+# write.
+push @app_actions_fallback, (
+{
+	app => 'design', do => 'kernel_read', kind => 'read',
+	method => 'get', route => '/manager/design/kernel',
+	params => {
+		op => 'registry, params or summary',
+		session => 'the design session uuid, optional',
+	},
+	desc => 'read the Design analysis kernel: the registry, the evaluated parameters or the engineering summary',
+	speech => sub {
+		my ($d, $p) = @_;
+		$p = {} unless ref $p eq 'HASH';
+		my $op = lc($p->{'op'} // '');
+		return 'The design kernel answered: ' . $d->{'error'} . '.'
+			if ref $d eq 'HASH' && ($d->{'error'} // '') ne '';
+		return 'The design kernel did not answer.' unless ref $d eq 'HASH' && $d->{'ok'};
+		if ($op eq '' || $op eq 'registry') {
+			my $items = (ref $d->{'registry'} eq 'ARRAY') ? scalar @{$d->{'registry'}}
+				: ((ref $d->{'registry'} eq 'HASH') ? scalar keys %{$d->{'registry'}} : 0);
+			return 'The design kernel registers ' . $items . ' analyses.';
+		}
+		return 'The design kernel answered ' . ($op ne '' ? $op : 'the read') . '.';
+	},
+},
+{
+	app => 'design', do => 'sketch_read', kind => 'read',
+	method => 'get', route => '/manager/design/sketch',
+	params => {
+		op => 'tools, normalise, solve, snap or dimensions',
+		sketch => 'the sketch JSON to read, optional',
+		unit => 'the display unit, optional',
+		x => 'the point x for snap, optional',
+		y => 'the point y for snap, optional',
+		radius => 'the snap radius, optional',
+		grid => 'the snap grid step, optional',
+	},
+	desc => 'read the Design 2D sketch: tools, normalised geometry, solved positions, snaps or dimensions',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		return 'The design sketch answered: ' . $d->{'error'} . '.'
+			if ($d->{'error'} // '') ne '';
+		my $n = (ref $d->{'dimensions'} eq 'ARRAY') ? scalar @{$d->{'dimensions'}}
+			: ((ref $d->{'tools'} eq 'ARRAY') ? scalar @{$d->{'tools'}} : undef);
+		return 'The design sketch returned ' . $n . ' row' . ($n == 1 ? '' : 's') . '.' if defined $n;
+		return 'The design sketch answered.';
+	},
+},
+{
+	app => 'design', do => 'graph_read', kind => 'read',
+	method => 'get', route => '/manager/design/graph',
+	params => {
+		op => 'data, layout, svg or pdf',
+		session => 'the design session uuid, optional',
+	},
+	desc => 'read the Design graph data or export the graph view as SVG or PDF',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		return 'The design graph answered: ' . $d->{'error'} . '.'
+			if ($d->{'error'} // '') ne '';
+		my $n = (ref $d->{'nodes'} eq 'ARRAY') ? scalar @{$d->{'nodes'}} : undef;
+		return 'The design graph has ' . $n . ' node' . ($n == 1 ? '' : 's') . '.' if defined $n;
+		return 'The design graph answered.';
+	},
+},
+{
+	app => 'design', do => 'library_read', kind => 'read',
+	method => 'get', route => '/manager/design/library',
+	params => {
+		op => 'blank, starters, list, get, provenance_validate, candidate_validate or bom',
+		category => 'the part category, optional',
+		query => 'the part word to search for, optional',
+		uuid => 'the part uuid for get, optional',
+		session => 'the design session uuid for bom, optional',
+	},
+	desc => 'read the Design part library: starters, the part list, one part, a validation or the BOM',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		return 'The design library answered: ' . $d->{'error'} . '.'
+			if ($d->{'error'} // '') ne '';
+		my $n = (ref $d->{'parts'} eq 'ARRAY') ? scalar @{$d->{'parts'}}
+			: ((ref $d->{'rows'} eq 'ARRAY') ? scalar @{$d->{'rows'}} : undef);
+		return 'The design library has ' . $n . ' part' . ($n == 1 ? '' : 's') . '.' if defined $n;
+		return 'The design library answered.';
+	},
+},
+);
+
