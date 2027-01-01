@@ -22,7 +22,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - controller (topic controller): 5 file(s), 11 route(s)
 - controllers (topic controllers): 4 file(s), 17 route(s)
 - crypto (topic crypto): 33 file(s), 10 route(s)
-- design (topic design): 3 file(s), 5 route(s)
+- design (topic design): 4 file(s), 5 route(s)
 - display (topic display): 14 file(s), 9 route(s)
 - edit_app (no topic): 1 file(s), 2 route(s)
 - editor (topic editor): 2 file(s), 5 route(s)

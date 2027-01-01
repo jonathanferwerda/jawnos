@@ -4,6 +4,7 @@
                     record, the views, the pack registry and the handoff back
                     to Marker. three.js and the heavy views load only when a
                     view is opened.
+     04_analysis.js - the analysis, rules and variants panel
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 

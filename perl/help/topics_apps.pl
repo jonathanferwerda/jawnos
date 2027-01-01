@@ -177,14 +177,16 @@ $topic{'design'} = {
 		'Units are stored in SI (millimetres, kilograms, seconds, amps, joules, watts and newtons). The Units list only chooses how numbers are shown and typed: millimetres, centimetres or inches; centimetres to start.',
 		'The Views fold switches between 2D sketch, 3D view, Sheet and Graph. The 3D view loads three.js only when it is first opened.',
 		'The Pack list names the domain the design belongs to: house, board, network, pattern or vehicle, or Generic for none. A pack declares its entities, rules, views, libraries and exporters, and registers its own script, so a new domain does not change the kernel.',
-		'Save stores the design document in the project, creating the project when the page was not opened on one. Open as drawing returns to Marker on the same project, with the drawing layers it holds.'
+		'Save stores the design document in the project, creating the project when the page was not opened on one. Open as drawing returns to Marker on the same project, with the drawing layers it holds.',
+		'Analysis lists named parameters and derived values. A parameter is a number with a unit or an expression; changing an input marks the derived values that used it stale until they are recomputed. Derived values are read-only: the panel marks them read-only and refuses a hand edit. Rules check the design and list what passed, failed or was skipped. Variants clone the parameters, change one input and compare two versions as a delta shown in the design unit. Engineering summary builds a sheet of the parameters, analyses, rules, variants, assumptions and the not-a-permit-set disclaimers.'
 	],
 	steps => [
 		'Open Design from the start menu, or press Design this drawing in Marker to open Design on that drawing with the drawing as the underlay.',
 		'Type a name in the design name box, choose the unit you want to read (cm, mm or in) and the pack the design belongs to.',
 		'Sketch on the 2D sketch view over the drawing; the grid is drawn in the chosen unit.',
 		'Press Save to keep the design document in the shared project. Reloading or reopening the project restores the document and its underlay.',
-		'Use the Views fold to check the 3D view, the Sheet, or the Graph, and press Open as drawing to go back to Marker on the same project.'
+		'Use the Views fold to check the 3D view, the Sheet, or the Graph, and press Open as drawing to go back to Marker on the same project.',
+		'Use the Analysis fold to set parameters, recompute a stale analysis, run the rules, compare a variant and preview the engineering summary sheet.'
 	],
 	related => [ 'marker' ]
 	};
