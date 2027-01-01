@@ -1470,6 +1470,40 @@ glob fallback; sealed verification, retention and mirroring are unchanged.
 Scanner import (part B) is job 00001151. Tests:
 `t/jawnql-vfs-migration-seams.t`.
 
+**Migration implementation part B - read-only import scanner (2027-01-01, job 00001151).**
+`engine/crates/jawnql-chunk/tests/support/vfs_import.rs` (shared scanner over the public
+`jawnql_chunk::vfs` API) + `engine/crates/jawnql-chunk/examples/vfs_import_scan.rs` (CLI/measurement
+tool) + `scripts/jawnql_vfs_import.pl` (root resolver: archive_dir expansion, file-location roots,
+shunned-machine refusal, optional read-only `--db`). The scanner walks opted-in archive_dir
+location subfolders (music/download/photo/document/video/scan/rec) and file-location roots, skips
+local-only paths (`.presence`, `target`, `.cache`, `local/`, live SQLite/WAL `*.db`/`*.db-wal`/
+`*.db-shm`, `*.inprogress`/`.tmp`/`.part` and configured prefixes), chunks each file with the VFS
+1 MiB profile (min 256 KiB, mask `0xFFFFF`, max 4 MiB) through `PooledVfs::put_file`/
+`put_file_cas`, creates `/archive/<location>/<relative>` nodes with parent dirs, dedupes chunks,
+writes an explicit `<name> (conflict <machine> <mtime>)` copy on a differing hash at the same path
+(never overwrites), keeps a per-machine checkpoint record (machine, location, root, last_completed,
+checkpoint_files/bytes) and resumes lexicographically, refuses a shunned machine's import
+(`shunned machine <name>: import refused (decision 21)`), and never moves, renames or deletes a
+source file. Measured (`cargo run -p jawnql-chunk --release --example vfs_import_scan -- --measure`,
+release build, this host, deterministic 8-file/12 MiB media/archive fixture in 6 location subfolders
+with 5 local-only files):
+
+| measure | value |
+|---|---:|
+| fixture | 13 files seen (8 imported, 5 local-only skipped), 6 location subfolders, 12.00 MiB logical, 10.00 MiB unique plaintext |
+| stored / saved | 5.46 MiB stored (ratio 0.455), 2.00 MiB dedupe + 4.54 MiB compression saved, 54.5% saved |
+| chunks / nodes | 9 unique chunks (1 chunk deduped across the duplicate file), 8 file nodes + 10 dir nodes (18) |
+| throughput | 61.1 files/s, 91.6 MiB/s, 131 ms |
+| second full pass | 8 files processed, 0 written, 8 idempotent, 0 new chunks, 0 new node revisions |
+| resume (stop after 4 files, checkpoint every 3 -> last checkpoint photo/IMG_0001.jpg) | resume skipped 3, processed 5 (4 written, 1 idempotent), re-read 1 file (the interrupted file), 8 files total |
+| shunned machine archive | refused, 0 files imported (`shunned machine archive: import refused (decision 21)`) |
+
+Deterministic media-shaped/text fixture only (never private house media); a real media/archive
+tree from the house archive machine plus the Perl seam switch (`Domain/Archive.pm`/`File.pm`/
+`Backup.pm`, feature-gated, job 00001149) and the phase-3 projection remain follow-ups. Pinned by
+`engine/crates/jawnql-chunk/tests/vfs_import_scan.rs` (10 crate tests),
+`scripts/jawnql_vfs_import.pl` and `t/jawnql-vfs-migration.t`.
+
 **Per-collection compression policy (decision 25 open question resolved, job 00001141, 2027-01-01).**
 `CompressionPolicies` (the per-collection twin of `PlacementPolicy`, in `engine/crates/jawnql-chunk`) carries
 the compression stance per VFS collection and `ChunkStore::store_blob_with` applies it. Policy:

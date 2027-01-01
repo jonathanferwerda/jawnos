@@ -612,3 +612,18 @@ Policy recorded: default `Auto` for every VFS collection (including `media` and 
 
 
 **VFS migration Perl seams part A (job 00001149) — 2026-12-31.** Feature-gated (`vfs_migration_enabled` / `$subs::VFS_MIGRATION_BACKEND` put_file/resolve/list) Archive.pm and Backup.pm seams; off by default so the direct-folder/archive paths are unchanged. Archive transfer jobs and `archive_send_file` put via `/archive/<location>/<relative>`, `archive_file_path` resolves through VFS with the `-e` fast path and manifest fallback kept, and `backup_verify_retained` lists snapshots through `/machines/<name>/Backups` and `/archive/backup/Backups` with glob fallback. No measurement row until the part B scanner import (job 00001151) lands; docs/jawnql.md migration design section updated; pinned by `t/jawnql-vfs-migration-seams.t`.
+
+**Pooled VFS migration import scanner (job 00001151) — 2027-01-01.** `engine/crates/jawnql-chunk/examples/vfs_import_scan.rs` (release build, this host, deterministic 8-file / 12.00 MiB media/archive fixture in 6 location subfolders, 5 local-only files skipped, VFS 1 MiB chunk profile, Auto compression) measured the read-only content-hash scanner:
+
+| measure | value |
+|---|---:|
+| fixture | 13 files seen, 8 imported, 5 local-only skipped, 6 location subfolders |
+| logical / stored | 12.00 MiB logical, 10.00 MiB unique plaintext, 5.46 MiB stored (ratio 0.455) |
+| saved | 2.00 MiB dedupe + 4.54 MiB compression = 54.5% saved |
+| chunks / nodes | 9 unique chunks, 1 chunk deduped, 8 file + 10 dir nodes |
+| throughput | 61.1 files/s, 91.6 MiB/s, 131 ms |
+| second full pass | 8 processed, 0 written, 8 idempotent, 0 new chunks, 0 new node revisions |
+| resume | stop after 4 files (checkpoint every 3, last photo/IMG_0001.jpg): skipped 3, processed 5, re-read 1 file |
+| shunned machine archive | refused, 0 files (`shunned machine archive: import refused (decision 21)`) |
+
+Deterministic fixture only (no private house media); a real media/archive tree measurement and the Perl seam switch (job 00001149) stay follow-ups. Pinned by `engine/crates/jawnql-chunk/tests/vfs_import_scan.rs` and `t/jawnql-vfs-migration.t`; no latency budget cell change, no gate regression.

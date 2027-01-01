@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8454 - jawnql pooled VFS migration part B: read-only content-hash import scanner, checkpoint/resume, shun refusal and measurement (job 00001151, partial: resolver *_location setting auto-read remains)
 - v0.1.8453 - docs: jawn-web QA-box after-numbers v0.1.8440/8444 — start-menu render timing (favouritePaint ~2.4 s hot spot), open click 118 ms vs escape close 3.93 s, Music paused timers (-91% pump), delegated click budget, A11 seam
 - v0.1.8452 - Market: editable vendor/list 'shops at' section - templates/market/market.html.ep: add a Shops at panel that reads market_lists and shows every list's linked shops, with chips to remove and a shop picker to add; it serializes the learned map for the editor. - public/js/manager/market/01_tabs_and_receipts.js: wire the Shops at open/close and add/remove handlers; an edit updates the same market_lists setting the server learns through settingSetter. - perl/help/topics_business.pl: describe the section and its control. - docs/roadmap-handoff.md: mark the vendor/list shops-at slice landed. - t/2170-market-shops-at.t: pin the template section, rendered chips/disabled picker, and market_lists save path. Jawn-Job: 00000152
 - v0.1.8451 - jawnql GROUP BY/aggregate: hash-index groups to remove O(rows*groups) (job 00001157)
