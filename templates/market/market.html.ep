@@ -1,5 +1,5 @@
 <% no warnings 'uninitialized'; %>
-<% use Mojo::JSON qw/encode_json/; %>
+<% use Mojo::JSON qw/encode_json decode_json/; %>
 <%# Market: the shopping side of the warehouse. A vendors dropdown scopes the
     list; the Shopping List tab holds what to buy, each row carrying a need/want
     dial; the Shopping tab reads the same list through a needs/wants/all filter.
@@ -10,6 +10,11 @@
 	my @vendors = @{ $vendors || [] };
 	my $vendor = $vendor || '';
 	my $lists = $lists || {};
+	my $shops_at = {};
+	if (scalar keys %{$lists}) {
+		my $decoded = eval { return decode_json(&subs::setting_grabber({ app => 'market', setting => 'market_lists' }) // '') };
+		$shops_at = $decoded if ref $decoded eq 'HASH';
+	}
 	my @nearby = @{ $nearby || [] };
 	my @scan_feeds = @{ $scan_feeds || [] };
 	my @receipts = @{ $receipts || [] };
@@ -79,6 +84,7 @@
 		<% if (scalar @receipts) { %><button id="market_receipts_open" style="font-size:15px;">Receipts</button><% } %>
 		<button id="market_checkout" hint="<%= &subs::ui('Retire the cart and open the expense') %>" style="font-size:15px;">Checkout (<span id="market_cart_count">0</span>)</button>
 		<button id="market_cancel" style="font-size:15px;">Cancel</button>
+		<button id="market_shops_open" hint="<%= &subs::ui('Edit which shops each list is shopped at') %>" style="font-size:15px;"><%= &subs::ui('Shops at') %></button>
 		<button class="market_tab" tab="list">Shopping List</button>
 		<button class="market_tab" tab="shopping">Shopping</button>
 	</div>
@@ -110,6 +116,39 @@
 		<div id="market_shopping_rows" style="flex:1 1 auto;overflow:auto;">
 			<% foreach my $it ( @{$list} ) { %><%== $row->($it, 0) %><% } %>
 		</div>
+	</div>
+	<%# the vendor/list shops-at links: the learned list->shops map, editable in
+	    place. An edit writes the same market_lists setting item_add learns, so
+	    the Here: lists and a vendor's location follow it. %>
+	<div id="market_shops" data-shops-at="<%= encode_json($shops_at) %>" style="display:none;position:absolute;left:0;top:0;width:100%;height:100%;background-color:var(--panel);z-index:20;overflow:auto;padding:6px;box-sizing:border-box;">
+		<div style="display:flex;align-items:center;gap:8px;">
+			<b style="font-size:18px;"><%= &subs::ui('Shops at') %></b>
+			<span style="flex:1 1 auto;"></span>
+			<button id="market_shops_close"><%= &subs::ui('Close') %></button>
+		</div>
+		<div style="font-size:14px;opacity:.7;margin:4px 0 8px;"><%= &subs::ui('Which shops each list is shopped at. An edit updates the links Market uses for Here:.') %></div>
+		<% foreach my $k ( sort { lc($lists->{$a}->{'name'} || $a) cmp lc($lists->{$b}->{'name'} || $b) } keys %{$lists} ) { %>
+			<% my $links = ($shops_at->{$k} && ref $shops_at->{$k} eq 'HASH' && ref $shops_at->{$k}->{'vendors'} eq 'HASH') ? $shops_at->{$k}->{'vendors'} : {}; %>
+			<div class="market_shops_row" data-list="<%= $k %>" data-name="<%= $lists->{$k}->{'name'} || &subs::format_name($k) %>" style="border-bottom:1px solid var(--line);padding:6px;font-size:16px;">
+				<b><%= &subs::format_name($lists->{$k}->{'name'} || $k) %></b>
+				<span class="market_shops_chips" style="margin-left:6px;">
+					<% my @linked = sort { lc(&subs::format_name($a)) cmp lc(&subs::format_name($b)) } keys %{$links}; %>
+					<% if (!scalar @linked) { %><span class="market_shops_none" style="opacity:.6;font-size:14px;"><%= &subs::ui('No shops linked yet.') %></span><% } %>
+					<% foreach my $v ( @linked ) { %>
+						<span class="market_shops_chip" data-vendor="<%= $v %>" style="display:inline-block;border:1px solid var(--line);border-radius:10px;padding:1px 6px;margin:2px 4px 2px 0;"><%= &subs::format_name($v) %> <button class="market_shops_remove" data-list="<%= $k %>" data-vendor="<%= $v %>" title="<%= &subs::ui('Remove this shop from the list') %>" style="font-size:12px;padding:0 4px;">x</button></span>
+					<% } %>
+				</span>
+				<span style="margin-left:6px;white-space:nowrap;">
+					<select class="market_shops_vendor" data-list="<%= $k %>" style="font-size:14px;">
+						<option value=""><%= &subs::ui('Add a shop...') %></option>
+						<% foreach my $v ( @vendors ) { %>
+							<option value="<%= $v %>"<% if ($links->{$v}) { %> disabled<% } %>><%= &subs::format_name($v) %></option>
+						<% } %>
+					</select>
+					<button class="market_shops_add" data-list="<%= $k %>" style="font-size:14px;"><%= &subs::ui('Add') %></button>
+				</span>
+			</div>
+		<% } %>
 	</div>
 	<%# the kept receipts: each read receipt's pages, with a way to put its lines
 	    back on the list. Rendered here so a reload (which replaces the body) keeps

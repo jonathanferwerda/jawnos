@@ -40,6 +40,80 @@ $(document).on('change', '#market_filter', function() {
 	marketApply(win);
 });
 
+// Shops at: the learned links between a list and the shops it is shopped at.
+// The section is an explicit editor over market_lists (the same setting
+// market_lists_touch_vendor learns from adding an item with a vendor and a
+// list), so an edit changes the Here: lists and a vendor's place at once.
+$(document).on('click', '#market_shops_open', function() {
+	var win = marketWindowFor(this);
+	marketSelect(win, '#market_shops').show();
+});
+
+$(document).on('click', '#market_shops_close', function() {
+	var win = marketWindowFor(this);
+	marketSelect(win, '#market_shops').hide();
+});
+
+function marketShopsRead(win) {
+	var raw = marketSelect(win, '#market_shops').attr('data-shops-at') || '{}';
+	var data;
+	try { data = JSON.parse(raw); } catch (e) { data = {}; }
+	return (data && typeof data === 'object' && !Array.isArray(data)) ? data : {};
+}
+
+// Change one list's vendor links, remember the new map on the section, and
+// write it through the same setting route the rest of the app uses.
+function marketShopsSave(win, listKey, change) {
+	var box = marketSelect(win, '#market_shops');
+	var row = marketSelect(win, '.market_shops_row').filter(function() { return $(this).attr('data-list') === listKey; });
+	if (!row.length) { return; }
+	var data = marketShopsRead(win);
+	data[listKey] = (data[listKey] && typeof data[listKey] === 'object') ? data[listKey] : {};
+	data[listKey].name = data[listKey].name || row.attr('data-name') || listKey;
+	data[listKey].vendors = (data[listKey].vendors && typeof data[listKey].vendors === 'object') ? data[listKey].vendors : {};
+	change(data[listKey].vendors);
+	var encoded = JSON.stringify(data);
+	box.attr('data-shops-at', encoded);
+	settingSetter({ app: 'market', setting: 'market_lists', value: encoded, force: true });
+}
+
+$(document).on('click', '.market_shops_add', function() {
+	var win = marketWindowFor(this);
+	var row = $(this).closest('.market_shops_row');
+	var listKey = row.attr('data-list') || '';
+	var sel = row.find('.market_shops_vendor');
+	var vendor = sel.val() || '';
+	if (!listKey || !vendor) { return; }
+	var label = sel.find('option:selected').text();
+	marketShopsSave(win, listKey, function(vendors) { vendors[vendor] = 1; });
+	sel.find('option').filter(function() { return $(this).val() === vendor; }).prop('disabled', true);
+	sel.val('');
+	row.find('.market_shops_none').remove();
+	var chip = $('<span class="market_shops_chip"></span>').attr('data-vendor', vendor)
+		.css({ display: 'inline-block', border: '1px solid var(--line)', borderRadius: '10px', padding: '1px 6px', margin: '2px 4px 2px 0' })
+		.text(label + ' ');
+	var remove = $('<button class="market_shops_remove"></button>').attr('data-list', listKey).attr('data-vendor', vendor)
+		.attr('title', jawnosT('Remove this shop from the list')).css({ fontSize: '12px', padding: '0 4px' }).text('x');
+	chip.append(remove);
+	row.find('.market_shops_chips').append(chip);
+});
+
+$(document).on('click', '.market_shops_remove', function() {
+	var win = marketWindowFor(this);
+	var row = $(this).closest('.market_shops_row');
+	var listKey = row.attr('data-list') || '';
+	var vendor = $(this).attr('data-vendor') || '';
+	if (!listKey || !vendor) { return; }
+	var chip = $(this).closest('.market_shops_chip');
+	marketShopsSave(win, listKey, function(vendors) { delete vendors[vendor]; });
+	chip.remove();
+	row.find('.market_shops_vendor option').filter(function() { return $(this).val() === vendor; }).prop('disabled', false);
+	if (!row.find('.market_shops_chip').length) {
+		row.find('.market_shops_chips').append($('<span class="market_shops_none"></span>')
+			.css({ opacity: '.6', fontSize: '14px' }).text(jawnosT('No shops linked yet.')));
+	}
+});
+
 // Read a receipt. The scanner (the ADF takes the whole receipt in one pass) or a
 // photo yields one or more pages; the server reads them with the vision model and
 // hands back the lines, shown for a confirm before any of it is written. Adding
