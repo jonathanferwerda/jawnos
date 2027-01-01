@@ -319,7 +319,7 @@ like($js, qr/claim_progress_others/, 'the other jobs list follows the filter');
 like($js, qr{/manager/ide/claims/vote}, 'a thumb posts the vote route');
 like($js, qr{/manager/ide/claims/delete}, 'the trash posts the delete route');
 like($js, qr/\$\(document\)\.on\('click', '\.ide_claim_trash'/, 'the trash removes on a single click');
-like($js, qr/jawnosConfirm\(ideAgentT\('Remove this job and its slices from the board\?'\)/, 'the trash asks before removing the job and its slices');
+like($js, qr/jawnosArmDelete\(btn, remove\)/, 'the trash arms its button red instead of asking in a dialog before removing the job and its slices');
 like($js, qr/var win = btn\.closest\('\.wind'\);/, 'the trash keeps the window across a board poll and the confirm');
 like($js, qr/claim_progress_project\[data-project-id=.*?claim_progress_node\[data-job-id=/, 'a deleted roadmap and its slices leave the pane at once');
 like($js, qr/\.attr\('aria-pressed', on \? 'true' : 'false'\)/, 'a vote paints its buttons before the board poll returns');

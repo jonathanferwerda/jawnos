@@ -167,21 +167,13 @@ function weatherBind(el) {
 	});
 }
 
-// Delete a saved place, twice: the first press asks, the second removes it. A
-// rule that named it keeps the key, and the Automations tab calls it a deleted
-// place rather than quietly widening to anywhere.
+// Delete a saved place, twice: the Ferwerda Charm armed delete turns the button
+// red on the first press (the label says press again) and the second press
+// within five seconds removes the place. A rule that named it keeps the key,
+// and the Automations tab calls it a deleted place rather than quietly widening
+// to anywhere.
 function weatherLocationDeleteConfirm(button, action) {
-	var $b = $(button);
-	if ($b.data('weather_delete_confirm')) {
-		clearTimeout($b.data('weather_delete_timer'));
-		$b.removeData('weather_delete_confirm').text(jawnosT('Delete'));
-		action();
-		return;
-	}
-	$b.data('weather_delete_confirm', 1).text(jawnosT('Delete?'));
-	$b.data('weather_delete_timer', setTimeout(function() {
-		$b.removeData('weather_delete_confirm').text(jawnosT('Delete'));
-	}, 5000));
+	jawnosArmDelete(button, action, { timeout: 5000 });
 }
 
 function weatherLocationDelete(uuid, button, statusSelector, el) {

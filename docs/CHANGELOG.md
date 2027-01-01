@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8581 - ferwerda charm armed delete: W5 design project, ide cleaner trash, weather place
 - v0.1.8580 - v0.1.xxxx - J slice 3 complete: ring-3 driver service bound through the HAL (bind/IRQ/DMA syscalls + QEMU proof)
 - v0.1.8579 - fix(domain): make lazy Loader guards live (job 00001233 wave 2)
 - v0.1.8578 - docs(jawnql): native SQL corpus coverage check verdict, 6261 statements run, gaps filed (job 00001277)

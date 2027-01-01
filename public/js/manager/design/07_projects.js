@@ -211,7 +211,7 @@ function designProjectOpen(uuid) {
 	});
 }
 
-function designProjectDelete(uuid) {
+function designProjectDelete(uuid, button) {
 	if (!uuid) { return; }
 	var run = function () {
 		$.ajax({
@@ -237,12 +237,8 @@ function designProjectDelete(uuid) {
 			error: function () { designStatus(designProjectT('Could not delete the project.')); }
 		});
 	};
-	if (typeof jawnosConfirm === 'function') {
-		jawnosConfirm(designProjectT('Delete this design project?'), run);
-	}
-	else {
-		run();
-	}
+	if (typeof jawnosArmDelete !== 'function') { run(); return; }
+	jawnosArmDelete(button, run);
 }
 
 function designRailHidden(rail) {
@@ -295,7 +291,7 @@ $(document).on('click', '.design_project_open_button', function () {
 });
 $(document).on('click', '.design_project_delete', function (e) {
 	e.stopPropagation();
-	designProjectDelete($(this).attr('data-uuid'));
+	designProjectDelete($(this).attr('data-uuid'), $(this));
 });
 $(document).on('keydown', function (e) {
 	var dialog = $('#design_projects_dialog');

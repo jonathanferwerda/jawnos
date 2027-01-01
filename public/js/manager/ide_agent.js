@@ -767,9 +767,10 @@ function ideAgentSelectionClear() {
 // row menu uses (each item carries its own host, so a mixed rail archives on
 // each machine that owns a thread). Sent one at a time rather than all at
 // once, so a peer host is not hit with the whole windowful together; the rail
-// refreshes once, when the last answer lands. Delete asks once, with the
-// count, exactly as a single row's Delete does.
-function ideAgentBulkRun(action) {
+// refreshes once, when the last answer lands. Delete arms its button red (the
+// Ferwerda Charm armed delete): the first press arms, the second removes the
+// ticked set.
+function ideAgentBulkRun(action, button) {
 	var list = ideAgentCheckedList();
 	if (!list.length || ide_agent_bulk_busy) { return; }
 	var run = function () {
@@ -818,9 +819,8 @@ function ideAgentBulkRun(action) {
 		step();
 	};
 	if (action === 'delete') {
-		if (typeof jawnosConfirm === 'function') {
-			jawnosConfirm(ideAgentT('Delete {0} conversations for good? Their turns are removed.', list.length), run);
-		}
+		if (typeof jawnosArmDelete !== 'function') { run(); return; }
+		jawnosArmDelete(button, run);
 		return;
 	}
 	run();
@@ -4646,11 +4646,11 @@ $(document).on('click', '.ide_claim_trash', function (e) {
 	if (btn.data('ide_claim_busy')) { return; }
 	var id = btn.attr('data-job-id') || '';
 	if (!id) { return; }
-	// Keep the window, not the button: a board poll while the confirm is open
-	// replaces the pane's HTML, so btn.closest('.wind') would be empty afterward.
+	// Keep the window, not the button: a board poll while the delete is armed or
+	// running replaces the pane's HTML, so btn.closest('.wind') would be empty afterward.
 	var win = btn.closest('.wind');
-	btn.data('ide_claim_busy', 1);
 	var remove = function () {
+		btn.data('ide_claim_busy', 1);
 		btn.prop('disabled', true);
 		$.ajax({
 			url: '/manager/ide/claims/delete',
@@ -4677,13 +4677,8 @@ $(document).on('click', '.ide_claim_trash', function (e) {
 			}
 		});
 	};
-	if (typeof jawnosConfirm === 'function') {
-		jawnosConfirm(ideAgentT('Remove this job and its slices from the board?'), remove, {
-			on_cancel: function () { btn.data('ide_claim_busy', 0); }
-		});
-		return;
-	}
-	remove();
+	if (typeof jawnosArmDelete !== 'function') { remove(); return; }
+	jawnosArmDelete(btn, remove);
 });
 
 function ideAgentBoot() {
@@ -4729,13 +4724,13 @@ function ideAgentBoot() {
 			ideAgentSelectionSync();
 		});
 		root.on('click.ide_agent', '.ide_agent_bulk_archive', function (e) {
-			e.preventDefault(); e.stopPropagation(); ideAgentBulkRun('archive');
+			e.preventDefault(); e.stopPropagation(); ideAgentBulkRun('archive', this);
 		});
 		root.on('click.ide_agent', '.ide_agent_bulk_restore', function (e) {
-			e.preventDefault(); e.stopPropagation(); ideAgentBulkRun('restore');
+			e.preventDefault(); e.stopPropagation(); ideAgentBulkRun('restore', this);
 		});
 		root.on('click.ide_agent', '.ide_agent_bulk_delete', function (e) {
-			e.preventDefault(); e.stopPropagation(); ideAgentBulkRun('delete');
+			e.preventDefault(); e.stopPropagation(); ideAgentBulkRun('delete', this);
 		});
 		root.on('click.ide_agent', '.ide_agent_bulk_clear', function (e) {
 			e.preventDefault(); e.stopPropagation(); ideAgentSelectionClear();

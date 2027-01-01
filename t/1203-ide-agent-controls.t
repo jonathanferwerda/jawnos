@@ -206,10 +206,10 @@ like($agent_js, qr/change\.ide_agent.*ide_agent_row_check/, 'ticking a row joins
 like($agent_js, qr/change\.ide_agent.*ide_agent_check_all/, 'Select all ticks every shown row');
 like($agent_js, qr/click\.ide_agent.*ide_agent_bulk_archive/, 'the Archive button runs the bulk archive');
 like($agent_js, qr/click\.ide_agent.*ide_agent_bulk_delete/, 'the Delete button runs the bulk delete');
-like($agent_js, qr/ideAgentBulkRun\('restore'\)/, 'in the trash the bulk bar restores instead');
+like($agent_js, qr/ideAgentBulkRun\('restore', this\)/, 'in the trash the bulk bar restores instead');
 like($agent_js, qr/\/manager\/agents\/archive/, 'bulk archive reuses the per-thread archive route');
 like($agent_js, qr/\/manager\/agents\/delete/, 'bulk delete reuses the per-thread delete route');
-like($agent_js, qr/Delete \{0\} conversations for good/, 'bulk delete asks once, with the count');
+like($agent_js, qr/jawnosArmDelete\(button, run\)/, 'bulk delete arms the button red instead of asking in a dialog');
 like($agent_js, qr/function ideAgentDiscardEmpty/, 'leaving an empty started thread discards it');
 like($agent_js, qr/data-turns/, 'rows carry their turn count for the empty check');
 like($agent_js, qr/ide_agent_sent/, 'a sent message marks the thread as existing');
