@@ -17,8 +17,8 @@
 //!   (NULL if either side is NULL);
 //! * joins are hash joins on the equality keys (numeric keys unify
 //!   `1` and `1.0`), `LEFT` padding unmatched left rows with NULLs;
-//! * aggregates group with NULLs together and preserve first-seen group
-//!   order; `COUNT(*)` counts rows, `count(col)` counts non-nulls.
+//! * aggregates group with NULLs together and return groups in SQLite's
+//!   key-sorted order; `COUNT(*)` counts rows, `count(col)` counts non-nulls.
 //!
 //! Persistent execution over the storage slice (job 701) starts with
 //! [`store_scan`], which loads rows from a committed `jawnql-storage` table
@@ -1594,12 +1594,26 @@ fn whole_scan_count(
     Ok(count)
 }
 
+/// Compare two GROUP BY key vectors with SQLite's value ordering
+/// (`cmp_values`, NULL first); GROUP BY output is sorted by this key to
+/// match SQLite's grouping b-tree order when no ORDER BY is present.
+pub(crate) fn cmp_key_slices(a: &[Value], b: &[Value]) -> Ordering {
+    for (left, right) in a.iter().zip(b.iter()) {
+        let ordering = cmp_values(left, right);
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
 /// Streaming aggregate over a borrowed scan/filter source: group keys and
 /// aggregate argument values are evaluated per borrowed row and only those
 /// values are kept per group, instead of materializing and cloning every
-/// input row. Grouping (numeric-unifying keys, NULLs together, first-seen
-/// order, one empty group for a whole-table aggregate over no rows) and
-/// the final `eval_aggregate` calls match `aggregate_rows_ctx`.
+/// input row. Grouping (numeric-unifying keys, NULLs together, key-sorted
+/// output order to match SQLite, one empty group for a whole-table aggregate
+/// over no rows) and the final `eval_aggregate` calls match
+/// `aggregate_rows_ctx`.
 fn streaming_aggregate<F, G>(
     table: &Table,
     predicate: Option<&Expr>,
@@ -1678,6 +1692,10 @@ where
             values: vec![Vec::new(); funcs.len()],
         });
     }
+    // SQLite returns GROUP BY groups sorted by the group key (its grouping
+    // b-tree), even with no ORDER BY; match that so LIMIT subsets and the
+    // scorecard's canonical hash agree.
+    groups.sort_by(|a, b| cmp_key_slices(&a.key, &b.key));
     let mut out = Vec::with_capacity(groups.len());
     for group in groups {
         let mut row = group.key;
@@ -2003,7 +2021,7 @@ fn execute_inner(
                 return Ok((out, group_by.len() + aggregates.len()));
             }
             let (rows, _) = execute_inner(input, tables, bindings, outer)?;
-            // (group key values, member rows) in first-seen order.
+            // (group key values, member rows); sorted by group key below.
             let mut groups: Vec<(Vec<Value>, Vec<Vec<Value>>)> = Vec::new();
             // Encoded-key index: O(1) per row instead of re-encoding every group.
             let mut group_index: std::collections::HashMap<Vec<String>, usize> =
@@ -2025,6 +2043,7 @@ fn execute_inner(
             if group_by.is_empty() && groups.is_empty() {
                 groups.push((Vec::new(), Vec::new()));
             }
+            groups.sort_by(|a, b| cmp_key_slices(&a.0, &b.0));
             let mut out = Vec::with_capacity(groups.len());
             for (key, members) in groups {
                 let mut row = key;
@@ -2657,6 +2676,40 @@ mod tests {
         let bo = left.iter().find(|r| r[1] == t("bo")).unwrap();
         assert_eq!(bo[4], Value::Null, "unmatched left row pads NULLs");
         assert_eq!(bo.len(), 7);
+    }
+
+    #[test]
+    fn group_by_without_order_by_is_key_sorted_in_both_engines() {
+        let keys = Table::new(
+            "keys",
+            &["k", "v"],
+            vec![
+                vec![Value::Text("zeta".to_string()), Value::Int(1)],
+                vec![Value::Text("alpha".to_string()), Value::Int(2)],
+                vec![Value::Null, Value::Int(4)],
+                vec![Value::Text("zeta".to_string()), Value::Int(3)],
+            ],
+        )
+        .unwrap();
+        let legacy = Plan::Aggregate {
+            input: Box::new(Plan::Scan("keys".to_string())),
+            group_by: vec![0],
+            aggregates: vec![AggSpec { func: "sum".to_string(), column: Some(1) }],
+        };
+        let expected = vec![
+            vec![Value::Null, Value::Int(4)],
+            vec![Value::Text("alpha".to_string()), Value::Int(2)],
+            vec![Value::Text("zeta".to_string()), Value::Int(4)],
+        ];
+        let rows = execute(&legacy, &[keys.clone()]).unwrap();
+        assert_eq!(rows, expected, "GROUP BY without ORDER BY is key-sorted");
+        let expr_plan = Plan::AggregateRows {
+            input: Box::new(Plan::Scan("keys".to_string())),
+            group_by: vec![Expr::Column(0)],
+            aggregates: vec![AggArg { func: "sum".to_string(), arg: Some(Expr::Column(1)) }],
+        };
+        let rows = execute(&expr_plan, &[keys]).unwrap();
+        assert_eq!(rows, expected, "AggregateRows without ORDER BY is key-sorted");
     }
 
     #[test]

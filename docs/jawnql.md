@@ -1820,7 +1820,8 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   `join.rs` nested-loop join evaluating the typed ON predicate over the concatenated
   row, LEFT padding unmatched left rows with NULLs); `Plan::Aggregate` compiles to
   `Plan::AggregateRows` (new `aggregate.rs` evaluating group and aggregate argument
-  expressions per row, numeric-unifying grouping, first-seen group order) with
+  expressions per row, numeric-unifying grouping, key-sorted group order matching
+  SQLite) with
   group/aggregate bindings resolving HAVING/SELECT/ORDER expressions and HAVING
   lowered to a Filter over the aggregate output layout. ORDER BY arbitrary
   expressions and aliases sort via appended key columns; an ambiguous bare join
@@ -2811,11 +2812,12 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `aggregate.rs` now index first-seen groups in a
   `std::collections::HashMap<Vec<String>, usize>` keyed by the
   `join_key`-encoded group key, giving an O(1) lookup per row while keeping
-  first-seen group order and numeric-unifying keys unchanged. The job's
+  numeric-unifying keys unchanged; groups are returned in SQLite's key-sorted order
+  (job 00001159). The job's
   benchmark had measured `select app, count(*) from settings group by app` at
   20.4 s (SQLite 6.6 ms) and `appointments` at 28.1 s (SQLite 25 ms) before
   the index; a new 20,000-row / 5,000-group crate regression test
-  (`many_groups_use_a_hash_index_and_keep_first_seen_order`) bounds the
+  (`many_groups_use_a_hash_index_and_keep_key_sorted_order`) bounds the
   indexed path at 5 s (it completes far under it). Crate tests:
   `jawnql-exec` 64 passed; pinned by `t/jawnql-exec.t`.
 

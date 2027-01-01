@@ -1176,7 +1176,8 @@ mod tests {
                 { "kind": "Count", "expr": { "type": "column", "name": "id" } }
             ]
         }));
-        assert_eq!(agg["rows"], json!([["grace", 1], ["ada", 2]]));
+        // GROUP BY without ORDER BY returns groups in SQLite's key-sorted order.
+        assert_eq!(agg["rows"], json!([["ada", 2], ["grace", 1]]));
     }
 
     #[test]

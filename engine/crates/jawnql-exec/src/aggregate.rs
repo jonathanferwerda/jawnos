@@ -2,14 +2,16 @@
 //!
 //! [`Plan::AggregateRows`](crate::Plan::AggregateRows) evaluates typed group
 //! expressions and aggregate argument expressions per input row, groups by the
-//! evaluated key (numeric-unifying `1` == `1.0`, NULLs grouped together, first
-//! seen group order) and feeds each group's argument values to
+//! evaluated key (numeric-unifying `1` == `1.0`, NULLs grouped together,
+//! key-sorted group output order matching SQLite) and feeds each group's argument values to
 //! [`jawnql_functions::eval_aggregate`]. HAVING lowers to a Filter over the
 //! aggregate output layout `[group values..., aggregate values...]`.
 
 use jawnql_functions::{eval_aggregate, Value};
 
-use crate::{eval_expr, eval_expr_ctx, join_key, AggArg, Bindings, ExecError, Expr, Table};
+use crate::{
+    cmp_key_slices, eval_expr, eval_expr_ctx, join_key, AggArg, Bindings, ExecError, Expr, Table,
+};
 
 /// Run a group-by aggregate plan node over in-memory rows.
 pub fn aggregate_rows(
@@ -28,7 +30,7 @@ pub fn aggregate_rows_ctx(
     bindings: &Bindings,
     outer: Option<&[Value]>,
 ) -> Result<Vec<Vec<Value>>, ExecError> {
-    // (group key values, member row indexes) in first-seen group order.
+    // (group key values, member row indexes); sorted by group key below.
     let mut groups: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
     // Encoded-key index: O(1) per row instead of re-encoding every group.
     let mut group_index: std::collections::HashMap<Vec<String>, usize> =
@@ -50,6 +52,10 @@ pub fn aggregate_rows_ctx(
     if group_by.is_empty() && groups.is_empty() {
         groups.push((Vec::new(), Vec::new()));
     }
+    // SQLite returns GROUP BY groups sorted by the group key (its grouping
+    // b-tree), even with no ORDER BY; match that so LIMIT subsets and the
+    // scorecard's canonical hash agree.
+    groups.sort_by(|a, b| cmp_key_slices(&a.0, &b.0));
     let mut out = Vec::with_capacity(groups.len());
     for (key, members) in groups {
         let mut out_row = key;
@@ -140,7 +146,28 @@ mod tests {
     }
 
     #[test]
-    fn many_groups_use_a_hash_index_and_keep_first_seen_order() {
+    fn group_by_without_order_by_is_key_sorted_like_sqlite() {
+        let rows = vec![
+            vec![t("zeta"), Value::Int(1)],
+            vec![t("alpha"), Value::Int(2)],
+            vec![t("zeta"), Value::Int(3)],
+            vec![Value::Null, Value::Int(4)],
+        ];
+        let specs = vec![AggArg { func: "sum".to_string(), arg: Some(Expr::Column(1)) }];
+        let out = aggregate_rows(&rows, &[Expr::Column(0)], &specs).unwrap();
+        assert_eq!(
+            out,
+            vec![
+                vec![Value::Null, Value::Int(4)],
+                vec![t("alpha"), Value::Int(2)],
+                vec![t("zeta"), Value::Int(4)],
+            ],
+            "GROUP BY returns key-sorted groups (NULL first) with no ORDER BY"
+        );
+    }
+
+    #[test]
+    fn many_groups_use_a_hash_index_and_keep_key_sorted_order() {
         // 20,000 rows across 5,000 groups: the old linear group scan
         // re-encoded every existing group key per row (O(rows x groups)); the
         // hash index keeps this well under the bound even in a debug build.
@@ -158,7 +185,7 @@ mod tests {
         assert_eq!(
             out.first().unwrap(),
             &vec![Value::Int(0), Value::Int(4)],
-            "first-seen order with four rows per key"
+            "key-sorted order with four rows per key"
         );
         assert_eq!(out.last().unwrap(), &vec![Value::Int(4_999), Value::Int(4)]);
         assert!(
