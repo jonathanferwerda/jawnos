@@ -2769,7 +2769,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< HEAD
     fn mixed_wildcard_result_columns_expand_in_place() {
         let catalog = catalog();
         // `rowid as _rowid, *` expands the wildcard after the expression and
@@ -2778,7 +2777,33 @@ mod tests {
             "select rowid as _rowid, * from users order by id limit 2",
             &catalog,
             &[users()],
-=======
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![Value::Int(1), Value::Int(1), t("amy"), Value::Int(34), t("lyon")],
+                vec![Value::Int(2), Value::Int(2), t("bo"), Value::Int(17), t("lyon")],
+            ]
+        );
+        // A wildcard in the middle of the list keeps its position.
+        let rows = run_sql("select name, * from users where id = 2", &catalog, &[users()]);
+        assert_eq!(
+            rows,
+            vec![vec![t("bo"), Value::Int(2), t("bo"), Value::Int(17), t("lyon")]]
+        );
+        // ORDER BY over a projected wildcard still sorts on the source row.
+        let rows = run_sql(
+            "select id, * from users order by age desc limit 1",
+            &catalog,
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![vec![Value::Int(3), Value::Int(3), t("cy"), Value::Int(52), t("oslo")]]
+        );
+    }
+
+    #[test]
     fn bare_non_grouped_column_beside_aggregate_uses_first_row_like_sqlite() {
         // job 00001255: `select app, sum(tokens_in + tokens_out) as tokens
         // from ai_spend` (no GROUP BY) failed with EXEC_UNKNOWN_COLUMN for
@@ -2812,39 +2837,15 @@ mod tests {
             "select app, sum(tokens_in) as tokens from ai_spend group by app order by app",
             &catalog,
             &[spend],
->>>>>>> bd1dfac9f (jawnql: SQLite bare-column rule for non-grouped columns beside aggregates (job 00001255))
         );
         assert_eq!(
             rows,
             vec![
-<<<<<<< HEAD
-                vec![Value::Int(1), Value::Int(1), t("amy"), Value::Int(34), t("lyon")],
-                vec![Value::Int(2), Value::Int(2), t("bo"), Value::Int(17), t("lyon")],
-            ]
-        );
-        // A wildcard in the middle of the list keeps its position.
-        let rows = run_sql("select name, * from users where id = 2", &catalog, &[users()]);
-        assert_eq!(
-            rows,
-            vec![vec![t("bo"), Value::Int(2), t("bo"), Value::Int(17), t("lyon")]]
-        );
-        // ORDER BY over a projected wildcard still sorts on the source row.
-        let rows = run_sql(
-            "select id, * from users order by age desc limit 1",
-            &catalog,
-            &[users()],
-        );
-        assert_eq!(
-            rows,
-            vec![vec![Value::Int(3), Value::Int(3), t("cy"), Value::Int(52), t("oslo")]]
-        );
-=======
                 vec![t("chat"), Value::Int(1)],
                 vec![t("coding"), Value::Int(4)],
                 vec![t("guide"), Value::Int(10)],
             ]
         );
->>>>>>> bd1dfac9f (jawnql: SQLite bare-column rule for non-grouped columns beside aggregates (job 00001255))
     }
 
     fn plan_sql(sql: &str) -> Result<PlanNode, String> {
