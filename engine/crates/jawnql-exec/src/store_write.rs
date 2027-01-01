@@ -17,14 +17,14 @@
 //! rebuild after a write.
 
 use jawnql_planner::catalog::Catalog;
-use jawnql_planner::{Expr as PlanExpr, Plan as PlanNode};
+use jawnql_planner::{ConflictPolicy, Expr as PlanExpr, Plan as PlanNode};
 use jawnql_storage::catalog::TableDef as StorageTableDef;
 use jawnql_storage::Store;
 use jawnql_types::Value as PlanValue;
 
 use crate::planner::{compile_expr, convert_value};
 use crate::store_scan::convert_row;
-use crate::{eval_expr_ctx, resolve_param, Bindings, ExecError};
+use crate::{eval_expr_ctx, resolve_param, Bindings, ExecError, Expr, Value};
 
 /// A compiled INSERT: the storage table it names and the rows to write.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +32,13 @@ pub struct CompiledInsert {
     pub table: String,
     /// One storage row per planner row: `None` is SQL NULL.
     pub rows: Vec<Vec<Option<PlanValue>>>,
+    /// `OR REPLACE` / `OR IGNORE` / default ABORT (job 00001292).
+    pub conflict: ConflictPolicy,
+    /// UNIQUE/PRIMARY KEY column sets from the planner catalog; a NULL in any
+    /// key column does not conflict (SQLite treats NULLs as distinct).
+    pub unique_keys: Vec<Vec<usize>>,
+    /// Compiled `RETURNING` output expressions over the stored row, in order.
+    pub returning: Vec<Expr>,
 }
 
 /// A compiled UPDATE: the table it names, the literal assignments by column
@@ -42,6 +49,12 @@ pub struct CompiledUpdate {
     pub table: String,
     pub assignments: Vec<(String, PlanValue)>,
     pub predicate: Option<PlanExpr>,
+    /// `OR REPLACE` / `OR IGNORE` / default ABORT (job 00001292).
+    pub conflict: ConflictPolicy,
+    /// UNIQUE/PRIMARY KEY column sets for conflict detection (job 00001292).
+    pub unique_keys: Vec<Vec<usize>>,
+    /// Compiled `RETURNING` output expressions over the updated row, in order.
+    pub returning: Vec<Expr>,
 }
 
 /// A compiled DELETE: the table it names and the optional predicate.
@@ -49,6 +62,8 @@ pub struct CompiledUpdate {
 pub struct CompiledDelete {
     pub table: String,
     pub predicate: Option<PlanExpr>,
+    /// Compiled `RETURNING` output expressions over the deleted row, in order.
+    pub returning: Vec<Expr>,
 }
 
 /// Compile a planner INSERT plan against the planner catalog.
@@ -67,6 +82,8 @@ pub fn compile_insert_with_bindings(
         table,
         columns,
         rows,
+        conflict,
+        returning,
     } = plan
     else {
         return Err(ExecError::UnsupportedPlan(
@@ -132,6 +149,9 @@ pub fn compile_insert_with_bindings(
     Ok(CompiledInsert {
         table: table.clone(),
         rows: compiled,
+        conflict: *conflict,
+        unique_keys: conflict_key_sets(catalog, table, &definition.columns),
+        returning: compile_returning(returning, definition)?,
     })
 }
 
@@ -151,6 +171,8 @@ pub fn compile_update_with_bindings(
         table,
         assignments,
         predicate,
+        conflict,
+        returning,
     } = plan
     else {
         return Err(ExecError::UnsupportedPlan(
@@ -174,6 +196,9 @@ pub fn compile_update_with_bindings(
         table: table.clone(),
         assignments: evaluated,
         predicate: predicate.clone(),
+        conflict: *conflict,
+        unique_keys: conflict_key_sets(catalog, table, &definition.columns),
+        returning: compile_returning(returning, definition)?,
     })
 }
 
@@ -211,18 +236,107 @@ fn dml_value(expr: &PlanExpr, bindings: &Bindings) -> Result<PlanValue, ExecErro
 
 /// Compile a planner DELETE plan against the planner catalog.
 pub fn compile_delete(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledDelete, ExecError> {
-    let PlanNode::Delete { table, predicate } = plan else {
+    let PlanNode::Delete { table, predicate, returning } = plan else {
         return Err(ExecError::UnsupportedPlan(
             "only DELETE plans are storage deletes".to_string(),
         ));
     };
-    catalog
+    let definition = catalog
         .table(table)
         .ok_or_else(|| ExecError::UnknownTable(table.clone()))?;
     Ok(CompiledDelete {
         table: table.clone(),
         predicate: predicate.clone(),
+        returning: compile_returning(returning, definition)?,
     })
+}
+
+/// Compile a `RETURNING` list (job 00001292) over the storage table's
+/// columns: `*` expands to every column in order, any other expression is the
+/// compiled scalar expression over the row layout.
+fn compile_returning(
+    returning: &[PlanExpr],
+    definition: &jawnql_planner::TableDef,
+) -> Result<Vec<Expr>, ExecError> {
+    if returning.is_empty() {
+        return Ok(Vec::new());
+    }
+    let layout: Vec<Option<String>> = definition
+        .columns
+        .iter()
+        .map(|column| Some(column.name.clone()))
+        .collect();
+    let mut out = Vec::with_capacity(returning.len());
+    for expr in returning {
+        match expr {
+            PlanExpr::Wildcard => {
+                for idx in 0..definition.columns.len() {
+                    out.push(Expr::Column(idx));
+                }
+            }
+            other => out.push(compile_expr(other, &layout)?),
+        }
+    }
+    Ok(out)
+}
+
+/// The UNIQUE/PRIMARY KEY column sets that can conflict on a table (job
+/// 00001292): the planner catalog's column constraints, table
+/// constraints and non-partial unique indexes. A partial or expression index
+/// is not a key set here because the write path does not evaluate its
+/// predicate.
+fn conflict_key_sets(
+    catalog: &Catalog,
+    table: &str,
+    columns: &[jawnql_planner::ColumnDef],
+) -> Vec<Vec<usize>> {
+    let index_of = |name: &str| columns.iter().position(|column| column.name == name);
+    let mut keys: Vec<Vec<usize>> = Vec::new();
+    let mut push_key = |key: Vec<usize>| {
+        if !key.is_empty() && !keys.contains(&key) {
+            keys.push(key);
+        }
+    };
+    for column in columns {
+        if let Some(meta) = catalog.column_constraints(table, &column.name) {
+            if meta.unique || meta.primary_key {
+                if let Some(idx) = index_of(&column.name) {
+                    push_key(vec![idx]);
+                }
+            }
+        }
+    }
+    fn walk_constraint(
+        constraint: &jawnql_planner::TableConstraintDef,
+        index_of: &dyn Fn(&str) -> Option<usize>,
+        push: &mut dyn FnMut(Vec<usize>),
+    ) {
+        use jawnql_planner::TableConstraintDef;
+        match constraint {
+            TableConstraintDef::PrimaryKey(keys) | TableConstraintDef::Unique(keys) => {
+                let key: Option<Vec<usize>> = keys.iter().map(|k| index_of(&k.column)).collect();
+                if let Some(key) = key {
+                    push(key);
+                }
+            }
+            TableConstraintDef::Named { inner, .. } => {
+                walk_constraint(inner, index_of, push)
+            }
+            _ => {}
+        }
+    }
+    for constraint in catalog.table_constraints(table) {
+        walk_constraint(constraint, &index_of, &mut push_key);
+    }
+    for index in catalog.indexes_for(table) {
+        if index.kind == jawnql_planner::IndexKind::Unique && index.predicate.is_none() {
+            let key: Option<Vec<usize>> = index.columns.iter().map(|c| index_of(c)).collect();
+            if let Some(key) = key {
+                push_key(key);
+            }
+        }
+    }
+    keys
 }
 
 /// Stage one INSERT's rows into a storage table directory and return the new
@@ -258,30 +372,43 @@ pub fn insert_rows(
 }
 
 /// Apply a compiled INSERT to a storage table whose definition matches the
-/// plan's table name.
+/// plan's table name. Honours `OR REPLACE` (delete the conflicting
+/// rows, then insert), `OR IGNORE` (skip the conflicting row) and default
+/// ABORT (the caller rolls back), and returns the new directory page with one
+/// row per `RETURNING` output row (empty when the statement has no RETURNING).
 pub fn apply_insert(
     store: &mut Store,
     definition: &StorageTableDef,
     directory_page: u64,
     insert: &CompiledInsert,
-) -> Result<u64, ExecError> {
+) -> Result<(u64, Vec<Vec<Value>>), ExecError> {
     if insert.table != definition.name {
         return Err(ExecError::InvalidRow(format!(
             "insert names table {} but the storage definition is {}",
             insert.table, definition.name
         )));
     }
-    insert_rows(store, definition, directory_page, &insert.rows)
+    insert_rows_conflict(
+        store,
+        definition,
+        directory_page,
+        &insert.rows,
+        insert.conflict,
+        &insert.unique_keys,
+        &insert.returning,
+        &Bindings::default(),
+    )
 }
 
 /// Apply a compiled UPDATE to a storage table whose definition matches the
-/// plan's table name.
+/// plan's table name. Returns the new directory page with one row per
+/// `RETURNING` output row (empty when the statement has no RETURNING).
 pub fn apply_update(
     store: &mut Store,
     definition: &StorageTableDef,
     directory_page: u64,
     update: &CompiledUpdate,
-) -> Result<u64, ExecError> {
+) -> Result<(u64, Vec<Vec<Value>>), ExecError> {
     apply_update_with_bindings(store, definition, directory_page, update, &Bindings::default())
 }
 
@@ -293,7 +420,7 @@ pub fn apply_update_with_bindings(
     directory_page: u64,
     update: &CompiledUpdate,
     bindings: &Bindings,
-) -> Result<u64, ExecError> {
+) -> Result<(u64, Vec<Vec<Value>>), ExecError> {
     if update.table != definition.name {
         return Err(ExecError::InvalidRow(format!(
             "update names table {} but the storage definition is {}",
@@ -307,17 +434,21 @@ pub fn apply_update_with_bindings(
         &update.assignments,
         update.predicate.as_ref(),
         bindings,
+        update.conflict,
+        &update.unique_keys,
+        &update.returning,
     )
 }
 
 /// Apply a compiled DELETE to a storage table whose definition matches the
-/// plan's table name.
+/// plan's table name. Returns the new directory page with one row per
+/// `RETURNING` output row (empty when the statement has no RETURNING).
 pub fn apply_delete(
     store: &mut Store,
     definition: &StorageTableDef,
     directory_page: u64,
     delete: &CompiledDelete,
-) -> Result<u64, ExecError> {
+) -> Result<(u64, Vec<Vec<Value>>), ExecError> {
     apply_delete_with_bindings(store, definition, directory_page, delete, &Bindings::default())
 }
 
@@ -329,18 +460,19 @@ pub fn apply_delete_with_bindings(
     directory_page: u64,
     delete: &CompiledDelete,
     bindings: &Bindings,
-) -> Result<u64, ExecError> {
+) -> Result<(u64, Vec<Vec<Value>>), ExecError> {
     if delete.table != definition.name {
         return Err(ExecError::InvalidRow(format!(
             "delete names table {} but the storage definition is {}",
             delete.table, definition.name
         )));
     }
-    delete_from_table_with_bindings(
+    delete_from_table_inner(
         store,
         definition,
         directory_page,
         delete.predicate.as_ref(),
+        &delete.returning,
         bindings,
     )
 }
@@ -374,14 +506,18 @@ pub fn update_table_with_bindings(
     predicate: Option<&PlanExpr>,
     bindings: &Bindings,
 ) -> Result<u64, ExecError> {
-    update_table_inner(
+    Ok(update_table_inner(
         store,
         definition,
         directory_page,
         assignments,
         predicate,
         bindings,
-    )
+        ConflictPolicy::Abort,
+        &[],
+        &[],
+    )?
+    .0)
 }
 
 /// Direct typed DELETE (no SQL): an optional planner predicate over the
@@ -409,27 +545,154 @@ pub fn delete_from_table_with_bindings(
     predicate: Option<&PlanExpr>,
     bindings: &Bindings,
 ) -> Result<u64, ExecError> {
+    Ok(delete_from_table_inner(store, definition, directory_page, predicate, &[], bindings)?.0)
+}
+
+/// Delete the rows matching the predicate and collect the `RETURNING` rows.
+fn delete_from_table_inner(
+    store: &mut Store,
+    definition: &StorageTableDef,
+    directory_page: u64,
+    predicate: Option<&PlanExpr>,
+    returning: &[Expr],
+    bindings: &Bindings,
+) -> Result<(u64, Vec<Vec<Value>>), ExecError> {
     let layout = table_layout(definition);
     let predicate = predicate
         .map(|expr| compile_expr(expr, &layout))
         .transpose()?;
     let row_pages = table_row_pages(store, directory_page)?;
     let mut directory = directory_page;
+    let mut out: Vec<Vec<Value>> = Vec::new();
     for row_page in row_pages {
         let row = store
             .table_get(directory, row_page)
             .map_err(ExecError::Storage)?;
+        let values = convert_row(&row)?;
         if let Some(predicate) = &predicate {
-            let values = convert_row(&row)?;
             if eval_expr_ctx(predicate, &values, &[], bindings, None)?.truthy() != Some(true) {
                 continue;
             }
+        }
+        if !returning.is_empty() {
+            out.push(eval_returning(returning, &values, bindings)?);
         }
         directory = store
             .table_delete(directory, row_page)
             .map_err(ExecError::Storage)?;
     }
-    Ok(directory)
+    Ok((directory, out))
+}
+
+/// Insert rows honouring a conflict policy (job 00001292) and collecting
+/// `RETURNING` output: `OR REPLACE` deletes every existing row that conflicts
+/// on a UNIQUE/PRIMARY KEY key set before inserting, `OR IGNORE` skips the
+/// conflicting row; a key column that is NULL in either row does not conflict
+/// (SQLite treats NULLs as distinct). Rows inserted earlier in the same
+/// statement are part of the comparison set.
+#[allow(clippy::too_many_arguments)]
+fn insert_rows_conflict(
+    store: &mut Store,
+    definition: &StorageTableDef,
+    directory_page: u64,
+    rows: &[Vec<Option<PlanValue>>],
+    conflict: ConflictPolicy,
+    unique_keys: &[Vec<usize>],
+    returning: &[Expr],
+    bindings: &Bindings,
+) -> Result<(u64, Vec<Vec<Value>>), ExecError> {
+    let mut directory = directory_page;
+    let mut out: Vec<Vec<Value>> = Vec::new();
+    let check_conflicts = conflict != ConflictPolicy::Abort && !unique_keys.is_empty();
+    let mut existing: Vec<(u64, Vec<Value>)> = Vec::new();
+    if check_conflicts {
+        for page in table_row_pages(store, directory)? {
+            let row = store
+                .table_get(directory, page)
+                .map_err(ExecError::Storage)?;
+            existing.push((page, convert_row(&row)?));
+        }
+    }
+    for row in rows {
+        if check_conflicts {
+            let values = storage_row_to_values(row)?;
+            let conflicts: Vec<u64> = existing
+                .iter()
+                .filter(|(_, other)| rows_conflict(unique_keys, &values, other))
+                .map(|(page, _)| *page)
+                .collect();
+            if !conflicts.is_empty() {
+                match conflict {
+                    ConflictPolicy::Ignore => continue,
+                    ConflictPolicy::Replace => {
+                        for page in &conflicts {
+                            directory = store
+                                .table_delete(directory, *page)
+                                .map_err(ExecError::Storage)?;
+                        }
+                        existing.retain(|(page, _)| !conflicts.contains(page));
+                    }
+                    ConflictPolicy::Abort => unreachable!("ABORT never checks conflicts"),
+                }
+            }
+        }
+        let (row_page, new_directory) = store
+            .table_insert(definition, directory, row)
+            .map_err(ExecError::Storage)?;
+        directory = new_directory;
+        if check_conflicts || !returning.is_empty() {
+            let stored = store
+                .table_get(directory, row_page)
+                .map_err(ExecError::Storage)?;
+            let values = convert_row(&stored)?;
+            if !returning.is_empty() {
+                out.push(eval_returning(returning, &values, bindings)?);
+            }
+            if check_conflicts {
+                existing.push((row_page, values));
+            }
+        }
+    }
+    Ok((directory, out))
+}
+
+fn storage_row_to_values(row: &[Option<PlanValue>]) -> Result<Vec<Value>, ExecError> {
+    let mut out = Vec::with_capacity(row.len());
+    for cell in row {
+        out.push(match cell {
+            None => Value::Null,
+            Some(value) => convert_value(value)?,
+        });
+    }
+    Ok(out)
+}
+
+/// True when any UNIQUE/PRIMARY KEY column set holds equal non-NULL values in
+/// both rows.
+fn rows_conflict(unique_keys: &[Vec<usize>], a: &[Value], b: &[Value]) -> bool {
+    unique_keys.iter().any(|key| {
+        key.iter().all(|&idx| {
+            matches!((a.get(idx), b.get(idx)), (Some(x), Some(y)) if !x.is_null() && !y.is_null())
+        }) && key.iter().all(|&idx| {
+            matches!(
+                (a.get(idx), b.get(idx)),
+                (Some(x), Some(y)) if jawnql_functions::values_equal(x, y)
+            )
+        })
+    })
+}
+
+/// Evaluate a compiled `RETURNING` list over one affected row.
+fn eval_returning(
+    returning: &[Expr],
+    values: &[Value],
+    bindings: &Bindings,
+) -> Result<Vec<Value>, ExecError> {
+    let mut row = Vec::with_capacity(returning.len());
+    for expr in returning {
+        row.push(eval_expr_ctx(expr, values, &[], bindings, None)?);
+    }
+    Ok(row)
 }
 
 /// The row pages a table's directory currently lists, in insertion order.
@@ -480,7 +743,10 @@ fn update_table_inner(
     assignments: &[(String, PlanValue)],
     predicate: Option<&PlanExpr>,
     bindings: &Bindings,
-) -> Result<u64, ExecError> {
+    conflict: ConflictPolicy,
+    unique_keys: &[Vec<usize>],
+    returning: &[Expr],
+) -> Result<(u64, Vec<Vec<Value>>), ExecError> {
     let resolved = resolve_assignments(definition, assignments)?;
     let layout = table_layout(definition);
     let predicate = predicate
@@ -488,12 +754,27 @@ fn update_table_inner(
         .transpose()?;
     let row_pages = table_row_pages(store, directory_page)?;
     let mut directory = directory_page;
+    let mut out: Vec<Vec<Value>> = Vec::new();
+    let check_conflicts = conflict != ConflictPolicy::Abort && !unique_keys.is_empty();
+    let mut snapshot: Vec<(u64, Vec<Value>)> = Vec::new();
+    if check_conflicts {
+        for page in &row_pages {
+            let row = store
+                .table_get(directory, *page)
+                .map_err(ExecError::Storage)?;
+            snapshot.push((*page, convert_row(&row)?));
+        }
+    }
+    let mut removed: Vec<u64> = Vec::new();
     for row_page in row_pages {
+        if removed.contains(&row_page) {
+            continue;
+        }
         let row = store
             .table_get(directory, row_page)
             .map_err(ExecError::Storage)?;
+        let values = convert_row(&row)?;
         if let Some(predicate) = &predicate {
-            let values = convert_row(&row)?;
             if eval_expr_ctx(predicate, &values, &[], bindings, None)?.truthy() != Some(true) {
                 continue;
             }
@@ -502,11 +783,46 @@ fn update_table_inner(
         for (position, value) in &resolved {
             updated[*position] = value.clone();
         }
+        let mut new_values = values.clone();
+        for (position, value) in &resolved {
+            new_values[*position] = match value {
+                None => Value::Null,
+                Some(value) => convert_value(value)?,
+            };
+        }
+        if check_conflicts {
+            let conflicts: Vec<u64> = snapshot
+                .iter()
+                .filter(|(page, other)| {
+                    *page != row_page
+                        && !removed.contains(page)
+                        && rows_conflict(unique_keys, &new_values, other)
+                })
+                .map(|(page, _)| *page)
+                .collect();
+            if !conflicts.is_empty() {
+                match conflict {
+                    ConflictPolicy::Ignore => continue,
+                    ConflictPolicy::Replace => {
+                        for page in conflicts {
+                            directory = store
+                                .table_delete(directory, page)
+                                .map_err(ExecError::Storage)?;
+                            removed.push(page);
+                        }
+                    }
+                    ConflictPolicy::Abort => unreachable!("ABORT never checks conflicts"),
+                }
+            }
+        }
         directory = store
             .table_update(definition, directory, row_page, &updated)
             .map_err(ExecError::Storage)?;
+        if !returning.is_empty() {
+            out.push(eval_returning(returning, &new_values, bindings)?);
+        }
     }
-    Ok(directory)
+    Ok((directory, out))
 }
 
 fn resolve_assignments(
@@ -671,7 +987,7 @@ mod tests {
         let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
         let insert = compile_insert(&plan, &planner_catalog()).unwrap();
         assert_eq!(insert.table, "users");
-        let directory = apply_insert(&mut store, &def, directory, &insert).unwrap();
+        let (directory, _returned) = apply_insert(&mut store, &def, directory, &insert).unwrap();
         store.commit().unwrap();
         drop(store);
 
@@ -715,7 +1031,7 @@ mod tests {
                 None,
             ]]
         );
-        let directory = apply_insert(&mut store, &def, directory, &insert).unwrap();
+        let (directory, _returned) = apply_insert(&mut store, &def, directory, &insert).unwrap();
         store.commit().unwrap();
         assert_eq!(
             store.table_scan(directory).unwrap(),
@@ -756,6 +1072,8 @@ mod tests {
                 PlanExpr::Literal(PlanValue::Int(9)),
                 PlanExpr::Literal(PlanValue::Array(vec![PlanValue::Int(1)])),
             ]],
+            conflict: ConflictPolicy::Abort,
+            returning: Vec::new(),
         };
         assert_eq!(
             compile_insert(&typed, &catalog).unwrap_err().code(),
@@ -785,7 +1103,7 @@ mod tests {
                 .unwrap();
         let plan = jawnql_planner::lowering::lower_statement(&update).unwrap();
         let compiled = compile_update(&plan, &catalog).unwrap();
-        let directory = apply_update(&mut store, &def, directory, &compiled).unwrap();
+        let (directory, _returned) = apply_update(&mut store, &def, directory, &compiled).unwrap();
         assert_eq!(
             store.table_scan(directory).unwrap(),
             vec![
@@ -799,7 +1117,7 @@ mod tests {
             jawnql_sql_parser::parse_statement("delete from users where age is null").unwrap();
         let plan = jawnql_planner::lowering::lower_statement(&delete).unwrap();
         let compiled = compile_delete(&plan, &catalog).unwrap();
-        let directory = apply_delete(&mut store, &def, directory, &compiled).unwrap();
+        let (directory, _returned) = apply_delete(&mut store, &def, directory, &compiled).unwrap();
         store.commit().unwrap();
         drop(store);
 
@@ -841,7 +1159,7 @@ mod tests {
                 .code(),
             "EXEC_UNBOUND_PARAMETER"
         );
-        let directory =
+        let (directory, _returned) =
             apply_update_with_bindings(&mut store, &def, directory, &compiled, &bindings).unwrap();
         assert_eq!(
             store.table_scan(directory).unwrap(),
@@ -862,7 +1180,7 @@ mod tests {
             positional: Vec::new(),
             named,
         };
-        let directory =
+        let (directory, _returned) =
             apply_delete_with_bindings(&mut store, &def, directory, &compiled, &bindings).unwrap();
         assert_eq!(
             store.table_scan(directory).unwrap(),
@@ -945,6 +1263,7 @@ mod tests {
                 &PlanNode::Delete {
                     table: "ghosts".to_string(),
                     predicate: None,
+                    returning: Vec::new(),
                 },
                 &catalog,
             )
@@ -957,6 +1276,8 @@ mod tests {
             table: "users".to_string(),
             assignments: vec![("nope".to_string(), PlanExpr::Literal(PlanValue::Int(1)))],
             predicate: None,
+            conflict: ConflictPolicy::Abort,
+            returning: Vec::new(),
         };
         assert_eq!(
             compile_update(&unknown, &catalog).unwrap_err().code(),
@@ -970,6 +1291,8 @@ mod tests {
                 ("name".to_string(), PlanExpr::Literal(PlanValue::Text("b".to_string()))),
             ],
             predicate: None,
+            conflict: ConflictPolicy::Abort,
+            returning: Vec::new(),
         };
         assert_eq!(
             compile_update(&duplicate, &catalog).unwrap_err().code(),
@@ -980,6 +1303,8 @@ mod tests {
             table: "users".to_string(),
             assignments: vec![("id".to_string(), PlanExpr::Literal(PlanValue::Null))],
             predicate: None,
+            conflict: ConflictPolicy::Abort,
+            returning: Vec::new(),
         };
         assert_eq!(
             compile_update(&null_id, &catalog).unwrap_err().code(),
@@ -993,6 +1318,8 @@ mod tests {
                 PlanExpr::Literal(PlanValue::Array(vec![PlanValue::Int(1)])),
             )],
             predicate: None,
+            conflict: ConflictPolicy::Abort,
+            returning: Vec::new(),
         };
         assert_eq!(
             compile_update(&typed, &catalog).unwrap_err().code(),
@@ -1003,6 +1330,9 @@ mod tests {
             table: "ghosts".to_string(),
             assignments: Vec::new(),
             predicate: None,
+            conflict: ConflictPolicy::Abort,
+            unique_keys: Vec::new(),
+            returning: Vec::new(),
         };
         assert_eq!(
             apply_update(&mut store, &def, directory, &wrong_table)
@@ -1018,5 +1348,180 @@ mod tests {
                 .code(),
             "EXEC_UNKNOWN_COLUMN"
         );
+    }
+
+    /// A catalog built from real DDL so PRIMARY KEY and UNIQUE column
+    /// constraints flow through the same lowering path a live schema uses.
+    fn unique_catalog() -> Catalog {
+        let mut catalog = Catalog::new();
+        let ddl = jawnql_sql_parser::parse_statement(
+            "create TABLE users (id INTEGER PRIMARY KEY, name TEXT UNIQUE, age INTEGER)",
+        )
+        .unwrap();
+        jawnql_planner::lowering::apply_ddl(&mut catalog, &ddl).unwrap();
+        catalog
+    }
+
+    #[test]
+    fn upsert_conflict_policies_and_returning_match_sqlite() {
+        // job 00001292: INSERT OR REPLACE / OR IGNORE conflict policies and
+        // RETURNING for INSERT/UPDATE/DELETE against SQLite semantics.
+        let path = temp_path("upsert");
+        let def = definition();
+        let catalog = unique_catalog();
+        let mut store = Store::create(&path, &KEY, 0, StoreOptions::default()).unwrap();
+        let directory = store.create_table_store().unwrap();
+        let directory = insert_rows(
+            &mut store,
+            &def,
+            directory,
+            &[row(1, "amy", Some(34)), row(2, "bo", Some(17))],
+        )
+        .unwrap();
+
+        // INSERT OR REPLACE on the primary key deletes the old row, inserts the
+        // new one and returns it.
+        let statement = jawnql_sql_parser::parse_statement(
+            "insert or replace into users (id, name, age) values (1, 'annie', 40) returning id, name",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let insert = compile_insert(&plan, &catalog).unwrap();
+        assert_eq!(insert.conflict, ConflictPolicy::Replace);
+        assert!(insert.unique_keys.contains(&vec![0]));
+        assert!(insert.unique_keys.contains(&vec![1]));
+        let (directory, returned) = apply_insert(&mut store, &def, directory, &insert).unwrap();
+        assert_eq!(
+            returned,
+            vec![vec![Value::Int(1), Value::Text("annie".to_string())]]
+        );
+        assert_eq!(
+            store.table_scan(directory).unwrap(),
+            vec![row(2, "bo", Some(17)), row(1, "annie", Some(40))]
+        );
+
+        // INSERT OR IGNORE skips rows conflicting on the primary key or the
+        // UNIQUE name and returns only the inserted row.
+        let statement = jawnql_sql_parser::parse_statement(
+            "insert or ignore into users (id, name, age) values (2, 'zoe', 9), (3, 'annie', 9), (4, 'cy', 9) returning id",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let insert = compile_insert(&plan, &catalog).unwrap();
+        assert_eq!(insert.conflict, ConflictPolicy::Ignore);
+        let (directory, returned) = apply_insert(&mut store, &def, directory, &insert).unwrap();
+        assert_eq!(returned, vec![vec![Value::Int(4)]]);
+        assert_eq!(store.table_scan(directory).unwrap().len(), 3);
+
+        // INSERT OR REPLACE matching the UNIQUE name deletes that row and
+        // `returning *` lists every column in order.
+        let statement = jawnql_sql_parser::parse_statement(
+            "insert or replace into users (id, name, age) values (5, 'annie', 9) returning *",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let insert = compile_insert(&plan, &catalog).unwrap();
+        let (directory, returned) = apply_insert(&mut store, &def, directory, &insert).unwrap();
+        assert_eq!(
+            returned,
+            vec![vec![
+                Value::Int(5),
+                Value::Text("annie".to_string()),
+                Value::Int(9),
+            ]]
+        );
+        assert_eq!(
+            store.table_scan(directory).unwrap(),
+            vec![
+                row(2, "bo", Some(17)),
+                row(4, "cy", Some(9)),
+                row(5, "annie", Some(9)),
+            ]
+        );
+
+        // NULLs are distinct in a UNIQUE column: both NULL names insert.
+        let statement = jawnql_sql_parser::parse_statement(
+            "insert or ignore into users (id, name, age) values (6, null, 1), (7, null, 2) returning id",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let insert = compile_insert(&plan, &catalog).unwrap();
+        let (directory, returned) = apply_insert(&mut store, &def, directory, &insert).unwrap();
+        assert_eq!(returned.len(), 2);
+
+        // UPDATE ... RETURNING returns the updated rows.
+        let statement =
+            jawnql_sql_parser::parse_statement("update users set age = 50 where id = 2 returning id, age")
+                .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let update = compile_update(&plan, &catalog).unwrap();
+        let (directory, returned) = apply_update(&mut store, &def, directory, &update).unwrap();
+        assert_eq!(returned, vec![vec![Value::Int(2), Value::Int(50)]]);
+
+        // UPDATE OR IGNORE skips a row whose new UNIQUE name conflicts.
+        let statement = jawnql_sql_parser::parse_statement(
+            "update or ignore users set name = 'annie', age = 1 where id = 4 returning id",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let update = compile_update(&plan, &catalog).unwrap();
+        assert_eq!(update.conflict, ConflictPolicy::Ignore);
+        let (directory, returned) = apply_update(&mut store, &def, directory, &update).unwrap();
+        assert!(returned.is_empty());
+        assert!(store.table_scan(directory).unwrap().contains(&row(4, "cy", Some(9))));
+
+        // UPDATE OR REPLACE deletes the row it conflicts with, then updates.
+        let statement = jawnql_sql_parser::parse_statement(
+            "update or replace users set name = 'annie', age = 1 where id = 4 returning id, name",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let update = compile_update(&plan, &catalog).unwrap();
+        let (directory, returned) = apply_update(&mut store, &def, directory, &update).unwrap();
+        assert_eq!(
+            returned,
+            vec![vec![Value::Int(4), Value::Text("annie".to_string())]]
+        );
+        let after = store.table_scan(directory).unwrap();
+        assert!(after.contains(&row(4, "annie", Some(1))));
+        assert!(!after.iter().any(|r| r[0] == Some(PlanValue::Int(5))));
+
+        // DELETE ... RETURNING returns the deleted rows.
+        let statement =
+            jawnql_sql_parser::parse_statement("delete from users where id = 2 returning name")
+                .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let delete = compile_delete(&plan, &catalog).unwrap();
+        let (directory, returned) = apply_delete(&mut store, &def, directory, &delete).unwrap();
+        assert_eq!(returned, vec![vec![Value::Text("bo".to_string())]]);
+        assert!(!store
+            .table_scan(directory)
+            .unwrap()
+            .iter()
+            .any(|r| r[0] == Some(PlanValue::Int(2))));
+
+        // A later row in the same OR REPLACE statement replaces a row inserted
+        // earlier in that statement; RETURNING lists both inserted rows, as
+        // SQLite does.
+        let statement = jawnql_sql_parser::parse_statement(
+            "insert or replace into users (id, name, age) values (8, 'x', 1), (8, 'y', 2) returning id, name",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let insert = compile_insert(&plan, &catalog).unwrap();
+        let (directory, returned) = apply_insert(&mut store, &def, directory, &insert).unwrap();
+        assert_eq!(
+            returned,
+            vec![
+                vec![Value::Int(8), Value::Text("x".to_string())],
+                vec![Value::Int(8), Value::Text("y".to_string())],
+            ]
+        );
+        let after = store.table_scan(directory).unwrap();
+        assert_eq!(
+            after.iter().filter(|r| r[0] == Some(PlanValue::Int(8))).count(),
+            1
+        );
+        assert!(after.contains(&row(8, "y", Some(2))));
     }
 }

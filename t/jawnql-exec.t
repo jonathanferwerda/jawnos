@@ -152,6 +152,12 @@ like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/name: "like"\.to_stri
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/Expr::Collate \{/, 'COLLATE NOCASE lowers to the collate IR node');
 like(slurp("$crate/../jawnql-functions/src/lib.rs"), qr/pub fn nocase_fold/, 'the NOCASE folding helper is public');
 like(slurp("$crate/../jawnql-functions/src/lib.rs"), qr/MAX_LIKE_PATTERN_BYTES/, 'the LIKE pattern length cap is pinned');
+like(slurp("$crate/../jawnql-planner/src/lib.rs"), qr/pub enum ConflictPolicy/, 'the INSERT/UPDATE conflict policy is part of the planner IR');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn lower_returning/, 'RETURNING lowers over the statement table');
+like(slurp("$crate/src/store_write.rs"), qr/fn conflict_key_sets/, 'UNIQUE/PRIMARY KEY key sets come from the planner catalog');
+like(slurp("$crate/src/store_write.rs"), qr/fn compile_returning/, 'RETURNING expressions compile over the storage layout');
+like(slurp("$crate/src/store_write.rs"), qr/fn upsert_conflict_policies_and_returning_match_sqlite/, 'the OR REPLACE/IGNORE and RETURNING crate test is pinned');
+like(slurp("$crate/../jawnql-sql-parser/src/sql_ast.rs"), qr/pub returning: Vec<SelectItem>/, 'INSERT/UPDATE/DELETE carry a RETURNING list');
 like($lib, qr/streaming_group_keys_unify_numeric_and_null_keys/, 'the streaming hash-bucket group equality test is pinned');
 like($lib, qr/fn case_folded_compare\(/, 'the lower()/upper() scan predicate fast arm is pinned');
 like($lib, qr/fn cast_column_compare\(/, 'the CAST column scan predicate fast arm is pinned');

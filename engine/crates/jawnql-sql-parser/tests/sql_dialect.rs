@@ -417,6 +417,32 @@ fn ast_shapes_for_representative_statements() {
 		other => panic!("expected delete, got {other:?}"),
 	}
 
+	// UPDATE/DELETE RETURNING and OR conflict actions (job 00001292).
+	let stmt =
+		parse_statement("update numbering set current = 3 where app = 'a' returning id, current as now")
+			.unwrap();
+	match stmt {
+		Statement::Update(u) => {
+			assert_eq!(u.returning.len(), 2);
+			assert!(matches!(u.returning[0], jawnql_sql_parser::SelectItem::Expr { .. }));
+		}
+		other => panic!("expected update, got {other:?}"),
+	}
+	let stmt = parse_statement("delete from number_blocks where id = 1 returning *").unwrap();
+	match stmt {
+		Statement::Delete(d) => {
+			assert_eq!(d.returning, vec![jawnql_sql_parser::SelectItem::Wildcard]);
+		}
+		other => panic!("expected delete, got {other:?}"),
+	}
+	let stmt = parse_statement("insert or ignore into cache (k, v) values ('a', 1)").unwrap();
+	match stmt {
+		Statement::Insert(i) => {
+			assert_eq!(i.or, Some(jawnql_sql_parser::ConflictAction::Ignore))
+		}
+		other => panic!("expected insert, got {other:?}"),
+	}
+
 	let stmt = parse_statement(
 		"create unique index if not exists idx4_people_app on people (app) where status = 'active' and app is not null and app <> ''",
 	)

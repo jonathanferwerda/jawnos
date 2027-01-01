@@ -92,6 +92,21 @@ pub enum JoinKind {
     Cross,
 }
 
+/// Conflict resolution for an INSERT/UPDATE (`OR REPLACE` / `OR IGNORE` /
+/// default ABORT), job 00001292. SQLite's FAIL and ROLLBACK actions are
+/// refused at lowering: they undo the statement or transaction to a point the
+/// storage write path does not track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictPolicy {
+    /// Default: a constraint violation aborts the statement with an error.
+    Abort,
+    /// `OR REPLACE`: delete the rows that conflict on a UNIQUE/PRIMARY KEY
+    /// constraint, then apply the row.
+    Replace,
+    /// `OR IGNORE`: skip the conflicting row and keep going.
+    Ignore,
+}
+
 /// A scalar/row expression in the logical plan.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
@@ -266,15 +281,25 @@ pub enum Plan {
         table: String,
         columns: Vec<String>,
         rows: Vec<Vec<Expr>>,
+        /// `OR REPLACE` / `OR IGNORE` / default ABORT (job 00001292).
+        conflict: ConflictPolicy,
+        /// `RETURNING` output expressions over the table row, in order.
+        returning: Vec<Expr>,
     },
     Update {
         table: String,
         assignments: Vec<(String, Expr)>,
         predicate: Option<Expr>,
+        /// `OR REPLACE` / `OR IGNORE` / default ABORT (job 00001292).
+        conflict: ConflictPolicy,
+        /// `RETURNING` output expressions over the row, in order.
+        returning: Vec<Expr>,
     },
     Delete {
         table: String,
         predicate: Option<Expr>,
+        /// `RETURNING` output expressions over the deleted row, in order.
+        returning: Vec<Expr>,
     },
     /// `WITH` non-recursive common table expressions. Each CTE is
     /// `(name, optional column aliases, plan)`; later CTEs may scan earlier ones
@@ -562,6 +587,8 @@ mod ir_tests {
             table: "t".to_string(),
             columns: vec!["a".to_string()],
             rows: vec![vec![Expr::Literal(Value::Int(1))]],
+            conflict: ConflictPolicy::Abort,
+            returning: Vec::new(),
         };
         match ins {
             Plan::Insert { table, rows, .. } => {

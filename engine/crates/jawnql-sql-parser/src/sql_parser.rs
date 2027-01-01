@@ -666,7 +666,11 @@ impl Parser {
 			Vec::new()
 		};
 		let limit = if self.eat_kw("LIMIT") { Some(self.parse_expr()?) } else { None };
-		Ok(Statement::Update(Update { or, table, alias, assignments, where_clause, order_by, limit }))
+		let mut returning = Vec::new();
+		if self.eat_kw("RETURNING") {
+			returning = self.parse_select_list()?;
+		}
+		Ok(Statement::Update(Update { or, table, alias, assignments, where_clause, order_by, limit, returning }))
 	}
 
 	fn parse_delete(&mut self) -> Result<Statement, ParseError> {
@@ -681,7 +685,11 @@ impl Parser {
 			Vec::new()
 		};
 		let limit = if self.eat_kw("LIMIT") { Some(self.parse_expr()?) } else { None };
-		Ok(Statement::Delete(Delete { table, alias, where_clause, order_by, limit }))
+		let mut returning = Vec::new();
+		if self.eat_kw("RETURNING") {
+			returning = self.parse_select_list()?;
+		}
+		Ok(Statement::Delete(Delete { table, alias, where_clause, order_by, limit, returning }))
 	}
 
 	// ---- DDL -----------------------------------------------------------

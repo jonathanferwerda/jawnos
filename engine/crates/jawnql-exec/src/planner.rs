@@ -2752,6 +2752,7 @@ mod tests {
         let delete = PlanNode::Delete {
             table: "users".to_string(),
             predicate: None,
+            returning: Vec::new(),
         };
         assert_eq!(
             compile_plan(&delete, &catalog).unwrap_err().code(),

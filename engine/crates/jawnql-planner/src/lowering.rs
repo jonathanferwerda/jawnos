@@ -18,9 +18,10 @@ use jawnql_sql_parser::{
 use jawnql_types::Value;
 
 use crate::{
-    catalog::Catalog, AggKind, BinOp, ColumnConstraintMeta, ColumnDef, CompoundOp, Expr,
-    ForeignKeyRefDef, GeneratedColumn, IndexDef, IndexKind, IndexedKeyDef, JoinKind, OrderKey,
-    Plan, SearchKind, TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp, ViewDef,
+    catalog::Catalog, AggKind, BinOp, ColumnConstraintMeta, ColumnDef, CompoundOp, ConflictPolicy,
+    Expr, ForeignKeyRefDef, GeneratedColumn, IndexDef, IndexKind, IndexedKeyDef, JoinKind,
+    OrderKey, Plan, SearchKind, TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp,
+    ViewDef,
 };
 
 /// Why SQL AST lowering was refused.
@@ -1915,9 +1916,8 @@ fn number_params(expr: &mut Expr, counter: &mut usize) {
 }
 
 fn lower_insert(insert: &SqlInsert) -> Result<Plan, LowerError> {
-    if insert.or.is_some() || !insert.returning.is_empty() {
-        return Err(unsupported("INSERT conflict actions/RETURNING"));
-    }
+    let conflict = lower_conflict_policy(insert.or, "INSERT")?;
+    let returning = lower_returning(&insert.returning, &insert.table)?;
     let jawnql_sql_parser::InsertSource::Values(source_rows) = &insert.source else {
         return Err(unsupported("INSERT SELECT/DEFAULT VALUES"));
     };
@@ -1934,6 +1934,10 @@ fn lower_insert(insert: &SqlInsert) -> Result<Plan, LowerError> {
         for expr in row {
             number_params(expr, &mut counter);
         }
+    }
+    let mut returning = returning;
+    for expr in &mut returning {
+        number_params(expr, &mut counter);
     }
     if insert.columns.len() == 1
         && insert.columns[0].eq_ignore_ascii_case(&insert.table)
@@ -1957,17 +1961,67 @@ fn lower_insert(insert: &SqlInsert) -> Result<Plan, LowerError> {
         table: insert.table.clone(),
         columns: insert.columns.clone(),
         rows,
+        conflict,
+        returning,
     })
 }
 
-fn lower_update(update: &SqlUpdate) -> Result<Plan, LowerError> {
-    if update.or.is_some()
-        || update.alias.is_some()
-        || !update.order_by.is_empty()
-        || update.limit.is_some()
-    {
-        return Err(unsupported("UPDATE conflict/alias/ORDER BY/LIMIT"));
+/// Map the parser's `OR <action>` onto the planner's conflict policy (job
+/// 00001292): ABORT is the default and REPLACE/IGNORE are implemented; FAIL
+/// and ROLLBACK are refused rather than silently treated as ABORT.
+fn lower_conflict_policy(
+    action: Option<jawnql_sql_parser::ConflictAction>,
+    clause: &str,
+) -> Result<ConflictPolicy, LowerError> {
+    use jawnql_sql_parser::ConflictAction;
+    Ok(match action {
+        None | Some(ConflictAction::Abort) => ConflictPolicy::Abort,
+        Some(ConflictAction::Replace) => ConflictPolicy::Replace,
+        Some(ConflictAction::Ignore) => ConflictPolicy::Ignore,
+        Some(ConflictAction::Fail) => {
+            return Err(unsupported(format!("{clause} conflict action FAIL")))
+        }
+        Some(ConflictAction::Rollback) => {
+            return Err(unsupported(format!("{clause} conflict action ROLLBACK")))
+        }
+    })
+}
+
+/// Lower a `RETURNING` list (job 00001292) over the statement's table row:
+/// `*` becomes `Expr::Wildcard` (the executor's compiled write plan expands it
+/// to the table's columns) and every other item lowers like a SELECT
+/// expression with the table as its only source.
+fn lower_returning(items: &[SqlSelectItem], table: &str) -> Result<Vec<Expr>, LowerError> {
+    if items.is_empty() {
+        return Ok(Vec::new());
     }
+    let sources = [FromSource {
+        table: table.to_string(),
+        alias: table.to_string(),
+        prefix: table.to_string(),
+    }];
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            SqlSelectItem::Wildcard => out.push(Expr::Wildcard),
+            SqlSelectItem::TableWildcard(qualifier) => {
+                if qualifier != table {
+                    return Err(unsupported("RETURNING wildcard for another table"));
+                }
+                out.push(Expr::Wildcard);
+            }
+            SqlSelectItem::Expr { expr, .. } => out.push(lower_expr_ctx(expr, &sources, false)?),
+        }
+    }
+    Ok(out)
+}
+
+fn lower_update(update: &SqlUpdate) -> Result<Plan, LowerError> {
+    let conflict = lower_conflict_policy(update.or, "UPDATE")?;
+    if update.alias.is_some() || !update.order_by.is_empty() || update.limit.is_some() {
+        return Err(unsupported("UPDATE alias/ORDER BY/LIMIT"));
+    }
+    let returning = lower_returning(&update.returning, &update.table)?;
     let mut assignments = Vec::with_capacity(update.assignments.len());
     let sources = [FromSource {
         table: update.table.clone(),
@@ -1983,6 +2037,7 @@ fn lower_update(update: &SqlUpdate) -> Result<Plan, LowerError> {
         .map(|predicate| lower_expr_ctx(predicate, &sources, false))
         .transpose()?;
     let mut predicate = predicate;
+    let mut returning = returning;
     let mut counter = 0usize;
     for (_, expr) in &mut assignments {
         number_params(expr, &mut counter);
@@ -1990,10 +2045,15 @@ fn lower_update(update: &SqlUpdate) -> Result<Plan, LowerError> {
     if let Some(predicate) = &mut predicate {
         number_params(predicate, &mut counter);
     }
+    for expr in &mut returning {
+        number_params(expr, &mut counter);
+    }
     Ok(Plan::Update {
         table: update.table.clone(),
         assignments,
         predicate,
+        conflict,
+        returning,
     })
 }
 
@@ -2001,14 +2061,24 @@ fn lower_delete(delete: &SqlDelete) -> Result<Plan, LowerError> {
     if delete.alias.is_some() || !delete.order_by.is_empty() || delete.limit.is_some() {
         return Err(unsupported("DELETE alias/ORDER BY/LIMIT"));
     }
+    let mut returning = lower_returning(&delete.returning, &delete.table)?;
     let predicate = delete
         .where_clause
         .as_ref()
         .map(|predicate| lower_expr(predicate, &delete.table, &delete.table))
         .transpose()?;
+    let mut counter = 0usize;
+    let mut predicate = predicate;
+    if let Some(predicate) = &mut predicate {
+        number_params(predicate, &mut counter);
+    }
+    for expr in &mut returning {
+        number_params(expr, &mut counter);
+    }
     Ok(Plan::Delete {
         table: delete.table.clone(),
         predicate,
+        returning,
     })
 }
 
@@ -2079,6 +2149,68 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn lowers_conflict_policies_and_returning() {
+        // job 00001292: INSERT/UPDATE OR REPLACE/IGNORE and RETURNING lower
+        // onto the plan; FAIL and ROLLBACK are refused rather than downgraded.
+        let statement = parse_statement(
+            "insert or replace into items (a) values (1) returning a, a || '!' as shout",
+        )
+        .unwrap();
+        let Plan::Insert { conflict, returning, rows, .. } = lower_statement(&statement).unwrap()
+        else {
+            panic!("expected Insert");
+        };
+        assert_eq!(conflict, ConflictPolicy::Replace);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(returning.len(), 2);
+
+        let statement = parse_statement("insert or ignore into items (a) values (1)").unwrap();
+        let Plan::Insert { conflict, .. } = lower_statement(&statement).unwrap() else {
+            panic!("expected Insert");
+        };
+        assert_eq!(conflict, ConflictPolicy::Ignore);
+
+        for (sql, needle) in [
+            ("insert or fail into items (a) values (1)", "FAIL"),
+            ("insert or rollback into items (a) values (1)", "ROLLBACK"),
+        ] {
+            let statement = parse_statement(sql).unwrap();
+            match lower_statement(&statement) {
+                Err(LowerError::Unsupported(message)) => assert!(
+                    message.to_ascii_uppercase().contains(needle),
+                    "{sql}: {message} should name {needle}"
+                ),
+                other => panic!("{sql}: expected a refusal naming {needle}, got {other:?}"),
+            }
+        }
+
+        let statement =
+            parse_statement("update or ignore items set a = 1 where a = ? returning *").unwrap();
+        let Plan::Update { conflict, returning, predicate, .. } = lower_statement(&statement).unwrap()
+        else {
+            panic!("expected Update");
+        };
+        assert_eq!(conflict, ConflictPolicy::Ignore);
+        assert_eq!(returning, vec![Expr::Wildcard]);
+        assert!(predicate.is_some());
+
+        let statement = parse_statement("delete from items where a = 1 returning a").unwrap();
+        let Plan::Delete { returning, predicate, .. } = lower_statement(&statement).unwrap() else {
+            panic!("expected Delete");
+        };
+        assert_eq!(returning.len(), 1);
+        assert!(predicate.is_some());
+
+        let statement = parse_statement("update items set a = 1 returning other.*").unwrap();
+        match lower_statement(&statement) {
+            Err(LowerError::Unsupported(message)) => {
+                assert!(message.contains("RETURNING wildcard"), "{message}")
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
 
     #[test]
     fn lowers_fts_match_to_a_search_node() {

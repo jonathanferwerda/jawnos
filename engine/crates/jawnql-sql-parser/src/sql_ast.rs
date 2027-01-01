@@ -159,6 +159,7 @@ pub struct Update {
 	pub where_clause: Option<Expr>,
 	pub order_by: Vec<OrderBy>,
 	pub limit: Option<Expr>,
+	pub returning: Vec<SelectItem>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,6 +169,7 @@ pub struct Delete {
 	pub where_clause: Option<Expr>,
 	pub order_by: Vec<OrderBy>,
 	pub limit: Option<Expr>,
+	pub returning: Vec<SelectItem>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
