@@ -504,6 +504,23 @@ grainlines and labels, and the rules catch mismatched seams.
 
 **Estimate:** 3d
 
+**Status:** built — `lib/JawnOS/Domain/Design/Pack/SewingOutput.pm`
+(design_sewing_export_pieces / design_sewing_pattern_bounds;
+design_sewing_export_svg and design_sewing_svg_parse / _check;
+design_sewing_export_dxf (LINE entities on CUT and STITCH) and
+design_sewing_dxf_parse / _check; design_sewing_export_aama (AAMA/ASTM
+D6673-style text) and design_sewing_aama_parse / _check;
+design_sewing_cut_list with yardage; design_sewing_instructions;
+design_sewing_tiled_pdf: A4/Letter 1:1 tiling with overlap, crop crosses, a
+100 mm scale check bar and page labels; design_sewing_preview3d: a simple
+mannequin from the measurements with the pieces wrapped on it as a static
+approximate drape, labelled a visual not a fit guarantee; design_sewing_packet
+writes the packet files and records the export). Sewing.pm ops export_svg /
+export_dxf / export_aama / cut_list / instructions / tiled_pdf / preview3d /
+packet on POST /manager/design/sewing; packs/sewing.js Packet, Cut list and
+3D preview buttons and the preview canvas; help topic and this status.
+Tests: `t/2350-design-sewing-packet.t`.
+
 - **Packet:** tiled A4/Letter PDF with page tiles, overlap and crop marks, a 1:1 scale check
   bar, SVG and DXF, an **AAMA/ASTM D6673**-style file, fabric cut list with yardage and a
   simple assembly instruction sheet.

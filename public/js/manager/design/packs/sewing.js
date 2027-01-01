@@ -89,6 +89,9 @@ function designSewingEnsureButtons() {
 	designSewingAddButton('Rules', 'sewing_rules', 'Check the pattern rules', 'design_sewing_rules');
 	designSewingAddButton('Fabric', 'sewing_fabric', 'Estimate the fabric consumption', 'design_sewing_fabric');
 	designSewingAddButton('Delete piece', 'sewing_delete', 'Delete the selected piece', 'design_sewing_delete');
+	designSewingAddButton('Packet', 'sewing_packet', 'Build the pattern packet (tiled PDF, SVG, DXF, AAMA, cut list, instructions)', 'design_sewing_packet');
+	designSewingAddButton('Cut list', 'sewing_cutlist', 'Download the fabric cut list', 'design_sewing_cutlist');
+	designSewingAddButton('3D preview', 'sewing_preview3d', 'Preview the fitted pieces on a mannequin (a visual, not a fit guarantee)', 'design_sewing_preview3d');
 }
 
 function designSewingSetMeasurements() {
@@ -260,6 +263,118 @@ function designSewingDraw(ctx, doc) {
 	ctx.restore();
 }
 
+function designSewingDownload(name, mime, data, encoding) {
+	if (!data) { return; }
+	var blob;
+	if (encoding === 'base64') {
+		var bin = atob(data);
+		var bytes = new Uint8Array(bin.length);
+		for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+		blob = new Blob([ bytes ], { type: mime || 'application/octet-stream' });
+	}
+	else {
+		blob = new Blob([ String(data) ], { type: mime || 'application/octet-stream' });
+	}
+	var url = URL.createObjectURL(blob);
+	var a = document.createElement('a');
+	a.href = url;
+	a.download = name || 'pattern.txt';
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+}
+
+function designSewingPacket() {
+	designSewingPost({ op: 'packet' }, function (res) {
+		if (!res || !res.ok) { designSewingStatus(designSewingT('The pattern packet was refused.')); return; }
+		var files = res.files || [];
+		$.each(files, function (i, f) {
+			if (!f || !f.data) { return; }
+			designSewingDownload(f.name || 'pattern.txt', f.mime || 'application/octet-stream', f.data, f.encoding || 'base64');
+		});
+		if (res.document && $.isArray(res.document.entities)) { designDoc().entities = res.document.entities; }
+		designSewingStatus(designSewingT('Pattern packet built') + ': ' + files.length + ' ' + designSewingT('files'));
+	});
+}
+
+function designSewingCutList() {
+	designSewingPost({ op: 'cut_list' }, function (res) {
+		if (!res || !res.ok) { designSewingStatus(designSewingT('The cut list did not answer.')); return; }
+		designSewingDownload('cut_list.csv', 'text/csv', res.csv || '', 'utf8');
+		var t = res.totals || {};
+		designSewingStatus(designSewingT('Cut list') + ': ' + (t.total_cut_count || 0) + ' ' + designSewingT('cuts') + ', ' + (t.fabric_length_used_yards || 0) + ' ' + designSewingT('yd'));
+	});
+}
+
+function designSewingPreview3d() {
+	designSewingPost({ op: 'preview3d' }, function (res) {
+		if (!res || !res.ok) { designSewingStatus(designSewingT('The 3D preview did not answer.')); return; }
+		designSewingPreviewShow(res);
+	});
+}
+
+function designSewingPreviewShow(res) {
+	var host = document.getElementById('design_sewing_preview');
+	if (!host) {
+		host = document.createElement('div');
+		host.id = 'design_sewing_preview';
+		host.className = 'design_sewing_preview';
+		host.style.cssText = 'position:fixed;right:16px;top:60px;z-index:9999;background:#fff;border:1px solid #b9c0cd;border-radius:6px;padding:6px;box-shadow:0 4px 18px rgba(0,0,0,0.25);';
+		host.innerHTML = '<div class="design_sewing_preview_bar"><span class="design_sewing_preview_label"></span> <button class="button hover design_sewing_preview_close">' + designSewingT('Close') + '</button></div>'
+			+ '<canvas class="design_sewing_preview_canvas" width="360" height="520"></canvas>';
+		document.body.appendChild(host);
+	}
+	var label = host.querySelector('.design_sewing_preview_label');
+	if (label) { label.textContent = res.label || designSewingT('Visual preview, not a fit guarantee'); }
+	designSewingPreviewDraw(host.querySelector('canvas'), res);
+}
+
+function designSewingPreviewDraw(canvas, res) {
+	if (!canvas) { return; }
+	var ctx = canvas.getContext('2d');
+	ctx.clearRect(0, 0, canvas.width, canvas.height);
+	var b = res.bounds || { min: [ -300, 0, -200 ], max: [ 300, 1800, 200 ] };
+	var midx = (b.min[0] + b.max[0]) / 2;
+	var midz = (b.min[2] + b.max[2]) / 2;
+	var height = Math.max(1, b.max[1] - b.min[1]);
+	var width = Math.max(1, b.max[0] - b.min[0]);
+	var scale = Math.min((canvas.height - 46) / height, (canvas.width - 40) / width);
+	var cosY = Math.cos(0.6), sinY = Math.sin(0.6);
+	var cx = canvas.width / 2, cy = canvas.height - 20;
+	var tris = [];
+	var pushMesh = function (mesh, color) {
+		if (!mesh || !mesh.triangles || !mesh.vertices) { return; }
+		for (var i = 0; i < mesh.triangles.length; i++) {
+			var t = mesh.triangles[i];
+			var pts = [], depth = 0;
+			for (var k = 0; k < 3; k++) {
+				var v = mesh.vertices[t[k]];
+				var x = v[0] - midx, y = v[1] - b.min[1], z = v[2] - midz;
+				var xr = x * cosY - z * sinY;
+				var zr = x * sinY + z * cosY;
+				pts.push([ cx + xr * scale, cy - y * scale ]);
+				depth += zr;
+			}
+			tris.push({ pts: pts, depth: depth / 3, color: color });
+		}
+	};
+	$.each((res.mannequin && res.mannequin.parts) || [], function (i, part) { pushMesh(part, part.color || '#c9ccd6'); });
+	$.each(res.pieces || [], function (i, piece) { pushMesh(piece, '#4f7dc9'); });
+	tris.sort(function (a, c) { return a.depth - c.depth; });
+	ctx.globalAlpha = 0.7;
+	for (var i = 0; i < tris.length; i++) {
+		var tr = tris[i];
+		ctx.beginPath();
+		ctx.moveTo(tr.pts[0][0], tr.pts[0][1]);
+		ctx.lineTo(tr.pts[1][0], tr.pts[1][1]);
+		ctx.lineTo(tr.pts[2][0], tr.pts[2][1]);
+		ctx.closePath();
+		ctx.fillStyle = tr.color;
+		ctx.fill();
+	}
+	ctx.globalAlpha = 1;
+}
+
 function designSewingSync() {
 	designSewingEnsureButtons();
 	designSewingPost({ op: 'rules' }, function (res) {
@@ -281,7 +396,7 @@ registerDesignPack('sewing', {
 	primitives: ['geometry', 'mass_cg'],
 	rules: ['seam_length_mismatch', 'seam_allowance_too_wide', 'missing_grainline_label', 'fabric_consumption'],
 	views: ['sketch', 'sheet'],
-	exporters: ['pattern_svg', 'pattern_dxf', 'pattern_aama'],
+	exporters: ['pattern_svg', 'pattern_dxf', 'pattern_aama', 'pattern_tiled_pdf', 'cut_list', 'instructions_pdf'],
 	init: function () { designSewingEnsureButtons(); designSewingSync(); },
 	sync: function () { designSewingSync(); },
 	drawSketch: function (ctx, doc) { designSewingDraw(ctx, doc); },
@@ -294,3 +409,7 @@ $(document).on('click', '.design_sewing_allowance', function () { designSewingSe
 $(document).on('click', '.design_sewing_rules', function () { designSewingRules(); });
 $(document).on('click', '.design_sewing_fabric', function () { designSewingFabric(); });
 $(document).on('click', '.design_sewing_delete', function () { designSewingDeleteSelected(); });
+$(document).on('click', '.design_sewing_packet', function () { designSewingPacket(); });
+$(document).on('click', '.design_sewing_cutlist', function () { designSewingCutList(); });
+$(document).on('click', '.design_sewing_preview3d', function () { designSewingPreview3d(); });
+$(document).on('click', '.design_sewing_preview_close', function () { var h = document.getElementById('design_sewing_preview'); if (h) { h.remove(); } });

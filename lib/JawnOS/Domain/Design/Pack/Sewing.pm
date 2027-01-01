@@ -709,7 +709,7 @@ sub design_sewing_handle {
 	my $op = lc( defined $req->{'op'} ? "$req->{'op'}" : 'schema' );
 	my $doc = ref $req->{'document'} eq 'HASH' ? $req->{'document'} : { entities => [] };
 	my %opt;
-	for my $k (qw(ease_mm seam_allowance_mm fabric_width_mm grid radius)) {
+	for my $k (qw(ease_mm seam_allowance_mm fabric_width_mm grid radius size overlap_mm margin_mm)) {
 		$opt{$k} = $req->{$k} if defined $req->{$k};
 	}
 	my %args = %{$req};
@@ -734,6 +734,36 @@ sub design_sewing_handle {
 	return design_sewing_fabric_estimate( $doc, %opt ) if $op eq 'fabric';
 	return $finish->( design_sewing_rules( $doc, %opt ) ) if $op eq 'rules';
 	return design_sewing_snap( $doc, $req->{'x'}, $req->{'y'}, %opt ) if $op eq 'snap';
+	return design_sewing_export_svg( $doc, %opt ) if $op eq 'export_svg' || $op eq 'svg';
+	return design_sewing_export_dxf( $doc, %opt ) if $op eq 'export_dxf' || $op eq 'dxf';
+	return design_sewing_export_aama( $doc, %opt ) if $op eq 'export_aama' || $op eq 'aama';
+	return design_sewing_cut_list( $doc, %opt ) if $op eq 'cut_list';
+	return design_sewing_instructions( $doc, %opt ) if $op eq 'instructions';
+	return design_sewing_preview3d( $doc, %opt ) if $op eq 'preview3d' || $op eq 'preview';
+	if ( $op eq 'tiled_pdf' ) {
+		require MIME::Base64;
+		my $res = design_sewing_tiled_pdf( $doc, %opt );
+		return $res unless $res->{'ok'};
+		my $raw = delete $res->{'data'};
+		$res->{'encoding'} = 'base64';
+		$res->{'data'} = MIME::Base64::encode_base64( defined $raw ? $raw : '', '' );
+		$res->{'mime'} = 'application/pdf';
+		return $res;
+	}
+	if ( $op eq 'packet' ) {
+		require MIME::Base64;
+		my $res = design_sewing_packet( $doc, %opt );
+		return $res unless $res->{'ok'};
+		my @files;
+		for my $f ( @{ $res->{'files'} || [] } ) {
+			my %row = %{$f};
+			my $raw = delete $row{'data'};
+			$row{'encoding'} = 'base64';
+			$row{'data'} = MIME::Base64::encode_base64( defined $raw ? $raw : '', '' );
+			push @files, \%row;
+		}
+		return { ok => 1, packet => $res->{'packet'}, files => \@files, document => $res->{'document'} };
+	}
 	return { ok => 0, error => 'unknown sewing op', reason => "unknown sewing op '$op'", entities => design_sewing_normalise($doc)->{'entities'} };
 }
 
