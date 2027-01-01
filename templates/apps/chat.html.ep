@@ -6,6 +6,7 @@
     partial, the same one Mailbox and Email include. %>
 <% no warnings 'uninitialized'; %>
 <% my $active = $settings->{'subsection'} || 'sms'; %>
+<% my @sms_home = grep { ref $_ eq 'HASH' && ($_->{'kind'} // '') eq 'sms' && ($_->{'uuid'} // '') eq '' } @{ $recent_chats || [] }; %>
 <% my $chat_sidebar = defined $incoming_data->{'sidebar'} ? $incoming_data->{'sidebar'} : 1; %>
 <% my $avatar = substr($main_title || 'Chat', 0, 1); %>
 <% my %chat_section_label = (
@@ -44,6 +45,9 @@
 		<div class="chat_menu_pills" id="chat_menu_pills" role="group" aria-label="<%= &subs::ui('Chat menu') %>">
 			<% if (@{ $recent_chats || [] }) { %>
 			<button type="button" class="chat_menu_pill" data-chat-pill="recent"><%= &subs::lang('chat.recent') %><span class="chat_menu_pill_count"><%= scalar @{$recent_chats} %></span></button>
+			<% } %>
+			<% if (@sms_home) { %>
+			<button type="button" class="chat_menu_pill" data-chat-pill="messages"><%= &subs::ui('Messages') %><span class="chat_menu_pill_count"><%= scalar @sms_home %></span></button>
 			<% } %>
 			<button type="button" class="chat_menu_pill" data-chat-pill="people"><%= &subs::lang('people') %></button>
 			<% if ($privilege eq 'citizen') { %>
@@ -85,6 +89,31 @@
 				<div id="chat_search_results" class="chat_search_results" hidden></div>
 				<% if (@{ $recent_chats || [] }) { %>
 				<%= include 'mail/chat_recent_group', recent_chats => $recent_chats %>
+				<% } %>
+				<% if (@sms_home) { %>
+				<div class="chat_rail_group" id="chat_messages_home_group">
+					<button type="button" class="chat_rail_subhead" data-chat_group="messages" aria-expanded="true">
+						<span class="chat_rail_subhead_label"><%= &subs::ui('Messages') %></span>
+						<span class="chat_rail_subhead_meta"><span class="chat_rail_count"><%= scalar @sms_home %></span><span class="chat_rail_chevron" aria-hidden="true">&#9662;</span></span>
+					</button>
+					<div class="chat_rail_list" data-chat_group_body="messages" data-chat-scroll="messages">
+						<div id="chat_messages_home">
+							<% foreach my $rc ( @sms_home ) { %>
+								<% my $preview = length($rc->{'preview'} || '') ? $rc->{'preview'} : &subs::lang('chat.sms'); %>
+								<% my $unread = $rc->{'unread'} || 0; %>
+								<div class="chat_friend chat_message_home" uuid="" phone="<%= $rc->{'phone'} %>" thread="<%= $rc->{'thread'} || '' %>" data-section="sms" data-kind="sms" data-unread="<%= $unread %>" name="<%= $rc->{'name'} %>">
+									<span class="chat_friend_avatar"><%= substr($rc->{'name'}, 0, 1) %></span>
+									<span class="chat_friend_text">
+										<span class="chat_friend_name"><%= $rc->{'name'} %></span>
+										<span class="chat_friend_meta chat_recent_preview"><%= $preview %></span>
+									</span>
+									<% if ($unread) { %><span class="chat_unread_badge" title="<%= &subs::ui('Unread messages') %>" aria-label="<%= &subs::ui('Unread messages') %>"><%= $unread > 99 ? '99+' : $unread %></span><% } %>
+									<span class="time chat_recent_when" timestamp="<%= $rc->{'timestamp'} %>"></span>
+								</div>
+							<% } %>
+						</div>
+					</div>
+				</div>
 				<% } %>
 				<div class="chat_rail_group">
 					<button type="button" class="chat_rail_subhead" data-chat_group="people" aria-expanded="true">

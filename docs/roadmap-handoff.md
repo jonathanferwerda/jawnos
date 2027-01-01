@@ -155,6 +155,8 @@ open** as links, and the split mail windows now **restore on a page refresh**
 (`appWindowOpener` grew email/chat/pen branches instead of falling to the
   appointment path). The rename-merge panel carries a **Select non-defaults**
   button that restores every setting row to the non-default side it pre-selected.
+  A plain **Messages** home in Chat lists the sms conversations that are not a
+  person thread and opens them without creating a contact (job 00000143).
 
 Still to do:
 - **Pen** — its own window and help topic landed (`templates/apps/pen.html.ep`,
@@ -163,7 +165,6 @@ Still to do:
 - **LoRa** — consolidated into Chat: the LoRaWAN section stays in the chat
   dropdown/Sections list and the start-menu shortcut that deep-linked to it was
   dropped (2026-12-11). There is no separate LoRa app.
-- **Messages** — the plain "messages" home for sms when it is not a person thread.
 - **`$gb::known_appts`** — `pen` is in the map (2026-12-10); `lora` is deliberately
   not, because LoRa is a section of Chat rather than an app, and an entry would put
   a dead app in Folders and the taskbar. `phone`, `email` and `chat` were already

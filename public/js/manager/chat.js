@@ -219,6 +219,8 @@ function chatOpenFriend(src) {
 	mailPickSet('contact', uuid, src);
 	mailPickSet('phone', phone, src);
 	mailPickSet('thread', thread, src);
+	// A non-person SMS row carries phone/thread and no uuid: the request names
+	// the number or group, never a contact, so opening it mints no person.
 	var data = {
 		timestamp: Date.now(),
 		window_maker: 'yes',

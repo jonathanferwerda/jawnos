@@ -279,9 +279,9 @@ function chatRailApply(el) {
 
 // While the menu is open the header names the menu's subsections instead of the
 // room or contact behind it, and the selected subsection fills the rail:
-// Recent, People or the open section's panel. The name returns as soon as the
-// thread is shown. On a wide two-pane window the menu button switches the side
-// rail into the same menu mode; closing it returns the conversation's name.
+// Recent, Messages, People or the open section's panel. The name returns as soon
+// as the thread is shown. On a wide two-pane window the menu button switches the
+// side rail into the same menu mode; closing it returns the conversation's name.
 function chatMenuModeApply(el) {
 	var win = mailWindowFor(el);
 	var shell = mailQuery(win, '.chat_shell');
@@ -299,13 +299,15 @@ function chatMenuModeApply(el) {
 	}
 	var view = (st && st.chatMenuView) || '';
 	var recent = mailQuery(win, '.chat_shell [data-chat_group_body="recent"]');
+	var messages = mailQuery(win, '.chat_shell [data-chat_group_body="messages"]');
 	var people = mailQuery(win, '.chat_shell [data-chat_group_body="people"]');
 	var panel = mailQuery(win, '.chat_shell [data-chat_group_body="panel"]');
 	if (view == 'recent' && !recent.length) { view = ''; }
+	if (view == 'messages' && !messages.length) { view = ''; }
 	if (view == 'people' && !people.length) { view = ''; }
 	if (view == 'section' && !panel.length) { view = ''; }
 	if (!view) {
-		view = recent.length ? 'recent' : (people.length ? 'people' : 'section');
+		view = recent.length ? 'recent' : (messages.length ? 'messages' : (people.length ? 'people' : 'section'));
 		if (st) { st.chatMenuView = view; }
 	}
 	var show_key = view == 'section' ? 'panel' : view;
@@ -405,10 +407,10 @@ $(document).on('click', '.chat_shell .chat_rail_subhead', function () {
 });
 
 // ---- menu pills: the rail's subsections in the header ----------------------
-// A pill selects one menu subsection and it fills the rail: Recent and People
-// each show only their list, and a section pill switches the open section and
-// shows its panel, keeping the menu in hand.
-$(document).on('click', '.chat_shell .chat_menu_pill[data-chat-pill="recent"], .chat_shell .chat_menu_pill[data-chat-pill="people"]', function () {
+// A pill selects one menu subsection and it fills the rail: Recent, Messages and
+// People each show only their list, and a section pill switches the open section
+// and shows its panel, keeping the menu in hand.
+$(document).on('click', '.chat_shell .chat_menu_pill[data-chat-pill="recent"], .chat_shell .chat_menu_pill[data-chat-pill="messages"], .chat_shell .chat_menu_pill[data-chat-pill="people"]', function () {
 	var win = mailWindowFor(this);
 	var st = mailState(win);
 	if (st) { st.chatMenuView = $(this).attr('data-chat-pill') || ''; }

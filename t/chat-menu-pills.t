@@ -40,7 +40,7 @@ like($part, qr/chatGroupsApply\(win\);\n\tchatMenuModeApply\(win\);/, 'opening t
 like($part, qr/mailQuery\(win, '#mail_sidebar'\)\.hide\(\);\n\t\tchatMenuModeApply\(win\);/, 'entering a conversation closes the drawer and restores the header');
 like($part, qr/else \{\n\t\tif \(st\) \{ st\.chatMenuMode = false; \}\n\t\tchatMenuModeApply\(win\);\n\t\}/, 'on a wide window entering a conversation leaves the rail but returns the name');
 like($part, qr/var view = \(st && st\.chatMenuView\) \|\| '';/, 'the selected menu subsection is remembered on the window');
-like($part, qr/view = recent\.length \? 'recent' : \(people\.length \? 'people' : 'section'\);/, 'it opens on Recent, then People, then the section panel');
+like($part, qr/view = recent\.length \? 'recent' : \(messages\.length \? 'messages' : \(people\.length \? 'people' : 'section'\)\);/, 'it opens on Recent, then Messages, then People, then the section panel');
 like($part, qr/var show_key = view == 'section' \? 'panel' : view;/, 'the selected subsection maps to its rail group');
 like($part, qr/group\.prop\('hidden', !show\);/, 'the other menu subsections are hidden so the selection fills the menu');
 like($part, qr/body\.prop\('hidden', false\);/, 'the selected list is unfolded in menu mode');
@@ -49,7 +49,7 @@ like($part, qr/\.chat_rail > \.chat_rail_group'\)\.prop\('hidden', false\);/, 'l
 like($part, qr/mailMaker\(\{ sidebar: 1, settings: \[\{ setting: 'subsection', value: section \}\] \}/, 'a section pill switches the section and keeps the menu open');
 
 # ---- the pill handlers ------------------------------------------------------
-like($part, qr/\.chat_menu_pill\[data-chat-pill="recent"\], \.chat_shell \.chat_menu_pill\[data-chat-pill="people"\]/, 'Recent and People pills select their list');
+like($part, qr/\.chat_menu_pill\[data-chat-pill="recent"\], \.chat_shell \.chat_menu_pill\[data-chat-pill="messages"\], \.chat_shell \.chat_menu_pill\[data-chat-pill="people"\]/, 'Recent, Messages and People pills select their list');
 like($part, qr/st\.chatMenuView = \$\(this\)\.attr\('data-chat-pill'\) \|\| '';/, 'the Recent/People pill remembers the selection');
 like($part, qr/st\.chatMenuView = 'section';/, 'a section pill remembers the panel view');
 like($part, qr/\.chat_menu_pill\[data-chat-pill="section"\]/, 'a section pill switches the active section');
@@ -75,7 +75,7 @@ like($css, qr/\.chat_shell\.chat_menu_mode\.chat_searching \.chat_rail > \.chat_
 # ---- the help topic ---------------------------------------------------------
 like($help, qr/While the menu is open its subsections sit along the top in pills/, 'the help topic describes the menu pills');
 like($help, qr/On a wide window the menu button puts the side rail into the same menu mode/, 'and the wide-window menu button');
-like($help, qr/Recent and People each fill the menu with that list/, 'and the full-menu selection');
+like($help, qr/Recent, Messages and People each fill the menu with that list/, 'and the full-menu selection');
 like($help, qr/returns the contact or room name to the top/, 'and says the conversation name comes back');
 
 done_testing();
