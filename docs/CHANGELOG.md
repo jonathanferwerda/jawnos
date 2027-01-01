@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8378 - docs: jawn-web fresh-host idle sample on QA box v0.1.8364 — 98.96% of one core, PSS 426.8 MB, no heap stop (00000996 / 00001034)
 - v0.1.8377 - jawn-web perf 00001038 remainder 4: incremental show of an absolute layer under a positioned ancestor + cache in-flow children carrying positioned descendants (partial, job 00001038)
 - v0.1.8376 - windows: stop the .wind move recorder scanning every node The mousewheel/touchmove/click/keyup/change delegated .wind handler in public/js/manager/windows/03_stack.js read $(v).css('overflow') for every div and span in the window on every event. On the Claims board (thousands of elements) a scroll or typing burst pegged a Qt WebEngine renderer core for tens of seconds. Cache the window's scrollable elements: a MutationObserver marks the cache stale on a DOM change, a 500 ms floor bounds rescans, and native getComputedStyle replaces the per-node jQuery read. Also drop the dead .transaction_autocomplete :visible check that forced a layout on every event and the duplicate .appointment_contents lookup. Docs: docs/AGENTS-web.md. Tests: t/1613-window-visual-pause.t. Jawn-Job: 00001091
 - v0.1.8375 - docs: jawn-web QA-box live after-number on v0.1.8364 — nodeProto fix cuts baseline heap (settle objects 240,749 -> 33,421; Music retained heap 88 MB -> 6.1 MB) but Music settle and the start-menu click still hit the 2M-object cap (job 00001034 / 00001049 / 00001043)
