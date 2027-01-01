@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Manager/Part05.pm lib/JawnOS/Domain/Warehouse.pm
+# tests-for: lib/JawnOS/Manager/Part05.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Domain/Headless.pm
 # covers:    a task completion is a finished record whose type is stop, so
 #           appointment_writer must insert it at its own moment instead of
 #           treating it as the press that closes a session; a stop movement with
@@ -17,6 +17,15 @@ use JawnOSTest;
 
 my $root = root();
 require "$root/lib/JawnOS/Manager/Part05.pm";
+
+# The lazy domain loader compiles a module on first use; compiling one while the
+# stubs below are in scope would redefine the very subs the test localises
+# (Calendar.controller_builder/appt_header_printer, Generate.usual_appointment_maker,
+# Resolve.ago_calc, ...), losing the stubs and reaching for a live controller.
+# Preload every domain module that defines a stubbed sub before the local block.
+for my $mod (qw(Render Calendar Key Name Format Resolve Contrast Appointment Headless Silence Generate)) {
+	require "$root/lib/JawnOS/Domain/$mod.pm";
+}
 
 # The completion hands the writer a row that is already finished and says so.
 my $warehouse = read_file("$root/lib/JawnOS/Domain/Warehouse.pm");
@@ -134,6 +143,20 @@ my (@inserted, @updates, @pushed, @effects, @maker);
 	is(scalar @inserted, 0, 'a stop that closes nothing writes no row');
 	is(scalar @updates, 0, 'and changes nothing');
 	is_deeply($movement, {}, 'the writer says it wrote nothing');
+}
+
+# With no database handle the log/navigation readers answer empty instead of
+# dying on an undef db_query result (Log.pm, Headless.pm).
+{
+	no warnings 'redefine';
+	local *subs::database_grabber = sub { return (undef, undef, undef) };
+	local *subs::rightNow = sub { return 1_700_000_500_000 };
+	my $nav = eval { subs::navigation_information({}) };
+	is($@, '', 'navigation_information does not die without a database handle');
+	is(ref $nav, 'HASH', 'and answers a hashref of no locations');
+	my $orig = eval { subs::original_timestamp() };
+	is($@, '', 'original_timestamp does not die without a database');
+	is($orig, 0, 'and answers 0');
 }
 
 done_testing();

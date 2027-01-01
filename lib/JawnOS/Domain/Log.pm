@@ -76,7 +76,10 @@ sub log_reader {
 	undef @appointments;
 	my ($results,$appointments);
 	my $original_timestamp = &subs::db_query('select timestamp from security LIMIT 1');
-	my $ts = $original_timestamp->hashes;
+	# db_query answers undef when no database handle is available (an early
+	# boot, a test without a db, a pure render): keep the read optional so the
+	# log still draws instead of dying on the deref.
+	my $ts = $original_timestamp ? $original_timestamp->hashes : [];
 
 
 	my $signatorial = &subs::signatorial_designer();
@@ -536,7 +539,7 @@ sub log_reader {
 			my $placeholders = join ',', ('?') x scalar @lookup_apps;
 			foreach my $at ( qw/model option option_category/ ) {
 				my $rows = &subs::db_query("select * from $at where app in ($placeholders)", @lookup_apps);
-				foreach my $row ( @{ $rows->hashes } ) {
+				foreach my $row ( @{ $rows ? $rows->hashes : [] } ) {
 					push @{ $appt_table_lookup{$at}->{$row->{'app'}} }, $row;
 				}
 			}
@@ -572,7 +575,7 @@ sub log_reader {
 		if (@uuids) {
 			my $placeholders = join ',', ('?') x scalar @uuids;
 			my $rows = &subs::db_query("select distinct uuid from appointments where uuid in ($placeholders) and (length(notes)>0 or length(start_notes)>0 or length(end_notes)>0)", @uuids);
-			$uuid_has_notes{$_->{'uuid'}} = 1 foreach @{ $rows->hashes };
+			$uuid_has_notes{$_->{'uuid'}} = 1 foreach @{ $rows ? $rows->hashes : [] };
 		}
 	}
 
@@ -837,7 +840,8 @@ sub appts_marker_builder {
 sub original_timestamp {
 	my ($db,$database,$sql) = &subs::database_grabber();
 	my $original_timestamp = &subs::db_query('select timestamp from security LIMIT 1');
-	my $ts = $original_timestamp->hashes;
+	my $ts = $original_timestamp ? $original_timestamp->hashes : [];
+	return 0 unless ref $ts eq 'ARRAY' && ref $ts->[0] eq 'HASH' && defined $ts->[0]->{'timestamp'};
 	return $ts->[0]->{'timestamp'} ;
 }
 

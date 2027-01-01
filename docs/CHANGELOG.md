@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8485 - t/440 red trunk fix: guard db_query undef derefs and preload lazy domain modules
 - v0.1.8484 - Design slice 16: vehicle cut sheet, engineering summary and workshop acceptance
 - v0.1.8483 - J parallel slice 3c: virtio split virtqueue (j-virtio)
 - v0.1.8482 - jawnql pooled VFS phase 3 remainder part 2: Opcode::Vfs=17 dispatch, ServiceHandler::vfs, transport Client::vfs (partial job 00001183)

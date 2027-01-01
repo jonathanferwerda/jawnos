@@ -369,10 +369,14 @@ sub navigation_hold_export {
 sub navigation_information {
 	my $data = shift;
 	my $current_locations;
+	# db_query answers undef without a database handle (early boot, a test
+	# without a db, a pure render): treat that as no temporary locations.
 	if ($data->{'signatorial'}) {
-		$current_locations = &subs::db_query('select * from continent where type=? and signatorial =? and cast(warranty as integer) > cast(? as integer)','temporary',$data->{'signatorial'},&subs::rightNow())->hashes;
+		my $rows = &subs::db_query('select * from continent where type=? and signatorial =? and cast(warranty as integer) > cast(? as integer)','temporary',$data->{'signatorial'},&subs::rightNow());
+		$current_locations = $rows ? $rows->hashes : [];
 	} else {
-		$current_locations = &subs::db_query('select * from continent where type=? and cast(warranty as integer) > cast(? as integer)','temporary',&subs::rightNow())->hashes;
+		my $rows = &subs::db_query('select * from continent where type=? and cast(warranty as integer) > cast(? as integer)','temporary',&subs::rightNow());
+		$current_locations = $rows ? $rows->hashes : [];
 	}
 	my $navigation_information = {};
 	my $runs = 0;
@@ -418,7 +422,9 @@ sub navigation_information {
 	}
 	else {
 		my $pset = {};
-		my $hpds = &subs::db_query('select * from settings where setting=? and value is not null and value != ?', 'home_plate_duties', '[]')->hashes;
+		# db_query answers undef without a database handle (tests, early boot).
+		my $hpd_rows = &subs::db_query('select * from settings where setting=? and value is not null and value != ?', 'home_plate_duties', '[]');
+		my $hpds = $hpd_rows ? $hpd_rows->hashes : [];
 		foreach my $hpder ( @{$hpds} ) {
 			my $home_plate = eval { return decode_json &subs::setting_grabber({ app => $hpder->{'app'}, setting => 'home_plate' }) || &subs::setting_grabber({ app => 'me', setting => 'home_plate' }) } || {};
 			my $hpd = eval { return decode_json $hpder->{'value'} } || [];

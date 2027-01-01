@@ -124,8 +124,8 @@ my $root = repo_root();
 my $log = read_file("$root/lib/JawnOS/Domain/Log.pm");
 like($log, qr/select distinct uuid from appointments where uuid in \(\$placeholders\) and \(length\(notes\)>0 or length\(start_notes\)>0 or length\(end_notes\)>0\)/,
 	'the log reader asks once which uuids in the view have notes');
-like($log, qr/\$uuid_has_notes\{\$_->\{'uuid'\}\} = 1 foreach @\{ \$rows->hashes \};/,
-	'it records the uuids, not the note text');
+like($log, qr/\$uuid_has_notes\{\$_->\{'uuid'\}\} = 1 foreach @\{ \$rows \? \$rows->hashes : \[\] \};/,
+	'it records the uuids (and survives a missing database handle), not the note text');
 like($log, qr/\$a->\{'notes'\} = 'redacted' if \$a->\{'uuid'\} && \$uuid_has_notes\{\$a->\{'uuid'\}\};/,
 	'every row sharing the uuid is marked, so the notes icon shows');
 
