@@ -26,6 +26,8 @@ use strict;
 use warnings;
 
 use Cwd qw(abs_path);
+use FindBin qw($Bin);
+use lib "$Bin/../lib";
 
 my $quiet = grep { $_ eq '--quiet' } @ARGV;
 my $help  = grep { $_ eq '--help' } @ARGV;
@@ -113,12 +115,10 @@ if (!$have_db) {
 		my $sql_text = <$in>;
 		close $in;
 		unlink $db if -e $db;    # too small to be a database; database_grabber ignores it
-		require DBI;
-		my $dbh = eval {
-			DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 });
-		};
+		require JawnOS::DB;
+		my $dbh = eval { JawnOS::DB->new(dbfile => $db)->dbh };
 		if (!$dbh) {
-			say_line('DBD::SQLite is not installed; tests that read the database will fail');
+			say_line('JawnOS::DB could not open the database; tests that read the database will fail');
 		}
 		else {
 			my $ok = eval {

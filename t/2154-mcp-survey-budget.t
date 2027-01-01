@@ -561,6 +561,7 @@ for my $name (qw(agent_write_mcp.pl agent_claim.pl agent_teams.pl)) {
 for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm AgentTeams.pm)) {
 	copy("$root/lib/JawnOS/Domain/$mod", "$repo/lib/JawnOS/Domain/$mod") or die "copy $mod: $!";
 }
+copy("$root/lib/JawnOS/DB.pm", "$repo/lib/JawnOS/DB.pm") or die "copy DB.pm: $!";
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
 git_in($repo, 'config', 'user.email', 'claim-test@example.test');
@@ -875,6 +876,7 @@ for my $name (qw(agent_write_mcp.pl agent_write.pl)) {
 for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm Loiter.pm AgentTeams.pm)) {
 	copy("$root/lib/JawnOS/Domain/$mod", "$wrepo/lib/JawnOS/Domain/$mod") or die "copy $mod: $!";
 }
+copy("$root/lib/JawnOS/DB.pm", "$wrepo/lib/JawnOS/DB.pm") or die "copy DB.pm: $!";
 is(git_in($wrepo, 'init', '-q'), 0, 'write fixture repo initialised');
 git_in($wrepo, 'config', 'user.email', 'survey@test');
 git_in($wrepo, 'config', 'user.name', 'survey write');

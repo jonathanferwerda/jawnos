@@ -158,8 +158,9 @@ subtest 'live inventory is internally consistent and the doc/fixture carry its s
 	# relational_sc_clean, settings_orphans) onto the adapter dbh, leaving 168
 	# direct files. Job 00000954 batch 2 moved ten more scripts onto the same
 	# adapter dbh, leaving 158 direct files. Job 00001088 moved sixteen more
-	# scripts onto the adapter, leaving 144 direct files on the current trunk.
-	ok($s->{direct_total} >= 144, 'at least the slice-9 call-site baseline of 144 direct files remains covered');
+	# scripts onto the adapter, leaving 144 direct files. Job 00001094 moved
+	# agent_write_mcp.pl onto the adapter helper, leaving 143 direct files.
+	ok($s->{direct_total} >= 143, 'at least the slice-9 call-site baseline of 143 direct files remains covered');
 	ok($helper, 'database_grabber file flagged helper');
 	is(scalar(@{ $live->{cli} }), $s->{cli_sites}, 'cli_sites equals cli records');
 	ok(scalar(@{ $live->{cli} }) > 0, 'sqlite3 CLI sites found');

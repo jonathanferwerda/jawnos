@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl scripts/cache_clean.pl scripts/cards_spread_files.pl scripts/model_duplicates.pl scripts/notifications_dedupe.pl scripts/relational_sc_clean.pl scripts/settings_orphans.pl scripts/coding_tools_audit.pl scripts/coding_transcript_migrate.pl scripts/signatorial_audit.pl scripts/settings_image_files.pl scripts/thumbs_hidden.pl scripts/find_fts_backfill.pl scripts/media_digest_backfill.pl scripts/ledger_retention.pl scripts/power_log_retention.pl scripts/jawn_utility_audit.pl scripts/house_ca.pl scripts/remote_machine.pl scripts/offline_check.pl scripts/privacy_filter.pl scripts/where_audit.pl scripts/accessibility_linux.pl scripts/agent_timing_audit.pl scripts/guide_completion_audit.pl scripts/guide_learn_bench.pl scripts/settings_prune.pl scripts/notifications_retention.pl scripts/factory_seed.pl scripts/jawnos_setup.pl scripts/guide_audit.pl scripts/where.pl scripts/app_displayer.pl
+# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl scripts/cache_clean.pl scripts/cards_spread_files.pl scripts/model_duplicates.pl scripts/notifications_dedupe.pl scripts/relational_sc_clean.pl scripts/settings_orphans.pl scripts/coding_tools_audit.pl scripts/coding_transcript_migrate.pl scripts/signatorial_audit.pl scripts/settings_image_files.pl scripts/thumbs_hidden.pl scripts/find_fts_backfill.pl scripts/media_digest_backfill.pl scripts/ledger_retention.pl scripts/power_log_retention.pl scripts/jawn_utility_audit.pl scripts/house_ca.pl scripts/remote_machine.pl scripts/offline_check.pl scripts/privacy_filter.pl scripts/where_audit.pl scripts/accessibility_linux.pl scripts/agent_timing_audit.pl scripts/guide_completion_audit.pl scripts/guide_learn_bench.pl scripts/settings_prune.pl scripts/notifications_retention.pl scripts/factory_seed.pl scripts/jawnos_setup.pl scripts/guide_audit.pl scripts/where.pl scripts/app_displayer.pl scripts/agent_write_mcp.pl scripts/worktree_seed.pl
 # covers:    jawnql S9 (job 00000954 remainder, 00001036): sesh_check.pm and the
 #            remaining direct Mojo::SQLite callers (manager_configure5, Backup,
 #            Doctor, Records2, Manager/Part17) open and probe their SQLite
@@ -188,6 +188,24 @@ for my $entry (@migrated_dbi_scripts_batch3) {
 {
 	my $src = slurp_src('scripts/app_displayer.pl');
 	unlike($src, qr/^use Mojo::SQLite;/m, 'app_displayer does not import Mojo::SQLite');
+}
+
+{
+	my $src = slurp_src('scripts/agent_write_mcp.pl');
+	unlike($src, qr/DBI->connect/, 'agent_write_mcp opens no DBI connection directly');
+	unlike($src, qr/require DBI\b/, 'agent_write_mcp never requires DBI');
+	like($src, qr/\$DB_MODULE = "\$REPO\/lib\/JawnOS\/DB\.pm"/, 'agent_write_mcp loads the adapter by path lazily');
+	my $open = () = $src =~ /JawnOS::DB->new\(dbfile => \$db\)/g;
+	is($open, 1, 'agent_write_mcp opens the house database through the adapter helper');
+}
+
+{
+	my $src = slurp_src('scripts/worktree_seed.pl');
+	unlike($src, qr/DBI->connect/, 'worktree_seed opens no DBI connection directly');
+	unlike($src, qr/require DBI\b/, 'worktree_seed never requires DBI');
+	like($src, qr/require JawnOS::DB;/, 'worktree_seed loads the adapter');
+	my $open = () = $src =~ /JawnOS::DB->new\(dbfile => \$db\)/g;
+	is($open, 1, 'worktree_seed opens the test database through the adapter');
 }
 
 subtest 'JawnOS::DB adapter surface used by the migrated callers' => sub {

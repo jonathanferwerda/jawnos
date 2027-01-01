@@ -85,6 +85,8 @@ copy("$root/scripts/agent_write_mcp.pl", "$repo/scripts/agent_write_mcp.pl")
 chmod(0755, "$repo/scripts/agent_write_mcp.pl");
 copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/PrivacyFilter.pm")
 	or die "copy PrivacyFilter.pm: $!";
+copy("$root/lib/JawnOS/DB.pm", "$repo/lib/JawnOS/DB.pm")
+	or die "copy DB.pm: $!";
 put_file("$repo/scripts/tests_for.pl", <<'FAKE');
 #!/usr/bin/perl
 use strict;

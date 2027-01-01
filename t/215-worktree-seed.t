@@ -64,9 +64,10 @@ sub run_seed {
 my $dir     = tempdir(CLEANUP => 1);
 my $primary = "$dir/primary";
 my $wt      = "$dir/work";
-make_path($primary, "$primary/scripts", "$primary/database");
+make_path($primary, "$primary/scripts", "$primary/database", "$primary/lib/JawnOS");
 write_file("$primary/config.json.example", $EXAMPLE);
 write_file("$primary/database/schema.sql", $SCHEMA);
+write_file("$primary/lib/JawnOS/DB.pm", read_file("$FindBin::Bin/../lib/JawnOS/DB.pm"));
 write_file("$primary/scripts/worktree_seed.pl", read_file($real));
 write_file("$primary/.gitignore", "/config.json\n/database/jawnos.db\n");
 sh('git', '-C', $primary, 'init', '-b', 'main');

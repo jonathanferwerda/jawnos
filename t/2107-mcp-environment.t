@@ -54,6 +54,8 @@ copy("$root/scripts/agent_write_mcp.pl", "$repo/scripts/agent_write_mcp.pl")
 chmod(0755, "$repo/scripts/agent_write_mcp.pl");
 copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/PrivacyFilter.pm")
 	or die "copy PrivacyFilter.pm: $!";
+copy("$root/lib/JawnOS/DB.pm", "$repo/lib/JawnOS/DB.pm")
+	or die "copy DB.pm: $!";
 put_file("$repo/lib/Thing.pm", "package Thing;\nsub thing { 1 }\n1;\n");
 put_file("$repo/scripts/where.pl", "#!/usr/bin/perl\nprint \"named by help::things perl/help/topics_things.pl:12\\n\";\nprint \"agent=\" . (defined \$ENV{'JAWNOS_AGENT'} ? \$ENV{'JAWNOS_AGENT'} : '') . \"\\n\";\n");
 chmod(0755, "$repo/scripts/where.pl");

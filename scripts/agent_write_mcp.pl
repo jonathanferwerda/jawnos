@@ -75,6 +75,12 @@ $MCP_SURVEY_MODULE = $ENV{'JAWNOS_MCP_SURVEY_MODULE'} if defined $ENV{'JAWNOS_MC
 # like McpSurvey so the server never boots the house.
 my $LOITER_MODULE = "$REPO/lib/JawnOS/Domain/Loiter.pm";
 $LOITER_MODULE = $ENV{'JAWNOS_LOITER_MODULE'} if defined $ENV{'JAWNOS_LOITER_MODULE'} && length $ENV{'JAWNOS_LOITER_MODULE'};
+# The house database adapter (jawnql slice 9): the SQLite fallback connects
+# through JawnOS::DB. Loaded lazily by path like the other pure-core modules so
+# the server never boots the house; a missing module or database means no
+# handle, the same way a missing DBI did.
+my $DB_MODULE = "$REPO/lib/JawnOS/DB.pm";
+$DB_MODULE = $ENV{'JAWNOS_DB_MODULE'} if defined $ENV{'JAWNOS_DB_MODULE'} && length $ENV{'JAWNOS_DB_MODULE'};
 # Agent names (pure core Perl, Domain/AgentNames.pm): a human-readable, unique
 # name per agent thread, shown in the peasantry and teams and used to address
 # messages. Required directly like the other pure core modules.
@@ -107,6 +113,13 @@ delete $ENV{'JAWNOS_AGENT'};
 # every child (worker threads inherit %ENV from here, before any is created).
 if (-f $TOOLCHAIN_MODULE && eval { require $TOOLCHAIN_MODULE; 1 }) {
 	eval { JawnOS::Platform::Toolchain::augment_env(\%ENV); 1 };
+}
+# local::lib on PERL5LIB supplies Mojo::Collection so the lazily loaded
+# JawnOS::DB adapter can open the house database from this process.
+for my $dir (split /:/, defined $ENV{'PERL5LIB'} ? $ENV{'PERL5LIB'} : '') {
+	next unless length $dir && -d $dir;
+	next if grep { $_ eq $dir } @INC;
+	unshift @INC, $dir;
 }
 # Per-server record of the names jawnos_where answered and the name greps
 # already bounced, so a bare-identifier grep is refused once until the locator
@@ -5029,6 +5042,25 @@ sub mcp_time_zone_valid {
 	return -e "/usr/share/zoneinfo/$zone" ? 1 : 0;
 }
 
+# Open the SQLite file through the JawnOS::DB adapter (jawnql slice 9) with
+# the old DBI defaults: no raising, no print, a 2 s busy wait and an optional
+# read-only guard. A missing database or module gives undef.
+sub mcp_db_handle {
+	my ($db, %opt) = @_;
+	return undef unless defined $db && length $db && -f $db;
+	return undef unless defined $DB_MODULE && length $DB_MODULE && -f $DB_MODULE;
+	my $loaded = eval { require $DB_MODULE; 1 };
+	return undef unless $loaded;
+	my $dbh = eval { JawnOS::DB->new(dbfile => $db)->dbh };
+	return undef unless $dbh;
+	$dbh->{RaiseError} = $opt{'raise'} ? 1 : 0;
+	$dbh->{PrintError} = 0;
+	$dbh->do('PRAGMA query_only = 1') if $opt{'read_only'};
+	my $busy = defined $opt{'busy'} ? int($opt{'busy'}) : 2000;
+	$dbh->do("PRAGMA busy_timeout = $busy") if $busy > 0;
+	return $dbh;
+}
+
 sub mcp_time_house_zone {
 	my $raw = '';
 	my $db = mcp_time_db();
@@ -5038,27 +5070,20 @@ sub mcp_time_house_zone {
 			next unless defined $device && length $device && !$seen{$device}++;
 			push @devices, $device;
 		}
-		my $have_dbi = eval { require DBI; 1 };
-		if ($have_dbi) {
-			my $dbh = eval {
-				DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-					RaiseError => 0, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 2000,
-				})
-			};
-			if ($dbh) {
-				for my $device (@devices) {
-					my $sth = eval {
-						$dbh->prepare("select value from settings where app = 'misc' and setting = 'clock_timezone' and device = ? order by id desc limit 1")
-					};
-					next unless $sth;
-					my $ok = eval { $sth->execute($device); 1 };
-					next unless $ok;
-					my ($value) = $sth->fetchrow_array;
-					eval { $sth->finish };
-					if (defined $value && length $value) { $raw = $value; last; }
-				}
-				eval { $dbh->disconnect };
+		my $dbh = eval { mcp_db_handle($db, busy => 2000) };
+		if ($dbh) {
+			for my $device (@devices) {
+				my $sth = eval {
+					$dbh->prepare("select value from settings where app = 'misc' and setting = 'clock_timezone' and device = ? order by id desc limit 1")
+				};
+				next unless $sth;
+				my $ok = eval { $sth->execute($device); 1 };
+				next unless $ok;
+				my ($value) = $sth->fetchrow_array;
+				eval { $sth->finish };
+				if (defined $value && length $value) { $raw = $value; last; }
 			}
+			eval { $dbh->disconnect };
 		}
 	}
 	$raw = '' if defined $raw && $raw eq 'local';
@@ -5344,17 +5369,12 @@ sub survey_request_paths {
 sub survey_code_chunks {
 	my ($root, $paths) = @_;
 	return 0 unless ref $paths eq 'ARRAY' && @$paths;
-	return 0 unless eval { require DBI; 1 };
 	my @candidates;
 	push @candidates, "$PRIMARY_REAL/run/code_index.db" if defined $PRIMARY_REAL && length $PRIMARY_REAL;
 	push @candidates, "$root/run/code_index.db" if defined $root && length $root;
 	my ($db) = grep { defined $_ && length $_ && -f $_ } @candidates;
 	return 0 unless defined $db && length $db;
-	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-			RaiseError => 0, PrintError => 0, ReadOnly => 1, sqlite_busy_timeout => 2000,
-		});
-	};
+	my $dbh = eval { mcp_db_handle($db, read_only => 1, busy => 2000) };
 	return 0 unless $dbh;
 	my $chunks = 0;
 	my $sth = eval { $dbh->prepare('select count(*) from chunk where path = ?') };
@@ -7722,36 +7742,29 @@ sub mcp_survey_settings {
 	my %v;
 	my $db = mcp_time_db();
 	if (length $db) {
-		my $have_dbi = eval { require DBI; 1 };
-		if ($have_dbi) {
-			my $dbh = eval {
-				DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-					RaiseError => 0, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 2000,
-				})
-			};
-			if ($dbh) {
-				my @devices = (mcp_time_device(), 'all', '');
-				for my $name (qw(coding_turns coding_run_minutes)) {
-					for my $device (@devices) {
-						my ($sth, $ok, $value);
-						if (length $device) {
-							$sth = eval { $dbh->prepare("select value from settings where app = 'mail' and setting = ? and device = ? order by id desc limit 1") };
-							next unless $sth;
-							$ok = eval { $sth->execute($name, $device); 1 };
-						}
-						else {
-							$sth = eval { $dbh->prepare("select value from settings where app = 'mail' and setting = ? order by id desc limit 1") };
-							next unless $sth;
-							$ok = eval { $sth->execute($name); 1 };
-						}
-						next unless $ok;
-						($value) = $sth->fetchrow_array;
-						eval { $sth->finish };
-						if (defined $value && length $value) { $v{$name} = "$value"; last; }
+		my $dbh = eval { mcp_db_handle($db, busy => 2000) };
+		if ($dbh) {
+			my @devices = (mcp_time_device(), 'all', '');
+			for my $name (qw(coding_turns coding_run_minutes)) {
+				for my $device (@devices) {
+					my ($sth, $ok, $value);
+					if (length $device) {
+						$sth = eval { $dbh->prepare("select value from settings where app = 'mail' and setting = ? and device = ? order by id desc limit 1") };
+						next unless $sth;
+						$ok = eval { $sth->execute($name, $device); 1 };
 					}
+					else {
+						$sth = eval { $dbh->prepare("select value from settings where app = 'mail' and setting = ? order by id desc limit 1") };
+						next unless $sth;
+						$ok = eval { $sth->execute($name); 1 };
+					}
+					next unless $ok;
+					($value) = $sth->fetchrow_array;
+					eval { $sth->finish };
+					if (defined $value && length $value) { $v{$name} = "$value"; last; }
 				}
-				eval { $dbh->disconnect };
 			}
+			eval { $dbh->disconnect };
 		}
 	}
 	{
@@ -8661,7 +8674,7 @@ sub ledger_writer_start {
 
 sub ledger_writer_loop {
 	my ($dbh, $db_path);
-	my $have_dbi = eval { require DBI; require POSIX; require Sys::Hostname; 1 };
+	my $have_posix = eval { require POSIX; require Sys::Hostname; 1 };
 	my $bytes_json = JSON::PP->new->utf8;
 	my $ctx_json = JSON::PP->new->utf8->canonical;
 	while (1) {
@@ -8686,17 +8699,12 @@ sub ledger_writer_loop {
 			next;
 		}
 		my $db = mcp_ledger_db();
-		if (length $db && $have_dbi) {
+		if (length $db && $have_posix) {
 			if (!$dbh || $db_path ne $db) {
 				eval { $dbh->disconnect } if $dbh;
 				$dbh = undef;
 				$db_path = '';
-				$dbh = eval {
-					DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-						RaiseError => 0, PrintError => 0, AutoCommit => 1,
-						sqlite_busy_timeout => 2000,
-					})
-				};
+				$dbh = eval { mcp_db_handle($db, busy => 2000) };
 				$db_path = $db if $dbh;
 			}
 			if ($dbh) {

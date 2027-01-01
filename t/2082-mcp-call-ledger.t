@@ -58,6 +58,8 @@ copy("$root/scripts/agent_write_mcp.pl", "$repo/scripts/agent_write_mcp.pl")
 chmod(0755, "$repo/scripts/agent_write_mcp.pl");
 copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/PrivacyFilter.pm")
 	or die "copy PrivacyFilter.pm: $!";
+copy("$root/lib/JawnOS/DB.pm", "$repo/lib/JawnOS/DB.pm")
+	or die "copy DB.pm: $!";
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
 git_in($repo, 'config', 'user.email', 'jane@example.com');
