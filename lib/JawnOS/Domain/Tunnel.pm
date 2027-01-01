@@ -601,26 +601,186 @@ sub house_key {
 	return $winner;
 }
 
-sub house_key_wrap_alg {
+# --- the wrap recipient and the algorithm it is written under -----------------
+# A recipient is either a CryptX key object that can agree (an X25519 or P-256
+# key, the classical form) or, for the hybrid, a hash of the halves it holds:
+#   { x25519 => <Crypt::PK::X25519 key or 32 raw public bytes>,
+#     mlkem768 => <ML-KEM-768 SPKI PEM or DER> }
+# What the recipient can run is keyed by the registry's `algo` names, so the
+# registry's rows decide what is written: the current hybrid row when both
+# halves are there, the classical fallback row when the device holds only that
+# half. Unwrapping takes the same shape with the private halves.
+
+# An X25519 key object from an object or 32 raw public bytes; undef otherwise.
+sub house_key_x25519_object {
+	my ($key) = @_;
+	return undef unless defined $key;
+	if (ref $key) {
+		return ref($key) eq 'Crypt::PK::X25519' ? $key : undef;
+	}
+	return undef unless length($key) == 32;
+	require Crypt::PK::X25519;
+	my $pk = Crypt::PK::X25519->new();
+	return eval { $pk->import_key_raw($key, 'public') } ? $pk : undef;
+}
+
+# An X25519 private key object from an object or 32 raw private bytes.
+sub house_key_x25519_private {
+	my ($key) = @_;
+	return undef unless defined $key;
+	if (ref $key) {
+		return ref($key) eq 'Crypt::PK::X25519' ? $key : undef;
+	}
+	return undef unless length($key) == 32;
+	require Crypt::PK::X25519;
+	my $pk = Crypt::PK::X25519->new();
+	return eval { $pk->import_key_raw($key, 'private') } ? $pk : undef;
+}
+
+# Normalise an ML-KEM-768 key (PEM text or DER bytes) to the PEM openssl reads,
+# and check it is the public or private half asked for. CryptX 0.085 has no
+# ML-KEM module, so the openssl 3.5 CLI is the only implementation this Perl
+# has until a binding lands.
+sub house_key_mlkem_pem {
+	my ($key, $want) = @_;
+	return undef unless defined $key && length $key;
+	my $label = ($want // '') eq 'private' ? 'PRIVATE KEY' : 'PUBLIC KEY';
+	my $pem = $key;
+	if (index($pem, '-----BEGIN ') < 0) {
+		require MIME::Base64;
+		$pem = "-----BEGIN $label-----\n" . MIME::Base64::encode_base64($pem, "\n") . "-----END $label-----\n";
+	}
+	return undef unless index($pem, "-----BEGIN $label-----") >= 0;
+	return $pem;
+}
+
+# ML-KEM-768 encapsulate to a public key: ($ciphertext, $shared_secret) or ().
+sub house_key_mlkem_encap {
+	my ($pub_pem) = @_;
+	return () unless defined $pub_pem && length $pub_pem;
+	require File::Temp;
+	require File::Slurp;
+	my $dir = File::Temp::tempdir('jawnos-mlkem-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $pub = "$dir/pub.pem";
+	my $ct = "$dir/ct.bin";
+	my $ss = "$dir/ss.bin";
+	File::Slurp::write_file($pub, $pub_pem);
+	my $ok = system('openssl', 'pkeyutl', '-encap', '-pubin', '-inkey', $pub, '-out', $ct, '-secret', $ss) == 0;
+	my $ciphertext = ($ok && -s $ct) ? File::Slurp::read_file($ct) : '';
+	my $secret = ($ok && -s $ss) ? File::Slurp::read_file($ss) : '';
+	unlink $pub, $ct, $ss;
+	return () unless length($ciphertext) && length($secret);
+	return ($ciphertext, $secret);
+}
+
+# ML-KEM-768 decapsulate a ciphertext with a private key: $shared_secret or undef.
+sub house_key_mlkem_decap {
+	my ($priv_pem, $ciphertext) = @_;
+	return undef unless defined $priv_pem && length $priv_pem;
+	return undef unless defined $ciphertext && length $ciphertext;
+	require File::Temp;
+	require File::Slurp;
+	my $dir = File::Temp::tempdir('jawnos-mlkem-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my ($priv_fh, $priv) = File::Temp::tempfile('priv_XXXXXXXX', DIR => $dir, UNLINK => 0);
+	my ($ct_fh, $ct) = File::Temp::tempfile('ct_XXXXXXXX', DIR => $dir, UNLINK => 0);
+	my $ss = "$dir/ss.bin";
+	binmode $priv_fh;
+	print $priv_fh $priv_pem;
+	close $priv_fh;
+	binmode $ct_fh;
+	print $ct_fh $ciphertext;
+	close $ct_fh;
+	my $ok = system('openssl', 'pkeyutl', '-decap', '-inkey', $priv, '-in', $ct, '-secret', $ss) == 0;
+	my $secret = ($ok && -s $ss) ? File::Slurp::read_file($ss) : '';
+	unlink $priv, $ct, $ss;
+	return length($secret) ? $secret : undef;
+}
+
+# What this recipient can run, keyed by the registry's `algo` name, with the
+# key material each implementation needs. A bare Ed25519 key names nothing
+# (signing only), so it has no recipient and is still refused, not converted.
+sub house_key_recipient {
 	my ($device) = @_;
 	return undef unless ref $device;
-	my $row = &crypto_profile_write_row('house_key_wrap', ref $device);
+	if (ref $device eq 'HASH') {
+		my %avail;
+		my $x = &house_key_x25519_object($device->{'x25519'});
+		$avail{'x25519'} = $x if $x;
+		my $kem = &house_key_mlkem_pem($device->{'mlkem768'}, 'public');
+		$avail{'mlkem768'} = $kem if defined $kem;
+		return %avail ? \%avail : undef;
+	}
+	my $class = ref $device;
+	foreach my $row ( @{ &crypto_profile_rows('house_key_wrap') } ) {
+		next if $row->{'hybrid'};
+		next unless ($row->{'key_class'} // '') eq $class;
+		next unless &crypto_profile_allows($row, 'read');
+		my $algo = $row->{'algo'} // '';
+		return { $algo => $device } if length $algo;
+	}
+	return undef;
+}
+
+# The wrap algorithm a write to this recipient would use (the blob's alg byte).
+sub house_key_wrap_alg {
+	my ($device) = @_;
+	my $avail = &house_key_recipient($device);
+	return undef unless $avail;
+	my $row = &crypto_profile_write_row_for('house_key_wrap', $avail);
 	return $row ? $row->{'id'} : undef;
 }
 
-# house_key_wrap($key, $device_public_key_object) -> base64 blob or undef
+# house_key_wrap($key, $recipient) -> base64 blob or undef
+#   recipient: a Crypt::PK::X25519 or Crypt::PK::ECC key object, or
+#              { x25519 => ..., mlkem768 => ... } for the alg 3 hybrid
 sub house_key_wrap {
 	my ($K, $device) = @_;
 	return undef unless defined $K && length $K;
-	return undef unless ref $device;
-	# The registry picks the wrap algorithm for this device key; a device whose
-	# key class has no current row (Ed25519 signs but cannot agree, and a bare
-	# Ed25519 key is never converted here) is refused, not guessed at.
-	my $row = &crypto_profile_write_row('house_key_wrap', ref $device);
+	my $avail = &house_key_recipient($device);
+	return undef unless $avail;
+	# The registry picks the wrap: a current row when the recipient holds every
+	# half it names (alg 3 hybrid), else the classical fallback row (alg 1/2).
+	my $row = &crypto_profile_write_row_for('house_key_wrap', $avail);
 	return undef unless $row;
 	my $alg = $row->{'id'};
 	my $algo = $row->{'algo'} // '';
-	my $device_pub = eval { $device->export_key_der('public') };
+	my $context = $row->{'context'} // $house_key_wrap_context;
+	require Crypt::AuthEnc::GCM;
+	require Crypt::PRNG;
+	if ($row->{'hybrid'}) {
+		# alg 3: ephemeral X25519 and an ML-KEM-768 encapsulation, both shared
+		# secrets mixed into the key. A missing half is a refused wrap, not a
+		# classical-only envelope.
+		return undef unless $algo eq 'x25519+mlkem768';
+		return undef unless &crypto_profile_hybrid_ok($row, $avail);
+		my $xkey = $avail->{'x25519'};
+		my $kem_pub = $avail->{'mlkem768'};
+		my $x_device_pub = eval { $xkey->export_key_der('public') };
+		return undef unless defined $x_device_pub && length $x_device_pub;
+		require Crypt::PK::X25519;
+		my $eph = Crypt::PK::X25519->new();
+		$eph->generate_key();
+		my $eph_pub = eval { $eph->export_key_der('public') };
+		return undef unless defined $eph_pub && length $eph_pub;
+		my $x_shared = eval { $eph->shared_secret($xkey) };
+		return undef unless defined $x_shared && length $x_shared;
+		my ($kem_ct, $kem_ss) = &house_key_mlkem_encap($kem_pub);
+		return undef unless defined $kem_ct && length $kem_ct && defined $kem_ss && length $kem_ss;
+		# ML-KEM-768 (FIPS 203): 1088-byte ciphertext, 32-byte shared secret
+		return undef unless length($kem_ct) == 1088 && length($kem_ss) == 32;
+		my $aes = Digest::SHA::sha256(join("\0", $context, $x_shared, $kem_ss, $eph_pub, $x_device_pub, $kem_ct));
+		my $iv = Crypt::PRNG::random_bytes(12);
+		my ($ct, $tag) = Crypt::AuthEnc::GCM::gcm_encrypt_authenticate('AES', $aes, $iv, $context, $K);
+		return undef unless defined $ct && defined $tag && length $tag == 16;
+		my $blob = $house_key_wrap_magic . pack('C', $alg)
+			. pack('n', length $eph_pub) . $eph_pub
+			. pack('n', length $kem_ct) . $kem_ct
+			. $iv . $tag . $ct;
+		return encode_base64($blob, '');
+	}
+	my $key = $avail->{$algo};
+	return undef unless ref $key;
+	my $device_pub = eval { $key->export_key_der('public') };
 	return undef unless defined $device_pub && length $device_pub;
 	my $eph;
 	if ($algo eq 'x25519') {
@@ -635,19 +795,20 @@ sub house_key_wrap {
 	return undef unless $eph;
 	my $eph_pub = eval { $eph->export_key_der('public') };
 	return undef unless defined $eph_pub && length $eph_pub;
-	my $shared = eval { $eph->shared_secret($device) };
+	my $shared = eval { $eph->shared_secret($key) };
 	return undef unless defined $shared && length $shared;
-	require Crypt::AuthEnc::GCM;
-	require Crypt::PRNG;
-	my $aes = Digest::SHA::sha256($house_key_wrap_context . "\0" . $shared . "\0" . $eph_pub . "\0" . $device_pub);
+	my $aes = Digest::SHA::sha256($context . "\0" . $shared . "\0" . $eph_pub . "\0" . $device_pub);
 	my $iv = Crypt::PRNG::random_bytes(12);
-	my ($ct, $tag) = Crypt::AuthEnc::GCM::gcm_encrypt_authenticate('AES', $aes, $iv, $house_key_wrap_context, $K);
+	my ($ct, $tag) = Crypt::AuthEnc::GCM::gcm_encrypt_authenticate('AES', $aes, $iv, $context, $K);
 	return undef unless defined $ct && defined $tag && length $tag == 16;
 	my $blob = $house_key_wrap_magic . pack('Cn', $alg, length $eph_pub) . $eph_pub . $iv . $tag . $ct;
 	return encode_base64($blob, '');
 }
 
-# house_key_unwrap($blob, $device_private_key_object) -> the key or undef
+# house_key_unwrap($blob, $device) -> the key or undef
+#   device: the private key object for alg 1/2, or
+#           { x25519 => <private key object or 32 raw bytes>,
+#             mlkem768 => <private key PEM or DER> } for alg 3
 sub house_key_unwrap {
 	my ($blob64, $device) = @_;
 	return undef unless defined $blob64 && length $blob64;
@@ -659,11 +820,49 @@ sub house_key_unwrap {
 	return undef unless substr($blob, 0, 5) eq $house_key_wrap_magic;
 	# The blob's alg byte names the algorithm. The registry says whether that id
 	# may still be read (a retired or planned row is refused) and which key
-	# class runs it, so a blob minted to another curve never unwraps here.
+	# classes run it, so a blob minted to another device never unwraps here.
 	my $id = unpack('C', substr($blob, 5, 1));
 	my $row = &crypto_profile_row('house_key_wrap', $id);
 	return undef unless $row && &crypto_profile_allows($row, 'read');
-	return undef unless ($row->{'key_class'} // '') eq ref $device;
+	my $algo = $row->{'algo'} // '';
+	my $context = $row->{'context'} // $house_key_wrap_context;
+	require Crypt::AuthEnc::GCM;
+	if ($row->{'hybrid'}) {
+		return undef unless $algo eq 'x25519+mlkem768';
+		# Both halves must be present and agree, or the envelope is refused.
+		return undef unless ref $device eq 'HASH';
+		my $xkey = &house_key_x25519_private($device->{'x25519'});
+		my $kem_priv = &house_key_mlkem_pem($device->{'mlkem768'}, 'private');
+		return undef unless $xkey && defined $kem_priv;
+		my $eph_len = unpack('n', substr($blob, 6, 2));
+		my $off = $head;
+		return undef unless $eph_len >= 32 && length($blob) >= $off + $eph_len + 2 + 12 + 16;
+		my $eph_pub = substr($blob, $off, $eph_len); $off += $eph_len;
+		my $kct_len = unpack('n', substr($blob, $off, 2)); $off += 2;
+		return undef unless $kct_len >= 32 && length($blob) >= $off + $kct_len + 12 + 16;
+		my $kem_ct = substr($blob, $off, $kct_len); $off += $kct_len;
+		my $iv = substr($blob, $off, 12); $off += 12;
+		my $tag = substr($blob, $off, 16); $off += 16;
+		my $ct = substr($blob, $off);
+		return undef unless length $ct;
+		require Crypt::PK::X25519;
+		my $eph = eval { Crypt::PK::X25519->new(\$eph_pub, 'DER') };
+		return undef unless $eph;
+		my $x_shared = eval { $xkey->shared_secret($eph) };
+		return undef unless defined $x_shared && length $x_shared;
+		my $x_device_pub = eval { $xkey->export_key_der('public') };
+		return undef unless defined $x_device_pub && length $x_device_pub;
+		my $kem_ss = &house_key_mlkem_decap($kem_priv, $kem_ct);
+		return undef unless defined $kem_ss && length $kem_ss;
+		my $aes = Digest::SHA::sha256(join("\0", $context, $x_shared, $kem_ss, $eph_pub, $x_device_pub, $kem_ct));
+		my $K = eval { Crypt::AuthEnc::GCM::gcm_decrypt_verify('AES', $aes, $iv, $context, $ct, $tag) };
+		return (defined $K && length $K) ? $K : undef;
+	}
+	return undef unless ($row->{'key_class'} // '') eq ref($device);
+	# The classical rows take the key object itself; a hash recipient that holds
+	# the X25519 half may unwrap an alg 1 envelope (the fallback direction).
+	my $key = ref $device eq 'HASH' ? &house_key_x25519_private($device->{'x25519'}) : $device;
+	return undef unless ref $key && ($row->{'key_class'} // '') eq ref($key);
 	my $len = unpack('n', substr($blob, 6, 2));
 	return undef unless $len >= 32 && length($blob) >= $head + $len + 12 + 16;
 	my $off = $head;
@@ -672,7 +871,6 @@ sub house_key_unwrap {
 	my $tag = substr($blob, $off, 16); $off += 16;
 	my $ct = substr($blob, $off);
 	return undef unless length $ct;
-	my $algo = $row->{'algo'} // '';
 	my $eph;
 	if ($algo eq 'x25519') {
 		require Crypt::PK::X25519;
@@ -682,13 +880,12 @@ sub house_key_unwrap {
 		$eph = eval { Crypt::PK::ECC->new(\$eph_pub, 'DER') };
 	}
 	return undef unless $eph;
-	my $shared = eval { $device->shared_secret($eph) };
+	my $shared = eval { $key->shared_secret($eph) };
 	return undef unless defined $shared && length $shared;
-	my $device_pub = eval { $device->export_key_der('public') };
+	my $device_pub = eval { $key->export_key_der('public') };
 	return undef unless defined $device_pub && length $device_pub;
-	require Crypt::AuthEnc::GCM;
-	my $aes = Digest::SHA::sha256($house_key_wrap_context . "\0" . $shared . "\0" . $eph_pub . "\0" . $device_pub);
-	my $K = eval { Crypt::AuthEnc::GCM::gcm_decrypt_verify('AES', $aes, $iv, $house_key_wrap_context, $ct, $tag) };
+	my $aes = Digest::SHA::sha256($context . "\0" . $shared . "\0" . $eph_pub . "\0" . $device_pub);
+	my $K = eval { Crypt::AuthEnc::GCM::gcm_decrypt_verify('AES', $aes, $iv, $context, $ct, $tag) };
 	return (defined $K && length $K) ? $K : undef;
 }
 

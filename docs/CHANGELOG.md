@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8608 - crypto-profile S2: house-key wrap alg 3, the X25519 + ML-KEM-768 hybrid
 - v0.1.8607 - jawn-web: native jQuery runs the real Manager's jQuery UI without overflow and re-lands the vendored-jquery skip (job 00001206)
 - v0.1.8606 - voice_bench: add the tinyasr engine kind and record the bench
 - v0.1.8605 - docs: QA-box live re-test on v0.1.8599 — P2P panel replay clean, start-menu click→frame 3.44 s (job 00000989)

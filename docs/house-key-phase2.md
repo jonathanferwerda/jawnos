@@ -76,19 +76,39 @@ cannot import an Ed25519 key, so the conversion is done in plain Perl and
 checked against libsodium (see below). Decision:
 
 - the wrap takes any CryptX key object that can agree: **X25519** (a key the
-  device generates for transport) or **P-256** (the phone's bio key);
+  device generates for transport) or **P-256** (the phone's bio key); a hybrid
+  recipient is `{ x25519 => …, mlkem768 => … }` (raw 32-byte X25519 and PEM or
+  DER ML-KEM-768 halves are all accepted);
 - a bare Ed25519 object is **refused** by `house_key_wrap`; conversion is an
   explicit step (`house_key_ed25519_x25519_public`), never silent;
-- the blob records the algorithm (`JHKY1`; alg 1 = X25519, alg 2 = P-256), so a
-  later route can add one without ambiguity. The ids are the `house_key_wrap`
-  rows of the crypto profile registry (`@crypto_profile` in `perl/subroutines.pl`;
-  `docs/crypto-profile.md`).
+- the blob records the algorithm (`JHKY1`; alg 1 = X25519, alg 2 = P-256, alg 3
+  = X25519 + ML-KEM-768 hybrid), so a later route can add one without
+  ambiguity. The ids are the `house_key_wrap` rows of the crypto profile
+  registry (`@crypto_profile` in `perl/subroutines.pl`; `docs/crypto-profile.md`).
 
 Implemented in `lib/JawnOS/Domain/Tunnel.pm` as `house_key_wrap` /
 `house_key_unwrap`, with `house_key_wrap_alg` choosing the alg through the
 registry. Every wrap mints a fresh sender key pair, so **nothing is
 stored: no wrapped copies and no `house_keys` table.** A leaked blob is useless
 once the throwaway half is gone.
+
+### Implemented 2027-01-01 — alg 3, the X25519 + ML-KEM-768 hybrid
+
+- `house_key_wrap` sends alg 3 whenever the recipient holds both halves (`{ x25519 => …,
+  mlkem768 => … }`): an ephemeral X25519 agreement plus an ML-KEM-768 encapsulation (openssl
+  3.5 `pkeyutl -encap`; CryptX 0.085 has no ML-KEM module), mixed into one key with
+  `SHA-256(context || x_shared || kem_ss || eph_pub || device_pub || kem_ct)` under the row's
+  own context `jawnos/house-key/v1/x25519+mlkem768`, AES-256-GCM body with that context as AAD.
+  A recipient holding only an X25519 or P-256 key falls back to alg 1 / alg 2 (rows
+  `fallback`). `house_key_unwrap` still accepts 1 and 2, and unwraps alg 3 only when both
+  private halves are present (openssl `pkeyutl -decap`). `t/2378-crypto-wrap-alg3.t` round-trips
+  1, 2 and 3 and refuses a wrong or missing half.
+- The blob for alg 3 keeps the `JHKY1` head and adds a 2-byte length + the 1088-byte ML-KEM-768
+  ciphertext after the ephemeral X25519 key: magic | alg(3) | len | eph_pub | kct_len | kem_ct |
+  iv | tag | ct. The alg byte still selects the unwrap path.
+- Still to come (follow-up job): `paired_devices.share_pubkey` and the browser
+  `jawnosShareCrypto` hold only an X25519 key and writes/reads alg 1, so live device shares
+  switch to alg 3 when the device also generates and sends an ML-KEM-768 key.
 
 ### Implemented 2026-10-20 (v0.1.940–v0.1.941)
 

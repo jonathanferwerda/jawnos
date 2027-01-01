@@ -28,7 +28,7 @@ my $dir  = tempdir('jawnos-crypto-profile-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 my @rows = @subs::crypto_profile;
 cmp_ok(scalar @rows, '>', 0, 'the registry has rows');
 
-my @statuses = qw(current legacy retired planned);
+my @statuses = qw(current fallback legacy retired planned);
 my (%by_use, %seen_id, @shape_bad, @family_bad, @hybrid_bad, @replacement_bad);
 foreach my $row (@rows) {
 	my $use = $row->{'use'} // '';
@@ -51,7 +51,7 @@ foreach my $row (@rows) {
 	elsif ($row->{'components'}) {
 		push @hybrid_bad, $label;
 	}
-	if (($row->{'status'} // '') =~ /^(?:current|legacy)$/ && length($row->{'replacement'} // '')) {
+	if (($row->{'status'} // '') =~ /^(?:current|fallback|legacy)$/ && length($row->{'replacement'} // '')) {
 		push @replacement_bad, $label
 			unless &subs::crypto_profile_row($use, $row->{'replacement'});
 	}
@@ -62,7 +62,7 @@ is_deeply(\@family_bad, [], 'and the assumption family it rests on') or diag(joi
 is_deeply([ grep { $_ > 1 } values %seen_id ], [], 'ids are unique within a use');
 is_deeply(\@hybrid_bad, [], 'a hybrid row lists at least two distinct components and nothing else does')
 	or diag(join(', ', @hybrid_bad));
-is_deeply(\@replacement_bad, [], 'every current or legacy row names a replacement that is itself in the registry')
+is_deeply(\@replacement_bad, [], 'every current, fallback or legacy row names a replacement that is itself in the registry')
 	or diag(join(', ', @replacement_bad));
 ok($by_use{'house_key_wrap'} && $by_use{'peer_signature'}, 'the wrap and peer signature maps share the one registry');
 
@@ -118,7 +118,7 @@ is(&subs::house_key_unwrap($re_alg->($blob1, 2), $x), undef,
 is(&subs::house_key_unwrap($re_alg->($blob2, 1), $p), undef,
 	'a P-256 device refuses a blob whose alg byte says X25519');
 is(&subs::house_key_unwrap($re_alg->($blob1, 3), $x), undef,
-	'a planned alg id unwraps nothing');
+	'an alg 3 blob refuses a classical-only device');
 is(&subs::house_key_unwrap($re_alg->($blob1, 99), $x), undef,
 	'an id the registry does not know unwraps nothing');
 
@@ -142,6 +142,9 @@ is(&subs::house_key_unwrap($re_alg->($blob1, 99), $x), undef,
 # --- hybrid rows need every half ------------------------------------------------
 my $hybrid = &subs::crypto_profile_row('house_key_wrap', 3);
 ok($hybrid && $hybrid->{'hybrid'}, 'alg 3 is declared a hybrid row');
+is($wrap1->{'status'}, 'fallback', 'alg 1 is the classical fallback row');
+is($wrap2->{'status'}, 'fallback', 'alg 2 is the classical fallback row');
+is($hybrid->{'status'}, 'current', 'and the hybrid alg 3 is the current writer');
 is_deeply($hybrid->{'components'}, [ 'x25519', 'mlkem768' ], 'listing both halves');
 is(&subs::crypto_profile_hybrid_ok($hybrid, { x25519 => 1, mlkem768 => 1 }), 1,
 	'a hybrid envelope counts when both halves verify');

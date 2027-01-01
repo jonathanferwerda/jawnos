@@ -797,7 +797,11 @@ our $house_key_password_context = 'jawnos/house-key/recovery/v1';
 # id that replaces it. Nothing in the wrap or verify paths names an algorithm
 # of its own, so retiring a primitive is an edit to one row.
 #
-#   status  current  written and read; the writer's choice
+#   status  current  written and read; the writer's choice when the recipient
+#                    can run every half the row names
+#           fallback written only when no current row fits the recipient (a
+#                    classical-only device), and read; a downgrade for an
+#                    older recipient, never preferred while a current row fits
 #           legacy   read only - still accepted while stored blobs and pinned
 #                    keys last, never chosen for a new write
 #           retired  refused on read and on write
@@ -809,16 +813,18 @@ our @crypto_profile = (
 	# the house-key wrap (JHKY1 blob): the id is the blob's alg byte
 	{ use => 'house_key_wrap', id => 1, primitive => 'X25519', family => 'ec',
 	  algo => 'x25519', key_class => 'Crypt::PK::X25519',
-	  status => 'current', replacement => 3, retire_after => '2028-06-30' },
+	  context => 'jawnos/house-key/v1',
+	  status => 'fallback', replacement => 3, retire_after => '2028-06-30' },
 	{ use => 'house_key_wrap', id => 2, primitive => 'P-256', family => 'ec',
 	  algo => 'ecdh-p256', key_class => 'Crypt::PK::ECC',
-	  status => 'current', replacement => 3, retire_after => '2028-06-30' },
+	  context => 'jawnos/house-key/v1',
+	  status => 'fallback', replacement => 3, retire_after => '2028-06-30' },
 	{ use => 'house_key_wrap', id => 3, primitive => 'X25519 + ML-KEM-768', family => 'lattice',
 	  algo => 'x25519+mlkem768', hybrid => 1, components => [ 'x25519', 'mlkem768' ],
-	  key_class => 'Crypt::PK::X25519',
-	  status => 'planned', replacement => 4, retire_after => '2032-12-31' },
+	  context => 'jawnos/house-key/v1/x25519+mlkem768',
+	  status => 'current', replacement => 4, retire_after => '2032-12-31' },
 	{ use => 'house_key_wrap', id => 4, primitive => 'ML-KEM-768', family => 'lattice',
-	  algo => 'mlkem768', key_class => 'Crypt::PK::X25519',
+	  algo => 'mlkem768', context => 'jawnos/house-key/v1/mlkem768',
 	  status => 'planned', replacement => '', retire_after => '2032-12-31' },
 	# peer request signing and the paired-device challenge (Ed25519 PEM keys)
 	{ use => 'peer_signature', id => 'ed25519', primitive => 'Ed25519', family => 'ec',
@@ -855,14 +861,17 @@ sub crypto_profile_rows {
 	return [ grep { ($_->{'use'} // '') eq ($use // '') } @crypto_profile ];
 }
 
-# May this row be written / read now? Writing is new-only; reading keeps
-# accepting a legacy row until every stored blob and pinned key is replaced.
+# May this row be written / read now? Writing is new-only (a current row);
+# reading keeps accepting a legacy or fallback row until every stored blob and
+# pinned key is replaced. A fallback row is a writer's option only through
+# crypto_profile_write_row_for, which picks it when no current row fits the
+# recipient (a downgrade for an older device).
 sub crypto_profile_allows {
 	my ($row, $mode) = @_;
 	return 0 unless ref $row eq 'HASH';
 	my $status = $row->{'status'} // '';
 	return 1 if $status eq 'current';
-	return 1 if ($mode // 'read') ne 'write' && $status eq 'legacy';
+	return 1 if ($mode // 'read') ne 'write' && ($status eq 'legacy' || $status eq 'fallback');
 	return 0;
 }
 
@@ -876,6 +885,32 @@ sub crypto_profile_write_row {
 		next unless &crypto_profile_allows($row, 'write');
 		next if defined $key_class && ($row->{'key_class'} // '') ne $key_class;
 		return $row;
+	}
+	return undef;
+}
+
+# The row a new write to a recipient uses, where $avail says which of the
+# registry's `algo` names the recipient can run (with the key material each one
+# needs). Every half a row names must be available: a current row wins, and a
+# fallback row is the downgrade for a recipient that fits no current row (a
+# device holding only the classical half). A legacy, retired or planned row is
+# never picked.
+sub crypto_profile_write_row_for {
+	my ($use, $avail) = @_;
+	return undef unless defined $use && ref $avail eq 'HASH' && %{$avail};
+	foreach my $want ( qw(current fallback) ) {
+		foreach my $row ( @{ &crypto_profile_rows($use) } ) {
+			next unless ($row->{'status'} // '') eq $want;
+			my @need = $row->{'hybrid'} ? @{ $row->{'components'} || [] } : ( $row->{'algo'} // '' );
+			next unless scalar @need;
+			my $can = 1;
+			foreach my $algo ( @need ) {
+				next if length $algo && $avail->{$algo};
+				$can = 0;
+				last;
+			}
+			return $row if $can;
+		}
 	}
 	return undef;
 }
