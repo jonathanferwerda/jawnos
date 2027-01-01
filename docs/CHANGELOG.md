@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8494 - docs: A8.4 phone baseline measured 2027-01-01 (app 1625): jawn-web host vs WebView idle/active/HOME CPU, PSS and on-cable battery method
 - v0.1.8493 - J kernel hot reload H2a: handoff block format (j-handoff)
 - v0.1.8492 - jawnql round-2 sampled benchmark re-run on post-fix trunk (job 00001185, docs 00001197)
 - v0.1.8491 - domain: guard the uninitialized-value warnings in the Device.pm neighbour scan (job 00001186)
