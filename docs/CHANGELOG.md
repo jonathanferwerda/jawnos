@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8481 - docs/jawnql-scorecard.md: aggregate-output affinity guard and round-2 results (job 00001181)
+- docs/jawnql.md: aggregate-output affinity guard increment (job 00001181)
+- jawnql: aggregate output no longer borrows base table column affinity (job 00001181)
 - v0.1.8480 - help: Android assistant launch extras open the Guide with helpOpenAndAsk (job 00000142)
 - v0.1.8479 - jawn-web: keep the native jQuery core when a page loads /js/jquery.js (job 00001165)
 - v0.1.8478 - domain: guard the uninitialized-value warnings that flood the QA-box log (job 00001186 partial: Device.pm neighbour loop waits on claim 00000130)
