@@ -335,6 +335,9 @@ like($retrieval_bench, qr/percentile\(&samples, 0\.95\)/, 'the retrieval bench r
 my $retrieval_import_bench = slurp("$root/engine/crates/jawnql-service/examples/retrieval_import_bench.rs");
 like($retrieval_import_bench, qr/retrieval_import_lines/, 'the retrieval import bench example drives the packed import');
 like($retrieval_import_bench, qr/reopen_cache_misses/, 'the retrieval import bench reports reopen cache misses and size');
+like($retrieval_import_bench, qr/first_use_ms/, 'the retrieval import bench reports open vs first-use time');
+like($embedded, qr/fn ensure_retrieval_loaded/, 'the durable handler loads the retrieval index lazily');
+like($embedded, qr/fn durable_reopen_defers_retrieval_load_until_first_use/, 'a crate test pins lazy retrieval load on reopen');
 my $retrieval_wire_src = slurp("$crate/src/retrieval_wire.rs");
 like($retrieval_wire_src, qr/pub const RETRIEVAL_IMPORT/, 'the retrieval wire carries the batch import op');
 like($embedded, qr/pub fn retrieval_import_lines/, 'both embedded handlers expose the packed batch import');

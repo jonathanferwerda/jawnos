@@ -4,8 +4,8 @@
 //! Reads the rows the importer wrote (`retrieval_index.jsonl`), imports them
 //! in one `retrieval_import_lines` call into a fresh encrypted database
 //! (packed rows per durable page), checkpoints, then reports rows, pages,
-//! import wall time, database bytes, reopen wall time and reopened rows as
-//! one JSON line on stdout. Exits 1 on any error.
+//! import wall time, database bytes, open (reopen) wall time, first-use
+//! index load wall time and reopened rows as one JSON line on stdout. Exits 1 on any error.
 
 use std::fs;
 use std::path::Path;
@@ -47,20 +47,22 @@ fn main() {
     let import_ms = started.elapsed().as_secs_f64() * 1000.0;
     let db_bytes = fs::metadata(&db).map(|m| m.len()).unwrap_or(0);
     let reopened_at = Instant::now();
-    let (reopened_rows, reopen_cache_misses) = {
-        let handler = DurableHandler::open_default(Path::new(&db), &key).expect("reopen database");
-        let misses = handler.cache_stats().misses;
-        (handler.retrieval_index().len(), misses)
-    };
+    let mut handler = DurableHandler::open_default(Path::new(&db), &key).expect("reopen database");
     let reopen_ms = reopened_at.elapsed().as_secs_f64() * 1000.0;
+    let reopen_cache_misses = handler.cache_stats().misses;
+    let loaded_after_open = handler.retrieval_loaded();
+    let first_use_at = Instant::now();
+    let reopened_rows = handler.retrieval_index().len();
+    let first_use_ms = first_use_at.elapsed().as_secs_f64() * 1000.0;
+    let first_use_cache_misses = handler.cache_stats().misses - reopen_cache_misses;
     let rows_per_s = if import_ms > 0.0 {
         (rows as f64) / (import_ms / 1000.0)
     } else {
         0.0
     };
     println!(
-        "{{\"rows\":{rows},\"imported\":{},\"pages\":{},\"last_commit\":{},\"import_ms\":{:.1},\"rows_per_s\":{:.0},\"db_bytes\":{db_bytes},\"reopen_ms\":{:.1},\"reopen_cache_misses\":{reopen_cache_misses},\"reopened_rows\":{reopened_rows}}}",
-        report.imported, report.pages, report.last_commit, import_ms, rows_per_s, reopen_ms
+        "{{\"rows\":{rows},\"imported\":{},\"pages\":{},\"last_commit\":{},\"import_ms\":{:.1},\"rows_per_s\":{:.0},\"db_bytes\":{db_bytes},\"reopen_ms\":{:.1},\"reopen_cache_misses\":{reopen_cache_misses},\"loaded_after_open\":{loaded_after_open},\"first_use_ms\":{:.1},\"first_use_cache_misses\":{first_use_cache_misses},\"reopened_rows\":{reopened_rows}}}",
+        report.imported, report.pages, report.last_commit, import_ms, rows_per_s, reopen_ms, first_use_ms
     );
     if reopened_rows != rows {
         eprintln!("reopened rows {reopened_rows} != imported rows {rows}");

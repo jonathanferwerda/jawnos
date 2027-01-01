@@ -287,7 +287,7 @@ These bodies are after the auth prefix.
   per doc keyed `index:pointer` (keys action_kind, app, index, kind,
   pointer, text, title, ts, uuid, vector, visibility); the durable handler
   keeps each row as its own `retrieval_index` collection row and rebuilds the
-  store on open by scanning that collection (a legacy `retrieval_index_meta`
+  store on first retrieval use by scanning that collection (a legacy `retrieval_index_meta`
   manifest is still read when the collection is empty), so no `Commit`
   rewrites an ever-growing manifest. Private docs are excluded unless
   `include_private`, sealed and
@@ -310,6 +310,21 @@ These bodies are after the auth prefix.
   measured in docs/jawnql.md. A full-corpus search
   excerpts every candidate before the post-ranked `index` filter (follow-up
   00001101).
+  The packed batch import (job 00001113) adds `Opcode::Retrieval` op 2
+  (`RETRIEVAL_IMPORT`): `DurableHandler::retrieval_import_lines` validates a
+  batch of JSONL lines and packs rows per durable page (one commit for many
+  rows), `MemoryHandler` serves the same op, `DBD::JawnQL::jawnql_retrieval_import`
+  and `scripts/jawnql_import_retrieval.pl --socket` batch the corpus (256 rows /
+  256 KiB), and the `retrieval_import_bench` example reports
+  import/pages/db size/reopen/first-use. The 65,505-row corpus (30.9 MB) imports
+  in ~3.1–4.6 s into 4,640 pages and a 38.0 MB database (was 509 MB).
+  `DurableHandler::open` no longer rebuilds the in-memory `RetrievalStore`: the
+  first retrieval search/import/remove/index access loads it once
+  (`ensure_retrieval_loaded`; `retrieval_loaded` exposes the state), which cuts
+  reopen to ~149 ms (+ first-use 2.93 s) from ~2.3–2.65 s while status and
+  non-retrieval work stay fast; the crate test
+  `durable_reopen_defers_retrieval_load_until_first_use` and the bench fields
+  `reopen_ms`/`loaded_after_open`/`first_use_ms` pin it.
 - **IrQuery (`IrQuery` opcode):** `[u16 version=1][u32 plan_len][plan]`
   canonical-JSON logical IR plan (the `DBD::JawnQL::Backend::run_ir` shape).
   The service decodes scan/filter/project/order/limit/aggregate plans into

@@ -697,6 +697,9 @@ pub struct DurableHandler {
     jawncode: crate::jawncode::JawncodeIndex,
     jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex,
     retrieval: RetrievalStore,
+    /// Whether the in-memory retrieval store was built from the durable
+    /// collection since open (lazy: false until the first retrieval use).
+    retrieval_loaded: bool,
 }
 
 impl fmt::Debug for DurableHandler {
@@ -728,9 +731,9 @@ impl DurableHandler {
             jawncode: crate::jawncode::JawncodeIndex::new(),
             jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex::new(),
             retrieval: RetrievalStore::new(),
+            retrieval_loaded: false,
         };
         handler.load_jawncode_index();
-        handler.load_retrieval_index();
         Ok(handler)
     }
 
@@ -804,10 +807,26 @@ impl DurableHandler {
         Ok(())
     }
 
+    /// Whether the in-memory retrieval store has been built from the durable
+    /// collection since open (lazy: false until the first retrieval use).
+    pub fn retrieval_loaded(&self) -> bool {
+        self.retrieval_loaded
+    }
+
+    /// Build the in-memory retrieval store on first use instead of at open,
+    /// so opening a database with a large retrieval corpus and serving
+    /// status or non-retrieval work does not pay the rebuild.
+    fn ensure_retrieval_loaded(&mut self) {
+        if !self.retrieval_loaded {
+            self.load_retrieval_index();
+            self.retrieval_loaded = true;
+        }
+    }
+
     /// Rebuild the native retrieval store from the durable
-    /// `retrieval_index` collection rows (run on open). Old databases that
-    /// only carry the legacy `retrieval_index_meta` manifest row still load
-    /// from that manifest when the collection is empty.
+    /// `retrieval_index` collection rows (run on first retrieval use). Old
+    /// databases that only carry the legacy `retrieval_index_meta` manifest
+    /// row still load from that manifest when the collection is empty.
     fn load_retrieval_index(&mut self) {
         let rows = self.store.scan_table(RETRIEVAL_INDEX);
         if !rows.is_empty() {
@@ -838,6 +857,7 @@ impl DurableHandler {
         key: &str,
         value: Option<&[u8]>,
     ) -> Result<(), ServiceError> {
+        self.ensure_retrieval_loaded();
         match value {
             Some(bytes) => {
                 let text = std::str::from_utf8(bytes)
@@ -906,6 +926,7 @@ impl DurableHandler {
     /// row (no manifest rewrite, so the transaction stays one page).
     pub fn retrieval_upsert_line(&mut self, line: &str) -> Result<(), ServiceError> {
         let doc = crate::retrieval::RetrievalDoc::from_json_line(line)?;
+        self.ensure_retrieval_loaded();
         let key = doc.key();
         let mut txn = self.store.begin(Isolation::Snapshot);
         self.store
@@ -917,6 +938,7 @@ impl DurableHandler {
 
     /// Remove one native retrieval row by its `index:pointer` key.
     pub fn retrieval_remove(&mut self, key: &str) -> bool {
+        self.ensure_retrieval_loaded();
         let removed = self.retrieval.remove(key);
         if removed {
             let mut txn = self.store.begin(Isolation::Snapshot);
@@ -943,6 +965,7 @@ impl DurableHandler {
                 last_commit: self.store.last_commit(),
             });
         }
+        self.ensure_retrieval_loaded();
         let budget = retrieval_import_page_budget(self.store.storage().options().page_size);
         let mut imported = 0u32;
         let mut pages = 0u32;
@@ -977,8 +1000,10 @@ impl DurableHandler {
         })
     }
 
-    /// The native retrieval store (read-only).
-    pub fn retrieval_index(&self) -> &RetrievalStore {
+    /// The native retrieval store (lazily builds from the durable collection
+    /// on first access).
+    pub fn retrieval_index(&mut self) -> &RetrievalStore {
+        self.ensure_retrieval_loaded();
         &self.retrieval
     }
 
@@ -1427,6 +1452,7 @@ impl ServiceHandler for DurableHandler {
     }
 
     fn retrieval(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        self.ensure_retrieval_loaded();
         if crate::retrieval_wire::retrieval_op(payload)?
             == crate::retrieval_wire::RETRIEVAL_IMPORT
         {
@@ -2993,10 +3019,10 @@ mod tests {
                 ))
                 .unwrap();
             assert_eq!(reply.opcode, Opcode::Error);
-            assert_eq!(core.handler().retrieval_index().len(), n);
+            assert_eq!(core.handler_mut().retrieval_index().len(), n);
         }
         {
-            let handler = DurableHandler::open_default(&path, &key).unwrap();
+            let mut handler = DurableHandler::open_default(&path, &key).unwrap();
             assert_eq!(handler.retrieval_index().len(), n);
             let mut request = crate::retrieval::RetrievalSearchRequest::new("garden gate");
             request.limit = 128;
@@ -3058,6 +3084,45 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(reply.opcode, Opcode::Error);
-        assert_eq!(core.handler().retrieval_index().len(), 1);
+        assert_eq!(core.handler_mut().retrieval_index().len(), 1);
+    }
+
+    #[test]
+    fn durable_reopen_defers_retrieval_load_until_first_use() {
+        let path = temp_path("retrieval-lazy");
+        let key = [7u8; 32];
+        let doc = retrieval_doc(
+            "memory",
+            "note:u-1",
+            "u-1",
+            "notes",
+            "note",
+            1_700_000_000_000,
+            "Garden gate",
+            "the garden gate code",
+        );
+        let lines = vec![doc.to_json_line()];
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 61);
+            let (session, token) = hello(&mut core);
+            let body = crate::retrieval_wire::encode_retrieval_import(&lines).unwrap();
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    2,
+                    authenticated_body(session, &token, &body),
+                ))
+                .unwrap();
+            assert_eq!(reply.opcode, Opcode::Result);
+        }
+        let mut handler = DurableHandler::open_default(&path, &key).unwrap();
+        assert!(
+            !handler.retrieval_loaded(),
+            "reopen must not rebuild the retrieval index at open"
+        );
+        assert_eq!(handler.retrieval_index().len(), 1);
+        assert!(handler.retrieval_loaded(), "first use builds the index once");
+        let _ = fs::remove_file(&path);
     }
 }
