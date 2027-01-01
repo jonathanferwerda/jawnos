@@ -129,6 +129,7 @@ Slices:
 
 - **H1 Build, verify and stage a J update image** — ready now, no slice 1 dependency; built (see below).
 - **H2 Warm handoff to the new kernel** — kexec-lite; depends on slice 1 and storage.
+- **H2a Handoff block format** — child of H2; built (see below).
 - **H3 Live core swap with state transfer, ABI check and rollback** — depends on H2.
 - **H4 Services reconnect and the one-command reload trigger** — depends on H2/H3.
 
@@ -144,6 +145,15 @@ Slices:
 - **Tests:** `t/2350-j-kernel-reload-stage.t` claims the crate and script and runs the crate tests, the runner's stage/verify/refusal cases and the Rust cross-check.
 
 Exit: `perl scripts/j_kernel_reload.pl --stage` builds the J kernel image, stages it into a verified A/B slot descriptor, refuses corrupted or oversized images, and `cargo test -p j-reload` plus `t/2350-j-kernel-reload-stage.t` pass.
+
+<a id="hot-reload-h2a"></a>
+### Hot reload H2a — Handoff block format
+
+**Estimate:** 1w
+
+**Status:** built 2026-12-31 — `kernel/crates/j-handoff` (no_std, no dependencies, allocation-free): the handoff block is a fixed 128-byte header followed by `memmap_count` fixed 32-byte memory-map entries. The header carries the `JHANDOF1` magic, format version 1, a 32-bit state-layout ABI version, the 64-bit build id, the entry count and whole-block length, the state-partition block-device descriptor (`StateDescriptor`: A/B slot, block count, journal id), console kind/baud, build flags, a 32-byte build tag and an FNV-1a 32 header checksum over bytes 0..124. `encode`/`decode`/`entry` work over caller-owned buffers with bounds checks; entries carry base, non-zero length and kind and must not overflow u64 or cross the 52-bit `MAX_PHYS_ADDR`; at most 64 entries. `check_compatibility`/`is_compatible` refuse a mismatched state-layout ABI (`JHANDOFF_ABI_MISMATCH`) or build id (`JHANDOFF_BUILD_ID_MISMATCH`). The bounded `HandoffError` covers buffer too small, bad magic/version/length/checksum/slot/console/build tag/kind, too many entries, overflow and entry out of bounds. Tests: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-handoff` (6 host tests: round trip, buffer too small, entry bounds/overflow, bad magic/version/checksum/length, build-id/ABI mismatch, bad slot/console/tag/kind) and `t/2357-j-handoff-block.t`.
+
+Exit: `cargo test -p j-handoff --offline` passes and `t/2357-j-handoff-block.t` passes.
 
 ### Slice 0 — Boot skeleton in QEMU
 

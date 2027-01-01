@@ -1,0 +1,10 @@
+[package]
+name = "j-handoff"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J kernel hot reload H2a: the handoff block format (header, memory map, state descriptor)"
+
+[lib]
+name = "j_handoff"
+crate-type = ["rlib"]
