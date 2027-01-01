@@ -44,10 +44,12 @@ function packagesBind() {
 	});
 	window_box.on('click', '#packages_file_go', function() { packagesFile(); });
 	window_box.on('click', '.packages_remove', function() {
-		packagesRemove($(this).attr('data-name'));
+		var button = $(this);
+		packagesRemove(button.attr('data-name'), button);
 	});
 	window_box.on('click', '.packages_purge', function() {
-		packagesPurge($(this).attr('data-name'));
+		var button = $(this);
+		packagesPurge(button.attr('data-name'), button);
 	});
 }
 
@@ -313,19 +315,19 @@ function packagesInstall(name) {
 	});
 }
 
-function packagesRemove(name) {
+function packagesRemove(name, button) {
 	if (!packagesWriteAllowed()) { return; }
 	if (!name) { return; }
-	jawnosConfirm(jawnosT('Remove this package now?') + ' ' + name, function() {
+	jawnosArmDelete(button, function() {
 		packagesNote(jawnosT('Removing...'));
 		packagesPost('/manager/packages/remove', { confirm: 1, name: name });
 	});
 }
 
-function packagesPurge(name) {
+function packagesPurge(name, button) {
 	if (!packagesWriteAllowed()) { return; }
 	if (!name) { return; }
-	jawnosConfirm(jawnosT('Purge this package and its configuration now?') + ' ' + name, function() {
+	jawnosArmDelete(button, function() {
 		packagesNote(jawnosT('Purging...'));
 		packagesPost('/manager/packages/purge', { confirm: 1, name: name });
 	});

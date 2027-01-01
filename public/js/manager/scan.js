@@ -228,7 +228,7 @@ function jawnScanRender(win) {
 		var drop = $('<button class="scan_drop" title="' + jawnosT('Discard') + '">&times;</button>');
 		drop.on('click', function (e) {
 			e.stopPropagation();
-			jawnScanDiscard(item, w);
+			jawnScanDiscard(item, w, drop);
 		});
 		card.toggleClass('selected', !!st.selected[item.file_uuid]);
 		card.append(check).append(jawnScanMedia(item)).append(meta).append(drop);
@@ -398,9 +398,9 @@ function jawnScanFile(win) {
 	});
 }
 
-function jawnScanDiscard(item, win) {
+function jawnScanDiscard(item, win, button) {
 	var w = scanWindowResolve(win);
-	jawnosConfirm(jawnosT('Throw this scan away?'), function () { jawnScanDiscardNow(item, w); });
+	jawnosArmDelete(button, function () { jawnScanDiscardNow(item, w); });
 }
 
 function jawnScanDiscardNow(item, win) {

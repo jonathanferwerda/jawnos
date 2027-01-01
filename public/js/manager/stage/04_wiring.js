@@ -45,7 +45,7 @@ $(document).on('click', '.stage_scene_edit', function () {
 $(document).on('click', '.stage_scene_delete', function () {
 	stageWindowBind(this);
 	var row = $(this).closest('.stage_scene');
-	stageDelete('scene', row.attr('data-scene'), row.attr('data-room'));
+	stageDelete('scene', row.attr('data-scene'), row.attr('data-room'), this);
 });
 
 $(document).on('click', '.stage_device_edit', function () {
@@ -63,7 +63,7 @@ $(document).on('click', '.stage_device_command', function () {
 $(document).on('click', '.stage_device_delete', function () {
 	stageWindowBind(this);
 	var row = $(this).closest('.stage_device');
-	stageDelete('device', row.attr('data-device'), row.attr('data-room'));
+	stageDelete('device', row.attr('data-device'), row.attr('data-room'), this);
 });
 
 $(document).on('change', '.stage_step_type', function () {

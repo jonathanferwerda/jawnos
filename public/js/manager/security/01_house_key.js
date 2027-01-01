@@ -259,8 +259,9 @@
 	});
 
 	$(document).on('click', '.passkey_remove', function () {
-		var id = $(this).attr('id');
-		jawnosConfirm('Remove this passkey from the house?', function () {
+		var button = $(this);
+		var id = button.attr('id');
+		jawnosArmDelete(button, function () {
 			$.post('/manager/webauthn/remove', { id: id }, function (r) {
 				if (!r || !r.ok) { jawnosAlertText((r && r.error) || 'could not remove'); return; }
 				securityRefresh();

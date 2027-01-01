@@ -109,11 +109,10 @@ function stageCommandDevice(device, room, win) {
 	});
 }
 
-function stageDelete(kind, name, room, win) {
-	var w = stageWindowBind(win);
-	var question = (kind === 'scene') ? stageT('Delete this scene?') : stageT('Delete this device?');
-	// The same house question as the rest of the program: OK deletes, Cancel keeps it.
-	jawnosConfirm(question, function () {
+function stageDelete(kind, name, room, button) {
+	var w = stageWindowBind(button);
+	// the delete arms its own button red; the second press is the confirm
+	jawnosArmDelete(button, function () {
 		$.ajax({
 			url: '/manager/stage/delete',
 			type: 'POST',
@@ -138,9 +137,10 @@ function stageDelete(kind, name, room, win) {
 // Last run's Delete run: one run, tombstoned like a scene or a device.
 $(document).on('click', '.stage_run_delete', function() {
 	var w = stageWindowBind(this);
-	var uuid = String($(this).attr('data-uuid') || '');
+	var button = $(this);
+	var uuid = String(button.attr('data-uuid') || '');
 	if (!uuid) { return; }
-	jawnosConfirm(stageT('Delete this run?'), function() {
+	jawnosArmDelete(button, function() {
 		$.ajax({
 			url: '/manager/stage/delete',
 			type: 'POST',
