@@ -516,6 +516,20 @@ windows redraw on damage; the suite passes.
 
 Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-display` passes and `t/2361-j-display-mode.t` passes.
 
+### Parallel slice — Input event queue and keymap crate (5b)
+
+**Estimate:** 1w
+
+**Status:** built 2027-01-01 — `kernel/crates/j-input` (no_std, no dependencies, allocation-free): `InputQueue` is a bounded FIFO of 64 `InputEvent`s (key press/release with keycode, pointer motion dx/dy, pointer button, wheel on a vertical/horizontal axis, `Sync` report boundary); a push while full drops the event, increments `dropped()` and returns `QueueFull`, `pop` refuses `Empty`, `iter()` walks FIFO order and `clear()` empties the queue. The read seam is capability-gated: `open_owner(token)` registers the input/compositor token (`OP_READ | OP_INJECT | OP_GRANT`); `attenuate` delegates an attenuated token clipped to `OP_READ`/`OP_INJECT` (never `OP_GRANT`); `inject` needs `OP_INJECT` and `read` needs `OP_READ`, forged/unknown/zero tokens are refused with `CapabilityDenied`, and `revoke` withdraws a token (bounded 8-slot cap table). `Keymap::pc_set1()` maps PC set-1 scancodes (digits, letters, punctuation, space/tab/enter/backspace/escape) to ASCII with a US shift table and tracks shift/ctrl/alt state from modifier key events (`key_event`/`apply_event`), refusing unmapped scancodes with `UnknownKey`. `PointerState` accumulates motion clamped to the `width` x `height` extent without overflow, refuses out-of-extent absolute positions, keeps an 8-button mask and applies `PointerMotion`/`PointerButton` events while ignoring others. Host tests `cargo test --offline --manifest-path kernel/Cargo.toml -p j-input` (6 tests: queue order/wrap, overflow count, modifier+key translation, pointer clamp and buttons, read-vs-inject with wrong/forged tokens, attenuation/revoke/cap-table-full) and `t/2364-j-input-event.t`. Slice 5 integrates the queue and keymap between the input drivers (virtio-input, then USB HID) and the compositor input path.
+
+- **Queue:** bounded events with overflow count, FIFO order/wrap and the sync boundary.
+- **Keymap:** bounded PC set-1 table to ASCII plus shift/ctrl/alt state; unknown keys refused.
+- **Pointer:** clamped accumulation to a screen extent and an 8-button mask.
+- **Capability seam:** attenuated tokens with OP_READ/OP_INJECT; a read-only service cannot inject; wrong token/op refused.
+- **Tests:** `t/2364-j-input-event.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-input` passes and `t/2364-j-input-event.t` passes: event order/overflow, keymap/modifiers, pointer clamp and capability separation are covered.
+
 ### Parallel slice — Media DMA-ring and buffer-descriptor crate (6a)
 
 **Estimate:** 1w

@@ -1,0 +1,10 @@
+[package]
+name = "j-input"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J input parallel slice 5b: bounded input event queue, keymap and pointer state helpers"
+
+[lib]
+name = "j_input"
+crate-type = ["rlib"]
