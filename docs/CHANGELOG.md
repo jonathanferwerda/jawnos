@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8499 - jawn-web: revert the native-jQuery skip that crashes a fresh host with a stack overflow (job 00001165 partial)
 - v0.1.8498 - jawnql table-valued json_each + multi-source FROM for house views (job 00001172)
 - WIP jawnql json_each multi-source FROM for house views
 - v0.1.8497 - feat(j-kernel): J slice 1 mechanisms - memory, JPN scheduler, capability IPC, ELF loader (part 1)
