@@ -162,8 +162,7 @@ thermal + beam + DC/AC rules; a network is graph + flow.
 
 ## 5. Build slices
 
-The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Nothing here is
-built yet; they are proposed open work.
+The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 1 and 5 are built (5b pending); the rest are proposed open work.
 
 ### Slice 1 — Design app shell and shared project record
 
@@ -255,6 +254,7 @@ OBJ and GLB export from the same document deterministically.
 
 **Estimate:** 5d
 
+**Status:** 5a built — 5b panel pending. `lib/JawnOS/Domain/Design/Analysis.pm` is the kernel: quantities and units (kernel dimensions with SI factors, and the house unit names/aliases from `$gb::measures` and the Measures app through `Manager::measures_all`), named parameters with expressions (a formula cannot mix dimensions), the analysis registry with the nine general primitives and declared inputs/outputs/assumptions, derived records that are read-only and marked stale on an input change, the advisory rule runner (seven rules), variants (clone, set an input, compare as a delta table, keep or discard), the engineering summary sheet and its packet attachment, and one `POST /manager/design/kernel` dispatcher (`subs::design_kernel_handle`). Golden numbers live in `t/2329-design-analysis.t`. **5b** is the thin analysis panel `public/js/manager/design/04_analysis.js` (no JS formula mirror).
 - **Quantities/units:** a kernel quantity type (dimension + unit) with SI storage and the
   design's unit dropdown table; a formula cannot mix dimensions.
 - **Parameters and derived values:** named parameters with expressions; derived outputs carry

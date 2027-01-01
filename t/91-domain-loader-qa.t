@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Remote.pm
+# tests-for: lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Design/Analysis.pm
 # covers:    A domain helper exists for nobody until lib/JawnOS/Domain/Loader.pm maps it: the loader's %DOMAIN_MODULE is wh...
 
 use strict;
@@ -8,6 +8,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Find qw(find);
 use RepoSource;
 
 # A domain helper exists for nobody until lib/JawnOS/Domain/Loader.pm maps it:
@@ -59,8 +60,10 @@ while ($loader =~ /qw\(([^)]*)\)/g) {
 }
 
 my (%defined, %defined_in);
-for my $file (glob "$root/lib/JawnOS/Domain/*.pm") {
-	my ($rel) = $file =~ m{lib/(JawnOS/Domain/[^/]+\.pm)$};
+my @domain_pm;
+find({ wanted => sub { push @domain_pm, $File::Find::name if -f && /\.pm\z/ }, no_chdir => 1 }, "$root/lib/JawnOS/Domain");
+for my $file (sort @domain_pm) {
+	my ($rel) = $file =~ m{lib/(JawnOS/Domain/.+\.pm)$};
 	next unless $rel;
 	my $src = read_file($file);
 	while ($src =~ /^\s*sub\s+([A-Za-z_]\w*)\s*(?:\(|\{)/mg) {
