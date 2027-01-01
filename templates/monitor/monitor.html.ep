@@ -15,6 +15,8 @@
 #monitor .monitor_core .monitor_core_label { display: block; font-size: 14px; text-align: center; line-height: 15px; }
 #monitor .monitor_core_wide { flex: 1 1 100%; }
 #monitor .monitor_core_wide canvas { width: 100%; height: 60px; }
+#monitor .monitor_jpn { font-size: 15px; opacity: 0.82; margin: 5px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#monitor td.monitor_band { font-size: 15px; opacity: 0.88; }
 #monitor .monitor_mem { margin-top: 8px; }
 #monitor .monitor_mem canvas { display: block; width: 100%; height: 45px; }
 #monitor .monitor_list { flex: 1 1 auto; overflow: auto; }
@@ -99,11 +101,13 @@
 		<div class="monitor_graph_label">CPU <span id="monitor_cpu_total">&mdash;</span> &nbsp; MEM <span id="monitor_mem_pct">&mdash;</span></div>
 		<div class="monitor_cores" id="monitor_cores"></div>
 		<div class="monitor_mem"><canvas id="monitor_mem_canvas" height="45"></canvas></div>
+		<div class="monitor_jpn" id="monitor_jpn" aria-live="polite"></div>
 	</div>
 	<div class="monitor_list">
 		<table>
 			<thead>
 				<tr>
+					<th class="monitor_sort" data-key="jpn" hint="<%= &subs::ui('Sort by J priority band') %>">BAND</th>
 					<th class="monitor_sort" data-key="cpu" hint="<%= &subs::ui('Sort by CPU to find what is busy') %>" style="text-align:right;">CPU %</th>
 					<th class="monitor_sort" data-key="mem" hint="<%= &subs::ui('Sort by memory to find what is busy') %>" style="text-align:right;">MEM %</th>
 					<th class="monitor_sort" data-key="age" style="text-align:right;">AGE</th>
@@ -112,7 +116,7 @@
 				</tr>
 			</thead>
 			<tbody id="monitor_body">
-				<tr><td colspan="5">sampling&hellip;</td></tr>
+				<tr><td colspan="6">sampling&hellip;</td></tr>
 			</tbody>
 		</table>
 	</div>

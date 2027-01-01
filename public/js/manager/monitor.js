@@ -84,7 +84,36 @@ function monitorRemoteError(message) {
 	var text = monitorRemoteText(message || 'that machine did not answer');
 	monitorPrev = null;
 	monitorRemoteStatus(text);
-	$('#monitor_body').html('<tr><td colspan="5">' + $('<div>').text(text).html() + '</td></tr>');
+	$('#monitor_body').html('<tr><td colspan="6">' + $('<div>').text(text).html() + '</td></tr>');
+}
+
+// Per-band weighted load from the band table the server sends (job 00001162):
+// the weights come from the shared JPN policy, never a copy of the numbers here.
+function monitorRenderJpn(jpnInfo, rows) {
+	var bands = (jpnInfo && jpnInfo.bands) || [];
+	var sums = {};
+	bands.forEach(function(b) { sums[b.name] = { label: b.label || b.name, weighted: 0 }; });
+	var total = 0;
+	(rows || []).forEach(function(r) {
+		var weighted = Math.max(0, r.cpu) * Math.max(1, Number(r.weight || 1));
+		total += weighted;
+		if (sums[r.band]) { sums[r.band].weighted += weighted; }
+	});
+	var parts = bands.map(function(b) {
+		var s = sums[b.name] || { weighted: 0 };
+		var pct = total > 0 ? (s.weighted / total * 100) : 0;
+		return (b.label || b.name) + ' ' + pct.toFixed(0) + '%';
+	});
+	var leased = 0, decaying = 0;
+	(rows || []).forEach(function(r) {
+		if (r.lease_state === 'leased') { leased++; }
+		else if (r.lease_state === 'decaying') { decaying++; }
+	});
+	var text = 'JPN weighted load: ' + (parts.length ? parts.join(' \u00b7 ') : '\u2014')
+		+ ' | touch leases: ' + leased + ' leased, ' + decaying + ' decaying';
+	$('#monitor_jpn').text(text).attr('title',
+		'Weighted CPU share per J priority band (shared JPN policy; touch lease ' +
+		((jpnInfo && jpnInfo.touch_lease_ms) || 0) + ' ms, decay ' + ((jpnInfo && jpnInfo.decay_ms) || 0) + ' ms)');
 }
 
 function monitorPoll() {
@@ -114,10 +143,20 @@ function monitorPoll() {
 					if (dt > 0) { cpu = ((p.t - monitorPrev.map[p.p]) / d.clk) / dt * 100; }
 				}
 				var mem = d.mem_total ? (p.r * 4) / d.mem_total * 100 : 0;
-				rows.push({ cpu: cpu, mem: mem, age: (p.a === undefined ? -1 : p.a), pid: parseInt(p.p, 10), name: p.n || '' });
+				rows.push({
+					cpu: cpu, mem: mem, age: (p.a === undefined ? -1 : p.a), pid: parseInt(p.p, 10), name: p.n || '',
+					jpn: (p.jpn === undefined ? 99 : parseInt(p.jpn, 10)),
+					base_jpn: (p.base_jpn === undefined ? 99 : parseInt(p.base_jpn, 10)),
+					band: p.band || '', band_label: p.band_label || '',
+					weight: (p.weight === undefined ? 1 : Number(p.weight)),
+					nice: (p.nice === undefined ? null : Number(p.nice)),
+					cgroup_weight: (p.cgroup_weight === undefined ? null : Number(p.cgroup_weight)),
+					lease_state: p.lease_state || 'base', lease_remaining_ms: Number(p.lease_remaining_ms || 0)
+				});
 			});
 			var processCpuSum = rows.reduce(function(a, r) { return a + r.cpu; }, 0);
 			monitorRows = rows;
+			monitorRenderJpn(d.jpn || {}, rows);
 
 			// ---- CPU series: per core when /proc/stat is readable (desktop),
 			//      otherwise one aggregate line from the visible processes ----
@@ -326,7 +365,12 @@ function monitorRender() {
 	for (var i = 0; i < shown.length; i++) {
 		var r = shown[i];
 		var colour = r.cpu >= 25 ? ' style="color:#c0392b;font-weight:bold;"' : (r.cpu >= 5 ? ' style="color:#b9770e;"' : '');
+		var bandText = (r.band_label || r.band || '\u2014') + ' ' + r.jpn;
+		if (r.lease_state === 'leased') { bandText += ' \u00b7 lease ' + (Math.max(0, r.lease_remaining_ms) / 1000).toFixed(1) + 's'; }
+		else if (r.lease_state === 'decaying') { bandText += ' \u00b7 decay'; }
+		var bandTitle = 'nice ' + r.nice + ' \u00b7 cgroup cpu.weight ' + r.cgroup_weight + ' \u00b7 base JPN ' + r.base_jpn + ' \u00b7 ' + r.lease_state;
 		html += '<tr>'
+			+ '<td class="monitor_band" title="' + $('<div>').text(bandTitle).html() + '">' + $('<div>').text(bandText).html() + '</td>'
 			+ '<td style="text-align:right;"' + colour + '>' + r.cpu.toFixed(1) + '</td>'
 			+ '<td style="text-align:right;">' + r.mem.toFixed(1) + '</td>'
 			+ '<td style="text-align:right;">' + monitorFormatAge(r.age) + '</td>'
@@ -334,7 +378,7 @@ function monitorRender() {
 			+ '<td class="monitor_name">' + $('<div>').text(r.name).html() + '</td>'
 			+ '</tr>';
 	}
-	$('#monitor_body').html(html || '<tr><td colspan="5">no processes</td></tr>');
+	$('#monitor_body').html(html || '<tr><td colspan="6">no processes</td></tr>');
 }
 
 function monitorMarkHeaders() {
@@ -379,7 +423,7 @@ $(document).on('change', '#monitor_remote_machine', function() {
 $(document).on('click', '#monitor thead th.monitor_sort', function() {
 	var key = $(this).attr('data-key');
 	if (monitorSort.key === key) { monitorSort.dir = -monitorSort.dir; }
-	else { monitorSort.key = key; monitorSort.dir = (key === 'name' || key === 'pid' || key === 'age') ? 1 : -1; }
+	else { monitorSort.key = key; monitorSort.dir = (key === 'name' || key === 'pid' || key === 'age' || key === 'jpn') ? 1 : -1; }
 	monitorMarkHeaders();
 	monitorRender();
 });

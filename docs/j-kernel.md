@@ -173,6 +173,14 @@ Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-block -p j-fs
 
 Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-state` passes and `t/2346-j-state-journal.t` passes.
 
+### Parallel slice — JPN priority band userland mapping (9b)
+
+**Estimate:** 1w
+
+**Status:** built 2026-12-31 — the userland half of the J priority policy lives in `lib/JawnOS/Platform/Process.pm`: one shared JPN 0-99 table (Real-time 0-9, User touch 10-19, Visible 20-39, Agents 40-59, Batch 60-74, Deferred 75-84, Idle 85-99), band weights 8192/4096/2048/1024/512/256/128, a weight formula where grade 0 gets the full band weight and the last grade half (`base - floor(base * grade / (2 * (span - 1)))`), nice `-20 + floor(jpn * 39 / 99)` and cgroup `cpu.weight` equal to the band weight; `jpn_touch_lease_state` raises a touched process to the User touch band (10-19; Real-time stays Real-time), holds it to the lease deadline and decays linearly back to the base JPN over `decay_ms` (1000 ms). `lib/JawnOS/Domain/Process.pm` classifies a process (`process_jpn_class_for`), applies the lease/decay state (`process_jpn_for`, `process_jpn_annotate`, `process_jpn_lease_record`) and is mapped in `Domain/Loader.pm`. Process Monitor (`/manager/process_monitor/data`) annotates every process with its JPN, band, weight, nice/cgroup weight and lease state, and sends the band table and lease/decay timings; `public/js/manager/monitor.js` and `templates/monitor/monitor.html.ep` show the JPN weighted load line (CPU share weighted by each process's band weight), the sortable BAND column, the JPN and the touch-lease/decay state without duplicating the numbers; `perl/help/topics_mail.pl` describes them. `t/2347-jpn-userland.t` pins the band table, weight/nice/cgroup formulas, lease raise/decay and the payload/template/JS/help surface. Kernel slices 1 and 9 keep the same table in kernel code; this mapping consumes the one shared userland table.
+
+Exit: `perl scripts/tests_for.pl --staged --run` passes and `t/2347-jpn-userland.t` passes.
+
 ### Slice 2 — Storage mechanism and the seed filesystem
 
 **Estimate:** 6w

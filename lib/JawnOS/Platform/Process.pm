@@ -1214,4 +1214,145 @@ sub reset_cache {
 	return 1;
 }
 
+# ---- J priority numbers (JPN): the one shared userland policy -------------
+#
+# J slice 9 gives every thread a JPN 0-99 (band + grade) and a weighted fair
+# CPU share from the band weight; the kernel scheduler and this userland
+# mapping use the same table. These subs are the single source of the numbers:
+# the Domain mapping, Process Monitor's payload and its JavaScript all consume
+# them instead of carrying their own copy.
+#
+# Bands: Real-time 0-9, User touch 10-19, Visible 20-39, Agents 40-59,
+# Batch 60-74, Deferred 75-84, Idle 85-99. Grade 0 in a band (the lowest JPN)
+# gets the full band weight; the last grade gets half the band weight.
+# nice = -20 + floor(jpn * 39 / 99); cgroup cpu.weight is the band weight.
+# A touch lease raises the process into 10-19 (Real-time stays Real-time),
+# holds it to the deadline and decays linearly back to the base JPN over
+# JPN_DECAY_MS after the lease expires.
+our $JPN_TOUCH_LEASE_MS = 1_500;
+our $JPN_DECAY_MS = 1_000;
+our @JPN_BANDS = (
+	{ name => 'rt',       label => 'Real-time',  start => 0,  end => 9,  base_weight => 8192, priority => 0 },
+	{ name => 'touch',    label => 'User touch', start => 10, end => 19, base_weight => 4096, priority => 1 },
+	{ name => 'visible',  label => 'Visible',    start => 20, end => 39, base_weight => 2048, priority => 2 },
+	{ name => 'agents',   label => 'Agents',     start => 40, end => 59, base_weight => 1024, priority => 3 },
+	{ name => 'batch',    label => 'Batch',      start => 60, end => 74, base_weight => 512,  priority => 4 },
+	{ name => 'deferred', label => 'Deferred',   start => 75, end => 84, base_weight => 256,  priority => 5 },
+	{ name => 'idle',     label => 'Idle',       start => 85, end => 99, base_weight => 128,  priority => 6 },
+);
+our %JPN_CLASS_BASE = (
+	rt => 5, touch => 15, visible => 30, agents => 50,
+	batch => 68, deferred => 80, idle => 92,
+);
+
+sub jpn_policy {
+	return {
+		min => 0, max => 99,
+		bands => [ map { { %$_ } } @JPN_BANDS ],
+		class_base => { %JPN_CLASS_BASE },
+		touch_lease_ms => $JPN_TOUCH_LEASE_MS,
+		decay_ms => $JPN_DECAY_MS,
+	};
+}
+
+sub jpn_valid {
+	my ($jpn) = @_;
+	return 0 unless defined $jpn && !ref $jpn && $jpn =~ /^\d+$/;
+	return $jpn >= 0 && $jpn <= 99 ? 1 : 0;
+}
+
+sub jpn_band {
+	my ($jpn) = @_;
+	return undef unless &jpn_valid($jpn);
+	foreach my $band ( @JPN_BANDS ) {
+		return { %$band } if $jpn >= $band->{'start'} && $jpn <= $band->{'end'};
+	}
+	return undef;
+}
+
+sub jpn_band_name { my $band = &jpn_band($_[0]); return $band ? $band->{'name'} : undef }
+
+sub jpn_band_label { my $band = &jpn_band($_[0]); return $band ? $band->{'label'} : undef }
+
+sub jpn_class_base {
+	my ($class) = @_;
+	return undef unless defined $class && !ref $class && length $class;
+	return $JPN_CLASS_BASE{lc $class};
+}
+
+sub jpn_band_weight {
+	my ($jpn) = @_;
+	my $band = &jpn_band($jpn);
+	return undef unless $band;
+	my $span = $band->{'end'} - $band->{'start'} + 1;
+	my $grade = $jpn - $band->{'start'};
+	my $weight = $band->{'base_weight'} - int($band->{'base_weight'} * $grade / (2 * ($span - 1 || 1)));
+	return $weight < 1 ? 1 : $weight;
+}
+
+sub jpn_nice {
+	my ($jpn) = @_;
+	return undef unless &jpn_valid($jpn);
+	return -20 + int($jpn * 39 / 99);
+}
+
+sub jpn_cgroup_weight {
+	my ($jpn) = @_;
+	my $weight = &jpn_band_weight($jpn);
+	return undef unless defined $weight;
+	return 1 if $weight < 1;
+	return 10000 if $weight > 10000;
+	return $weight + 0;
+}
+
+sub jpn_touch_raise {
+	my ($base_jpn) = @_;
+	return undef unless &jpn_valid($base_jpn);
+	return $base_jpn + 0 if $base_jpn < 10;
+	my $raised = 10 + int($base_jpn * 10 / 100);
+	return $raised > 19 ? 19 : $raised;
+}
+
+sub jpn_touch_lease_state {
+	my ($base_jpn, $now_ms, $lease_until_ms, $opt) = @_;
+	return undef unless &jpn_valid($base_jpn);
+	$opt = {} unless ref $opt eq 'HASH';
+	my $decay_ms = defined $opt->{'decay_ms'} ? $opt->{'decay_ms'} + 0 : $JPN_DECAY_MS;
+	my $raised = &jpn_touch_raise($base_jpn);
+	my $state = 'base';
+	my $jpn = $base_jpn + 0;
+	my $remaining = 0;
+	if (defined $lease_until_ms && !ref $lease_until_ms && $lease_until_ms > 0) {
+		my $now = defined $now_ms ? $now_ms + 0 : 0;
+		my $gap = $base_jpn - $raised;
+		if ($now <= $lease_until_ms) {
+			$state = 'leased';
+			$remaining = $lease_until_ms - $now;
+			$jpn = $raised;
+		}
+		elsif ($gap > 0) {
+			my $elapsed = $now - $lease_until_ms;
+			if ($elapsed < $decay_ms) {
+				$state = 'decaying';
+				my $moved = int($gap * $elapsed / ($decay_ms > 0 ? $decay_ms : 1));
+				$jpn = $raised + $moved;
+				$jpn = $base_jpn if $jpn >= $base_jpn;
+			}
+		}
+	}
+	my $band = &jpn_band($jpn);
+	return {
+		base_jpn => $base_jpn + 0,
+		jpn => $jpn + 0,
+		raised_jpn => $raised + 0,
+		band => $band->{'name'},
+		band_label => $band->{'label'},
+		state => $state,
+		remaining_ms => $remaining + 0,
+		weight => &jpn_band_weight($jpn),
+		nice => &jpn_nice($jpn),
+		cgroup_weight => &jpn_cgroup_weight($jpn),
+	};
+}
+
 1;

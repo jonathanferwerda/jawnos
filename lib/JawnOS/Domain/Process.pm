@@ -824,4 +824,91 @@ sub subprocessor_reap {
 	return $report;
 }
 
+# ---- JPN userland mapping (parallel slice 9b) ----------------------------
+# One shared band table and weight formula live in JawnOS::Platform::Process;
+# this layer classifies a process, applies its touch lease/decay state and
+# hands Process Monitor the band, weight and lease facts to display.
+sub process_jpn_policy {
+	return JawnOS::Platform::Process::jpn_policy();
+}
+
+sub process_jpn_class_for {
+	my ($proc) = @_;
+	my $name = ref $proc eq 'HASH'
+		? ($proc->{'cmdline'} || $proc->{'comm'} || $proc->{'name'} || $proc->{'n'} || '')
+		: (defined $proc ? "$proc" : '');
+	$name =~ s/\s+$//;
+	return 'rt' if $name =~ /(?:^|\/)(?:jawn-audio|pipewire|pulseaudio)\b/i;
+	return 'deferred' if $name =~ /\b(?:maintenance|retention|compact|vacuum|audit|reindex)\b/i;
+	return 'idle' if $name =~ /\b(?:idle|kworker|ksoftirqd|watchdog)\b/i;
+	return 'agents' if $name =~ /(?:coding|guide|agent|model|llama|whisper|transcrib|coder)/i;
+	return 'batch' if $name =~ /\b(?:sync|backup|minion|worker|import|migration|scanner)\b/i;
+	return 'visible' if $name =~ /(?:^|\/)(?:jawnos-desktop|jawnos-compositor|jawnos-session|sway|jawn|teletype\.pl|Manager\.pl|Websocket\.pl|pen\.pl|Music\.pl|Alarm\.pl)\b/i;
+	return 'batch';
+}
+
+sub process_jpn_for {
+	my ($proc, $now_ms, $lease_until_ms) = @_;
+	my $class = &process_jpn_class_for($proc);
+	my $base = JawnOS::Platform::Process::jpn_class_base($class);
+	return undef unless defined $base;
+	my $state = JawnOS::Platform::Process::jpn_touch_lease_state($base, $now_ms, $lease_until_ms);
+	return undef unless ref $state eq 'HASH';
+	$state->{'class'} = $class;
+	return $state;
+}
+
+sub process_jpn_annotate {
+	my ($procs, $opt) = @_;
+	$procs = [] unless ref $procs eq 'ARRAY';
+	$opt = {} unless ref $opt eq 'HASH';
+	my $now = defined $opt->{'now_ms'} ? $opt->{'now_ms'} + 0 : int(time() * 1000);
+	my $leases = ref $opt->{'leases'} eq 'HASH' ? $opt->{'leases'} : {};
+	my $policy = &process_jpn_policy();
+	my %summary;
+	foreach my $band ( @{ $policy->{'bands'} || [] } ) {
+		$summary{$band->{'name'}} = { %$band, procs => 0, weight_sum => 0 };
+	}
+	my @out;
+	foreach my $proc ( @{$procs} ) {
+		next unless ref $proc eq 'HASH';
+		my $pid = $proc->{'p'};
+		my $lease_until = defined $pid && exists $leases->{$pid} ? $leases->{$pid} : undef;
+		my $state = &process_jpn_for($proc, $now, $lease_until);
+		next unless $state;
+		my %row = (
+			%$proc,
+			jpn => $state->{'jpn'}, base_jpn => $state->{'base_jpn'},
+			jpn_class => $state->{'class'}, band => $state->{'band'},
+			band_label => $state->{'band_label'}, weight => $state->{'weight'},
+			nice => $state->{'nice'}, cgroup_weight => $state->{'cgroup_weight'},
+			lease_state => $state->{'state'}, lease_remaining_ms => $state->{'remaining_ms'},
+		);
+		if (my $band = $summary{$state->{'band'}}) {
+			$band->{'procs'}++;
+			$band->{'weight_sum'} += $state->{'weight'};
+		}
+		push @out, \%row;
+	}
+	return {
+		procs => \@out,
+		bands => [ map { $summary{$_->{'name'}} } @{ $policy->{'bands'} || [] } ],
+		touch_lease_ms => $policy->{'touch_lease_ms'},
+		decay_ms => $policy->{'decay_ms'},
+	};
+}
+
+sub process_jpn_lease_record {
+	my ($leases, $pid, $lease_until_ms) = @_;
+	return {} unless ref $leases eq 'HASH';
+	return $leases unless defined $pid && $pid =~ /^\d+$/;
+	if (defined $lease_until_ms && !ref $lease_until_ms && $lease_until_ms > 0) {
+		$leases->{$pid} = $lease_until_ms + 0;
+	}
+	else {
+		delete $leases->{$pid};
+	}
+	return $leases;
+}
+
 1;

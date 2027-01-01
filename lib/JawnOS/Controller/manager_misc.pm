@@ -625,6 +625,23 @@ sub action_4950 {
 		}
 		push @procs, { p => $row->{'pid'}, pp => $row->{'ppid'}, t => ($row->{'utime'} + $row->{'stime'}), r => $row->{'rss'}, a => $age, n => $cmd };
 	}
+	# J priority numbers (parallel slice 9b): annotate every process with its
+	# band, weight and touch-lease/decay state from the one shared policy
+	# (JawnOS::Platform::Process through subs::process_jpn_annotate). The band
+	# table travels in the payload so the Monitor's JavaScript never carries
+	# its own copy of the numbers; touch leases come from the app setting the
+	# UI/compositor/session reporter writes (app=process_monitor,
+	# setting=jpn_touch_leases, JSON pid => lease_until_ms).
+	my $jpn_lease_raw = &subs::setting_grabber({ app => 'process_monitor', setting => 'jpn_touch_leases' }) || '';
+	my $jpn_leases = length $jpn_lease_raw ? eval { decode_json($jpn_lease_raw) } : {};
+	$jpn_leases = {} unless ref $jpn_leases eq 'HASH';
+	my $jpn_map = &subs::process_jpn_annotate(\@procs, { leases => $jpn_leases, now_ms => &subs::rightNow() });
+	@procs = @{ $jpn_map->{'procs'} || [] };
+	my $jpn_payload = {
+		bands => $jpn_map->{'bands'} || [],
+		touch_lease_ms => $jpn_map->{'touch_lease_ms'},
+		decay_ms => $jpn_map->{'decay_ms'},
+	};
 	# The Monitor's headline: what this machine is running and how it is doing.
 	# The battery comes through the shared sampler so a two-second poll does not
 	# spawn termux-battery-status each tick; everything else is read here.
@@ -651,7 +668,7 @@ sub action_4950 {
 		battery => &subs::battery_sample(),
 		latency => (eval { &subs::webui_latency_summary({}) } || { ok => 0 }),
 	};
-	$c->render(json => { at => &subs::rightNow(), clk => $clk, mem_total => $mem_total, mem_avail => $mem_avail, cpus => $cpus, procs => \@procs, health => $health });
+	$c->render(json => { at => &subs::rightNow(), clk => $clk, mem_total => $mem_total, mem_avail => $mem_avail, cpus => $cpus, procs => \@procs, health => $health, jpn => $jpn_payload });
 }
 
 # GET /manager/warehouse
