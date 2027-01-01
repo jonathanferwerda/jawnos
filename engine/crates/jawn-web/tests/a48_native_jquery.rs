@@ -1058,4 +1058,92 @@ mod jawnjs_core {
             )
         );
     }
+
+    #[test]
+    fn jawnjs_delegated_click_with_many_handlers_stays_within_budget() {
+        // Job 00001138: the Manager registers ~2k delegated click handlers
+        // (`$(document).on('click', selector, fn)`). Each one used to call
+        // `target.closest(selector)`, which re-parsed the selector on every
+        // ancestor (~20k parses per click, 1.5-1.8 s on the QA box). With a
+        // compiled selector cache and a parse-once closest, a click over 2001
+        // handlers is a single-digit-millisecond dispatch.
+        let mut html = String::from(
+            "<html><body><div id=\"wrap\"><section id=\"panel\"><button id=\"btn\" class=\"btn hit\">go</button></section></div><script>",
+        );
+        html.push_str("var fired = 0;\n");
+        html.push_str("for (var i = 0; i < 2000; i++) {\n");
+        html.push_str(
+            "  $(document).on('click', '.miss-' + i, function () { fired += 1000; });\n",
+        );
+        html.push_str("}\n");
+        html.push_str("$(document).on('click', '.hit', function () { fired += 1; });\n");
+        html.push_str("globalThis.__clickOnce = function () {\n");
+        html.push_str(
+            "  document.getElementById('btn').dispatchEvent(new Event('click', { bubbles: true }));\n",
+        );
+        html.push_str("  return fired;\n");
+        html.push_str("};\n");
+        html.push_str("</script></body></html>");
+        let mut page = Page::parse(&html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 1_000_000_000)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+
+        let mut best_us = u64::MAX;
+        for round in 0..3 {
+            let start = std::time::Instant::now();
+            let fired = page
+                .eval_with_dom(&mut *runtime, "globalThis.__clickOnce()")
+                .unwrap();
+            let elapsed = start.elapsed().as_micros() as u64;
+            best_us = best_us.min(elapsed);
+            assert_eq!(
+                fired,
+                JsValue::Number((round + 1) as f64),
+                "the matching delegated handler fired once per click"
+            );
+        }
+        eprintln!("job 00001138 delegated click: 2001 handlers, best_us={best_us}");
+        let budget_us = 250_000; // generous; before the fix the QA box saw 1.5-1.8 s per click
+        assert!(
+            best_us < budget_us,
+            "delegated click over 2001 handlers took {best_us} us (budget {budget_us} us); selectors are being re-parsed"
+        );
+    }
+
+    #[test]
+    fn jawnjs_delegated_stop_immediate_propagation_stops_later_grouped_handlers() {
+        // Grouping entries under one DOM listener must still let a handler stop
+        // the remaining entries on the same node, both for a native Event
+        // (sets _immediate) and for a jQuery.Event (sets
+        // isImmediatePropagationStopped).
+        let html = r#"<html><body>
+<div id="box"><button id="btn" class="hit">go</button></div>
+<script>
+  var log = [];
+  $('#box').on('click', '.hit', function (e) { log.push('a'); e.stopImmediatePropagation(); });
+  $('#box').on('click', '.hit', function () { log.push('b'); });
+  $('#btn')[0].dispatchEvent(new Event('click', { bubbles: true }));
+  log.push('/');
+  var qlog = [];
+  $('#box').on('qclick', '.hit', function (e) { qlog.push('q1'); e.stopImmediatePropagation(); });
+  $('#box').on('qclick', '.hit', function () { qlog.push('q2'); });
+  $('#btn').trigger($.Event('qclick', { bubbles: true }));
+  globalThis.__jq_stop_result = log.join(',') + '|' + qlog.join(',');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jq_stop_result").unwrap(),
+            JsValue::String("a,/|q1".to_string())
+        );
+    }
 }

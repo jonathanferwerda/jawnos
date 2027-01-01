@@ -15,7 +15,7 @@
 //!
 //! The A4.8.5 measurements are the remaining verification item.
 
-use crate::dom::{Dom, NodeId, DOCUMENT};
+use crate::dom::{compile_selector, Dom, NodeId, DOCUMENT};
 use crate::policy::JQueryPolicy;
 use crate::runtime::{JsError, JsRuntime, JsValue};
 
@@ -257,6 +257,74 @@ fn parse_ids(text: &str, what: &str) -> Result<Vec<NodeId>, JsError> {
     Ok(out)
 }
 
+/// Decode a JSON array of strings (`JSON.stringify` of the delegated selectors
+/// cached by the jQuery event group) without a serde dependency.
+fn parse_json_string_array(text: &str) -> Result<Vec<String>, JsError> {
+    let trimmed = text.trim();
+    if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
+        return Err(JsError::new("selectors must be a JSON string array"));
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    let end = chars.len() - 1;
+    let mut out = Vec::new();
+    let mut i = 1;
+    while i < end {
+        while i < end && (chars[i].is_whitespace() || chars[i] == ',') {
+            i += 1;
+        }
+        if i >= end {
+            break;
+        }
+        if chars[i] != '"' {
+            return Err(JsError::new("selectors must be a JSON string array"));
+        }
+        i += 1;
+        let mut value = String::new();
+        while i < end {
+            let ch = chars[i];
+            if ch == '"' {
+                i += 1;
+                break;
+            }
+            if ch == '\\' {
+                i += 1;
+                if i >= end {
+                    break;
+                }
+                let escape = chars[i];
+                i += 1;
+                match escape {
+                    '"' => value.push('"'),
+                    '\\' => value.push('\\'),
+                    '/' => value.push('/'),
+                    'b' => value.push('\u{0008}'),
+                    'f' => value.push('\u{000c}'),
+                    'n' => value.push('\n'),
+                    'r' => value.push('\r'),
+                    't' => value.push('\t'),
+                    'u' => {
+                        if i + 4 <= end {
+                            let hex: String = chars[i..i + 4].iter().collect();
+                            if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                                if let Some(ch) = char::from_u32(code) {
+                                    value.push(ch);
+                                }
+                            }
+                            i += 4;
+                        }
+                    }
+                    other => value.push(other),
+                }
+            } else {
+                value.push(ch);
+                i += 1;
+            }
+        }
+        out.push(value);
+    }
+    Ok(out)
+}
+
 fn push_unique(out: &mut Vec<NodeId>, id: NodeId) {
     if !out.contains(&id) {
         out.push(id);
@@ -306,9 +374,12 @@ pub(super) fn install_jquery_bindings(
         if selector.trim().is_empty() || root >= dom.len() {
             return Ok(JsValue::String("[]".to_string()));
         }
+        let Some(parsed) = compile_selector(&selector) else {
+            return Ok(JsValue::String("[]".to_string()));
+        };
         let mut out = Vec::new();
         for node in dom.descendants(root) {
-            if dom.is_element(node) && dom.matches(node, &selector) {
+            if dom.is_element(node) && dom.matches_compiled(node, &parsed) {
                 push_unique(&mut out, node);
             }
         }
@@ -320,9 +391,11 @@ pub(super) fn install_jquery_bindings(
         let selector = arg_str(args, 1, "selector")?;
         let mut out = Vec::new();
         if !selector.trim().is_empty() {
-            for id in ids {
-                if valid_node(dom, id) && dom.is_element(id) && dom.matches(id, &selector) {
-                    push_unique(&mut out, id);
+            if let Some(parsed) = compile_selector(&selector) {
+                for id in ids {
+                    if valid_node(dom, id) && dom.is_element(id) && dom.matches_compiled(id, &parsed) {
+                        push_unique(&mut out, id);
+                    }
                 }
             }
         }
@@ -335,9 +408,12 @@ pub(super) fn install_jquery_bindings(
         if selector.trim().is_empty() {
             return Ok(JsValue::Bool(false));
         }
-        let matched = ids
-            .into_iter()
-            .any(|id| valid_node(dom, id) && dom.is_element(id) && dom.matches(id, &selector));
+        let Some(parsed) = compile_selector(&selector) else {
+            return Ok(JsValue::Bool(false));
+        };
+        let matched = ids.into_iter().any(|id| {
+            valid_node(dom, id) && dom.is_element(id) && dom.matches_compiled(id, &parsed)
+        });
         Ok(JsValue::Bool(matched))
     });
 
@@ -346,14 +422,16 @@ pub(super) fn install_jquery_bindings(
         let selector = arg_str(args, 1, "selector")?;
         let mut out = Vec::new();
         if !selector.trim().is_empty() {
-            for id in ids {
-                let mut current = if valid_node(dom, id) { Some(id) } else { None };
-                while let Some(node) = current {
-                    if dom.is_element(node) && dom.matches(node, &selector) {
-                        push_unique(&mut out, node);
-                        break;
+            if let Some(parsed) = compile_selector(&selector) {
+                for id in ids {
+                    let mut current = if valid_node(dom, id) { Some(id) } else { None };
+                    while let Some(node) = current {
+                        if dom.is_element(node) && dom.matches_compiled(node, &parsed) {
+                            push_unique(&mut out, node);
+                            break;
+                        }
+                        current = dom.parent(node);
                     }
-                    current = dom.parent(node);
                 }
             }
         }
@@ -364,13 +442,18 @@ pub(super) fn install_jquery_bindings(
         let ids = parse_ids(&arg_str(args, 0, "nodes")?, "nodes")?;
         let selector = arg_str(args, 1, "selector")?;
         let filter = !selector.trim().is_empty();
+        let parsed = if filter { compile_selector(&selector) } else { None };
         let mut out = Vec::new();
         for id in ids {
             if !valid_node(dom, id) {
                 continue;
             }
             for child in dom.element_children(id) {
-                if !filter || dom.matches(child, &selector) {
+                if !filter
+                    || parsed
+                        .as_ref()
+                        .map_or(false, |parsed| dom.matches_compiled(child, parsed))
+                {
                     push_unique(&mut out, child);
                 }
             }
@@ -382,6 +465,7 @@ pub(super) fn install_jquery_bindings(
         let ids = parse_ids(&arg_str(args, 0, "nodes")?, "nodes")?;
         let selector = arg_str(args, 1, "selector")?;
         let filter = !selector.trim().is_empty();
+        let parsed = if filter { compile_selector(&selector) } else { None };
         let mut out = Vec::new();
         for id in ids {
             if !valid_node(dom, id) {
@@ -392,7 +476,12 @@ pub(super) fn install_jquery_bindings(
                 if node == DOCUMENT {
                     break;
                 }
-                if dom.is_element(node) && (!filter || dom.matches(node, &selector)) {
+                if dom.is_element(node)
+                    && (!filter
+                        || parsed
+                            .as_ref()
+                            .map_or(false, |parsed| dom.matches_compiled(node, parsed)))
+                {
                     push_unique(&mut out, node);
                 }
                 current = dom.parent(node);
@@ -439,6 +528,56 @@ pub(super) fn install_jquery_bindings(
             }
         }
         Ok(JsValue::String(format!("{{{}}}", parts.join(","))))
+    });
+
+    // Batch delegated event matching (job 00001138): the Manager registers
+    // ~2k `$(document).on('click', selector, fn)` handlers. Evaluate every
+    // delegated selector of one (delegate node, event) in a single host call
+    // against the target's ancestor path, compiling each selector once from
+    // the per-thread cache, and return the matched node id (or -1) per entry
+    // in order. Matches the old `target.closest(selector)` plus
+    // `contains(delegate, matched)` pair: the walk stops before the delegate,
+    // so only strict descendants match.
+    jquery_host!(runtime, slot, "__jawn_jquery_delegate_matches", |dom, args| {
+        let delegate = arg_optional_id(args, 0, "delegate")?;
+        let target = arg_optional_id(args, 1, "target")?;
+        let selectors = parse_json_string_array(&arg_str(args, 2, "selectors")?)?;
+        let mut path: Vec<NodeId> = Vec::new();
+        if let (Some(delegate), Some(target)) = (delegate, target) {
+            if valid_node(dom, delegate) && valid_node(dom, target) {
+                let mut current = Some(target);
+                while let Some(node) = current {
+                    if node == delegate {
+                        break;
+                    }
+                    if node == DOCUMENT {
+                        // The delegate is not an ancestor of the target.
+                        path.clear();
+                        break;
+                    }
+                    if dom.is_element(node) {
+                        path.push(node);
+                    }
+                    current = dom.parent(node);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(selectors.len());
+        for selector in &selectors {
+            let mut matched: i64 = -1;
+            if !selector.trim().is_empty() {
+                if let Some(parsed) = compile_selector(selector) {
+                    for &node in &path {
+                        if dom.matches_compiled(node, &parsed) {
+                            matched = node as i64;
+                            break;
+                        }
+                    }
+                }
+            }
+            out.push(matched.to_string());
+        }
+        Ok(JsValue::String(format!("[{}]", out.join(","))))
     });
 
     runtime.eval(JQUERY_SHIM_JS)?;
@@ -846,6 +985,10 @@ pub const JQUERY_SHIM_JS: &str = r#"
 
   var dataStore = Object.create(null);
   var eventStore = Object.create(null);
+  // One DOM listener per (node, event type) runs all of its jQuery entries
+  // (job 00001138): a page with ~2k delegated handlers used to register ~2k
+  // separate DOM listeners and make one closest host call per handler.
+  var eventGroupStore = Object.create(null);
   var readyQueue = [];
   var readyFired = false;
   var readyHolds = 0;
@@ -2401,37 +2544,62 @@ pub const JQUERY_SHIM_JS: &str = r#"
     }
     return true;
   }
-  function addEvent(node, rawType, selector, data, fn, once) {
-    var parsed = parseEventName(rawType);
-    if (!parsed.type) return;
-    if (fn === false) fn = function () { return false; };
-    if (typeof fn !== 'function') return;
-    var key = 'n' + node._id;
-    if (!eventStore[key]) eventStore[key] = [];
-    var entryRef = {
-      type: parsed.type,
-      rawType: rawType,
-      namespaces: parsed.namespaces,
-      namespace: namespaceText(parsed.namespaces),
-      selector: selector || null,
-      data: data,
-      fn: fn,
-      wrapped: null
-    };
-    var handler = function (event) {
+  function eventGroupFor(node, type) {
+    var key = 'n' + node._id + '|' + type;
+    var group = eventGroupStore[key];
+    if (group) return group;
+    group = { node: node, type: type, dirty: true, entries: [], selectorsJson: '[]', listener: null };
+    group.listener = function (event) { runEventGroup(group, event); };
+    eventGroupStore[key] = group;
+    if (typeof node.addEventListener === 'function') {
+      node.addEventListener(type, group.listener, false);
+    }
+    return group;
+  }
+  function refreshEventGroup(group) {
+    var list = eventStore['n' + group.node._id] || [];
+    var entries = [];
+    var selectors = [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].type !== group.type) continue;
+      entries.push(list[i]);
+      selectors.push(list[i].selector || '');
+    }
+    group.entries = entries;
+    group.selectorsJson = JSON.stringify(selectors);
+    group.dirty = false;
+  }
+  function runEventGroup(group, event) {
+    if (group.dirty) refreshEventGroup(group);
+    // Snapshot like the DOM dispatch snapshot each per-entry listener used to
+    // get: an entry added during this event waits for the next one; a removed
+    // one still runs if it was present when the event started.
+    var entries = group.entries.slice();
+    if (!entries.length) return;
+    var node = group.node;
+    var target = event && event.target ? event.target : node;
+    var delegated = false;
+    for (var d = 0; d < entries.length; d++) {
+      if (entries[d].selector) { delegated = true; break; }
+    }
+    var matchedIds = null;
+    if (delegated) {
+      var raw = g.__jawn_jquery_delegate_matches(
+        node._id, isNode(target) ? target._id : -1, group.selectorsJson);
+      try { matchedIds = JSON.parse(String(raw || '[]')); } catch (error) { matchedIds = null; }
+    }
+    for (var i = 0; i < entries.length; i++) {
+      var entryRef = entries[i];
       if (event && event.__jawn_jq_ns && event.__jawn_jq_ns.length
-          && !namespacesMatch(entryRef.namespaces, event.__jawn_jq_ns)) return;
-      var target = event && event.target ? event.target : node;
+          && !namespacesMatch(entryRef.namespaces, event.__jawn_jq_ns)) continue;
       var matched = node;
       if (entryRef.selector) {
-        matched = null;
-        if (isNode(target) && typeof target.closest === 'function') {
-          try { matched = target.closest(entryRef.selector); } catch (error) { matched = null; }
-        }
-        if (!matched) return;
-        if (!g.__jawn_jquery_contains(node._id, matched._id)) return;
+        var matchedId = matchedIds && i < matchedIds.length ? matchedIds[i] : -1;
+        if (!(matchedId >= 0)) continue;
+        matched = g.__jawn_wrap(matchedId);
+        if (!isNode(matched)) continue;
       }
-      if (once) removeEvent(node, entryRef.rawType, entryRef.selector, entryRef.fn);
+      if (entryRef.once) removeEvent(node, entryRef.rawType, entryRef.selector, entryRef.fn);
       if (event && typeof event === 'object') {
         try { event.delegateTarget = node; } catch (error) {}
         try { if ((event.data === undefined || event.data === null) && entryRef.data !== undefined) event.data = entryRef.data; } catch (error) {}
@@ -2451,13 +2619,34 @@ pub const JQUERY_SHIM_JS: &str = r#"
         if (typeof event.preventDefault === 'function') event.preventDefault();
         if (typeof event.stopPropagation === 'function') event.stopPropagation();
       }
-      return result;
-    };
-    entryRef.wrapped = handler;
-    eventStore[key].push(entryRef);
-    if (typeof node.addEventListener === 'function') {
-      node.addEventListener(parsed.type, handler, false);
+      // stopImmediatePropagation() used to stop the remaining per-entry DOM
+      // listeners on this node; the grouped loop must honour it too. Native
+      // Events set _immediate; jQuery.Event sets isImmediatePropagationStopped.
+      if (event && (event._immediate
+          || (typeof event.isImmediatePropagationStopped === 'function'
+              && event.isImmediatePropagationStopped()))) break;
     }
+  }
+  function addEvent(node, rawType, selector, data, fn, once) {
+    var parsed = parseEventName(rawType);
+    if (!parsed.type) return;
+    if (fn === false) fn = function () { return false; };
+    if (typeof fn !== 'function') return;
+    var key = 'n' + node._id;
+    if (!eventStore[key]) eventStore[key] = [];
+    var entryRef = {
+      type: parsed.type,
+      rawType: rawType,
+      namespaces: parsed.namespaces,
+      namespace: namespaceText(parsed.namespaces),
+      selector: selector || null,
+      data: data,
+      fn: fn,
+      once: !!once
+    };
+    eventStore[key].push(entryRef);
+    var group = eventGroupFor(node, parsed.type);
+    group.dirty = true;
   }
   function removeEvent(node, rawType, selector, fn) {
     var key = 'n' + node._id;
@@ -2465,6 +2654,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
     if (!list) return;
     var parsed = parseEventName(rawType || '');
     var kept = [];
+    var affected = Object.create(null);
     for (var i = 0; i < list.length; i++) {
       var entry = list[i];
       var typeOk = !parsed.type || entry.type === parsed.type;
@@ -2473,26 +2663,47 @@ pub const JQUERY_SHIM_JS: &str = r#"
       var selectorOk = !selector || entry.selector === selector;
       var fnOk = !fn || entry.fn === fn;
       if (typeOk && nsOk && selectorOk && fnOk) {
-        if (typeof node.removeEventListener === 'function') {
-          node.removeEventListener(entry.type, entry.wrapped, false);
-        }
+        affected[entry.type] = true;
       } else {
         kept.push(entry);
       }
     }
     eventStore[key] = kept;
+    var types = Object.keys(affected);
+    for (var t = 0; t < types.length; t++) {
+      var type = types[t];
+      var group = eventGroupStore[key + '|' + type];
+      if (!group) continue;
+      var remaining = false;
+      for (var k = 0; k < kept.length; k++) {
+        if (kept[k].type === type) { remaining = true; break; }
+      }
+      if (remaining) {
+        group.dirty = true;
+      } else {
+        // No entries left for this node+type: detach the group listener so an
+        // input event with no jQuery handlers skips JS dispatch altogether.
+        if (typeof node.removeEventListener === 'function') {
+          node.removeEventListener(group.type, group.listener, false);
+        }
+        delete eventGroupStore[key + '|' + type];
+      }
+    }
   }
   function cleanNodeEvents(node, recurse) {
     if (!isNode(node)) return;
     var key = 'n' + node._id;
-    var list = eventStore[key];
-    if (list) {
-      for (var i = 0; i < list.length; i++) {
-        if (typeof node.removeEventListener === 'function') {
-          node.removeEventListener(list[i].type, list[i].wrapped, false);
-        }
+    eventStore[key] = [];
+    // Drop every group listener for this node (including empty ones left by `off`).
+    var prefix = key + '|';
+    var groupKeys = Object.keys(eventGroupStore);
+    for (var gi = 0; gi < groupKeys.length; gi++) {
+      if (groupKeys[gi].indexOf(prefix) !== 0) continue;
+      var group = eventGroupStore[groupKeys[gi]];
+      if (typeof node.removeEventListener === 'function') {
+        node.removeEventListener(group.type, group.listener, false);
       }
-      eventStore[key] = [];
+      delete eventGroupStore[groupKeys[gi]];
     }
     if (recurse) {
       var kids = node.children || [];
@@ -2505,6 +2716,11 @@ pub const JQUERY_SHIM_JS: &str = r#"
   globalThis.__jawn_dom_forget_node = function (id) {
     delete eventStore['n' + id];
     delete dataStore['n' + id];
+    var prefix = 'n' + id + '|';
+    var groupKeys = Object.keys(eventGroupStore);
+    for (var gi = 0; gi < groupKeys.length; gi++) {
+      if (groupKeys[gi].indexOf(prefix) === 0) delete eventGroupStore[groupKeys[gi]];
+    }
   };
   function addEvents(collection, types, selector, data, fn, once) {
     if (types && typeof types === 'object' && !(types instanceof JQ)) {

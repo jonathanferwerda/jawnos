@@ -14,7 +14,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::console_log::{ConsoleLevel, ConsoleLog};
-use crate::dom::{Dom, NodeId, NodeKind};
+use crate::dom::{compile_selector, Dom, NodeId, NodeKind};
 use crate::events::{Event, Modifiers};
 use crate::layout_api::LayoutBindings;
 use crate::policy::JQueryPolicy;
@@ -2612,9 +2612,12 @@ fn scoped_nodes(dom: &Dom, root: NodeId) -> Vec<NodeId> {
 }
 
 fn selector_nodes(dom: &Dom, root: NodeId, selector: &str) -> Vec<NodeId> {
+    let Some(parsed) = compile_selector(selector) else {
+        return Vec::new();
+    };
     scoped_nodes(dom, root)
         .into_iter()
-        .filter(|&node| dom.is_element(node) && dom.matches(node, selector))
+        .filter(|&node| dom.is_element(node) && dom.matches_compiled(node, &parsed))
         .collect()
 }
 
@@ -3065,9 +3068,14 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
     dom_host!(runtime, slot, "__jawn_dom_closest", |dom, args| {
         let node = arg_id(args, 0, "node")?;
         let selector = arg_str(args, 1, "selector")?;
+        // Compile the selector once and reuse the matcher on every ancestor
+        // (job 00001138: delegated click dispatch calls closest per handler).
+        let Some(parsed) = compile_selector(&selector) else {
+            return Ok(JsValue::Number(-1.0));
+        };
         let mut current = Some(node);
         while let Some(id) = current {
-            if dom.is_element(id) && dom.matches(id, &selector) {
+            if dom.is_element(id) && dom.matches_compiled(id, &parsed) {
                 return Ok(JsValue::Number(id as f64));
             }
             current = dom.parent(id);

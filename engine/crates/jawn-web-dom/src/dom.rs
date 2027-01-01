@@ -22,6 +22,36 @@ pub type NodeId = usize;
 /// The document root handle.
 pub const DOCUMENT: NodeId = 0;
 
+/// Compiled CSS selector cache for live-DOM matching. A Manager page registers
+/// ~2k delegated `$(document).on('click', selector, fn)` handlers and each
+/// click calls `closest(selector)` for every handler and ancestor; without a
+/// cache `Selector::parse` ran ~20k times per click (job 00001138).
+thread_local! {
+    static SELECTOR_CACHE: RefCell<HashMap<String, Option<Rc<Selector>>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Cap on distinct selector strings kept in the per-thread compiled cache.
+const SELECTOR_CACHE_LIMIT: usize = 4096;
+
+/// Parse a CSS selector once and reuse the compiled matcher from the
+/// per-thread cache, so repeated `matches`/`closest` calls over the same
+/// selector do not re-parse it.
+pub fn compile_selector(selector: &str) -> Option<Rc<Selector>> {
+    if let Some(cached) = SELECTOR_CACHE.with(|cache| cache.borrow().get(selector).cloned()) {
+        return cached;
+    }
+    let parsed = Selector::parse(selector).map(Rc::new);
+    SELECTOR_CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if map.len() >= SELECTOR_CACHE_LIMIT {
+            map.clear();
+        }
+        map.insert(selector.to_string(), parsed.clone());
+    });
+    parsed
+}
+
 /// A refused DOM operation (missing node, cycle, bad parent, ...).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DomError {
@@ -946,10 +976,29 @@ impl Dom {
     }
 
     pub fn matches(&self, id: NodeId, selector: &str) -> bool {
-        let Some(parsed) = Selector::parse(selector) else {
+        let Some(parsed) = compile_selector(selector) else {
             return false;
         };
         self.matches_selector(id, &parsed)
+    }
+
+    /// Match a node against an already-compiled selector without re-parsing.
+    pub fn matches_compiled(&self, id: NodeId, selector: &Selector) -> bool {
+        self.matches_selector(id, selector)
+    }
+
+    /// Nearest inclusive element ancestor of `id` matching `selector`,
+    /// compiling the selector once for the whole walk (job 00001138).
+    pub fn closest_matching(&self, id: NodeId, selector: &str) -> Option<NodeId> {
+        let parsed = compile_selector(selector)?;
+        let mut current = Some(id);
+        while let Some(node) = current {
+            if self.is_element(node) && self.matches_selector(node, &parsed) {
+                return Some(node);
+            }
+            current = self.parent(node);
+        }
+        None
     }
 
     fn matches_selector(&self, id: NodeId, selector: &Selector) -> bool {
@@ -2723,5 +2772,26 @@ mod tests {
         assert_eq!(merged.normalize(m), 2, "one merge and one empty removal");
         assert_eq!(merged.children(m).len(), 1);
         assert_eq!(merged.text_content(m), "one two");
+    }
+
+    #[test]
+    fn compiled_selectors_are_cached_and_closest_matches_ancestors() {
+        let dom = Dom::parse(
+            "<div id=\"outer\" class=\"wrap\"><section class=\"panel\"><button id=\"btn\" class=\"btn\">go</button></section></div>",
+        );
+        // The per-thread cache hands back the same compiled matcher for a
+        // repeated selector (job 00001138: closest re-parsed per ancestor).
+        let first = compile_selector("div.wrap .btn").expect("valid selector");
+        let second = compile_selector("div.wrap .btn").expect("cached selector");
+        assert!(Rc::ptr_eq(&first, &second), "compiled selector is cached");
+        assert!(compile_selector("div >").is_none());
+
+        let btn = dom.get_element_by_id("btn").unwrap();
+        let outer = dom.get_element_by_id("outer").unwrap();
+        assert!(dom.matches(btn, "div.wrap .btn"));
+        assert!(dom.matches_compiled(btn, &first));
+        assert_eq!(dom.closest_matching(btn, ".wrap"), Some(outer));
+        assert_eq!(dom.closest_matching(btn, ".missing"), None);
+        assert_eq!(dom.closest_matching(btn, "button"), Some(btn));
     }
 }
