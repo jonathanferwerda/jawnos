@@ -188,7 +188,9 @@ host's page with a **one-use citizen ticket** minted by the host:
 2. The guest opens `https://<host>:<port>/box_office/<uuid>?s=<secret>&next=<local path>`.
    `GET /box_office/:uuid` accepts the ticket, sets the citizen session and
    renders the redirect screen; for a citizen it sets `redirector` to
-   `$base_url . $next` instead of `$base_url . '/manager'`.
+   `$base_url . $next` instead of `$base_url . '/manager'`. A request that
+   already carried an approved session skips the redirect screen and gets a
+   direct redirect to the same destination (the access log still records it).
 3. `next` is checked **twice** — at the mint and again at the redirect — because
    the URL is the visitor's to edit.
 

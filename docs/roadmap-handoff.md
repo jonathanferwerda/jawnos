@@ -232,11 +232,17 @@ ignored.
 ## Gate / startup / login
 
 Done/known: ticket URL mints the session; the tablet gate stuck fixes landed;
-the redirect animation and logo work.
+the redirect animation and logo work. The already-signed-in landing now
+bypasses the box-office splash: when the browser holds an approved session, the
+ticket door answers a direct redirect to `/manager` (or the ticket's `next`
+path) after the usual ticket verification and access-log update
+(`lib/JawnOS/Controller/box_office_misc.pm` action_14382,
+`t/2346-login-fast-path.t`). Measured 0.660 ms average per held-session
+redirect over 500 calls in the test, against the splash's 350 ms client timer
+then redirect; a fresh sign-in still gets the logo splash and an invalid ticket
+still gets the denial page.
 
 Still to do:
-- **Bypass the login while keeping the view intact** — go straight to `/manager`
-  without the loading animation when a session is already held (target <1s).
 - **The padlock is a server-side gate now (P0, v0.1.802+).** Shadow logs what
   it would refuse; Enforce answers `423` and the locked page. The session-level
   work (P1/P2) below is what remains.

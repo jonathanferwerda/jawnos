@@ -233,6 +233,11 @@ sub action_14382 {
 	my $server_time = &subs::rightNow();
 	my $timestamp = $c->param('timestamp') || $server_time;
 	my ($db,$database) = &subs::database_grabber();
+	# A browser that already holds an approved session should not sit through
+	# the box-office splash again: the ticket still has to verify, but a fresh
+	# sign-in keeps the animation and a logged-in one goes straight on.
+	my $session_held = (($c->session('authentication') || '') eq 'approved') ? 1 : 0;
+	my $redirect;
 
 	my $base_host = $c->req->url->base->host;
 	my $public_host = &subs::public_origin_host();
@@ -370,19 +375,22 @@ sub action_14382 {
 				$js{'redirector'} = $base_url . ($next || '/manager');
 				$js{'debriefer'} = $ticket->{'debriefer'};
 				$js{'js'} = encode_json \%js;
-				$c->render(%js);
+				if ($session_held) { $redirect = $js{'redirector'} }
+				else { $c->render(%js); }
 			}
 			elsif ($ticket->{'privilege'} eq 'resident') {
 				$js{'debriefer'} = $ticket->{'debriefer'};
 				$js{'redirector'} = $base_url . '/store?app=' . $ticket->{'app'};
 				$js{'js'} = encode_json \%js;
-				$c->render(%js);
+				if ($session_held) { $redirect = $js{'redirector'} }
+				else { $c->render(%js); }
 			}
 			elsif ($ticket->{'privilege'} eq 'guest') {
 				$js{'redirector'} = $base_url . '/';
 			#	$js{'debriefer'} = $deb;
 				$js{'js'} = encode_json \%js;
-				$c->render(%js);
+				if ($session_held) { $redirect = $js{'redirector'} }
+				else { $c->render(%js); }
 			}
 		}
 	}
@@ -405,6 +413,9 @@ sub action_14382 {
 		$ticket->{'server_time'} = &subs::rightNow();
 		&subs::db_update('tickets', $ticket, { uuid => $ticket->{'uuid'} });
 	}
+	# The held-session redirect waits for the access-log update above, so a fast
+	# landing still records the visit and refreshes server_time.
+	return $c->redirect_to($redirect) if defined $redirect;
 }
 
 1;
