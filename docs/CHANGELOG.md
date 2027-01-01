@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8605 - docs: QA-box live re-test on v0.1.8599 — P2P panel replay clean, start-menu click→frame 3.44 s (job 00000989)
 - v0.1.8604 - feat(j-kernel): slice 4 ring-3 network service and minimal stack
 - v0.1.8603 - docs: house VPN engine and house DNS design notes Replace Tailscale with a house-built VPN engine: the protocol crate, the Tunnel signed-websocket relay plus direct UDP hole punching, the J kernel L3 interface, the Linux TUN daemon and Android VpnService client, and the Rust MagicDNS replacement (docs/home-vpn-engine.md, docs/house-dns.md). Records the inventory of what Tailscale carries today, what the house already owns (peer key signing, house CA, K_house wrap, Tunnel data plane, j-net/j-route/j-socket/j-vpn seams), the decisions (no own cipher, roster as control plane, no DERP reimplementation, mechanism only in the kernel) and the work packages on the job board under 00001313 (children 00001314, 00001315, 00001316, 00001317, 00001318, 00001320, 00001323, 00001324).
 - v0.1.8602 - crypto S5: explicit TLS listener group list with X25519MLKEM768 first
