@@ -4321,6 +4321,68 @@ mod tests {
     }
 
     #[test]
+    fn in_list_count_matches_scan_on_mixed_affinity_literals() {
+        let mut nums = Table::new(
+            "nums",
+            &["n", "label"],
+            vec![
+                vec![Value::Int(1), t("one")],
+                vec![Value::Int(2), t("two")],
+                // An unnormalized text cell in an INTEGER-affinity column:
+                // TEXT vs INTEGER rank makes it unequal on both paths.
+                vec![t("01"), t("text")],
+                vec![Value::Null, t("null")],
+                vec![Value::Int(1), t("dup")],
+            ],
+        )
+        .unwrap();
+        nums.set_column_affinities(vec![Affinity::Integer, Affinity::Text]);
+        // n IN ('1', '01', 1, NULL, '1'): INTEGER affinity coerces both text
+        // literals to Int(1) in the leaf comparison and in the seek key, the
+        // duplicate literal dedups and NULL never matches.
+        let eq_lit = |value: Value| bin(col(0), BinOp::Eq, lit(value));
+        let in_list = Expr::Binary(
+            Box::new(Expr::Binary(
+                Box::new(Expr::Binary(
+                    Box::new(Expr::Binary(
+                        Box::new(eq_lit(t("1"))),
+                        BinOp::Or,
+                        Box::new(eq_lit(t("01"))),
+                    )),
+                    BinOp::Or,
+                    Box::new(eq_lit(Value::Int(1))),
+                )),
+                BinOp::Or,
+                Box::new(eq_lit(Value::Null)),
+            )),
+            BinOp::Or,
+            Box::new(eq_lit(t("1"))),
+        );
+        let filter = Plan::Filter {
+            input: Box::new(Plan::Scan("nums".to_string())),
+            predicate: in_list,
+        };
+        let count_plan = Plan::AggregateRows {
+            input: Box::new(filter.clone()),
+            group_by: vec![],
+            aggregates: vec![AggArg {
+                func: "count".to_string(),
+                arg: None,
+            }],
+        };
+        // The exact seek-count shortcut (whole_scan_count) must agree with the
+        // generic per-row scan of the same predicate.
+        let scanned = execute(&filter, &[nums.clone()]).unwrap();
+        let counted = execute(&count_plan, &[nums]).unwrap();
+        assert_eq!(
+            counted,
+            vec![vec![Value::Int(scanned.len() as i64)]],
+            "the seek-count shortcut equals the scan count"
+        );
+        assert_eq!(scanned.len(), 2, "Int(1) twice; Text('01'), Int(2) and NULL do not match");
+    }
+
+    #[test]
     fn text_column_affinity_coerces_numeric_literal_like_sqlite() {
         let mut tbl = users();
         tbl.columns = vec![

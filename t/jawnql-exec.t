@@ -155,6 +155,7 @@ like($lib, qr/is_pure_in_list\(/, 'the exact pure IN-list count fast path is pin
 like($lib, qr/or_equality_conjunct_drives_seek/, 'the OR-equality conjunct seek test is pinned');
 like($lib, qr/in_list_conjuncts_intersect_and_subquery_in_seeks/, 'the IN-list intersection and subquery IN seek test is pinned');
 like($lib, qr/in_list_count_uses_the_exact_seek_subset/, 'the IN-list count seek test is pinned');
+like($lib, qr/in_list_count_matches_scan_on_mixed_affinity_literals/, 'the mixed-affinity/NULL/duplicate IN-list count exactness test is pinned');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_update_with_bindings\(/, 'UPDATE predicate bindings apply');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_delete_with_bindings\(/, 'DELETE predicate bindings apply');
 like(slurp("$crate/src/store_write.rs"), qr/update_and_delete_predicates_bind_parameters/, 'the DML predicate binding test is pinned');

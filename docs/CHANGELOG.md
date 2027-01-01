@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8601 - jawnql-exec: pin IN-list count shortcut exactness (mixed affinity, NULL, duplicates) (job 00001319)
 - v0.1.8600 - feat(j-kernel): ks5 VM runner scenario modes and --matrix
 - v0.1.8599 - jawnql differential oracle: round-2/round-3 sampled shapes in the dialect fixture and golden
 - v0.1.8598 - jawnql-exec: intersect IN-list seek conjuncts and seek IN (uncorrelated subquery) (job 00001279)
