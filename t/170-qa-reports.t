@@ -269,7 +269,7 @@ like( $loc_unit, qr/Environment=QA_ROOT=\/home\/jawn\/jawnos-qa/,
 like( $loc_unit, qr/ExecCondition=.*qa\/device_target\.pl/, 'it runs on the chosen machine only' );
 like( $loc_unit, qr/ExecStart=\/bin\/sh .*qa\/loc_nightly\.sh/, 'it starts the count' );
 like( $loc_unit, qr/ReadWritePaths=\/home\/jawn\/jawnos-qa/, 'and writes only the QA root' );
-like( $loc_timer, qr/OnCalendar=\*-\*-\* 02:30:00/, 'nightly at 02:30, before the build lane' );
+like( $loc_timer, qr/OnCalendar=\*-\*-\* 03:30:00 America\/Toronto/, 'nightly at 03:30 America/Toronto' );
 like( $loc_timer, qr/Unit=jawnos-qa-loc\.service/, 'the timer starts that service' );
 
 # --- the route the panel calls -----------------------------------------------

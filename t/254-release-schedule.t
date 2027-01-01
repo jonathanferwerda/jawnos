@@ -58,29 +58,33 @@ like(parsed('whenever')->{'error'}, qr/hourly, daily, weekly, monthly/,
 # --- the drop-in -------------------------------------------------------------
 # The timer's own OnCalendar is a list; the empty assignment resets it, so the
 # shipped weekly line never coexists with the chosen one.
+my $zone = ' ' . subs::qa_schedule_zone();
+like(subs::qa_schedule_zone(), qr{^[A-Za-z]+/[A-Za-z0-9_+\-]+$}, 'the house zone is an IANA name');
 my $body = subs::release_schedule_dropin_body('Fri *-*-15..21 06:30:00');
 like($body, qr/^OnCalendar=$/m, 'the drop-in resets the list first');
-like($body, qr/^OnCalendar=Fri \*-\*-15\.\.21 06:30:00$/m, 'and then carries the chosen line');
+like($body, qr/^OnCalendar=Fri \*-\*-15\.\.21 06:30:00\Q$zone\E$/m, 'and then carries the chosen line in house zone');
 like($body, qr/^\[Timer\]$/m, 'in a Timer section');
 
 # The candidate timer follows the chosen release time so the release runs
 # first on its day. A fixed time moves the daily candidate one hour later; an
-# hourly release moves it to the next minute.
-is(subs::release_testing_oncalendar('Mon 04:00:00'), '*-*-* 05:00:00',
+# hourly release moves it to the next minute; the house zone is kept.
+is(subs::release_testing_oncalendar('Mon 04:00:00'), "*-*-* 05:00:00$zone",
 	'the candidate follows the weekly release an hour later');
-is(subs::release_testing_oncalendar('Fri *-*-15..21 06:30:00'), '*-*-* 07:30:00',
+is(subs::release_testing_oncalendar('Fri *-*-15..21 06:30:00'), "*-*-* 07:30:00$zone",
 	'a custom weekly time moves the candidate too');
-is(subs::release_testing_oncalendar('*-*-15 04:00:00'), '*-*-* 05:00:00',
+is(subs::release_testing_oncalendar('*-*-15 04:00:00'), "*-*-* 05:00:00$zone",
 	'a monthly release keeps the daily candidate after it');
-is(subs::release_testing_oncalendar('2026-12-25 16:00:00'), '*-*-* 17:00:00',
+is(subs::release_testing_oncalendar('2026-12-25 16:00:00'), "*-*-* 17:00:00$zone",
 	'a fixed date uses the next hour');
-is(subs::release_testing_oncalendar('*-*-* *:15:00'), '*-*-* 05:16:00',
+is(subs::release_testing_oncalendar('*-*-* *:15:00'), "*-*-* 05:16:00$zone",
 	'an hourly release moves the candidate to the next minute');
-is(subs::release_testing_oncalendar('*-*-* 00/2:15:00'), '*-*-* 03:15:00',
+is(subs::release_testing_oncalendar('*-*-* 00/2:15:00'), "*-*-* 03:15:00$zone",
 	'an every-two-hours release keeps the candidate between releases');
+is(subs::release_testing_oncalendar('Mon 04:00:00 America/Toronto'), '*-*-* 05:00:00 America/Toronto',
+	'a zoned release line keeps its zone in the candidate');
 my $tbody = subs::release_testing_dropin_body('Fri *-*-15..21 06:30:00');
 like($tbody, qr/^OnCalendar=$/m, 'the candidate drop-in resets the list first');
-like($tbody, qr/^OnCalendar=\*-\*-\* 07:30:00$/m, 'and carries the daily line after the release');
+like($tbody, qr/^OnCalendar=\*-\*-\* 07:30:00\Q$zone\E$/m, 'and carries the daily line after the release');
 is(subs::release_testing_dropin_file(),
 	'/etc/systemd/system/jawnos-land-testing.timer.d/50-jawn-release-order.conf',
 	'beside the candidate timer');
@@ -94,7 +98,7 @@ is($dry->{'rows'}[0]{'path'}, '/etc/systemd/system/jawnos-land-promote.timer.d/5
 is($dry->{'rows'}[1]{'state'}, 'planned', 'and plans the candidate timer too');
 is($dry->{'rows'}[1]{'path'}, '/etc/systemd/system/jawnos-land-testing.timer.d/50-jawn-release-order.conf',
 	'with the candidate drop-in path');
-is($dry->{'rows'}[1]{'oncalendar'}, '*-*-* 05:00:00',
+is($dry->{'rows'}[1]{'oncalendar'}, "*-*-* 05:00:00$zone",
 	'and the candidate time after the release');
 
 my $stored;
@@ -106,7 +110,7 @@ my $save = subs::release_schedule_save('every third friday of the month at 06:30
 is($stored, 'Fri *-*-15..21 06:30:00', 'the canonical line is what is stored');
 is($save->{'state'}, 'retimed', 'the timer is restarted');
 is($save->{'retime_ok'}, 1, 'and reported retimed');
-is($save->{'candidate_oncalendar'}, '*-*-* 07:30:00', 'the candidate follows the saved release time');
+is($save->{'candidate_oncalendar'}, "*-*-* 07:30:00$zone", 'the candidate follows the saved release time');
 is($save->{'candidate_state'}, 'retimed', 'the candidate timer is restarted too');
 is($save->{'candidate_retime_ok'}, 1, 'and reported retimed');
 my $cmds = join("\n", map { join(' ', @$_) } @cmds);
@@ -219,6 +223,7 @@ make_path("$tmp/scripts/systemd");
 write_file("$tmp/scripts/systemd/jawnos-land-promote.timer", "[Timer]\nOnCalendar=Mon 04:00:00\n");
 my $state = subs::release_schedule_state({
 	repo => $tmp,
+	dropin => "$tmp/no-jawn-schedule.conf",
 	grabber => sub { '' },
 	runner => sub { return (1, 'not installed'); },
 });
@@ -265,7 +270,7 @@ like(read_file("$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm"),
 like(read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_configure2.pm"),
 	qr/release_now_anywhere\(/, 'the route forwards the request');
 my $timer = read_file("$FindBin::Bin/../scripts/systemd/jawnos-land-promote.timer");
-like($timer, qr/^OnCalendar=Mon 04:00:00$/m, 'the shipped timer is weekly by default');
+like($timer, qr/^OnCalendar=Mon 04:00:00 America\/Toronto$/m, 'the shipped timer is weekly in house zone');
 unlike($timer, qr/OnUnitActiveSec/, 'and no longer counts a relative week');
 like(read_file("$FindBin::Bin/../perl/help/topics_configure.pl"),
 	qr/Release schedule, below Nightly schedule/, 'the help topic explains it');

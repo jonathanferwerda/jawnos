@@ -123,7 +123,7 @@ sub comment_only($text) {
 }
 
 # --- tree: code execution, injection, auth, paths, secrets -----------------
-for my $hit ( grep_tree('eval\s+[\$@"\x27]', 'lib', 'perl') ) {
+for my $hit ( grep_tree('\beval\s+[\$@"\x27]', 'lib', 'perl') ) {
 	my ($path, $line, $text) = @{$hit};
 	finding('high', 'perl.eval.string', 'rce',
 		'string eval in the service layer', path => $path, line => $line,

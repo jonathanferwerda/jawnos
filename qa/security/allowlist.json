@@ -202,5 +202,11 @@
 		"path": "lib/JawnOS/Domain/Audio.pm",
 		"evidence": "$answer = eval { $command->($frame) };",
 		"reason": "The sound engine's frame sink runs a CODE-reference hook: ref $command eq 'CODE' is checked immediately above, so this block eval catches a handler dying and never evaluates a string. No request text becomes Perl code; the audit's perl.eval.command rule matches the eval { $command shape as well as a string eval."
+	},
+	{
+		"id": "tls.insecure",
+		"path": "lib/JawnOS/Domain/Sync.pm",
+		"evidence": "$ua->insecure(1) unless $verified;",
+		"reason": "The jawnql peer envelope client verifies the manager certificate with subs::peer_tls_verify first and only falls back to an unverified connection for a legacy self-signed peer; the peer request itself is signed and the envelope is authenticated. It mirrors the accepted Remote and House fallbacks."
 	}
 ]

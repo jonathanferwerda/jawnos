@@ -418,13 +418,14 @@ function releaseScheduleRender(r) {
 	var select = $('#release_schedule_select');
 	var time = $('#release_schedule_time');
 	if (!setting || document.activeElement === custom[0] || document.activeElement === time[0]) { return; }
-	var m = setting.match(/(\d{2}):(\d{2}):\d{2}\s*$/);
+	var m = setting.match(/(\d{2}):(\d{2}):\d{2}(?:\s+\S+\/\S+)?\s*$/);
 	if (m) { time.val(m[1] + ':' + m[2]); }
 	var kind = 'custom';
-	if (/^\*-\*-\* \*:\d{2}:\d{2}$/.test(setting)) { kind = 'hourly'; }
-	else if (/^\*-\*-\d{2} \d{2}:\d{2}:\d{2}$/.test(setting)) { kind = 'monthly'; }
-	else if (/^[A-Z][a-z]{2} \*-\*-\* \d{2}:\d{2}:\d{2}$/.test(setting)) { kind = 'weekly'; }
-	else if (/^\*-\*-\* \d{2}:\d{2}:\d{2}$/.test(setting)) { kind = 'daily'; }
+	var z = '(?:\\s+\\S+\\/\\S+)?';
+	if (new RegExp('^\\*\\-\\*\\-\\* \\*:\\d{2}:\\d{2}' + z + '$').test(setting)) { kind = 'hourly'; }
+	else if (new RegExp('^\\*\\-\\*\\-\\d{2} \\d{2}:\\d{2}:\\d{2}' + z + '$').test(setting)) { kind = 'monthly'; }
+	else if (new RegExp('^[A-Z][a-z]{2} \\*\\-\\*\\-\\* \\d{2}:\\d{2}:\\d{2}' + z + '$').test(setting)) { kind = 'weekly'; }
+	else if (new RegExp('^\\*\\-\\*\\-\\* \\d{2}:\\d{2}:\\d{2}' + z + '$').test(setting)) { kind = 'daily'; }
 	select.val(kind);
 	custom.toggle(kind === 'custom');
 	if (kind === 'custom') { custom.val(setting); }

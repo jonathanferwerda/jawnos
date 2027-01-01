@@ -2,8 +2,8 @@
 Description=Nightly JawnOS security audit
 
 [Timer]
-# 04:45, ahead of the suite (05:00).
-OnCalendar=*-*-* 04:45:00
+# 04:45 America/Toronto, after the 04:00 suite starts and before the 05:00 UX run.
+OnCalendar=*-*-* 04:45:00 America/Toronto
 Persistent=true
 RandomizedDelaySec=10m
 

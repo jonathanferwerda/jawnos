@@ -256,8 +256,8 @@ SKIP: {
 {
 	ok(-f "$qa/systemd/jawnos-qa-ux.service", 'the UX service exists');
 	ok(-f "$qa/systemd/jawnos-qa-ux.timer", 'the UX timer exists');
-	like(read_file("$qa/systemd/jawnos-qa-ux.timer"), qr/OnCalendar=.*05:30/,
-		'the UX timer does not ride the 04:00 job');
+	like(read_file("$qa/systemd/jawnos-qa-ux.timer"), qr/OnCalendar=.*05:00.*America\/Toronto/,
+		'the UX timer does not ride the 04:00 job and runs in house zone');
 	like(read_file("$qa/systemd/jawnos-qa-ux.service"), qr/qa\/ux\/run/,
 		'the service runs the UX runner');
 	ok(-f "$qa/ux/attempt.js", 'the CDP attempt exists');

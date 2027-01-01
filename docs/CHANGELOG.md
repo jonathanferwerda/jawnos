@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8489 - QA and landing schedules in America/Toronto house time (04:00-06:00 Eastern)
 - v0.1.8488 - J parallel slice 3d: virtio PCI capability parser (j-virtio-pci)
 - v0.1.8487 - Design slice 3: sketch ingestion, underlay calibration, deterministic trace and candidate geometry
 - v0.1.8486 - J kernel hot reload H1: build, verify and stage an update image (A/B slot)

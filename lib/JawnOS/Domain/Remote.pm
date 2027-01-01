@@ -2184,15 +2184,35 @@ sub qa_install_execute {
 # remotely over the signed remote-command rail (the target runs the identical
 # helper on itself). Neither writes outside those two files and one reload.
 
-# The three runs. `delay` is the only one that carries a randomized delay: the
-# suite is 20 minutes of route and database work and a jitter keeps two machines
-# from starting it in the same second. The UX and coding runs are left alone.
+# The three runs, all inside 04:00-06:00 Eastern house time. `delay` is the only
+# one that carries a randomized delay: the suite is 20 minutes of route and
+# database work and a jitter keeps two machines from starting it in the same
+# second. The UX and coding runs are left alone.
 sub qa_runs {
 	return (
-		{ key => 'suite',  setting => 'qa_night_time',  unit => 'jawnos-qa',        default => '05:00', delay => '5m' },
-		{ key => 'ux',     setting => 'qa_ux_time',     unit => 'jawnos-qa-ux',     default => '05:30', delay => '' },
-		{ key => 'coding', setting => 'qa_coding_time', unit => 'jawnos-qa-coding', default => '06:00', delay => '' },
+		{ key => 'suite',  setting => 'qa_night_time',  unit => 'jawnos-qa',        default => '04:00', delay => '5m' },
+		{ key => 'ux',     setting => 'qa_ux_time',     unit => 'jawnos-qa-ux',     default => '05:00', delay => '' },
+		{ key => 'coding', setting => 'qa_coding_time', unit => 'jawnos-qa-coding', default => '05:30', delay => '' },
 	);
+}
+
+# systemd reads an unzoned OnCalendar in the machine's local time, which is UTC
+# on some boxes, so the house time is spelled into every line the panel owns.
+sub qa_schedule_zone {
+	my $zone = eval { &subs::clock_zone_house() };
+	$zone = 'America/Toronto' unless defined $zone && $zone =~ m{^[A-Za-z]+/[A-Za-z0-9_+\-]+$};
+	return $zone;
+}
+
+# Append the house zone to an OnCalendar expression unless it already carries a
+# trailing IANA zone; a zoned expression is kept as it stands.
+sub qa_schedule_zoned {
+	my ($oncalendar) = @_;
+	return '' unless defined $oncalendar;
+	$oncalendar =~ s/^\s+|\s+$//g;
+	return '' unless length $oncalendar;
+	return $oncalendar if $oncalendar =~ m{\s+[A-Za-z][A-Za-z0-9_+\-]*/[A-Za-z0-9_+\-]+$};
+	return $oncalendar . ' ' . &qa_schedule_zone();
 }
 
 sub qa_run_lookup {
@@ -2334,10 +2354,14 @@ sub qa_dropin_body {
 	return '' unless $run;
 	my $clean = &qa_time_clean($time);
 	return '' unless length $clean;
+	my $zone = &qa_schedule_zone();
 	my $body = "# Written by JawnOS Configure -> Plat -> QA. The panel rewrites this\n"
 		. "# file when the time is changed there; edit the time in the panel.\n"
+		. "# systemd runs an unzoned OnCalendar in the machine's local time (UTC on\n"
+		. "# some boxes), so the line spells out the house zone.\n"
 		. "[Timer]\n"
-		. "OnCalendar=*-*-* $clean:00\n";
+		. "OnCalendar=\n"
+		. "OnCalendar=*-*-* $clean:00 $zone\n";
 	$body .= "RandomizedDelaySec=" . $run->{'delay'} . "\n" if $run->{'delay'};
 	return $body;
 }
@@ -2499,6 +2523,9 @@ sub release_schedule_parse {
 	$phrase =~ s/^\s+|\s+$//g;
 	$phrase =~ s/\s+/ /g;
 	my $spoken = $phrase;
+	my $zone = '';
+	if ($phrase =~ s{\s+([A-Za-z][A-Za-z0-9_+\-]*/[A-Za-z0-9_+\-]+)$}{}) { $zone = $1; }
+	$phrase =~ s/\s+$//g;
 
 	my ($hour, $minute) = (4, 0);
 	my $has_time = 0;
@@ -2517,7 +2544,9 @@ sub release_schedule_parse {
 	my $lower = lc $phrase;
 	my $clock = sprintf('%02d:%02d:00', $hour, $minute);
 	my $done = sub {
-		return { ok => 1, oncalendar => $_[0], phrase => $spoken };
+		my $cal = $_[0];
+		$cal .= ' ' . $zone if length $zone;
+		return { ok => 1, oncalendar => $cal, phrase => $spoken };
 	};
 
 	return $done->(sprintf('*-*-* *:%02d:00', $minute))
@@ -2592,6 +2621,7 @@ sub release_schedule_dropin_file {
 sub release_schedule_dropin_body {
 	my ($oncalendar) = @_;
 	$oncalendar = &release_schedule_read() unless defined $oncalendar && length $oncalendar;
+	$oncalendar = &qa_schedule_zoned($oncalendar);
 	return "# Written by JawnOS Configure -> Plat -> QA. The panel rewrites this\n"
 		. "# file when the release schedule is changed there; set it in the panel.\n"
 		. "[Timer]\n"
@@ -2608,27 +2638,32 @@ sub release_testing_oncalendar {
 	my ($oncalendar) = @_;
 	$oncalendar = &release_schedule_read() unless defined $oncalendar && length $oncalendar;
 	$oncalendar =~ s/^\s+|\s+$//g;
-	if ($oncalendar =~ /\*:(\d{2}):\d{2}\s*$/ || $oncalendar =~ /\b00\/1:(\d{2}):\d{2}\s*$/) {
+	my $zone = '';
+	if ($oncalendar =~ s{\s+([A-Za-z][A-Za-z0-9_+\-]*/[A-Za-z0-9_+\-]+)$}{}) { $zone = $1; }
+	$oncalendar =~ s/\s+$//g;
+	$zone = &qa_schedule_zone() unless length $zone;
+	my $tail = ' ' . $zone;
+	if ($oncalendar =~ /\*:(\d{2}):\d{2}$/ || $oncalendar =~ /\b00\/1:(\d{2}):\d{2}$/) {
 		my $minute = $1 + 0;
 		my $hour = 5;
 		$minute++;
 		if ($minute >= 60) { $minute = 0; $hour++ }
-		return sprintf('*-*-* %02d:%02d:00', $hour, $minute);
+		return sprintf('*-*-* %02d:%02d:00%s', $hour, $minute, $tail);
 	}
-	if ($oncalendar =~ /\b00\/(\d{1,2}):(\d{2}):\d{2}\s*$/) {
+	if ($oncalendar =~ /\b00\/(\d{1,2}):(\d{2}):\d{2}$/) {
 		my ($step, $minute) = ($1 + 0, $2 + 0);
 		my $hour = ($step + 1) % 24;
 		if ($hour == 0 || ($step > 0 && $hour % $step == 0)) {
 			$minute++;
 			if ($minute >= 60) { $minute = 0; $hour = ($hour + 1) % 24 }
 		}
-		return sprintf('*-*-* %02d:%02d:00', $hour, $minute);
+		return sprintf('*-*-* %02d:%02d:00%s', $hour, $minute, $tail);
 	}
-	if ($oncalendar =~ /(\d{1,2}):(\d{2}):\d{2}\s*$/) {
+	if ($oncalendar =~ /(\d{1,2}):(\d{2}):\d{2}$/) {
 		my ($hour, $minute) = ($1 + 0, $2 + 0);
-		return sprintf('*-*-* %02d:%02d:00', ($hour + 1) % 24, $minute);
+		return sprintf('*-*-* %02d:%02d:00%s', ($hour + 1) % 24, $minute, $tail);
 	}
-	return '*-*-* 05:00:00';
+	return "*-*-* 05:00:00$tail";
 }
 
 sub release_testing_dropin_file {
@@ -2637,7 +2672,7 @@ sub release_testing_dropin_file {
 
 sub release_testing_dropin_body {
 	my ($release_cal) = @_;
-	my $oncalendar = &release_testing_oncalendar($release_cal);
+	my $oncalendar = &qa_schedule_zoned(&release_testing_oncalendar($release_cal));
 	return "# Written by JawnOS Configure -> Plat -> QA. The panel rewrites this\n"
 		. "# file when the release schedule is changed there; set it in the panel.\n"
 		. "# The daily candidate runs after the release so the release promotes\n"
@@ -2652,6 +2687,7 @@ sub release_schedule_apply {
 	my $dry = $opts->{'dry_run'} ? 1 : 0;
 	my $run_cmd = $opts->{'runner'} || sub { &qa_command(@_) };
 	my $cal = $opts->{'oncalendar'} || &release_schedule_read($opts);
+	$cal = &qa_schedule_zoned($cal);
 	my @rows = (
 		{
 			unit => 'jawnos-land-promote',

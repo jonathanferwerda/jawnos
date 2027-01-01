@@ -144,9 +144,9 @@ sub read_coding_lanes {
 # no app can still answer with the same rules. Anything that is not 00:00-23:59
 # reads as the default: a bad row never becomes an unreadable timer.
 our %NIGHT_TIME_DEFAULT = (
-	qa_night_time  => '05:00',
-	qa_ux_time     => '05:30',
-	qa_coding_time => '06:00',
+	qa_night_time  => '04:00',
+	qa_ux_time     => '05:00',
+	qa_coding_time => '05:30',
 );
 
 sub night_time_default {

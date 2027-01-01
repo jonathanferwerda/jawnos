@@ -67,7 +67,7 @@ $store{'qa_night_time'}  = '04:15';
 $store{'qa_ux_time'}     = '05:45';
 $store{'qa_coding_time'} = 'not a time';
 my $times = subs::qa_times_read({ grabber => $grabber });
-is_deeply($times, { suite => '04:15', ux => '05:45', coding => '06:00' },
+is_deeply($times, { suite => '04:15', ux => '05:45', coding => '05:30' },
 	'a stored time round-trips, and a bad row falls back to the run default');
 
 my $one = subs::qa_time_save('suite', ' 4:07 ', { setter => $setter });
@@ -152,11 +152,18 @@ my $ux_run    = subs::qa_run_lookup('ux');
 is(subs::qa_dropin_file($suite_run), '/etc/systemd/system/jawnos-qa.timer.d/50-jawn-schedule.conf',
 	'the drop-in sits beside the timer unit');
 my $suite_body = subs::qa_dropin_body($suite_run, '3:05');
+my $zone = ' ' . subs::qa_schedule_zone();
+like(subs::qa_schedule_zone(), qr{^[A-Za-z]+/[A-Za-z0-9_+\-]+$}, 'the house zone is an IANA name');
 like($suite_body, qr/^\[Timer\]$/m, 'the drop-in is a timer drop-in');
-like($suite_body, qr/^OnCalendar=\*-\*-\* 03:05:00$/m, 'OnCalendar carries the saved time');
+like($suite_body, qr/^OnCalendar=$/m, 'the drop-in resets the timer list first');
+like($suite_body, qr/^OnCalendar=\*-\*-\* 03:05:00\Q$zone\E$/m, 'OnCalendar carries the saved time in house zone');
 like($suite_body, qr/^RandomizedDelaySec=5m$/m, 'the suite keeps a small randomized delay');
 my $ux_body = subs::qa_dropin_body($ux_run, '04:20');
-like($ux_body, qr/^OnCalendar=\*-\*-\* 04:20:00$/m, 'the UX drop-in carries its time');
+like($ux_body, qr/^OnCalendar=\*-\*-\* 04:20:00\Q$zone\E$/m, 'the UX drop-in carries its time in house zone');
+foreach my $r ( &subs::qa_runs() ) {
+	my ($h) = $r->{'default'} =~ /^(\d{2}):/;
+	ok($h >= 4 && $h <= 6, "the $r->{'key'} default is inside 04:00-06:00 Eastern");
+}
 unlike($ux_body, qr/RandomizedDelaySec/, 'only the suite gets a randomized delay');
 is(subs::qa_dropin_body($suite_run, '99:99'), '', 'no drop-in is written for an invalid time');
 
@@ -331,9 +338,9 @@ foreach my $sample ( '05:00', ' 5:07 ', '23:59', '24:00', '9:5', 'five', '' ) {
 	is(QaSetting::clamp_time($sample), subs::qa_time_clean($sample),
 		"QaSetting and the app agree on '$sample'");
 }
-is(QaSetting::night_time_default('qa_night_time'), '05:00', 'the suite default is 05:00');
-is(QaSetting::night_time_default('qa_ux_time'), '05:30', 'the UX default is 05:30');
-is(QaSetting::night_time_default('qa_coding_time'), '06:00', 'the coding default is 06:00');
+is(QaSetting::night_time_default('qa_night_time'), '04:00', 'the suite default is 04:00');
+is(QaSetting::night_time_default('qa_ux_time'), '05:00', 'the UX default is 05:00');
+is(QaSetting::night_time_default('qa_coding_time'), '05:30', 'the coding default is 05:30');
 
 my $sqlite3 = `command -v sqlite3 2>/dev/null`;
 chomp $sqlite3 if defined $sqlite3;
@@ -355,7 +362,7 @@ if ($sqlite3 && length $sqlite3) {
 		undef, '__president', 'qa_ux_model', 'computer', 'deepseek:deepseek-v4-pro', '2000');
 	$dbh->disconnect;
 	is(QaSetting::read_night_time($db, 'qa_night_time'), '02:45', 'a stored time reads back from the fenced copy');
-	is(QaSetting::read_night_time($db, 'qa_ux_time'), '05:30', 'a garbage row reads as the default');
+	is(QaSetting::read_night_time($db, 'qa_ux_time'), '05:00', 'a garbage row reads as the default');
 	is(QaSetting::read_ux_model($db), 'deepseek:deepseek-flash',
 		'the UX model reads back from the fenced copy, house row first');
 }

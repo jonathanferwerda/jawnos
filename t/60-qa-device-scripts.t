@@ -54,7 +54,7 @@ for my $script (qw(android/build.sh android/run.sh qemu/build.sh qemu/run.sh)) {
 	my $service = read_file("$qa/systemd/jawnos-qa-emulator.service");
 	my $timer   = read_file("$qa/systemd/jawnos-qa-emulator.timer");
 	like( $service, qr{ExecStart=/bin/sh \S+/qa/android/weekly\.sh}, 'the unit runs the weekly job' );
-	like( $timer, qr/OnCalendar=Sun \*-\*-\* 07:00:00/, 'Sunday 07:00, after the build and the coding night' );
+	like( $timer, qr/OnCalendar=Sun \*-\*-\* 07:00:00 America\/Toronto/, 'Sunday 07:00 America/Toronto, after the build and the coding night' );
 	unlike( $service, qr/device_target/, 'no device gate: it belongs where the AVD is' );
 	like( $service, qr/TimeoutStartSec=45min/, 'a booted AVD is given room' );
 }

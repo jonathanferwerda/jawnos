@@ -107,7 +107,7 @@ recorded as drift, not as a verdict. The verdict is the PID audit.
 
 The [installer package freshness](#installer-package-freshness-0345) check is
 not a layer either: it reads package metadata rather than running the app, and
-runs as its own unit at 03:45.
+runs as its own unit at 03:45 America/Toronto.
 
 ### l1 classification
 
@@ -309,7 +309,7 @@ The phone/tablet build needs JDK 17-21: AGP 8.7/Gradle 8.9 fail in
 `JdkImageTransform` on Java 26, which is the only JDK on the laptop until
 `jdk17-openjdk` was installed for this run. `qa/android/build.sh` prefers it.
 
-## l6 — UX (nightly, separate from the 05:00 job)
+## l6 — UX (nightly at 05:00 America/Toronto, separate from the 04:00 job)
 
 `qa/ux/run` reads the owner's **JawnOS**-category notes, newest first
 (`--limit N`, default: the Notes per night setting, 3), opens the live database with
@@ -348,7 +348,7 @@ the night sits in Configure -> Plat -> QA beside the other jobs. A child that
 dies before writing `ux-report.md` still files a `failed` report naming its
 exit, so a crash does not look like a quiet week.
 
-`queue.json` is the Coding night handoff: the 06:00 runner's `ux` lane reads it
+`queue.json` is the Coding night handoff: the 05:30 runner's `ux` lane reads it
 (`qa/coding_night/lib/CodingNight.pm`), works the entries in that queue one at
 a time, and offers a note again until its verdict passes. It is a queue,
 not a licence to edit blindly: each entry carries the note, its verdict and a
@@ -385,17 +385,17 @@ sudo systemctl enable --now jawnos-qa-ux.timer
 systemctl list-timers jawnos-qa-ux.timer
 ```
 
-It runs at 05:30 with a 15-minute random delay, not in the 05:00 l0-l2 job, so
+It runs at 05:00 America/Toronto with a 15-minute random delay, not in the 04:00 l0-l2 job, so
 a 20-minute UX run cannot hold the route/database layers. The service has the
 same second fence (`ProtectHome=read-only`, only `~/jawnos-qa` writable,
 loopback-only) and calls the runner with `--results ~/jawnos-qa/ux`. A missing
 `~/jawnos/.shots/ticket.txt` leaves the report on disk and only logs that the
 handbook filing was skipped.
 
-## Coding nightly (06:00)
+## Coding nightly (05:30 America/Toronto)
 
 `qa/coding_night/run.pl` is the one QA job that writes the house. It runs at
-06:00 on the machine chosen in Configure -> Plat -> QA (the service carries the
+05:30 America/Toronto on the machine chosen in Configure -> Plat -> QA (the service carries the
 same `qa/device_target.pl` ExecCondition, and the runner re-checks it, so a
 manual run on another machine is a skip).
 
@@ -508,7 +508,7 @@ JAWNOS_CODING_AGENT="/usr/bin/perl /home/jawn/jawnos/qa/coding_night/agent_stub.
 worktree/branch, and writes nothing (no lock file, fetch, worktree or report).
 One run at a time is held by `flock` on `~/jawnos-qa/.coding-night.lock`.
 
-### The 06:00 agent
+### The 05:30 agent
 
 `qa/coding_night/agent.pl` is the command to point the hook at once a Coding
 model is configured. It runs in the worktree and:
@@ -610,7 +610,7 @@ JAWNOS_NOTE_ID=demo JAWNOS_NOTE_TITLE="a note" JAWNOS_NOTE_TEXT="the task" \
 `__president/qa_coding_lanes` (Configure -> Plat -> QA, "What the coding night
 works on") is a comma list of `notes`, `ux`, `security` and `installers`, in
 that canonical order; the default is `notes`, which is the queue above. `ux`
-takes the notes the newest 05:30 UX run handed over in
+takes the notes the newest 05:00 UX run handed over in
 `$QA_ROOT/ux/queue.json`; `security` takes the new high findings in the newest
 `$QA_ROOT/reports/security/<stamp>/report.json`; `installers` takes the packages
 the newest installer report calls `missing`. Each report source is capped at
@@ -647,13 +647,13 @@ sudo systemctl enable --now jawnos-qa.timer
 systemctl list-timers jawnos-qa.timer
 ```
 
-It runs `l0,l1,l2` at 05:00 with a five-minute random delay, as `jawn`, with the
+It runs `l0,l1,l2` at 04:00 America/Toronto with a five-minute random delay, as `jawn`, with the
 repo read-only (`ProtectHome=read-only`, `ProtectSystem=strict`), only
 `~/jawnos-qa` writable, loopback-only networking, `MemoryMax=4G` and
 `CPUQuota=300%` (3 cores; 200% made `nproc` report 2 and `t/43`'s `--jobs=3`
 legitimately clamp). `qa/prune.pl --keep 14` runs first. UI (`l3`) is
 deliberately not in the nightly set while the JavaScript refactor is in flight.
-The UX loop (`l6`) has its own timer at 05:30 - do not add it to this unit, or a
+The UX loop (`l6`) has its own timer at 05:00 America/Toronto - do not add it to this unit, or a
 20-minute UX run can hold the route/database layers.
 
 When the run ends it publishes through `scripts/qa_report.pl --kind=suite`
@@ -665,7 +665,7 @@ report goes to the **QA root** the environment names (`JAWNOS_QA_ROOT`, then
 where Configure -> Plat -> QA reads; point `JAWNOS_QA_ROOT` at a scratch
 directory for a rehearsal that must not appear in the card.
 
-### Line count (02:30)
+### Line count (03:30 America/Toronto)
 
 `qa/loc_nightly.sh` runs `perl scripts/loc.pl --json` and publishes the run the
 way every other night does, so the size of the house is a trend in
@@ -736,7 +736,7 @@ so pid reuse cannot redirect a signal. `--dry-run` reports and kills nothing;
 either way the script exits 0 with one summary line. The timer runs hourly at a
 random offset of up to five minutes.
 
-### Security audit (04:45)
+### Security audit (04:45 America/Toronto)
 
 `scripts/security_audit.pl` reads the tree and the machine and fails on a new
 finding at or above high. It runs as its own unit in the same lane:
@@ -756,7 +756,7 @@ Configure -> Plat -> QA. Because it is not root, host probes that need root
 run; they cover command execution, injection, path traversal, TLS, secrets,
 firmware OTA and any console send that has gone back to a JS string.
 
-### Installer package freshness (03:45)
+### Installer package freshness (03:45 America/Toronto)
 
 `qa/installers/run.sh` answers the other half of "does the installer still
 work": not whether the app builds, but whether the **repositories still offer
@@ -848,9 +848,9 @@ working tree for a run before committing. Logs are in
 Every job writes `$QA_ROOT/reports/<kind>/<stamp>/report.json` and `status.txt`,
 and **Configure -> Plat -> QA -> Nightly reports** shows the last 14 days of
 them, newest first, one accordion per run and a table per section. The card
-carries every QA job that reports: the 05:00 suite (`reports/suite`, nightly; a
-Layers table and, when the budget pass ran, a Budgets table), the 05:30 UX loop
-(`reports/ux`, nightly; one row per note), the 06:00 coding night
+carries every QA job that reports: the 04:00 suite (`reports/suite`, nightly; a
+Layers table and, when the budget pass ran, a Budgets table), the 05:00 UX loop
+(`reports/ux`, nightly; one row per note), the 05:30 coding night
 (`reports/coding`, nightly; one row per item), the installer check
 (`reports/installers`, nightly), the security audit (`reports/security`,
 nightly), the line count (`reports/loc`, nightly), the weekly build
@@ -863,7 +863,7 @@ over the same signed rail readiness uses, so the list is the same from any
 machine - a laptop shows the QA box's own reports and nothing is copied into a
 database.
 
-### Weekly artefact build (Sunday 03:00)
+### Weekly artefact build (Sunday 03:00 America/Toronto)
 
 `qa/nightly_build.sh` (`jawnos-qa-build.timer`) builds the two artefacts a person
 would build by hand -- the QEMU image and the Android APK -- through the same
@@ -922,7 +922,7 @@ every machine that might be chosen; the unchosen ones still have the timer, they
 just skip their run.
 
 The nightly units. The Configure choice applies to the suite at
-**05:00**, the UX loop at **05:30**, and the coding night at **06:00**. The
+**05:00**, the UX loop at **05:00**, and the coding night at **05:30**, all America/Toronto house time. The
 installer package freshness at **03:45**
 and the two weekly units - the artefact build (`jawnos-qa-build.timer`, Sunday
 03:00) and the emulator run (`jawnos-qa-emulator.timer`, Sunday 07:00) -
@@ -931,7 +931,7 @@ is (a package manager reading its own repo lists; mkosi, qemu and a
 full JDK; an AVD and KVM), not on the machine that happens to run the
 route/database suite.
 
-### Weekly emulator run (Sunday 07:00)
+### Weekly emulator run (Sunday 07:00 America/Toronto)
 
 `qa/android/weekly.sh` (`jawnos-qa-emulator.timer`) builds the APK from the app
 repo's HEAD and then runs `qa/android/run.sh` on it - the same l4 checks a

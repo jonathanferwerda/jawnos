@@ -7,7 +7,7 @@ Description=JawnOS land promotion (weekly release by default)
 # daily, monthly or a phrase like "every third friday of the month". Persistent
 # catches a missed run up after a boot; `perl scripts/land_promote.pl --once`
 # releases by hand at any time.
-OnCalendar=Mon 04:00:00
+OnCalendar=Mon 04:00:00 America/Toronto
 Persistent=true
 Unit=jawnos-land-promote.service
 

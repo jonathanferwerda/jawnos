@@ -903,7 +903,7 @@ my $qa_unit = read_file("$root/qa/systemd/jawnos-qa.service");
 like($qa_unit, qr/ProtectHome=read-only/, 'the 04:00 QA unit keeps the read-only home');
 
 my $coding_timer = read_file("$root/qa/systemd/jawnos-qa-coding.timer");
-like($coding_timer, qr/OnCalendar=\*-\*-\* 06:00:00/, 'the timer is 06:00 daily');
+like($coding_timer, qr/OnCalendar=\*-\*-\* 05:30:00 America\/Toronto/, 'the timer is 05:30 America/Toronto daily');
 like($coding_timer, qr/Unit=jawnos-qa-coding\.service/, 'the timer drives the coding service');
 like($coding_timer, qr/Persistent=true/, 'a missed night is caught up');
 
@@ -952,7 +952,7 @@ like($loader, qr/JawnOS::Domain::Remote.*qa_ux_model_save/, 'the loader maps the
 
 my $help = read_file("$root/perl/help/topics_configure.pl");
 like($help, qr/Notes per night/, 'the Configure help topic explains the picker');
-like($help, qr/06:00 coding night/, 'the topic explains what the number feeds');
+like($help, qr/05:30 coding night/, 'the topic explains what the number feeds');
 like($help, qr/UX judgement model/, 'the topic explains the UX model field');
 
 my $runner_source = read_file("$root/qa/coding_night/run.pl");

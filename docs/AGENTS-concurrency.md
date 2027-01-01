@@ -745,7 +745,7 @@ checkout.
 
 `testing` is the release candidate between them. `jawnos-land-testing.timer` runs
 `scripts/land_promote.pl --once --trunk working --main testing --no-apply --no-restart` daily (05:00
-by default, after the Monday 04:00 release, so the release promotes yesterday's tested
+America/Toronto house time by default, after the Monday 04:00 America/Toronto release, so the release promotes yesterday's tested
 candidate before the new candidate is gated): it takes a per-destination promotion lock (two
 promotions of testing never overlap; the release can run at the same time), requires `testing` to be an
 ancestor of `working`, runs the
@@ -758,7 +758,8 @@ unit passes `--jobs 2 --nice 10`, so the candidate suite yields CPU to the coord
 wave.
 
 `main` moves on a release: `jawnos-land-promote.timer` runs
-`scripts/land_promote.pl --once --trunk testing --main main` weekly (Mon 04:00 by default; Configure
+`scripts/land_promote.pl --once --trunk testing --main main` weekly (Mon 04:00 America/Toronto
+house time by default; Configure
 → Plat → QA sets the cadence through a drop-in, from hourly to a phrase such as "every third friday
 of the month"), and the same command releases by hand whenever the owner wants. The release takes
 its own per-destination promotion lock (waiting up to `--lock-wait` 180 s for another release; the
