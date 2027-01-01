@@ -325,9 +325,9 @@ sub appointment_edit_ledger($c, $before, $sdata) {
 	}
 
 	# --- money: the mirror is one row at uuid = the appointment's uuid
-	if (grep { $touched{$_} } qw/account project movement amount tax aux total item quantity unit timestamp/ ) {
+	if (grep { $touched{$_} } qw/account project movement amount tax aux total item vendor quantity unit timestamp/ ) {
 		my %m;
-		foreach my $k (qw/account project movement amount tax aux total item quantity unit timestamp/) {
+		foreach my $k (qw/account project movement amount tax aux total item vendor quantity unit timestamp/) {
 			$m{$k} = $after->{$k} if exists $sdata->{$k};
 		}
 		my $money = &subs::db_select('warehouse', undef, { kind => 'money', uuid => $uuid })->hashes->[0];

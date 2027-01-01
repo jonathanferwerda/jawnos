@@ -51,6 +51,9 @@ like(source('lib/JawnOS/Controller/manager_transaction2.pm'),
 	qr/&budget_runner\(\$app\);\s*\n\s*&subs::budget_live_push\(\$app\);/,
 	'recording a transaction pushes the Budget change');
 my $writer = source('lib/JawnOS/Manager/Part05.pm');
+like(source('lib/JawnOS/Manager/Part07.pm'),
+	qr/qw\/account project movement amount tax aux total item vendor quantity unit timestamp\//,
+	'editing a transaction refreshes its money mirror vendor too');
 like($writer, qr/&subs::budget_live_push\(\$app->\{'app'\}\)/,
 	'appointment_writer pushes the Budget change');
 like($writer, qr/&subs::budget_live_push\(\$app->\{'app'\}\) if \(\(\$app->\{'type'\} \|\| ''\) eq 'transaction'\);/,
