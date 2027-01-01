@@ -15,6 +15,7 @@
 //! - `ipc` — capability endpoints with no ambient authority;
 //! - `elf` — the ELF64 image loader;
 //! - `handoff_boot` — warm handoff to a staged kernel image (hot reload H2);
+//! - `live_swap` — live core swap state transfer, ABI check and rollback (H3);
 //! - `ring3` — ring-3 user mode: our GDT/TSS, user address spaces and the
 //!   `int 0x80` syscall path;
 //! - `smp` — SMP after UP: the local APIC, the AP INIT/SIPI trampoline and
@@ -28,6 +29,7 @@ pub mod elf;
 pub mod frame;
 pub mod handoff_boot;
 pub mod ipc;
+pub mod live_swap;
 pub mod paging;
 pub mod panics;
 pub mod priority;

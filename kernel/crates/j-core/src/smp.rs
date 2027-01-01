@@ -81,7 +81,7 @@ extern "C" {
 #[no_mangle]
 pub extern "C" fn j_smp_ap_entry(cpu: u32) -> ! {
 	let cpu = cpu as usize;
-	crate::ring3::init_cpu(cpu);
+	crate::ring3::reinit_cpu(cpu);
 	crate::arch::load_idt();
 	unsafe {
 		enable_lapic(cpu == 0);
@@ -270,6 +270,22 @@ pub fn take_ap_jump() -> Option<(u64, u64, u64)> {
 /// True once an armed AP jump has been taken.
 pub fn ap_jump_took() -> bool {
 	AP_JUMP_TOOK.load(Ordering::Acquire)
+}
+
+/// Reset the application processor with INIT/SIPI so it re-enters this kernel
+/// after a rolled-back live swap (the trampoline at 0x8000 is still stamped).
+pub fn restart_ap() -> bool {
+	let target = APIC_IDS[1].load(Ordering::Relaxed);
+	if target == UNKNOWN_APIC {
+		return false;
+	}
+	AP_JUMP_ARMED.store(false, Ordering::Release);
+	AP_JUMP_TOOK.store(false, Ordering::Release);
+	send_ipi(target, 0x0000_4500);
+	pause_cycles(50_000_000);
+	send_ipi(target, 0x0000_4608);
+	pause_cycles(50_000_000);
+	true
 }
 
 /// CPU index of the calling CPU (0 = BSP, 1 = AP).

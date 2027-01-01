@@ -309,8 +309,8 @@ if ($mode eq 'seedimage') {
 		'-fw_cfg', "name=opt/j/state,file=$image_dir/state.img";
 }
 if ($mode eq 'handoff') {
-	die "j_kernel: --expect must be ready, refused or aborted\n"
-		unless $expect =~ /\A(?:ready|refused|aborted)\z/;
+	die "j_kernel: --expect must be ready, refused, aborted or rolled-back\n"
+		unless $expect =~ /\A(?:ready|refused|aborted|rolled-back)\z/;
 	my $slot = handoff_path($handoff_file);
 	push @extra, '-fw_cfg', "name=opt/j/update,file=$slot";
 }
@@ -356,12 +356,18 @@ if ($mode eq 'handoff') {
 		ready => ($output =~ /^J: warm ready$/m
 			&& $output =~ /^J: warm boot build [0-9a-f]{16}$/m
 			&& $output =~ /^J: handoff ok$/m
+			&& $output =~ /^J: swap ok$/m
 			&& $output !~ /^J: handoff (?:refused|aborted)/m) ? 1 : 0,
 		refused => ($output =~ /^J: handoff refused \S+$/m
 			&& $output !~ /^J: warm /m) ? 1 : 0,
 		aborted => ($output =~ /^J: handoff aborted/m
 			&& $output =~ /^J: warm stalled$/m
 			&& $output !~ /^J: warm ready$/m) ? 1 : 0,
+		'rolled-back' => ($output =~ /^J: handoff aborted/m
+			&& $output =~ /^J: swap rolled back$/m
+			&& $output =~ /^J: ready$/m
+			&& $output !~ /^J: warm ready$/m
+			&& $output !~ /^J: swap ok$/m) ? 1 : 0,
 	);
 	if ($ready && $ok{$expect}) {
 		print "j_kernel: handoff $expect ok\n";

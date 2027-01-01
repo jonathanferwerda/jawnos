@@ -232,7 +232,7 @@ Slices:
 - **H1 Build, verify and stage a J update image** — ready now, no slice 1 dependency; built (see below).
 - **H2 Warm handoff to the new kernel** — kexec-lite; depends on slice 1 and storage; built (see below).
 - **H2a Handoff block format** — child of H2; built (see below).
-- **H3 Live core swap with state transfer, ABI check and rollback** — depends on H2.
+- **H3 Live core swap with state transfer, ABI check and rollback** — depends on H2; built (see below).
 - **H4 Services reconnect and the one-command reload trigger** — depends on H2/H3.
 
 <a id="hot-reload-h1"></a>
@@ -270,6 +270,20 @@ Exit: `cargo test -p j-handoff --offline` passes and `t/2357-j-handoff-block.t` 
 - **Tests:** `t/2351-j-kernel-warm-handoff.t` runs staged kernel B, refusal and abort cases in QEMU.
 
 Exit: qemu boots kernel A, hands off to staged kernel B, and B prints its build id and ready marker; a bad image is refused and A continues; tests pass.
+
+<a id="hot-reload-h3"></a>
+### Hot reload H3 — Live core swap with state transfer, ABI check and rollback
+
+**Estimate:** 3w
+
+**Status:** built 2027-01-01 — kernel A snapshots its live state into a `kernel/crates/j-core/src/live_swap.rs` `SwapState` block (magic `JSWAP1\0\0`, version, state-layout ABI, staged build id, `j-handoff` pointer/length, state-partition slot/blocks/journal, total live capability handles from the IPC table, scheduler thread totals and the scheduler-ready flag, FNV-1a 32 checksum over the first 104 bytes) in reserved frames; the warm record header declares the new core's state-layout ABI at offset 20 and A refuses a mismatched core before the switch (`J: handoff refused JWARM_ABI_MISMATCH`, old core keeps serving). A reports `J: swap state abi=… caps=… threads=… ready=…` before arming the AP; the warm entry validates both the handoff block and the swap block (magic `JSWAP1\0\0`, version, ABI, FNV checksum), prints `J: warm state abi=… caps=… threads=… ready=…` (hex) with the transferred values before `J: warm ready`, and A prints `J: swap ok` on a successful swap. The old core stays as the rollback image while the BSP watches the ready cell: on timeout A prints `J: handoff aborted no ready marker`, resets the AP with INIT/SIPI back into itself (`smp::restart_ap`, reloading its per-CPU GDT/TSS through `ring3::reinit_cpu`) and prints `J: swap rolled back`, then keeps serving (`J: ready`). `scripts/j_kernel.pl --handoff FILE --expect rolled-back` checks the rollback. Does not yet reconnect services (H4). Tests: `t/2352-j-kernel-live-swap.t` runs a successful swap (A and B agree on the transferred state), an incompatible-ABI refusal and a stalled-core watchdog rollback in QEMU; the `handoff` selftest record also covers `SwapState` sealing, round trip and corruption refusal.
+
+- **State snapshot:** SwapState block (magic/version/ABI/build id/handoff pointer/state descriptor/capability and scheduler totals/checksum) from live IPC and scheduler state.
+- **ABI check:** the new core's warm record declares its state-layout ABI; A refuses a mismatch before the switch.
+- **Rollback:** the old core stays in watch; a stalled new core is aborted by the watchdog and the AP restarts into the old core (`J: swap rolled back`).
+- **Tests:** `t/2352-j-kernel-live-swap.t` covers swap success, ABI refusal and rollback in QEMU.
+
+Exit: a staged compatible core receives the transferred state and reports ready, an incompatible state-layout ABI is refused before the switch, and a stalled new core is rolled back with the old core still serving; tests pass.
 
 ## Cross-device processes and the Crew
 

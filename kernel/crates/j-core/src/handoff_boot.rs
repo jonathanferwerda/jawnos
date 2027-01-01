@@ -1,21 +1,22 @@
-//! Warm handoff to a staged kernel image (hot reload H2, kexec-lite).
+//! Warm handoff and live core swap to a staged kernel image (hot reload H2/H3,
+//! kexec-lite).
 //!
 //! Kernel A validates a staged A/B slot image from QEMU fw_cfg (`opt/j/update`)
 //! with `j-reload`, builds a `j-handoff` block (memory map, state-partition
-//! descriptor, console, build id) and copies the staged image into reserved
-//! frames. The image carries a small position-independent warm record
-//! (`JWARM01\0` + fixed 32-byte header + entry code); A jumps the application
+//! descriptor, console, build id), snapshots the live state into a
+//! `live_swap` block (capability total, scheduler totals, state descriptor,
+//! checksum) and copies the staged image into reserved frames. The image
+//! carries a small position-independent warm record (`JWARM01\0` + fixed
+//! 32-byte header + entry code); the header declares the state-layout ABI the
+//! new core expects, which A checks before switching. A jumps the application
 //! processor to that entry from its timer ISR while the BSP watches for the
-//! ready stamp (watchdog). Kernel B's warm entry reattaches COM1, validates
-//! the handoff block (magic, format version, length, header checksum, COM1
-//! console, non-zero state blocks), prints `J: warm boot build <id>` and
-//! `J: warm ready`, stamps the ready cell and parks the AP.
-//!
-//! Failure paths keep kernel A running: a bad (or missing-warm-record) slot
-//! image is refused during validation; a staged image whose warm entry never
-//! stamps ready is aborted by the watchdog. A short diagnostic stall flag in
-//! the warm record (`WARM_FLAG_STALL`) makes the entry print `J: warm stalled`
-//! without stamping ready so the watchdog path is testable.
+//! ready stamp (watchdog); on timeout A restarts the AP back into itself
+//! (rollback) and keeps serving. Kernel B's warm entry reattaches COM1,
+//! validates the handoff and swap blocks (magic, version, ABI, length,
+//! checksums, COM1 console, non-zero state blocks), prints
+//! `J: warm state abi=... caps=... threads=... ready=...` then
+//! `J: warm boot build <id>` and `J: warm ready`, stamps the ready cell and
+//! parks the AP.
 use core::arch::global_asm;
 use core::fmt::Write;
 use core::ptr;
@@ -67,6 +68,8 @@ pub struct WarmParams {
 	pub build_id: u64,
 	/// Reserved flags.
 	pub flags: u64,
+	/// Physical pointer to the `live_swap` SwapState block (H3).
+	pub state_ptr: u64,
 }
 
 extern "C" {
@@ -91,7 +94,7 @@ j_warm_record_start:
     .long 1
     .long 1
     .long 0
-    .long 0
+    .long 1
     .long 0
     .long 0
     cli
@@ -121,6 +124,8 @@ j_warm_record_start:
     mov eax, dword ptr [rsi + 16]
     test eax, 1
     jnz .Lw_stall
+    cmp dword ptr [rsi + 20], 1
+    jne .Lw_refused_abi
     test r15, r15
     jz .Lw_refused
     mov rbx, qword ptr [r15 + 0]
@@ -156,9 +161,50 @@ j_warm_record_start:
     jnz .Lw_fnv
     cmp eax, dword ptr [rbx + 124]
     jne .Lw_refused
+    mov r10, qword ptr [r15 + 40]
+    test r10, r10
+    jz .Lw_refused_state
+    mov rax, qword ptr [r10]
+    mov rdx, 0x000031504157534A
+    cmp rax, rdx
+    jne .Lw_refused_state
+    cmp qword ptr [r10 + 8], 1
+    jne .Lw_refused_state
+    cmp qword ptr [r10 + 16], 1
+    jne .Lw_refused_state
+    mov eax, 0x811C9DC5
+    mov rdx, r10
+    mov rcx, 104
+.Lw_sfnv:
+    movzx r8d, byte ptr [rdx]
+    xor eax, r8d
+    imul eax, eax, 0x01000193
+    inc rdx
+    dec rcx
+    jnz .Lw_sfnv
+    cmp eax, dword ptr [r10 + 104]
+    jne .Lw_refused_state
     lea rsi, [rip + .Lw_msg_boot]
     call .Lw_puts
     mov rdi, qword ptr [rbx + 16]
+    call .Lw_puthex
+    lea rsi, [rip + .Lw_msg_nl]
+    call .Lw_puts
+    lea rsi, [rip + .Lw_msg_state_abi]
+    call .Lw_puts
+    mov rdi, qword ptr [r10 + 16]
+    call .Lw_puthex
+    lea rsi, [rip + .Lw_msg_caps]
+    call .Lw_puts
+    mov rdi, qword ptr [r10 + 72]
+    call .Lw_puthex
+    lea rsi, [rip + .Lw_msg_threads]
+    call .Lw_puts
+    mov rdi, qword ptr [r10 + 80]
+    call .Lw_puthex
+    lea rsi, [rip + .Lw_msg_ready2]
+    call .Lw_puts
+    mov rdi, qword ptr [r10 + 96]
     call .Lw_puthex
     lea rsi, [rip + .Lw_msg_nl]
     call .Lw_puts
@@ -179,6 +225,14 @@ j_warm_record_start:
     jmp .Lw_idle
 .Lw_refused:
     lea rsi, [rip + .Lw_msg_refused]
+    call .Lw_puts
+    jmp .Lw_idle
+.Lw_refused_abi:
+    lea rsi, [rip + .Lw_msg_refused_abi]
+    call .Lw_puts
+    jmp .Lw_idle
+.Lw_refused_state:
+    lea rsi, [rip + .Lw_msg_refused_state]
     call .Lw_puts
     jmp .Lw_idle
 .Lw_putc:
@@ -224,12 +278,24 @@ j_warm_record_start:
     .asciz "J: warm boot build "
 .Lw_msg_nl:
     .asciz "\n"
+.Lw_msg_state_abi:
+    .asciz "J: warm state abi="
+.Lw_msg_caps:
+    .asciz " caps="
+.Lw_msg_threads:
+    .asciz " threads="
+.Lw_msg_ready2:
+    .asciz " ready="
 .Lw_msg_ready:
     .asciz "J: warm ready\n"
 .Lw_msg_stall:
     .asciz "J: warm stalled\n"
 .Lw_msg_refused:
     .asciz "J: warm refused\n"
+.Lw_msg_refused_abi:
+    .asciz "J: warm refused abi\n"
+.Lw_msg_refused_state:
+    .asciz "J: warm refused state\n"
 j_warm_record_end:
 "#
 );
@@ -243,10 +309,22 @@ pub fn warm_record_fixture() -> &'static [u8] {
 	}
 }
 
-/// Scan an image for a valid warm record header, returning `(offset, flags)`.
-/// A record counts only when the magic matches and the version and ABI fields
-/// are exactly the ones this kernel implements.
-pub fn find_warm_record(image: &[u8]) -> Option<(usize, u32)> {
+/// A valid warm record: where it starts, its flags and the state-layout ABI
+/// the staged core declares it expects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WarmRecord {
+	/// Byte offset of the record header in the image.
+	pub offset: usize,
+	/// Diagnostic flags (`WARM_FLAG_STALL`).
+	pub flags: u32,
+	/// State-layout ABI declared by the staged core (warm header +20).
+	pub state_layout_abi: u32,
+}
+
+/// Scan an image for a valid warm record header, returning the record
+/// description. A record counts only when the magic matches and the version
+/// and ABI fields are exactly the ones this kernel implements.
+pub fn find_warm_record(image: &[u8]) -> Option<WarmRecord> {
 	if image.len() < WARM_HEADER_SIZE {
 		return None;
 	}
@@ -271,8 +349,18 @@ pub fn find_warm_record(image: &[u8]) -> Option<(usize, u32)> {
 				image[at + 18],
 				image[at + 19],
 			]);
+			let state_layout_abi = u32::from_le_bytes([
+				image[at + 20],
+				image[at + 21],
+				image[at + 22],
+				image[at + 23],
+			]);
 			if version == WARM_VERSION && abi == WARM_ABI {
-				return Some((at, flags));
+				return Some(WarmRecord {
+					offset: at,
+					flags,
+					state_layout_abi,
+				});
 			}
 		}
 		at += 1;
@@ -346,16 +434,19 @@ pub fn boot_if_present() -> bool {
 	};
 	let image = &slot[j_reload::DESCRIPTOR_SIZE..];
 	let image_base = slot_base + j_reload::DESCRIPTOR_SIZE as u64;
-	let Some((record_off, warm_flags)) = find_warm_record(image) else {
+	let Some(record) = find_warm_record(image) else {
 		return refuse("JWARM_MISSING");
 	};
-	if warm_flags & !WARM_FLAG_STALL != 0 {
+	if record.flags & !WARM_FLAG_STALL != 0 {
 		return refuse("JWARM_BAD_FLAGS");
 	}
-	let Some(entry) = entry_address(image_base, record_off) else {
+	if record.state_layout_abi != STATE_LAYOUT_ABI {
+		return refuse("JWARM_ABI_MISMATCH");
+	}
+	let Some(entry) = entry_address(image_base, record.offset) else {
 		return refuse("JWARM_MISSING");
 	};
-	if record_off + WARM_HEADER_SIZE >= image.len() {
+	if record.offset + WARM_HEADER_SIZE >= image.len() {
 		return refuse("JWARM_MISSING");
 	}
 
@@ -421,12 +512,17 @@ pub fn boot_if_present() -> bool {
 		Some(frame) => frame,
 		None => return refuse("JWARM_NO_MEMORY"),
 	};
+	let state_frame = match frame::global().alloc_zeroed() {
+		Some(frame) => frame,
+		None => return refuse("JWARM_NO_MEMORY"),
+	};
 	let params = WarmParams {
 		handoff_ptr: block_frame,
 		handoff_len: block_len as u64,
 		ready_ptr: ready_frame,
 		build_id: desc.build_id,
 		flags: 0,
+		state_ptr: state_frame,
 	};
 	unsafe {
 		ptr::write_volatile(params_frame as *mut WarmParams, params);
@@ -440,8 +536,24 @@ pub fn boot_if_present() -> bool {
 	if smp::online_count() < 2 {
 		return refuse("JWARM_NO_AP");
 	}
+	let swap = crate::live_swap::build(
+		desc.build_id,
+		block_frame,
+		block_len as u64,
+		j_handoff::SLOT_A as u64,
+		state_blocks,
+		1,
+	);
+	unsafe {
+		crate::live_swap::write_to(state_frame as *mut u8, &swap);
+	}
 	let _ = writeln!(Console, "J: handoff slot ok build {}", Hex16(desc.build_id));
 	let _ = writeln!(Console, "J: handoff image {} bytes entry {:#x}", image.len(), entry);
+	let _ = writeln!(
+		Console,
+		"J: swap state abi={} caps={} threads={} ready={}",
+		swap.state_layout_abi, swap.caps_total, swap.threads_total, swap.scheduler_ready
+	);
 	let _ = writeln!(Console, "J: handoff go");
 	smp::arm_ap_jump(entry, params_frame, stack_top);
 
@@ -460,9 +572,13 @@ pub fn boot_if_present() -> bool {
 	}
 	if ok {
 		let _ = writeln!(Console, "J: handoff ok");
+		let _ = writeln!(Console, "J: swap ok");
 	}
 	else {
 		let _ = writeln!(Console, "J: handoff aborted no ready marker");
+		if smp::restart_ap() {
+			let _ = writeln!(Console, "J: swap rolled back");
+		}
 	}
 	true
 }
@@ -472,7 +588,12 @@ pub fn boot_if_present() -> bool {
 /// handoff block round-trips with the checksum bytes the warm stub recomputes.
 pub fn selftest() -> Result<(), &'static str> {
 	let record = warm_record_fixture();
-	if record.len() <= WARM_HEADER_SIZE || find_warm_record(record) != Some((0, 0)) {
+	let expected = WarmRecord {
+		offset: 0,
+		flags: 0,
+		state_layout_abi: STATE_LAYOUT_ABI,
+	};
+	if record.len() <= WARM_HEADER_SIZE || find_warm_record(record) != Some(expected) {
 		return Err("warm record scan");
 	}
 	let mut tiny = [0u8; 16];
@@ -539,6 +660,32 @@ pub fn selftest() -> Result<(), &'static str> {
 	}
 	if READY_MAGIC.to_le_bytes() != *b"JWREADY!" {
 		return Err("ready magic");
+	}
+	// Live swap state: build seals the block and read_from refuses corruption.
+	let swap = crate::live_swap::build(desc.build_id, 0x2000, 224, 0, 64, 1);
+	if swap.magic != crate::live_swap::SWAP_MAGIC_U64
+		|| swap.version != crate::live_swap::SWAP_VERSION
+		|| swap.state_layout_abi != STATE_LAYOUT_ABI as u64
+	{
+		return Err("swap state header");
+	}
+	let mut swap_bytes = [0u8; crate::live_swap::SWAP_SIZE];
+	unsafe {
+		ptr::copy_nonoverlapping(
+			&swap as *const crate::live_swap::SwapState as *const u8,
+			swap_bytes.as_mut_ptr(),
+			crate::live_swap::SWAP_SIZE,
+		);
+	}
+	if crate::live_swap::read_from(swap_bytes.as_ptr()) != Some(swap) {
+		return Err("swap state round trip");
+	}
+	if crate::live_swap::verify_bytes(&swap_bytes).is_none() {
+		return Err("swap state verify");
+	}
+	swap_bytes[8] ^= 0x01;
+	if crate::live_swap::verify_bytes(&swap_bytes).is_some() {
+		return Err("corrupt swap state accepted");
 	}
 	Ok(())
 }

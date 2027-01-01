@@ -360,18 +360,14 @@ unsafe fn enable_nxe() {
 	}
 }
 
-/// Build and load the kernel GDT + TSS for `cpu`, turn on EFER.NXE for the
-/// user pages' no-execute bit and point its TSS.RSP0 at the per-CPU entry
-/// stack. Idempotent per CPU; the BSP calls it through `init`, an AP through
-/// `smp::j_smp_ap_entry`.
-pub fn init_cpu(cpu: usize) {
+/// Force-load the per-CPU GDT/TSS, enable EFER.NXE and point TSS.RSP0 at the
+/// per-CPU entry stack. Used on first bring-up and when an AP restarts into
+/// this kernel after a rolled-back live swap (`smp::j_smp_ap_entry`).
+pub fn reinit_cpu(cpu: usize) {
 	if cpu >= MAX_CPUS {
 		return;
 	}
 	unsafe {
-		if INITED[cpu] {
-			return;
-		}
 		enable_nxe();
 		let entries = build_gdt(cpu);
 		let table = (ptr::addr_of_mut!(GDT) as *mut [u64; 7]).add(cpu);
@@ -393,6 +389,20 @@ pub fn init_cpu(cpu: usize) {
 		j_ring3_load_gdt(&gp as *const GdtPointer as *const u8);
 		j_ring3_ltr();
 		INITED[cpu] = true;
+	}
+}
+
+/// Build and load the kernel GDT + TSS for `cpu`, turn on EFER.NXE for the
+/// user pages' no-execute bit and point its TSS.RSP0 at the per-CPU entry
+/// stack. Idempotent per CPU; the BSP calls it through `init`, an AP through
+/// `smp::j_smp_ap_entry`.
+pub fn init_cpu(cpu: usize) {
+	if cpu >= MAX_CPUS {
+		return;
+	}
+	let already = unsafe { INITED[cpu] };
+	if !already {
+		reinit_cpu(cpu);
 	}
 }
 
