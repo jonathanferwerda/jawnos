@@ -201,6 +201,12 @@ impl Sched {
 		false
 	}
 
+	/// Kernel (process 0) threads stay on the BSP; an AP only runs user threads
+	/// (process != 0) plus its own idle thread.
+	fn bsp_only_on_ap(&self, id: usize, cpu: usize) -> bool {
+		cpu != 0 && self.threads[id].process == 0 && id != self.idle[cpu]
+	}
+
 	/// Spawn a thread at `base_priority` in `process`, returning its slot.
 	pub fn spawn(&mut self, entry: fn(), base_priority: u8, process: u32) -> Option<usize> {
 		for i in 1..MAX_THREADS {
@@ -426,7 +432,7 @@ impl Sched {
 			if !t.is_runnable() || !priority::is_rt(t.effective_priority) {
 				continue;
 			}
-			if self.claimed_elsewhere(i, cpu) {
+			if self.claimed_elsewhere(i, cpu) || self.bsp_only_on_ap(i, cpu) {
 				continue;
 			}
 			best = Some(match best {
@@ -450,7 +456,7 @@ impl Sched {
 		// Weighted fair share across the remaining bands.
 		for i in 0..MAX_THREADS {
 			let t = &self.threads[i];
-			if !t.is_runnable() || self.claimed_elsewhere(i, cpu) {
+			if !t.is_runnable() || self.claimed_elsewhere(i, cpu) || self.bsp_only_on_ap(i, cpu) {
 				continue;
 			}
 			let band = priority::band(t.effective_priority);

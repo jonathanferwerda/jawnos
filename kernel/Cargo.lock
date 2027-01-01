@@ -47,6 +47,10 @@ name = "j-handoff"
 version = "0.1.0"
 
 [[package]]
+name = "j-media"
+version = "0.1.0"
+
+[[package]]
 name = "j-net"
 version = "0.1.0"
 

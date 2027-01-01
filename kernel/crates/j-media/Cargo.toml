@@ -1,0 +1,10 @@
+[package]
+name = "j-media"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J media parallel slice 6a: bounded zero-copy buffer descriptors and audio DMA ring helper"
+
+[lib]
+name = "j_media"
+crate-type = ["rlib"]

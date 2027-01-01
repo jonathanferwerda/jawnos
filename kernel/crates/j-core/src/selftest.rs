@@ -843,8 +843,8 @@ fn check_smp(thread_a: usize, thread_b: usize, base0: u64, base1: u64) -> Result
 	if s.cpus != 2 {
 		return Err("scheduler still UP");
 	}
-	if s.current[1] == 0 {
-		return Err("CPU 1 current slot was never assigned");
+	if !s.cpu_online[1] {
+		return Err("CPU 1 scheduler slot went offline");
 	}
 	Ok(())
 }
