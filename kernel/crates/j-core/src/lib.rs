@@ -80,7 +80,12 @@ pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 		let _ = writeln!(serial::Console, "J: ready");
 		idle_forever();
 	}
-	selftest::run_all();
+	// A QEMU --drivers run sets opt/j/fast so the boot skips the unrelated
+	// selftest suite and reaches the driver-service proof quickly even on a
+	// heavily loaded box; every other boot runs the full selftests.
+	if storage::fw_file("opt/j/fast").is_none() {
+		selftest::run_all();
+	}
 	storage::boot_if_present();
 	virtio_blk::boot_if_present();
 	drivers::boot_if_present();

@@ -343,6 +343,11 @@ pub fn selftest() -> Result<(), &'static str> {
 
 	crate::ring3::init();
 	if !j_hal::x86::interrupts_enabled() {
+		// The fast --drivers boot skips the selftest suite; bring up the PIT
+		// timer here because the user services need timer preemption.
+		crate::arch::init_interrupts();
+	}
+	if !j_hal::x86::interrupts_enabled() {
 		return Err("interrupts are not running");
 	}
 	sched::sched().init_main(priority::PRIO_HOUSE);
@@ -377,7 +382,23 @@ pub fn selftest() -> Result<(), &'static str> {
 		1,
 		caps,
 	)?;
-	sched::sleep_until(sched::now_tick() + 120);
+	// Wait for both ring-3 services to finish their syscall sequence (their
+	// spin counter at offset 7 becomes non-zero) instead of burning a long
+	// fixed sleep: under heavy host load a fixed 120-tick window can take far
+	// too long in wall time, while this returns as soon as the processes ran.
+	let mut waited: u64 = 0;
+	loop {
+		let done_a = read_written(1, 7).unwrap_or(0) > 0;
+		let done_b = read_written(2, 7).unwrap_or(0) > 0;
+		if done_a && done_b {
+			break;
+		}
+		if waited >= 600 {
+			return Err("ring-3 driver services did not finish");
+		}
+		sched::sleep_until(sched::now_tick() + 2);
+		waited += 2;
+	}
 	unsafe {
 		j_hal::x86::cli();
 	}

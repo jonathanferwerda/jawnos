@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8586 - v0.1.xxxx - fix(t/2368 trunk blocker): fast --drivers boot, readiness wait instead of fixed sleep, QEMU retry
 - v0.1.8585 - fix(lib): make lazy Loader guards live in lib (job 00001233 wave 3)
 - v0.1.8584 - jawnql-exec: lower()/upper()/CAST scan predicate fast arms and AND-tree OR seeks
 - v0.1.8583 - perf(jawnql): hash join for an ANDed ON clause, borrowed join sides

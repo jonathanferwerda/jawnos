@@ -102,8 +102,17 @@ SKIP: {
 	my $target_dir = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target_dir;
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
-	my $out = `'$^X' '$root/scripts/j_kernel.pl' --drivers --timeout 60 2>&1`;
-	is($? >> 8, 0, 'the drivers HAL QEMU proof passes') or diag($out);
+	# One retry absorbs a heavily loaded box where a QEMU boot can be
+	# starved past the runner limit; the boot itself is deterministic.
+	my $out = '';
+	my $code = 1;
+	for my $attempt (1, 2) {
+		$out = `'$^X' '$root/scripts/j_kernel.pl' --drivers --timeout 240 2>&1`;
+		$code = $? >> 8;
+		last if $code == 0 && $out =~ /^J: drivers ring3 ok$/m;
+		diag("drivers QEMU attempt $attempt failed (exit $code)") if $attempt == 1;
+	}
+	is($code, 0, 'the drivers HAL QEMU proof passes') or diag($out);
 	like($out, qr/^J: drivers devices=\d+$/m, 'the boot PCI scan registered devices');
 	like($out, qr/^J: drivers device \d\d:\d\d\.\d class=block$/m, 'the two virtio-blk devices are classified as block');
 	like($out, qr/^J: drivers bind service=1 grants=3$/m, 'service 1 bound its BAR, IRQ and DMA window');

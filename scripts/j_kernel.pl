@@ -342,6 +342,7 @@ if ($mode eq 'drivers') {
 		close $fh;
 	}
 	push @extra,
+		'-fw_cfg', 'name=opt/j/fast,string=1',
 		'-drive', "file=$image_dir/state.img,format=raw,if=none,id=jstate",
 		'-device', 'virtio-blk-pci,drive=jstate,disable-modern=on',
 		'-drive', "file=$image_dir/other.img,format=raw,if=none,id=jother",

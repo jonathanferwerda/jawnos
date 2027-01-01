@@ -32,7 +32,7 @@ like($storage, qr/opt\/j\/seed/, 'the seed image fw_cfg name is opt/j/seed');
 like($storage, qr/opt\/j\/state/, 'the state image fw_cfg name is opt/j/state');
 like($storage, qr/J: storage powercut replayed=\{\} discarded=\{\}/, 'the power-cut recovery line is printed');
 my $lib = read_file("$root/kernel/crates/j-core/src/lib.rs");
-like($lib, qr/selftest::run_all\(\);\n\tstorage::boot_if_present\(\);/, 'the boot path runs the storage check after the selftests');
+like($lib, qr/selftest::run_all\(\);\s*\}\s*\n\tstorage::boot_if_present\(\);/, 'the boot path runs the storage check after the selftests (skipped only on the opt/j/fast drivers boot)');
 my $runner = read_file("$root/scripts/j_kernel.pl");
 like($runner, qr/'--seed-image'/, 'the runner has a --seed-image mode');
 like($runner, qr/sub build_seed_image \{/, 'the runner builds a JSEEDIMG seed image');
