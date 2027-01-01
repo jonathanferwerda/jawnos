@@ -1,0 +1,13 @@
+# J — the JawnOS kernel. Its own workspace, separate from engine/ so kernel
+# work never touches the userland engines (docs/j-kernel.md). Slice 0 is the
+# boot skeleton: x86_64 UEFI entry, COM1 serial, panic path and a tick.
+[workspace]
+resolver = "2"
+members = ["crates/j-core", "crates/j-boot"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

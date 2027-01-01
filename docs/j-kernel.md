@@ -1,6 +1,6 @@
 # J — the JawnOS kernel, the HAL and the boundary above it
 
-**Status:** planned — hypothetical design note, 2026-12-31; **not this season**.
+**Status:** planned — hypothetical design note, 2026-12-31; **slice 0 built** (`kernel/`, `scripts/j_kernel.pl`, `t/2344-j-kernel-boot.t`); **not this season**.
 **Name:** J — we know J means kernel. Crates and paths use the `j-*` prefix so J stays a display name, not a bare identifier.
 **Single home:** the kernel-mechanism/device-HAL boundary, the OS storage split (seed filesystem +
 JawnQL state store) and media routing below the apps.
@@ -110,12 +110,14 @@ Kernel mechanism vs service:
 
 ## 7. Build slices
 
-The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. All slices are
-proposed open work; none are built.
+The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slice 0 is built;
+the remaining slices are proposed open work.
 
 ### Slice 0 — Boot skeleton in QEMU
 
 **Estimate:** 2w
+
+**Status:** built 2026-12-31 — `kernel/` no_std workspace (`j-core`: COM1 serial console, rdtsc tick and panic handler; `j-boot`: `x86_64-unknown-uefi` entry); `scripts/j_kernel.pl` builds the PE32+ image and boots it under OVMF/QEMU. Verified: serial prints `J: boot` and `J: tick 1`..`3`; test `t/2344-j-kernel-boot.t`.
 
 **Paths:** `kernel/Cargo.toml`, `kernel/crates/j-boot/`, `kernel/crates/j-core/`
 

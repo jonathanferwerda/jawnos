@@ -1,0 +1,13 @@
+[package]
+name = "j-boot"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J boot skeleton: the x86_64 UEFI entry that hands control to j-core"
+
+[[bin]]
+name = "j-boot"
+path = "src/main.rs"
+
+[dependencies]
+j-core = { path = "../j-core" }

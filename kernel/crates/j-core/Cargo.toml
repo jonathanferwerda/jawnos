@@ -1,0 +1,10 @@
+[package]
+name = "j-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J kernel core: the COM1 serial console, the time-stamp tick source and the panic path (no_std, no dependencies)"
+
+[lib]
+name = "j_core"
+crate-type = ["rlib"]

@@ -67,6 +67,7 @@ Plus `config.json(.example)`, `Makefile.PL`, `README.md`, `LICENSE`, `.gitignore
 | `jp/` | only `alarmclock/` (index + `alarmclock_NN_*.ino` parts) |
 | `jt/` | T-Deck firmware: `jt.ino` (index) + `jt_NN_*.ino` parts, `platformio.ini`, `lv_conf.h`, `utilities.h`, font headers, `boards/`, `data/` (`.pio/`, `build/` generated) |
 | `jw/` | watch firmware: `jw.ino` (index) + `jw_NN_*.ino` parts, `platformio.ini`, `lv_conf.h`, `fonts/`, `tools/`, `boards/` (`.pio/`, `build/` generated) |
+| `kernel/` | J, the JawnOS kernel (`docs/j-kernel.md`): `Cargo.toml` + `crates/j-core` (COM1 serial, tick, panic path) and `crates/j-boot` (x86_64 UEFI entry); `target/` is generated; `scripts/j_kernel.pl` builds and boots it |
 | `public/` | served assets: `css/`, `js/` (manager scripts are `foo.js` indexes + `foo/` parts), `images/`, `icons/`, `sounds/`, `service_worker.js` |
 | `scripts/` | CLI/admin: `*.pl`, `jawn-bt`, `termux_runner.sh`; `jawnos_grep/` is the optional Rust grep helper staged to `perl/grep/` by `scripts/build_grep.pl` |
 | `server/` | only `inventory.jawn` |
