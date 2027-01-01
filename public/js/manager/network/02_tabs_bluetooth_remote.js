@@ -288,7 +288,7 @@ $(document).on('click', '.network_bluetooth_action', function() {
 		});
 	};
 	if (action === 'remove') {
-		jawnosConfirm(networkT('Forget this Bluetooth device?'), send);
+		jawnosArmDelete(button, send);
 		return;
 	}
 	send();

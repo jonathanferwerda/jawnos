@@ -223,7 +223,7 @@ like($ctl, qr/setting\s*=>\s*'guide_rules'/, 'the controller reads the guide_rul
 	my $ijs = do { local (@ARGV, $/) = ("$root/public/js/manager/intelligence.js"); <> };
 	like($ijs, qr/settingSetter\(\{ app: '__president', setting: 'guide_rules', device: 'all'/, 'a rule save writes the shared setting');
 	like($ijs, qr/settingSetter\(\{ app: '__president', setting: 'guide_verbs', device: 'all'/, 'a command save writes the shared setting');
-	like($ijs, qr/jawnosConfirm\(/, 'deleting asks first');
+	like($ijs, qr/jawnosArmDelete\(button,/, 'deleting arms the button twice instead of asking in a dialog');
 	like($ijs, qr/intelligenceListEntries/, 'the whole list is read back before a write');
 	like($ijs, qr/delete entry\.(?:app|when)/, 'unknown fields stay on an entry it does not own');
 }

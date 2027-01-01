@@ -326,10 +326,11 @@ $(document).on('click', '#market_receipts_close', function() { marketSelect(mark
 // and the pages this machine keeps go with it. A receipt already copied onto a
 // saved transaction stays there, because that copy is the app's own file.
 $(document).on('click', '.market_receipt_drop', function() {
-	var row = $(this).closest('.market_receipt_row');
+	var button = $(this);
+	var row = button.closest('.market_receipt_row');
 	var uuid = row.attr('data-uuid') || '';
 	if (!uuid) { row.remove(); return; }
-	jawnosConfirm(jawnosT('Throw this receipt away? The pages this machine keeps go with it.'), function() {
+	jawnosArmDelete(button, function() {
 		$.post('/manager/market/receipt/remove', { uuid: uuid, timestamp: Date.now() }, function(r) {
 			if (r && r.ok) { row.remove(); }
 		}, 'json');

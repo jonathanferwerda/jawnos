@@ -745,8 +745,9 @@ $(document).on('submit', '#intelligence_rule_form', function(event) {
 });
 
 $(document).on('click', '#intelligence .intelligence_delete[data-kind="rule"]', function() {
-	var index = parseInt($(this).attr('data-index'), 10);
-	jawnosConfirm(jawnosT('Delete this rule?'), function() {
+	var button = $(this);
+	var index = parseInt(button.attr('data-index'), 10);
+	jawnosArmDelete(button, function() {
 		var entries = intelligenceRulesEntries();
 		if (!(index >= 0 && index < entries.length)) { return; }
 		entries.splice(index, 1);
@@ -825,8 +826,9 @@ $(document).on('submit', '#intelligence_command_form', function(event) {
 });
 
 $(document).on('click', '#intelligence .intelligence_delete[data-kind="command"]', function() {
-	var index = parseInt($(this).attr('data-index'), 10);
-	jawnosConfirm(jawnosT('Delete this command?'), function() {
+	var button = $(this);
+	var index = parseInt(button.attr('data-index'), 10);
+	jawnosArmDelete(button, function() {
 		var entries = intelligenceCommandsEntries();
 		if (!(index >= 0 && index < entries.length)) { return; }
 		entries.splice(index, 1);

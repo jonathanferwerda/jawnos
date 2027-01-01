@@ -84,9 +84,10 @@ $(document).on('click', '#network_wifi_disconnect', function() {
 });
 
 $(document).on('click', '.network_wifi_forget', function() {
-	var ssid = $(this).attr('data-ssid') || '';
+	var button = $(this);
+	var ssid = button.attr('data-ssid') || '';
 	if (!ssid) { return; }
-	jawnosConfirm(networkT('Forget this network?'), function() {
+	jawnosArmDelete(button, function() {
 		networkPost('wifi_disconnect', { forget: '1', ssid: ssid }, function() {
 			networkRefreshAll();
 		});
