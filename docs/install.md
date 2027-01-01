@@ -259,7 +259,7 @@ Runtime SQLite removal is the final slice-10 step and is gated on the default fl
 
 Not in this list by design: the jawnql importer/dual-read tools (`scripts/jawnql_*.pl`) and the read-only query client's SQLite fallback stay until the default flip; `docs/jawnql-sites.md` records the remaining `sqlite3` CLI sites (VACUUM, the doctor cross-version check, the on-phone `app_migrate.pl` path).
 
-Gate before removal: `perl scripts/jawnql_dualread.pl --live --require-jawnql` on the house read workload exits 0 with zero `jawnql_pending`/`mismatch`/`jawnql_error` (every query digest- or row-matched), the tested rollback drill (`--rollback-drill`) exits 0, and the scorecard budgets pass. Until then this section is the removal checklist, not a removal.
+Gate before removal: `perl scripts/jawnql_dualread.pl --live --require-jawnql` on the house read workload exits 0 with zero `jawnql_pending`/`mismatch`/`jawnql_error` (every query digest- or row-matched), the tested rollback drill (`--rollback-drill`) exits 0, and the scorecard budgets pass. Until then this section is the removal checklist, not a removal. Latest re-run (2027-01-01, jawnql 0.1.8374 on a fresh snapshot of the live house DB): 10/10 typed-row match, 0 pending/mismatch/error, rollback drill `data_intact: true` exit 0 — the live parity gates are clean; the default flip still waits on the scorecard search/retrieval budgets (jobs 00001095, 00001096).
 
 ## Minion queue opt-in (jawnql backend, slice 9, job 00000888)
 
