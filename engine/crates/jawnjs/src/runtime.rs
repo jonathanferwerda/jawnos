@@ -151,6 +151,187 @@ pub struct UserFn {
     arrow: bool,
     is_async: bool,
     generator: bool,
+    /// Whether the body (or a nested arrow it creates) names `arguments`.
+    /// A function that never reads `arguments` does not allocate the
+    /// per-call arguments Array object (job 00001049: ordinary function calls
+    /// in live Manager/Music loops allocated ~2M transient heap objects).
+    uses_arguments: bool,
+}
+
+fn member_prop_uses_arguments(prop: &MemberProp) -> bool {
+    matches!(prop, MemberProp::Computed(inner) if expr_uses_arguments(inner))
+}
+
+fn object_entry_uses_arguments(entry: &ObjectEntry) -> bool {
+    match entry {
+        ObjectEntry::Property(_, value)
+        | ObjectEntry::Getter(_, value)
+        | ObjectEntry::Setter(_, value) => expr_uses_arguments(value),
+        ObjectEntry::ComputedProperty(key, value)
+        | ObjectEntry::ComputedMethod(key, value)
+        | ObjectEntry::ComputedGetter(key, value)
+        | ObjectEntry::ComputedSetter(key, value) => {
+            expr_uses_arguments(key) || expr_uses_arguments(value)
+        }
+        ObjectEntry::Spread(inner) => expr_uses_arguments(inner),
+    }
+}
+
+fn pattern_uses_arguments(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Default(inner, value) => {
+            pattern_uses_arguments(inner) || expr_uses_arguments(value)
+        }
+        Pattern::Rest(inner) => pattern_uses_arguments(inner),
+        Pattern::Array(items) => items.iter().any(pattern_uses_arguments),
+        Pattern::Object(items) => items.iter().any(|(_, p)| pattern_uses_arguments(p)),
+        _ => false,
+    }
+}
+
+fn param_uses_arguments(param: &Param) -> bool {
+    match param {
+        Param::Default(_, value) | Param::Pattern(_, Some(value)) => expr_uses_arguments(value),
+        Param::Pattern(pattern, None) => pattern_uses_arguments(pattern),
+        _ => false,
+    }
+}
+
+fn for_init_uses_arguments(init: &ForInit) -> bool {
+    match init {
+        ForInit::Var(_, decls) => decls
+            .iter()
+            .any(|(_, value)| value.as_ref().is_some_and(expr_uses_arguments)),
+        ForInit::Expr(expr) => expr_uses_arguments(expr),
+    }
+}
+
+fn expr_uses_arguments(expr: &Expr) -> bool {
+    match expr {
+        Expr::Lit(_) | Expr::Regex { .. } | Expr::This | Expr::Super => false,
+        Expr::Template(parts) => parts.iter().any(|part| match part {
+            TemplatePart::Expr(inner) => expr_uses_arguments(inner),
+            TemplatePart::Str(_) => false,
+        }),
+        Expr::Ident(name) => name == "arguments",
+        Expr::Array(items) | Expr::Sequence(items) => items.iter().any(expr_uses_arguments),
+        Expr::Object(entries) => entries.iter().any(object_entry_uses_arguments),
+        Expr::Spread(inner)
+        | Expr::Await(inner)
+        | Expr::YieldStar(inner)
+        | Expr::DynamicImport(inner)
+        | Expr::Unary { expr: inner, .. }
+        | Expr::Update { target: inner, .. } => expr_uses_arguments(inner),
+        Expr::Yield(Some(inner)) => expr_uses_arguments(inner),
+        Expr::Yield(None) => false,
+        Expr::Function { params, body, .. } => {
+            params.iter().any(param_uses_arguments) || body_uses_arguments(body)
+        }
+        Expr::Arrow { params, body, .. } => {
+            params.iter().any(param_uses_arguments)
+                || match body {
+                    ArrowBody::Expr(inner) => expr_uses_arguments(inner),
+                    ArrowBody::Block(stmts) => body_uses_arguments(stmts),
+                }
+        }
+        Expr::Class { super_class, methods, fields, .. } => {
+            super_class.as_deref().is_some_and(expr_uses_arguments)
+                || methods.iter().any(|method| {
+                    method.computed.as_ref().is_some_and(expr_uses_arguments)
+                        || method.params.iter().any(param_uses_arguments)
+                        || body_uses_arguments(&method.body)
+                })
+                || fields.iter().any(|field| {
+                    field.computed.as_ref().is_some_and(expr_uses_arguments)
+                        || field.init.as_ref().is_some_and(expr_uses_arguments)
+                })
+        }
+        Expr::Call { callee, args, .. } | Expr::OptionalCall { callee, args } => {
+            expr_uses_arguments(callee) || args.iter().any(expr_uses_arguments)
+        }
+        Expr::Member { object, prop } | Expr::OptionalMember { object, prop } => {
+            expr_uses_arguments(object) || member_prop_uses_arguments(prop)
+        }
+        Expr::Binary { left, right, .. } | Expr::Logical { left, right, .. } => {
+            expr_uses_arguments(left) || expr_uses_arguments(right)
+        }
+        Expr::Assign { target, value, .. } => {
+            expr_uses_arguments(target) || expr_uses_arguments(value)
+        }
+        Expr::Conditional { test, then, els } => {
+            expr_uses_arguments(test) || expr_uses_arguments(then) || expr_uses_arguments(els)
+        }
+    }
+}
+
+fn body_uses_arguments(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(stmt_uses_arguments)
+}
+
+fn stmt_uses_arguments(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Empty | Stmt::Break | Stmt::Continue | Stmt::Import { .. }
+        | Stmt::ExportNamed { .. } | Stmt::ExportAll { .. } => false,
+        Stmt::Block(stmts) => body_uses_arguments(stmts),
+        Stmt::Var(_, decls) => decls
+            .iter()
+            .any(|(_, value)| value.as_ref().is_some_and(expr_uses_arguments)),
+        Stmt::Function { params, body, .. } => {
+            params.iter().any(param_uses_arguments) || body_uses_arguments(body)
+        }
+        Stmt::Class { super_class, methods, fields, .. } => {
+            super_class.as_ref().is_some_and(expr_uses_arguments)
+                || methods.iter().any(|method| {
+                    method.computed.as_ref().is_some_and(expr_uses_arguments)
+                        || method.params.iter().any(param_uses_arguments)
+                        || body_uses_arguments(&method.body)
+                })
+                || fields.iter().any(|field| {
+                    field.computed.as_ref().is_some_and(expr_uses_arguments)
+                        || field.init.as_ref().is_some_and(expr_uses_arguments)
+                })
+        }
+        Stmt::ExportDecl { decl, .. } => stmt_uses_arguments(decl),
+        Stmt::ExportDefaultExpr(expr) => expr_uses_arguments(expr),
+        Stmt::ExportDefaultDecl(decl) => stmt_uses_arguments(decl),
+        Stmt::Expr(expr) | Stmt::Throw(expr) => expr_uses_arguments(expr),
+        Stmt::Return(value) => value.as_ref().is_some_and(expr_uses_arguments),
+        Stmt::If { test, then, els } => {
+            expr_uses_arguments(test)
+                || stmt_uses_arguments(then)
+                || els.as_deref().is_some_and(stmt_uses_arguments)
+        }
+        Stmt::While { test, body } | Stmt::DoWhile { body, test } => {
+            expr_uses_arguments(test) || stmt_uses_arguments(body)
+        }
+        Stmt::For { init, test, update, body } => {
+            init.as_ref().is_some_and(for_init_uses_arguments)
+                || test.as_ref().is_some_and(expr_uses_arguments)
+                || update.as_ref().is_some_and(expr_uses_arguments)
+                || stmt_uses_arguments(body)
+        }
+        Stmt::Switch { test, cases } => {
+            expr_uses_arguments(test)
+                || cases.iter().any(|case| {
+                    case.test.as_ref().is_some_and(expr_uses_arguments)
+                        || body_uses_arguments(&case.body)
+                })
+        }
+        Stmt::ForEach { target, iterable, body, .. } => {
+            pattern_uses_arguments(target)
+                || expr_uses_arguments(iterable)
+                || stmt_uses_arguments(body)
+        }
+        Stmt::Destructure { pattern, init, .. } => {
+            pattern_uses_arguments(pattern) || expr_uses_arguments(init)
+        }
+        Stmt::Label(_, inner) => stmt_uses_arguments(inner),
+        Stmt::Try { body, catch, finally } => {
+            body_uses_arguments(body)
+                || catch.as_ref().is_some_and(|(_, stmts)| body_uses_arguments(stmts))
+                || finally.as_ref().is_some_and(|stmts| body_uses_arguments(stmts))
+        }
+    }
 }
 
 /// A native built-in or host callback. Receives the runtime, arguments, the
@@ -2742,6 +2923,7 @@ impl Runtime {
             field_init.extend(body);
             body = field_init;
         }
+        let uses_arguments = body_uses_arguments(&body);
         let user = UserFn {
             params: Arc::new(params),
             body: Arc::new(body),
@@ -2749,6 +2931,7 @@ impl Runtime {
             arrow: false,
             is_async: false,
             generator: false,
+            uses_arguments,
         };
         let ctor_id = self.alloc(ObjKind::Function {
             f: Func::User(user),
@@ -2770,6 +2953,7 @@ impl Runtime {
             let method_name = &method_names[index];
             let mut method_body = method.body.clone();
             rewrite_stmts_private(&mut method_body, &private_map);
+            let uses_arguments = body_uses_arguments(&method_body);
             let user = UserFn {
                 params: Arc::new(method.params.clone()),
                 body: Arc::new(method_body),
@@ -2777,6 +2961,7 @@ impl Runtime {
                 arrow: false,
                 is_async: method.is_async,
                 generator: method.generator,
+                uses_arguments,
             };
             let fn_id = self.alloc(ObjKind::Function {
                 f: Func::User(user),
@@ -3514,6 +3699,7 @@ impl Runtime {
                     arrow: false,
                     is_async: *is_async,
                     generator: *generator,
+                    uses_arguments: body_uses_arguments(body),
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
@@ -4039,6 +4225,7 @@ impl Runtime {
                     arrow: false,
                     is_async: *is_async,
                     generator: *generator,
+                    uses_arguments: body_uses_arguments(body),
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
@@ -4057,6 +4244,7 @@ impl Runtime {
                     ArrowBody::Block(stmts) => stmts.clone(),
                     ArrowBody::Expr(expr) => Arc::new(vec![Stmt::Return(Some((**expr).clone()))]),
                 };
+                let uses_arguments = body_uses_arguments(&body);
                 let user = UserFn {
                     params: params.clone(),
                     body,
@@ -4064,6 +4252,7 @@ impl Runtime {
                     arrow: true,
                     is_async: *is_async,
                     generator: false,
+                    uses_arguments,
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
@@ -4841,6 +5030,7 @@ impl Runtime {
                 arrow: false,
                 is_async: *is_async,
                 generator: *generator,
+                uses_arguments: body_uses_arguments(body),
             };
             let id = self.alloc(ObjKind::Function {
                 f: Func::User(user),
@@ -4956,7 +5146,7 @@ impl Runtime {
                 .vars
                 .insert(name, Value::Obj(id));
         }
-        if !user.arrow {
+        if !user.arrow && user.uses_arguments {
             let arguments = Value::Obj(self.alloc(ObjKind::Array(args.to_vec())));
             call_env
                 .lock().unwrap_or_else(|p| p.into_inner())
@@ -8082,6 +8272,7 @@ fn function_constructor(
             ))
         }
     };
+    let uses_arguments = body_uses_arguments(&program.body);
     let user = UserFn {
         params: Arc::new(params),
         body: Arc::new(program.body),
@@ -8089,6 +8280,7 @@ fn function_constructor(
         arrow: false,
         is_async: false,
         generator: false,
+        uses_arguments,
     };
     let id = rt.alloc(ObjKind::Function {
         f: Func::User(user),
@@ -10941,6 +11133,7 @@ mod tests {
             arrow: false,
             is_async: false,
             generator: false,
+            uses_arguments: false,
         };
         let func = Func::User(user.clone());
         let Func::User(called) = func.clone() else {
@@ -13640,6 +13833,46 @@ mod tests {
             )
             .unwrap(),
             Value::Str("function".into())
+        );
+    }
+
+    #[test]
+    fn functions_not_using_arguments_do_not_allocate_an_arguments_object() {
+        // Job 00001049: every non-arrow JS call used to allocate an arguments
+        // Array heap object even when the function never names `arguments`.
+        // A live Manager/Music turn with millions of small calls therefore hit
+        // the 2,000,000-object cap with garbage. Only functions whose body (or
+        // nested arrow) reads `arguments` allocate it now.
+        let mut rt = Runtime::new();
+        rt.eval("function add(a, b) { return a + b; } var total = 0;")
+            .unwrap();
+        rt.collect_garbage();
+        let base = rt.heap_objects();
+        rt.eval("for (var i = 0; i < 1000; i++) { total += add(i, 1); }")
+            .unwrap();
+        let after = rt.heap_objects();
+        assert!(
+            after.saturating_sub(base) <= 50,
+            "1000 calls without arguments must allocate no per-call arguments arrays: base={base} after={after}"
+        );
+        assert_eq!(rt.eval("total").unwrap(), Value::Num(500500.0));
+        assert_eq!(
+            rt.eval("function g() { return arguments.length + arguments[0]; } g(5)")
+                .unwrap(),
+            Value::Num(6.0),
+            "arguments still works when a function reads it"
+        );
+        assert_eq!(
+            rt.eval("function k() { return arguments.length; } k()")
+                .unwrap(),
+            Value::Num(0.0),
+            "a function reading arguments with no args gets an empty array"
+        );
+        assert_eq!(
+            rt.eval("function h() { var arrow = () => arguments[1]; return arrow(); } h(1, 9)")
+                .unwrap(),
+            Value::Num(9.0),
+            "a nested arrow sees its enclosing function's arguments"
         );
     }
 }

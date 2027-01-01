@@ -31,6 +31,12 @@ pub const DOM_SHIM_JS: &str = r#"
   var DOCUMENT = __jawn_dom_document();
   var wrappers = Object.create(null);
   var listeners = Object.create(null);
+  // Per-node DOM helper objects (style/classList/dataset) are cached so every
+  // property read returns the same object instead of allocating fresh closures
+  // per access (job 00001049 transient heap peak on the live Manager/Music).
+  var classLists = Object.create(null);
+  var styles = Object.create(null);
+  var datasets = Object.create(null);
   // DOM node wrappers and their listener lists are cached by node id so a node
   // keeps one identity. A removed/replaced subtree must drop its cached entries
   // or a long-lived page (the Manager desktop with the p2p panel) keeps every
@@ -47,6 +53,9 @@ pub const DOM_SHIM_JS: &str = r#"
       if (removed[n]) continue;
       removed[n] = true;
       delete wrappers[n];
+      delete classLists[n];
+      delete styles[n];
+      delete datasets[n];
       if (typeof globalThis !== 'undefined' && typeof globalThis.__jawn_dom_forget_node === 'function') {
         try { globalThis.__jawn_dom_forget_node(n); } catch (e) {}
       }
@@ -105,10 +114,22 @@ pub const DOM_SHIM_JS: &str = r#"
       var value = __jawn_dom_get_attr(id, 'class');
       return value === null || value === undefined ? '' : String(value);
     },
-    set className(value) { var id = this._id; __jawn_dom_set_attr(id, 'class', String(value)); },
-    get classList() { var id = this._id; return classListFor(id); },
-    get dataset() { var id = this._id; return datasetFor(id); },
-    get style() { var id = this._id; return styleFor(id); },
+    set className(value) { var id = this._id; helperInvalidate(id, 'class'); __jawn_dom_set_attr(id, 'class', String(value)); },
+    get classList() { var id = this._id;
+      var cached = classLists[id];
+      if (!cached) { cached = classListFor(id); classLists[id] = cached; }
+      return cached;
+    },
+    get dataset() { var id = this._id;
+      var cached = datasets[id];
+      if (!cached) { cached = datasetFor(id); datasets[id] = cached; }
+      return cached;
+    },
+    get style() { var id = this._id;
+      var cached = styles[id];
+      if (!cached) { cached = styleFor(id); styles[id] = cached; }
+      return cached;
+    },
     get nodeValue() { var id = this._id;
       var value = __jawn_dom_node_value(id);
       return value === null || value === undefined ? null : String(value);
@@ -316,9 +337,13 @@ pub const DOM_SHIM_JS: &str = r#"
       return value === null || value === undefined ? null : String(value);
     },
     setAttribute: function (name, value) { var id = this._id;
+      helperInvalidate(id, name);
       __jawn_dom_set_attr(id, String(name), String(value));
     },
-    removeAttribute: function (name) { var id = this._id; __jawn_dom_remove_attr(id, String(name)); },
+    removeAttribute: function (name) { var id = this._id;
+      helperInvalidate(id, name);
+      __jawn_dom_remove_attr(id, String(name));
+    },
     getRootNode: function () { var id = this._id; return wrap(__jawn_dom_get_root_node(id)); },
     contains: function (other) { var id = this._id;
       return !!(other && other._id !== undefined && __jawn_dom_contains(id, Number(other._id)));
@@ -806,16 +831,67 @@ pub const DOM_SHIM_JS: &str = r#"
     return name === 'width' ? (Number(info.width) || 0) : (Number(info.height) || 0);
   }
 
+  function camelToDash(name) {
+    var s = String(name);
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      var code = s.charCodeAt(i);
+      out += (code >= 65 && code <= 90) ? '-' + ch.toLowerCase() : ch;
+    }
+    return out;
+  }
+
+  function dashToCamel(name) {
+    var s = String(name);
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      if (ch === '-' && i + 1 < s.length) {
+        out += s.charAt(++i).toUpperCase();
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  }
+
+  function helperInvalidate(id, attr) {
+    var a = String(attr).toLowerCase();
+    if (a === 'class') {
+      var c = classLists[id];
+      if (c && c._invalidate) c._invalidate();
+    } else if (a === 'style') {
+      var s = styles[id];
+      if (s && s._invalidate) s._invalidate();
+    }
+  }
+
   function classListFor(id) {
-    function tokens() { return JSON.parse(String(__jawn_dom_class_list(id))); }
-    function join(list) { __jawn_dom_set_attr(id, 'class', list.join(' ')); }
+    var cacheRaw;
+    var cacheTokens;
+    function tokens() {
+      var raw = __jawn_dom_get_attr(id, 'class');
+      var text = raw === null || raw === undefined ? '' : String(raw);
+      if (cacheTokens === undefined || text !== cacheRaw) {
+        cacheRaw = text;
+        cacheTokens = JSON.parse(String(__jawn_dom_class_list(id)));
+      }
+      return cacheTokens;
+    }
+    function invalidate() { cacheRaw = undefined; cacheTokens = undefined; }
+    function join(list) {
+      invalidate();
+      __jawn_dom_set_attr(id, 'class', list.join(' '));
+    }
     return {
+      _invalidate: invalidate,
       get length() { return tokens().length; },
       get value() {
         var value = __jawn_dom_get_attr(id, 'class');
         return value === null || value === undefined ? '' : String(value);
       },
-      set value(value) { __jawn_dom_set_attr(id, 'class', String(value)); },
+      set value(value) { invalidate(); __jawn_dom_set_attr(id, 'class', String(value)); },
       item: function (index) {
         var list = tokens();
         return index >= 0 && index < list.length ? list[index] : null;
@@ -832,11 +908,17 @@ pub const DOM_SHIM_JS: &str = r#"
       remove: function () {
         var drop = [];
         for (var i = 0; i < arguments.length; i++) drop.push(String(arguments[i]).trim());
-        join(tokens().filter(function (token) { return drop.indexOf(token) < 0; }));
+        var list = tokens();
+        var keep = [];
+        for (var j = 0; j < list.length; j++) {
+          if (drop.indexOf(list[j]) < 0) keep.push(list[j]);
+        }
+        join(keep);
       },
       toggle: function (name, force) {
         var key = String(name).trim();
         if (!key) return false;
+        invalidate();
         if (arguments.length > 1) return !!__jawn_dom_toggle_class(id, key, !!force);
         return !!__jawn_dom_toggle_class(id, key);
       },
@@ -853,15 +935,11 @@ pub const DOM_SHIM_JS: &str = r#"
   }
 
   function dataAttrFromKey(key) {
-    return 'data-' + String(key).replace(/[A-Z]/g, function (ch) {
-      return '-' + ch.toLowerCase();
-    });
+    return 'data-' + camelToDash(key);
   }
 
   function keyFromDataAttr(attr) {
-    return String(attr).slice(5).replace(/-([a-z])/g, function (_, ch) {
-      return ch.toUpperCase();
-    });
+    return dashToCamel(String(attr).slice(5));
   }
 
   function datasetFor(id) {
@@ -933,6 +1011,16 @@ pub const DOM_SHIM_JS: &str = r#"
     return entries;
   }
 
+  function styleEntriesFor(style) {
+    var raw = __jawn_dom_get_attr(style._id, 'style');
+    var text = raw === null || raw === undefined ? '' : String(raw);
+    if (style._styleEntries === undefined || style._styleRaw !== text) {
+      style._styleRaw = text;
+      style._styleEntries = parseStyleText(text);
+    }
+    return style._styleEntries;
+  }
+
   function serializeStyle(entries) {
     return entries.map(function (entry) {
       return entry.name + ': ' + entry.value;
@@ -966,11 +1054,11 @@ pub const DOM_SHIM_JS: &str = r#"
   function styleCssName(prop) {
     var name = String(prop);
     if (name === 'cssFloat' || name === 'float') return 'float';
-    return name.replace(/[A-Z]/g, function (ch) { return '-' + ch.toLowerCase(); });
+    return camelToDash(name);
   }
 
   function styleCamelName(name) {
-    return String(name).replace(/-([a-z])/g, function (_m, ch) { return ch.toUpperCase(); });
+    return dashToCamel(String(name));
   }
 
   function styleEntries(id) {
@@ -979,16 +1067,22 @@ pub const DOM_SHIM_JS: &str = r#"
   }
 
   function styleStore(id, list) {
+    var cached = styles[id];
+    if (cached && cached._invalidate) cached._invalidate();
     if (list.length) __jawn_dom_set_attr(id, 'style', serializeStyle(list));
     else if (__jawn_dom_has_attr(id, 'style')) __jawn_dom_remove_attr(id, 'style');
   }
 
-  function styleFind(list, name) {
-    var css = styleCssName(name).trim().toLowerCase();
+  function styleFindCss(list, css) {
+    var key = String(css).trim().toLowerCase();
     for (var i = 0; i < list.length; i++) {
-      if (list[i].name.toLowerCase() === css) return i;
+      if (list[i].name.toLowerCase() === key) return i;
     }
     return -1;
+  }
+
+  function styleFind(list, name) {
+    return styleFindCss(list, styleCssName(name));
   }
 
   var styleProto = {
@@ -996,18 +1090,24 @@ pub const DOM_SHIM_JS: &str = r#"
       var value = __jawn_dom_get_attr(this._id, 'style');
       return value === null || value === undefined ? '' : String(value);
     },
-    set cssText(value) { __jawn_dom_set_attr(this._id, 'style', String(value)); },
+    set cssText(value) { this._invalidate(); __jawn_dom_set_attr(this._id, 'style', String(value)); },
+    _invalidate: function () { this._styleEntries = undefined; this._styleRaw = undefined; },
     getPropertyValue: function (name) {
-      var list = styleEntries(this._id);
+      var list = styleEntriesFor(this);
       var at = styleFind(list, name);
+      return at < 0 ? '' : list[at].value;
+    },
+    _getCss: function (css) {
+      var list = styleEntriesFor(this);
+      var at = styleFindCss(list, css);
       return at < 0 ? '' : list[at].value;
     },
     setProperty: function (name, value, priority) {
       var key = styleCssName(name).trim().toLowerCase();
       if (!key) return;
       this._defineProperty(key);
-      var list = styleEntries(this._id);
-      var at = styleFind(list, key);
+      var list = styleEntriesFor(this);
+      var at = styleFindCss(list, key);
       var text = value === null || value === undefined ? '' : String(value).trim();
       if (!text) {
         if (at >= 0) list.splice(at, 1);
@@ -1023,7 +1123,7 @@ pub const DOM_SHIM_JS: &str = r#"
       styleStore(this._id, list);
     },
     removeProperty: function (name) {
-      var list = styleEntries(this._id);
+      var list = styleEntriesFor(this);
       var at = styleFind(list, name);
       if (at < 0) return '';
       var old = list[at].value;
@@ -1055,7 +1155,7 @@ pub const DOM_SHIM_JS: &str = r#"
       Object.defineProperty(styleProto, camel, {
         configurable: true,
         enumerable: true,
-        get: function () { return this.getPropertyValue(css); },
+        get: function () { return this._getCss(css); },
         set: function (value) { this.setProperty(css, value); }
       });
     })(STYLE_PROPERTY_NAMES[styleNameIndex]);
@@ -1064,6 +1164,8 @@ pub const DOM_SHIM_JS: &str = r#"
   function styleFor(id) {
     var style = Object.create(styleProto);
     Object.defineProperty(style, '_id', { value: id, enumerable: false });
+    Object.defineProperty(style, '_styleEntries', { value: undefined, writable: true, enumerable: false, configurable: true });
+    Object.defineProperty(style, '_styleRaw', { value: undefined, writable: true, enumerable: false, configurable: true });
     var existing = styleEntries(id);
     for (var i = 0; i < existing.length; i++) style._defineProperty(existing[i].name);
     return style;
@@ -5756,5 +5858,72 @@ mod tests {
         assert_eq!(runtime.eval("fec").unwrap(), JsValue::String("a".into()));
         assert_eq!(runtime.eval("lec").unwrap(), JsValue::String("I".into()));
         assert_eq!(runtime.eval("cec").unwrap(), JsValue::Number(3.0));
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn style_classlist_dataset_helpers_are_cached_per_node() {
+        use crate::Page;
+
+        // Job 00001049: every `el.style`, `el.classList` and `el.dataset` read
+        // built a fresh helper object (and ~9 closures for classList), which
+        // gave the live Music/start-menu turns a transient ~2M-object heap
+        // peak even after node wrappers shared one prototype. The helpers are
+        // now cached per node id and dropped with the wrapper.
+        let mut page = Page::parse(
+            r#"<div id="a" style="color: red; width: 10px" class="row active" data-x="v"></div><script>
+                window.churn = function (n) {
+                  var el = document.getElementById('a');
+                  var touched = 0;
+                  for (var i = 0; i < n; i++) {
+                    var s = el.style;
+                    var c = el.classList;
+                    var ds = el.dataset;
+                    touched += (s.color === 'red' ? 1 : 0) + c.length + (ds.x ? 1 : 0);
+                  }
+                  return touched;
+                };
+            </script>"#,
+        );
+        let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
+        let _guard = install_dom_host_functions(
+            &mut page.dom,
+            "https://example.test/page",
+            &mut runtime,
+        )
+        .expect("install dom host functions");
+        page.run_scripts(&mut runtime)
+            .expect("page scripts define churn");
+        for expr in [
+            "document.getElementById('a').style === document.getElementById('a').style",
+            "document.getElementById('a').classList === document.getElementById('a').classList",
+            "document.getElementById('a').dataset === document.getElementById('a').dataset",
+        ] {
+            assert_eq!(
+                runtime.eval(expr).unwrap(),
+                JsValue::Bool(true),
+                "{expr} must return the cached helper"
+            );
+        }
+        assert_eq!(
+            runtime.eval("document.getElementById('a').style.color").unwrap(),
+            JsValue::String("red".into())
+        );
+        assert_eq!(
+            runtime.eval("document.getElementById('a').dataset.x").unwrap(),
+            JsValue::String("v".into())
+        );
+        runtime.collect_garbage();
+        let base = runtime.heap_stats().0;
+        assert_eq!(
+            runtime.eval("window.churn(500)").unwrap(),
+            JsValue::Number(2000.0),
+            "churn reads the cached style/classList/dataset values"
+        );
+        let after = runtime.heap_stats().0;
+        assert!(
+            after.saturating_sub(base) <= 500,
+            "repeated helper reads must not allocate per access: base={base} after={after}"
+        );
     }
 }

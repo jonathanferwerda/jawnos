@@ -1473,6 +1473,7 @@ fn hoist_functions(rt: &mut Runtime, stmts: &[Stmt], env: &Arc<Mutex<Env>>) {
                 arrow: false,
                 is_async: *is_async,
                 generator: *generator,
+                uses_arguments: body_uses_arguments(body),
             };
             let id = rt.alloc(ObjKind::Function {
                 f: Func::User(user),
