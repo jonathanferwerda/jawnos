@@ -677,7 +677,7 @@ fn numeric_binary(
 
 /// Evaluate an expression against one row.
 pub fn eval_expr(expr: &Expr, row: &[Value]) -> Result<Value, ExecError> {
-    eval_expr_ctx(expr, row, &[], &Bindings::default(), None)
+    eval_expr_ctx(expr, row, &[] as &[Table], &Bindings::default(), None)
 }
 
 pub(crate) fn resolve_param(name: &str, bindings: &Bindings) -> Result<Value, ExecError> {
@@ -854,10 +854,83 @@ fn plan_uses_outer(plan: &Plan) -> bool {
     }
 }
 
-pub(crate) fn eval_expr_ctx(
+/// A table list plus an optional scanned-table row layout for expression
+/// evaluation: when a scan row is evaluated, the scanned table's declared
+/// column affinities apply even if `tables` also holds other loaded tables
+/// (the bench passes every loaded table). Derived rows (projections over
+/// computed rows, aggregate output, HAVING) carry no scanned layout and keep
+/// the strict row-width guard.
+pub(crate) trait TableView {
+    /// The loaded tables (for subquery execution and FTS lookups).
+    fn tables(&self) -> &[Table];
+    /// The scanned table whose base row is being evaluated, when known.
+    fn scan_table(&self) -> Option<&Table>;
+}
+
+impl TableView for [Table] {
+    fn tables(&self) -> &[Table] {
+        self
+    }
+    fn scan_table(&self) -> Option<&Table> {
+        None
+    }
+}
+
+impl<const N: usize> TableView for [Table; N] {
+    fn tables(&self) -> &[Table] {
+        self
+    }
+    fn scan_table(&self) -> Option<&Table> {
+        None
+    }
+}
+
+impl TableView for Vec<Table> {
+    fn tables(&self) -> &[Table] {
+        self
+    }
+    fn scan_table(&self) -> Option<&Table> {
+        None
+    }
+}
+
+/// Scan-row evaluation view: the loaded tables plus the scanned table whose
+/// own base row is being evaluated (job 00001238).
+pub(crate) struct ScanTables<'a> {
+    tables: &'a [Table],
+    scan: &'a Table,
+}
+
+impl TableView for ScanTables<'_> {
+    fn tables(&self) -> &[Table] {
+        self.tables
+    }
+    fn scan_table(&self) -> Option<&Table> {
+        Some(self.scan)
+    }
+}
+
+/// Evaluate an expression over one scanned table's base row: the scanned
+/// table's declared column affinities apply even when `tables` also holds
+/// other loaded tables. Used only for scan-row expressions (projections,
+/// scan-predicate fallbacks, streaming aggregate keys/args); derived rows
+/// keep the strict guard in [`eval_expr_ctx`].
+pub(crate) fn eval_expr_scan(
     expr: &Expr,
     row: &[Value],
+    table: &Table,
     tables: &[Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
+) -> Result<Value, ExecError> {
+    let view = ScanTables { tables, scan: table };
+    eval_expr_ctx(expr, row, &view, bindings, outer)
+}
+
+pub(crate) fn eval_expr_ctx<V: TableView + ?Sized>(
+    expr: &Expr,
+    row: &[Value],
+    tables: &V,
     bindings: &Bindings,
     outer: Option<&[Value]>,
 ) -> Result<Value, ExecError> {
@@ -924,7 +997,7 @@ pub(crate) fn eval_expr_ctx(
                 return cached_subquery(
                     key,
                     || {
-                        execute_inner(plan, tables, bindings, None)
+                        execute_inner(plan, tables.tables(), bindings, None)
                             .map(|(rows, _)| SubqueryCacheEntry::Rows(rows))
                     },
                     |entry| match entry {
@@ -933,7 +1006,7 @@ pub(crate) fn eval_expr_ctx(
                     },
                 );
             }
-            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
+            let (rows, _) = execute_inner(plan, tables.tables(), bindings, Some(row))?;
             Ok(render(&rows))
         }
         Expr::Exists(plan) => {
@@ -942,7 +1015,7 @@ pub(crate) fn eval_expr_ctx(
                 return cached_subquery(
                     key,
                     || {
-                        execute_inner(plan, tables, bindings, None)
+                        execute_inner(plan, tables.tables(), bindings, None)
                             .map(|(rows, _)| SubqueryCacheEntry::Rows(rows))
                     },
                     |entry| match entry {
@@ -953,7 +1026,7 @@ pub(crate) fn eval_expr_ctx(
                     },
                 );
             }
-            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
+            let (rows, _) = execute_inner(plan, tables.tables(), bindings, Some(row))?;
             Ok(Value::Int(u8::from(!rows.is_empty()) as i64))
         }
         Expr::InSubquery {
@@ -979,7 +1052,7 @@ pub(crate) fn eval_expr_ctx(
                 return cached_subquery(
                     key,
                     || {
-                        execute_inner(plan, tables, bindings, None)
+                        execute_inner(plan, tables.tables(), bindings, None)
                             .map(|(rows, _)| SubqueryCacheEntry::Rows(rows))
                     },
                     |entry| match entry {
@@ -988,7 +1061,7 @@ pub(crate) fn eval_expr_ctx(
                     },
                 );
             }
-            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
+            let (rows, _) = execute_inner(plan, tables.tables(), bindings, Some(row))?;
             render(&rows)
         }
         Expr::ScalarSubquery(plan) => {
@@ -1003,7 +1076,7 @@ pub(crate) fn eval_expr_ctx(
                 return cached_subquery(
                     key,
                     || {
-                        execute_inner(plan, tables, bindings, None)
+                        execute_inner(plan, tables.tables(), bindings, None)
                             .map(|(rows, _)| SubqueryCacheEntry::Rows(rows))
                     },
                     |entry| match entry {
@@ -1012,7 +1085,7 @@ pub(crate) fn eval_expr_ctx(
                     },
                 );
             }
-            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
+            let (rows, _) = execute_inner(plan, tables.tables(), bindings, Some(row))?;
             Ok(first(&rows))
         }
         Expr::Column(idx) => column(row, *idx),
@@ -1070,7 +1143,7 @@ pub(crate) fn eval_expr_ctx(
                 Value::Int(n) if n >= 0 => n as u64,
                 _ => return Ok(Value::Null),
             };
-            let Some(found) = tables
+            let Some(found) = tables.tables()
                 .iter()
                 .find(|candidate| candidate.name.eq_ignore_ascii_case(table))
             else {
@@ -1133,16 +1206,29 @@ pub(crate) fn eval_expr_ctx(
                         let Expr::Column(idx) = expr else {
                             return None;
                         };
-                        // Only a row matching the concatenated base-table layout
-                        // carries the base columns; aggregate output/computed rows
-                        // (GROUP BY/HAVING, projected rows) must not borrow a base
-                        // column's affinity by position.
-                        let total_width: usize = tables.iter().map(|t| t.columns.len()).sum();
+                        // A scan-row evaluation names the scanned table: its
+                        // declared column affinity applies even when the
+                        // executor holds more loaded tables than the row spans
+                        // (`select (timestamp <= 0) from appointments` with a
+                        // bench that passes every loaded table).
+                        if let Some(table) = tables.scan_table() {
+                            if table.column_affinities.is_empty() || *idx >= table.columns.len() {
+                                return None;
+                            }
+                            return Some(table.column_affinity(*idx));
+                        }
+                        // Derived rows (aggregate output, GROUP BY/HAVING,
+                        // projected rows) carry no scanned table: only a row
+                        // matching the concatenated base-table layout carries
+                        // the base columns and computed rows must not borrow a
+                        // base column's affinity by position.
+                        let table_list = tables.tables();
+                        let total_width: usize = table_list.iter().map(|t| t.columns.len()).sum();
                         if row.len() != total_width {
                             return None;
                         }
                         let mut offset = 0usize;
-                        for table in tables {
+                        for table in table_list {
                             let width = table.columns.len();
                             if *idx < offset + width {
                                 if table.column_affinities.is_empty() {
@@ -1263,7 +1349,7 @@ fn execute_with_bindings(
     bindings: &Bindings,
 ) -> Result<Vec<Vec<Value>>, ExecError> {
     let _cache = SubqueryCacheScope::enter();
-    Ok(execute_inner(plan, tables, bindings, None)?.0)
+    Ok(execute_inner(plan, tables.tables(), bindings, None)?.0)
 }
 
 fn find_table<'a>(tables: &'a [Table], name: &str) -> Result<&'a Table, ExecError> {
@@ -1555,18 +1641,18 @@ fn eval_scan_predicate(
                     (actual, reversed, value, affinity_at(*idx))
                 }
                 _ => {
-                    return Ok(eval_expr_ctx(predicate, row, tables, bindings, outer)?.truthy()
+                    return Ok(eval_expr_scan(predicate, row, table, tables, bindings, outer)?.truthy()
                         == Some(true));
                 }
             };
             let (actual, op, value, affinity) = resolved;
             match fast_compare(actual, op, value, affinity, None) {
                 Some(result) => Ok(result),
-                None => Ok(eval_expr_ctx(predicate, row, tables, bindings, outer)?.truthy()
+                None => Ok(eval_expr_scan(predicate, row, table, tables, bindings, outer)?.truthy()
                     == Some(true)),
             }
         }
-        _ => Ok(eval_expr_ctx(predicate, row, tables, bindings, outer)?.truthy() == Some(true)),
+        _ => Ok(eval_expr_scan(predicate, row, table, tables, bindings, outer)?.truthy() == Some(true)),
     }
 }
 
@@ -1627,7 +1713,7 @@ fn materialize_borrowed(
                         }
                         let mut projected = Vec::with_capacity(exprs.len());
                         for expr in exprs {
-                            projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                            projected.push(eval_expr_scan(expr, row, table, tables, bindings, outer)?);
                         }
                         out.push(projected);
                     }
@@ -1641,7 +1727,7 @@ fn materialize_borrowed(
                         }
                         let mut projected = Vec::with_capacity(exprs.len());
                         for expr in exprs {
-                            projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                            projected.push(eval_expr_scan(expr, row, table, tables, bindings, outer)?);
                         }
                         out.push(projected);
                     }
@@ -2063,7 +2149,7 @@ fn execute_inner(
                     }
                     let mut projected = Vec::with_capacity(exprs.len());
                     for expr in exprs {
-                        projected.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                        projected.push(eval_expr_scan(expr, row, table, tables, bindings, outer)?);
                     }
                     out.push(projected);
                     Ok(())
@@ -2254,7 +2340,7 @@ fn execute_inner(
                     |row| {
                         let mut key = Vec::with_capacity(group_by.len());
                         for expr in group_by {
-                            key.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                            key.push(eval_expr_scan(expr, row, table, tables, bindings, outer)?);
                         }
                         Ok(key)
                     },
@@ -2263,7 +2349,7 @@ fn execute_inner(
                             .arg
                             .as_ref()
                             .expect("count-star is handled by the caller");
-                        eval_expr_ctx(arg, row, tables, bindings, outer)
+                        eval_expr_scan(arg, row, table, tables, bindings, outer)
                     },
                 )?;
                 return Ok((out, group_by.len() + aggregates.len()));
@@ -2431,9 +2517,10 @@ fn execute_inner(
                             Some(exprs) => {
                                 let mut projected = Vec::with_capacity(exprs.len());
                                 for expr in exprs.iter() {
-                                    projected.push(eval_expr_ctx(
+                                    projected.push(eval_expr_scan(
                                         expr,
                                         row,
+                                        table,
                                         tables,
                                         bindings,
                                         outer,
@@ -3210,6 +3297,99 @@ mod tests {
         let mut untyped = tbl;
         untyped.column_affinities.clear();
         assert_eq!(execute(&le_zero, &[untyped]).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn eval_expr_affinity_survives_extra_loaded_tables_for_scan_rows() {
+        // Follow-up to scan_predicate_affinity_survives_extra_loaded_tables
+        // (job 00001238): a projection expression and an OR predicate that
+        // falls through to eval_expr_ctx still see the scanned table's TEXT
+        // affinity when the executor holds more loaded tables than the row
+        // spans. Derived rows (aggregate output / HAVING) keep the strict guard.
+        let mut tbl = Table::new(
+            "events",
+            &["id", "timestamp", "stop_seen"],
+            vec![
+                vec![Value::Int(1), t("-137921505368"), t("yes")],
+                vec![Value::Int(2), t("0"), Value::Null],
+                vec![Value::Int(3), t("250"), Value::Null],
+            ],
+        )
+        .unwrap();
+        tbl.set_column_affinities(vec![Affinity::Integer, Affinity::Text, Affinity::Text]);
+        let extra = Table::new("other", &["a", "b"], vec![vec![Value::Int(1), t("x")]]).unwrap();
+        let tables = vec![extra, tbl];
+
+        // `select (timestamp <= 0) from events`: projection over a scan row.
+        let projected = Plan::Project {
+            input: Box::new(Plan::Scan("events".to_string())),
+            exprs: vec![bin(col(1), BinOp::Le, lit(Value::Int(0)))],
+        };
+        let rows = execute(&projected, &tables).unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![Value::Int(1)],
+                vec![Value::Int(1)],
+                vec![Value::Int(0)],
+            ],
+            "'-137...' and '0' are <= '0' under TEXT affinity; '250' is not"
+        );
+
+        // `where timestamp <= 0 or stop_seen = 'zzz'`: the OR falls through to
+        // eval_expr_ctx and must still coerce with the scan row's affinity.
+        let or_plan = Plan::Filter {
+            input: Box::new(Plan::Scan("events".to_string())),
+            predicate: bin(
+                bin(col(1), BinOp::Le, lit(Value::Int(0))),
+                BinOp::Or,
+                bin(col(2), BinOp::Eq, lit(t("zzz"))),
+            ),
+        };
+        assert_eq!(execute(&or_plan, &tables).unwrap().len(), 2);
+
+        // A streaming aggregate key expression over the scan row keeps it too.
+        let grouped = Plan::AggregateRows {
+            input: Box::new(Plan::Scan("events".to_string())),
+            group_by: vec![bin(col(1), BinOp::Le, lit(Value::Int(0)))],
+            aggregates: vec![AggArg {
+                func: "count".to_string(),
+                arg: None,
+            }],
+        };
+        assert_eq!(
+            execute(&grouped, &tables).unwrap(),
+            vec![
+                vec![Value::Int(0), Value::Int(1)],
+                vec![Value::Int(1), Value::Int(2)],
+            ],
+            "the streaming key coerces with the scan row's TEXT affinity"
+        );
+
+        // Derived rows keep the strict guard: an aggregate output row as wide
+        // as the scanned table must not borrow its column affinity by position.
+        let having = Plan::Filter {
+            input: Box::new(Plan::AggregateRows {
+                input: Box::new(Plan::Scan("events".to_string())),
+                group_by: vec![col(1)],
+                aggregates: vec![
+                    AggArg {
+                        func: "count".to_string(),
+                        arg: None,
+                    },
+                    AggArg {
+                        func: "count".to_string(),
+                        arg: None,
+                    },
+                ],
+            }),
+            predicate: bin(col(0), BinOp::Le, lit(Value::Int(0))),
+        };
+        assert_eq!(
+            execute(&having, &tables).unwrap().len(),
+            0,
+            "HAVING over aggregate output applies no base-table affinity"
+        );
     }
 
     #[test]

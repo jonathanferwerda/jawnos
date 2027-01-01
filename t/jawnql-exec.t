@@ -159,6 +159,12 @@ like(slurp("$crate/src/lib.rs"), qr/fn search_matched_rows\(/, 'FTS search rows 
 like(slurp("$crate/../jawnql-fts/src/fts_scan.rs"), qr/binary_search_by_key/, 'the FTS scan finds matched rows by rowid binary search');
 like(slurp("$crate/src/lib.rs"), qr/rowids_sorted/, 'content rowid sortedness is cached at build time');
 like($lib, qr/fn streaming_aggregate</, 'streaming group-by aggregate evaluation is present');
+like($lib, qr/fn eval_expr_scan\(/, 'scan-row expression evaluation threads the scanned table layout');
+like(
+	$lib,
+	qr/fn eval_expr_affinity_survives_extra_loaded_tables_for_scan_rows/,
+	'eval_expr_ctx scan-row affinity with extra loaded tables is pinned'
+);
 like(
 	slurp("$crate/src/aggregate.rs"),
 	qr/fn group_concat_members_follow_scan_order_within_sorted_groups/,
