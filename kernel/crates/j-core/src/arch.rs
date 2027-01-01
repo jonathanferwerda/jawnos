@@ -225,22 +225,30 @@ pub extern "C" fn j_exception_handler(vector: u64, frame: u64) -> ! {
 #[no_mangle]
 pub extern "C" fn j_timer_interrupt(frame: *mut u64) -> *mut u64 {
 	unsafe {
-		x86::outb(0x20, 0x20); // EOI to the master PIC
+		x86::outb(0x20, 0x20); // EOI to the master PIC (BSP)
 	}
-	let prev = crate::sched::sched().current;
-	let resumed = crate::sched::on_timer_tick(frame);
-	let next = crate::sched::sched().current;
+	crate::smp::lapic_eoi();
+	let cpu = crate::smp::this_cpu();
+	crate::sched::lock();
+	let prev = crate::sched::sched().current_on(cpu);
+	let resumed = crate::sched::on_timer_tick_cpu(cpu, frame);
+	let next = crate::sched::sched().current_on(cpu);
 	if next != prev {
-		crate::ring3::on_thread_switch(prev, next);
+		crate::ring3::on_thread_switch(cpu, prev, next);
 	}
+	crate::sched::unlock();
 	resumed
 }
 
 /// Rust side of the `int 0x80` syscall gate: serve one call on the current
-/// user thread's kernel stack. Returns the frame pointer to resume.
+/// user thread's kernel stack. Returns the frame pointer to resume. The
+/// scheduler lock also serialises the capability IPC table across CPUs.
 #[no_mangle]
 pub extern "C" fn j_syscall_dispatch(frame: *mut u64) -> *mut u64 {
-	crate::ring3::syscall_dispatch(frame)
+	crate::sched::lock();
+	let next = crate::ring3::syscall_dispatch(frame);
+	crate::sched::unlock();
+	next
 }
 
 unsafe fn io_wait() {
@@ -275,9 +283,22 @@ unsafe fn program_pit(hz: u16) {
 	x86::outb(0x40, ((divisor >> 8) & 0xFF) as u8);
 }
 
+/// Load the installed IDT on the calling CPU (the BSP builds it in
+/// `init_interrupts`; an application processor calls this during bring-up).
+pub fn load_idt() {
+	unsafe {
+		let idt = ptr::addr_of!(IDT) as u64;
+		let idt_ptr = IdtPointer {
+			limit: (size_of::<[IdtEntry; 256]>() - 1) as u16,
+			base: idt,
+		};
+		x86::lidt(&idt_ptr as *const IdtPointer as *const u8);
+	}
+}
+
 /// Install the IDT (using the live code selector), remap the PIC, start the
-/// PIT at `PIT_HZ` and enable interrupts. Call after the scheduler has its main
-/// thread.
+/// PIT at `PIT_HZ` and enable interrupts on the BSP. Call after the scheduler
+/// has its main thread.
 pub fn init_interrupts() {
 	unsafe {
 		let cs = x86::current_cs();
@@ -298,11 +319,7 @@ pub fn init_interrupts() {
 			idt.add(crate::ring3::SYSCALL_VECTOR as usize),
 			IdtEntry::new(j_syscall_entry as *const () as u64, cs, 0xEE),
 		);
-		let idt_ptr = IdtPointer {
-			limit: (size_of::<[IdtEntry; 256]>() - 1) as u16,
-			base: idt as u64,
-		};
-		x86::lidt(&idt_ptr as *const IdtPointer as *const u8);
+		load_idt();
 
 		remap_pic();
 		program_pit(PIT_HZ);

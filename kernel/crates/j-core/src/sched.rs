@@ -20,9 +20,12 @@
 use crate::priority::{self, LoadSnapshot, TouchLease};
 use core::cell::UnsafeCell;
 use core::ptr;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Threads the table can describe (main + workers + test threads).
 pub const MAX_THREADS: usize = 12;
+/// CPUs this build can schedule on (CPU 0 = BSP, CPU 1 = AP on `-smp 2`).
+pub const MAX_CPUS: usize = 2;
 /// Stack bytes per thread.
 pub const STACK_SIZE: usize = 16 * 1024;
 /// Timer ticks per second (PIT channel 0 at 100 Hz).
@@ -105,13 +108,15 @@ impl Thread {
 	}
 }
 
-/// The scheduler state: a fixed thread table plus the current pointer.
+/// The scheduler state: a fixed thread table plus the per-CPU current pointers.
 pub struct Sched {
 	/// All thread slots.
 	pub threads: [Thread; MAX_THREADS],
-	/// Index of the running thread.
-	pub current: usize,
-	/// Timer ticks since `init_main`.
+	/// Index of the running thread on each CPU.
+	pub current: [usize; MAX_CPUS],
+	/// CPUs whose scheduler state is online.
+	pub cpu_online: [bool; MAX_CPUS],
+	/// Timer ticks since `init_main` (advanced by the BSP tick).
 	pub now: u64,
 	/// True once `init_main` has run.
 	pub started: bool,
@@ -119,8 +124,16 @@ pub struct Sched {
 	pub switches: u64,
 	/// Last computed weighted load snapshot.
 	pub load: LoadSnapshot,
-	/// CPUs the capacity and shedding rule use (UP = 1).
+	/// CPUs the capacity and shedding rule use (1 until an AP is online).
 	pub cpus: u64,
+	/// Per-CPU idle thread slot (picked only when nothing else can run).
+	pub idle: [usize; MAX_CPUS],
+}
+
+const fn initial_online() -> [bool; MAX_CPUS] {
+	let mut online = [false; MAX_CPUS];
+	online[0] = true;
+	online
 }
 
 impl Sched {
@@ -128,12 +141,14 @@ impl Sched {
 	pub const fn new() -> Sched {
 		Sched {
 			threads: [Thread::new(); MAX_THREADS],
-			current: 0,
+			current: [0; MAX_CPUS],
+			cpu_online: initial_online(),
 			now: 0,
 			started: false,
 			switches: 0,
 			load: LoadSnapshot::EMPTY,
 			cpus: 1,
+			idle: [MAX_THREADS; MAX_CPUS],
 		}
 	}
 
@@ -142,11 +157,14 @@ impl Sched {
 		for i in 0..MAX_THREADS {
 			self.threads[i] = Thread::new();
 		}
-		self.current = 0;
+		self.current = [0; MAX_CPUS];
+		self.cpu_online = initial_online();
 		self.now = 0;
 		self.started = false;
 		self.switches = 0;
 		self.load = LoadSnapshot::EMPTY;
+		self.cpus = 1;
+		self.idle = [MAX_THREADS; MAX_CPUS];
 	}
 
 	/// Make the calling (boot) context thread 0 at `base_priority`.
@@ -160,8 +178,27 @@ impl Sched {
 		t.base_priority = base;
 		t.effective_priority = base;
 		t.weight = priority::weight(base);
-		self.current = 0;
+		self.current[0] = 0;
 		self.started = true;
+	}
+
+	/// Running thread slot on CPU `cpu`.
+	pub fn current_on(&self, cpu: usize) -> usize {
+		self.current[if cpu < MAX_CPUS { cpu } else { 0 }]
+	}
+
+	/// True when thread `id` is `Running` on an online CPU other than `cpu`.
+	fn claimed_elsewhere(&self, id: usize, cpu: usize) -> bool {
+		for c in 0..MAX_CPUS {
+			if c != cpu
+				&& self.cpu_online[c]
+				&& self.current[c] == id
+				&& self.threads[id].state == ThreadState::Running
+			{
+				return true;
+			}
+		}
+		false
 	}
 
 	/// Spawn a thread at `base_priority` in `process`, returning its slot.
@@ -346,14 +383,14 @@ impl Sched {
 
 	/// Mark the current thread Done.
 	pub fn finish_current(&mut self) {
-		let cur = self.current;
+		let cur = self.current_on(crate::smp::this_cpu());
 		self.threads[cur].state = ThreadState::Done;
 		self.threads[cur].wake_tick = 0;
 	}
 
 	/// Block the current thread until `deadline` (a tick).
 	pub fn sleep_current_until(&mut self, deadline: u64) {
-		let cur = self.current;
+		let cur = self.current_on(crate::smp::this_cpu());
 		let d = if deadline <= self.now { self.now + 1 } else { deadline };
 		self.threads[cur].wake_tick = d;
 		self.threads[cur].state = ThreadState::Blocked;
@@ -361,13 +398,21 @@ impl Sched {
 
 	/// Block the current thread with no timer wake (an IPC wait).
 	pub fn block_current(&mut self) {
-		let cur = self.current;
+		let cur = self.current_on(crate::smp::this_cpu());
 		self.threads[cur].wake_tick = 0;
 		self.threads[cur].state = ThreadState::Blocked;
 	}
 
-	/// Pick the next thread to run under the JPN policy.
+	/// Pick the next thread to run on CPU 0 under the JPN policy.
 	pub fn pick_next(&self) -> usize {
+		self.pick_next_for(0)
+	}
+
+	/// Pick the next thread for `cpu`: skip threads already running on another
+	/// online CPU and apply the JPN policy.
+	pub fn pick_next_for(&self, cpu: usize) -> usize {
+		let cpu = if cpu < MAX_CPUS { cpu } else { 0 };
+		let cur = self.current_on(cpu);
 		let snap = self.snapshot();
 		let interactive = snap.interactive_weight();
 		let capacity = priority::capacity_weight(self.cpus);
@@ -381,12 +426,15 @@ impl Sched {
 			if !t.is_runnable() || !priority::is_rt(t.effective_priority) {
 				continue;
 			}
+			if self.claimed_elsewhere(i, cpu) {
+				continue;
+			}
 			best = Some(match best {
 				None => i,
 				Some(b) => {
 					let bt = &self.threads[b];
 					if t.vruntime < bt.vruntime
-						|| (t.vruntime == bt.vruntime && (i == self.current || b != self.current))
+						|| (t.vruntime == bt.vruntime && (i == cur || b != cur))
 					{
 						i
 					}
@@ -397,12 +445,12 @@ impl Sched {
 			});
 		}
 		if best.is_some() {
-			return best.unwrap_or(self.current);
+			return best.unwrap_or(cur);
 		}
 		// Weighted fair share across the remaining bands.
 		for i in 0..MAX_THREADS {
 			let t = &self.threads[i];
-			if !t.is_runnable() {
+			if !t.is_runnable() || self.claimed_elsewhere(i, cpu) {
 				continue;
 			}
 			let band = priority::band(t.effective_priority);
@@ -414,7 +462,7 @@ impl Sched {
 				Some(b) => {
 					let bt = &self.threads[b];
 					if t.vruntime < bt.vruntime
-						|| (t.vruntime == bt.vruntime && (i == self.current || b != self.current))
+						|| (t.vruntime == bt.vruntime && (i == cur || b != cur))
 					{
 						i
 					}
@@ -424,18 +472,40 @@ impl Sched {
 				}
 			});
 		}
-		best.unwrap_or(self.current)
+		if best.is_none() {
+			// Nothing eligible: fall back to this CPU's idle thread (shed bands
+			// must not leave an AP spinning on a finished thread).
+			let idle = self.idle[cpu];
+			if idle < MAX_THREADS && self.threads[idle].is_runnable() && !self.claimed_elsewhere(idle, cpu) {
+				best = Some(idle);
+			}
+		}
+		best.unwrap_or(cur)
 	}
 
-	/// One timer tick: account the running thread, expire leases, wake sleepers
-	/// and return the interrupt-frame pointer to resume.
+	/// One timer tick on CPU 0 (the simulation entry). account the running
+	/// thread, expire leases, wake sleepers and return the interrupt-frame pointer.
 	pub fn on_tick(&mut self, frame: *mut u64) -> *mut u64 {
-		self.now = self.now.saturating_add(1);
+		self.on_tick_cpu(0, frame)
+	}
+
+	/// One timer tick on `cpu`: account the running thread, expire leases, wake
+	/// sleepers, pick the next thread for that CPU and return the frame pointer
+	/// to resume. The BSP owns wall-clock `now` (100 Hz); AP ticks still
+	/// account, expire and switch using the same tick counter.
+	pub fn on_tick_cpu(&mut self, cpu: usize, frame: *mut u64) -> *mut u64 {
+		let cpu = if cpu < MAX_CPUS { cpu } else { 0 };
+		if cpu == 0 {
+			self.now = self.now.saturating_add(1);
+		}
 		let now = self.now;
-		let cur = self.current;
+		let cur = self.current_on(cpu);
 		let mut woke_mask: u32 = 0;
 		if self.threads[cur].state == ThreadState::Running {
 			self.threads[cur].cpu_ticks = self.threads[cur].cpu_ticks.saturating_add(1);
+			if self.threads[cur].process != 0 {
+				crate::smp::note_user_tick(cpu);
+			}
 			let weight = self.threads[cur].weight.max(1) as u64;
 			let credit = TICK_CREDIT.saturating_mul(priority::LOAD_UNIT) / weight;
 			self.threads[cur].vruntime = self.threads[cur].vruntime.saturating_add(credit);
@@ -472,7 +542,7 @@ impl Sched {
 			}
 		}
 		self.load = self.snapshot();
-		let next = self.pick_next();
+		let next = self.pick_next_for(cpu);
 		if next == cur {
 			return frame;
 		}
@@ -480,7 +550,7 @@ impl Sched {
 			self.threads[cur].state = ThreadState::Ready;
 		}
 		self.threads[cur].saved_rsp = frame as u64;
-		self.current = next;
+		self.current[cpu] = next;
 		self.threads[next].state = ThreadState::Running;
 		self.switches = self.switches.saturating_add(1);
 		self.threads[next].saved_rsp as *mut u64
@@ -499,9 +569,44 @@ unsafe impl Sync for GlobalSched {}
 static SCHED_GLOBAL: GlobalSched = GlobalSched(UnsafeCell::new(Sched::new()));
 static mut STACKS: [[u8; STACK_SIZE]; MAX_THREADS] = [[0; STACK_SIZE]; MAX_THREADS];
 
-/// The one scheduler state (single CPU, interrupts disabled inside the ISR).
+/// The one scheduler state (interrupts disabled or the spinlock held inside
+/// every ISR/syscall path that touches it).
 pub fn sched() -> &'static mut Sched {
 	unsafe { &mut *SCHED_GLOBAL.0.get() }
+}
+
+static SCHED_LOCK: AtomicBool = AtomicBool::new(false);
+static mut LOCK_IRQ: [bool; MAX_CPUS] = [false; MAX_CPUS];
+
+/// Take the scheduler lock with interrupts disabled (every CPU's timer ISR,
+/// syscall path and kernel-thread scheduler call); `unlock` restores the
+/// caller's interrupt flag.
+pub fn lock() {
+	let cpu = crate::smp::this_cpu().min(MAX_CPUS - 1);
+	let irq = j_hal::x86::interrupts_enabled();
+	if irq {
+		unsafe {
+			j_hal::x86::cli();
+		}
+	}
+	unsafe {
+		LOCK_IRQ[cpu] = irq;
+	}
+	while SCHED_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+		core::hint::spin_loop();
+	}
+}
+
+/// Release the scheduler lock and restore the caller's interrupt flag.
+pub fn unlock() {
+	let cpu = crate::smp::this_cpu().min(MAX_CPUS - 1);
+	SCHED_LOCK.store(false, Ordering::Release);
+	let irq = unsafe { LOCK_IRQ[cpu] };
+	if irq {
+		unsafe {
+			j_hal::x86::sti();
+		}
+	}
 }
 
 /// Size of a saved kernel context frame: 15 GPRs plus the 5 qwords the
@@ -529,23 +634,32 @@ fn build_stack_frame(id: usize) -> u64 {
 	frame
 }
 
-/// Called by the timer ISR; returns the frame pointer to resume.
+/// Called by the timer ISR on CPU 0; returns the frame pointer to resume.
 pub fn on_timer_tick(frame: *mut u64) -> *mut u64 {
 	sched().on_tick(frame)
+}
+
+/// Called by the timer ISR on `cpu`; returns the frame pointer to resume.
+pub fn on_timer_tick_cpu(cpu: usize, frame: *mut u64) -> *mut u64 {
+	sched().on_tick_cpu(cpu, frame)
 }
 
 /// Called by the thread trampoline once a spawned thread starts.
 #[no_mangle]
 pub extern "C" fn j_thread_start() -> ! {
+	lock();
 	let entry = {
 		let s = sched();
-		let cur = s.current;
+		let cur = s.current_on(crate::smp::this_cpu());
 		s.threads[cur].entry
 	};
+	unlock();
 	if let Some(f) = entry {
 		f();
 	}
+	lock();
 	sched().finish_current();
+	unlock();
 	loop {
 		j_hal::x86::hlt();
 	}
@@ -553,11 +667,14 @@ pub extern "C" fn j_thread_start() -> ! {
 
 /// Sleep the current thread until `deadline` tick.
 pub fn sleep_until(deadline: u64) {
+	let cpu = crate::smp::this_cpu();
+	lock();
 	let cur = {
 		let s = sched();
 		s.sleep_current_until(deadline);
-		s.current
+		s.current_on(cpu)
 	};
+	unlock();
 	loop {
 		let state = {
 			let s = sched();

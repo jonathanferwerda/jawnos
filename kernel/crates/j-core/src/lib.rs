@@ -16,6 +16,8 @@
 //! - `elf` — the ELF64 image loader;
 //! - `ring3` — ring-3 user mode: our GDT/TSS, user address spaces and the
 //!   `int 0x80` syscall path;
+//! - `smp` — SMP after UP: the local APIC, the AP INIT/SIPI trampoline and
+//!   per-CPU state;
 //! - `selftest` — the boot-time checks the QEMU test asserts.
 #![no_std]
 
@@ -31,6 +33,7 @@ pub mod ring3;
 pub mod sched;
 pub mod selftest;
 pub mod serial;
+pub mod smp;
 pub mod tick;
 
 use core::fmt::Write;

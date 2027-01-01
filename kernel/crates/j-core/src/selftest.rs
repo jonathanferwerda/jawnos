@@ -66,6 +66,7 @@ pub fn run_all() {
 	report.record("elf", test_elf());
 	report.record("preempt", test_preempt());
 	report.record("ring3", test_ring3());
+	report.record("smp", test_smp());
 	report.finish();
 }
 
@@ -750,6 +751,98 @@ fn check_ring3(thread_a: usize, thread_b: usize) -> Result<(), &'static str> {
 	}
 	if s.switches == 0 {
 		return Err("no timer context switch in ring 3");
+	}
+	Ok(())
+}
+
+// --- SMP bring-up and per-CPU timer preemption -------------------------------
+
+fn test_smp() -> Result<(), &'static str> {
+	crate::ring3::init();
+	if !j_hal::x86::interrupts_enabled() {
+		return Err("interrupts are not running");
+	}
+	sched::lock();
+	sched::sched().init_main(priority::PRIO_HOUSE);
+	sched::unlock();
+	crate::ring3::reset_processes();
+	*crate::ring3::ipc() = Ipc::new();
+	let online = crate::smp::start_aps();
+	if online != 2 || crate::smp::online_count() != 2 {
+		return Err("expected both CPUs online");
+	}
+	let base0 = crate::smp::user_ticks(0);
+	let base1 = crate::smp::user_ticks(1);
+	let code = crate::ring3::user_program_spin();
+	sched::lock();
+	let spawned = crate::ring3::spawn_user(
+		1,
+		priority::PRIO_HOUSE,
+		code,
+		&[],
+		crate::ring3::DATA_VA,
+		0,
+		0,
+	)
+	.and_then(|a| {
+		crate::ring3::spawn_user(
+			2,
+			priority::PRIO_HOUSE,
+			code,
+			&[],
+			crate::ring3::DATA_VA,
+			0,
+			0,
+		)
+		.map(|b| (a, b))
+	});
+	sched::unlock();
+	let (thread_a, thread_b) = spawned?;
+	// Both CPUs run a user spinner in ring 3; only each CPU's timer can
+	// preempt its thread so the other makes progress.
+	sched::sleep_until(sched::now_tick() + 80);
+	unsafe {
+		j_hal::x86::cli();
+	}
+	let outcome = check_smp(thread_a, thread_b, base0, base1);
+	{
+		let s = sched::sched();
+		s.threads[thread_a].state = ThreadState::Done;
+		s.threads[thread_b].state = ThreadState::Done;
+	}
+	unsafe {
+		j_hal::x86::sti();
+	}
+	outcome
+}
+
+fn check_smp(thread_a: usize, thread_b: usize, base0: u64, base1: u64) -> Result<(), &'static str> {
+	if crate::smp::online_count() != 2 {
+		return Err("CPU 1 went offline");
+	}
+	let a_phys = crate::ring3::data_frame(1).ok_or("A data frame")?;
+	let b_phys = crate::ring3::data_frame(2).ok_or("B data frame")?;
+	if a_phys == b_phys {
+		return Err("user address spaces share a data frame");
+	}
+	if read_phys_u64(a_phys, 0) == 0 || read_phys_u64(b_phys, 0) == 0 {
+		return Err("a user spinner did not run");
+	}
+	if crate::smp::user_ticks(0) <= base0 {
+		return Err("no user-mode timer tick on CPU 0");
+	}
+	if crate::smp::user_ticks(1) <= base1 {
+		return Err("no user-mode timer tick on CPU 1");
+	}
+	let s = sched::sched();
+	if s.threads[thread_a].cpu_ticks == 0 || s.threads[thread_b].cpu_ticks == 0 {
+		return Err("a user thread never ran");
+	}
+	if s.cpus != 2 {
+		return Err("scheduler still UP");
+	}
+	if s.current[1] == 0 {
+		return Err("CPU 1 current slot was never assigned");
 	}
 	Ok(())
 }

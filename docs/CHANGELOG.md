@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8525 - feat(j-kernel): J slice 1 follow-up - SMP after UP (local APIC, INIT/SIPI AP trampoline, per-CPU GDT/TSS and scheduler)
 - v0.1.8524 - fix(jawnql): correlated IN/NOT EXISTS qualifier resolution and per-execution subquery caching
 - v0.1.8523 - Design 3D viewport: local clipping, dispose, resize/rAF, geometry view cache
 - v0.1.8522 - Design part library: wire the candidate_photo op through the house vision role - lib/JawnOS/Domain/Design/Parts.pm: design_parts_handle gains the candidate_photo op the library panel already posts (05_library.js:235): empty photo answers no_photo; otherwise design_part_spec_photo runs with a vision closure that calls the house role (visual_assistant else help_assistant via subs::ai_role_models / ai_chat_role, image_url part), with mock_reply/caller for deterministic tests; the reply is parsed as JSON data and keeps quotes/provenance via design_part_candidate. - t/2340-design-parts.t: handler-level candidate_photo tests (mock_reply JSON string, fenced reply via caller, empty photo no_photo, unreadable reply vision_failed). - docs/design-roadmap.md: slice 6 status names the candidate_photo op and its vision role. Jawn-Job: 00001230

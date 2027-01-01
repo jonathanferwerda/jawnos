@@ -20,7 +20,7 @@
 use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use j_hal::x86;
 
@@ -143,14 +143,16 @@ pub fn ipc() -> &'static mut Ipc {
 }
 
 #[repr(align(16))]
+#[derive(Clone, Copy)]
 #[allow(dead_code)]
 struct TssStorage([u8; 104]);
 
-static mut GDT: [u64; 7] = [0; 7];
-static mut TSS: TssStorage = TssStorage([0; 104]);
-static mut ENTRY_STACK: [u8; 4096] = [0; 4096];
+use crate::sched::MAX_CPUS;
 
-static INIT_DONE: AtomicBool = AtomicBool::new(false);
+static mut GDT: [[u64; 7]; MAX_CPUS] = [[0; 7]; MAX_CPUS];
+static mut TSS: [TssStorage; MAX_CPUS] = [TssStorage([0; 104]); MAX_CPUS];
+static mut ENTRY_STACK: [[u8; 4096]; MAX_CPUS] = [[0; 4096]; MAX_CPUS];
+static mut INITED: [bool; MAX_CPUS] = [false; MAX_CPUS];
 static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
 
 const MSR_EFER: u32 = 0xC000_0080;
@@ -163,6 +165,8 @@ extern "C" {
 	static j_user_program_a_end: u8;
 	static j_user_program_b: u8;
 	static j_user_program_b_end: u8;
+	static j_user_program_spin: u8;
+	static j_user_program_spin_end: u8;
 }
 
 // GDT load / TSS load and the two user programs. The user programs are pure
@@ -279,6 +283,16 @@ j_user_program_b:
     inc qword ptr [r12 + 72]
     jmp .Lb_spin
 j_user_program_b_end:
+
+.p2align 4
+.global j_user_program_spin
+.global j_user_program_spin_end
+j_user_program_spin:
+    mov r12, rdi
+.Ls_spin:
+    inc qword ptr [r12]
+    jmp .Ls_spin
+j_user_program_spin_end:
 "#
 );
 
@@ -300,7 +314,17 @@ pub fn user_program_b() -> &'static [u8] {
 	}
 }
 
-fn build_gdt() -> [u64; 7] {
+/// The spin program's bytes: `rdi` = data VA; it increments `[rdi]` forever in
+/// ring 3 (used by the SMP selftest to keep both CPUs busy in user mode).
+pub fn user_program_spin() -> &'static [u8] {
+	unsafe {
+		let start = ptr::addr_of!(j_user_program_spin) as u64;
+		let end = ptr::addr_of!(j_user_program_spin_end) as u64;
+		core::slice::from_raw_parts(start as *const u8, end.saturating_sub(start) as usize)
+	}
+}
+
+fn build_gdt(cpu: usize) -> [u64; 7] {
 	let mut g = [0u64; 7];
 	// 0x08: 64-bit kernel code (DPL 0).
 	g[1] = 0x00AF_9A00_0000_FFFF;
@@ -310,8 +334,8 @@ fn build_gdt() -> [u64; 7] {
 	g[3] = 0x00AF_FA00_0000_FFFF;
 	// 0x20: user data/stack (DPL 3 -> selector 0x23).
 	g[4] = 0x00CF_F200_0000_FFFF;
-	// 0x28: 64-bit available TSS (two 8-byte halves).
-	let base = ptr::addr_of!(TSS) as u64;
+	// 0x28: 64-bit available TSS (two 8-byte halves) for this CPU.
+	let base = unsafe { (ptr::addr_of!(TSS) as *const TssStorage).add(cpu) as u64 };
 	let limit: u64 = 103;
 	g[5] = (limit & 0xFFFF)
 		| ((base & 0xFF_FFFF) << 16)
@@ -322,9 +346,9 @@ fn build_gdt() -> [u64; 7] {
 	g
 }
 
-fn set_rsp0(value: u64) {
+fn set_rsp0(cpu: usize, value: u64) {
 	unsafe {
-		let tss = ptr::addr_of_mut!(TSS) as *mut u8;
+		let tss = (ptr::addr_of_mut!(TSS) as *mut TssStorage).add(cpu) as *mut u8;
 		ptr::write_unaligned(tss.add(4) as *mut u64, value);
 	}
 }
@@ -336,35 +360,48 @@ unsafe fn enable_nxe() {
 	}
 }
 
-/// Build and load the kernel GDT + TSS once, turn on EFER.NXE for the user
-/// pages' no-execute bit, and remember the kernel identity PML4 root for
-/// address-space switches. Call after `install_kernel_identity`.
-pub fn init() {
-	if !INIT_DONE.swap(true, Ordering::SeqCst) {
-		unsafe {
-			enable_nxe();
-			let entries = build_gdt();
-			let table = ptr::addr_of_mut!(GDT) as *mut u64;
-			for i in 0..entries.len() {
-				ptr::write_volatile(table.add(i), entries[i]);
-			}
-			let tss = ptr::addr_of_mut!(TSS) as *mut u8;
-			ptr::write_unaligned(tss.add(102) as *mut u16, 104);
-			let stack_top = (ptr::addr_of!(ENTRY_STACK) as u64 + 4096) & !0xF;
-			set_rsp0(stack_top);
-			#[repr(C, packed)]
-			struct GdtPointer {
-				limit: u16,
-				base: u64,
-			}
-			let gp = GdtPointer {
-				limit: 55,
-				base: ptr::addr_of!(GDT) as u64,
-			};
-			j_ring3_load_gdt(&gp as *const GdtPointer as *const u8);
-			j_ring3_ltr();
-		}
+/// Build and load the kernel GDT + TSS for `cpu`, turn on EFER.NXE for the
+/// user pages' no-execute bit and point its TSS.RSP0 at the per-CPU entry
+/// stack. Idempotent per CPU; the BSP calls it through `init`, an AP through
+/// `smp::j_smp_ap_entry`.
+pub fn init_cpu(cpu: usize) {
+	if cpu >= MAX_CPUS {
+		return;
 	}
+	unsafe {
+		if INITED[cpu] {
+			return;
+		}
+		enable_nxe();
+		let entries = build_gdt(cpu);
+		let table = (ptr::addr_of_mut!(GDT) as *mut [u64; 7]).add(cpu);
+		ptr::write_volatile(table, entries);
+		let tss = (ptr::addr_of_mut!(TSS) as *mut TssStorage).add(cpu) as *mut u8;
+		ptr::write_unaligned(tss.add(102) as *mut u16, 104);
+		let stack_base = (ptr::addr_of!(ENTRY_STACK) as *const [u8; 4096]).add(cpu) as u64;
+		let stack_top = (stack_base + 4096) & !0xF;
+		set_rsp0(cpu, stack_top);
+		#[repr(C, packed)]
+		struct GdtPointer {
+			limit: u16,
+			base: u64,
+		}
+		let gp = GdtPointer {
+			limit: 55,
+			base: ptr::addr_of!(GDT) as u64 + (cpu as u64) * 56,
+		};
+		j_ring3_load_gdt(&gp as *const GdtPointer as *const u8);
+		j_ring3_ltr();
+		INITED[cpu] = true;
+	}
+}
+
+/// Build and load the BSP's GDT + TSS, register the BSP with the local APIC
+/// and remember the kernel identity PML4 root for address-space switches.
+/// Call after `install_kernel_identity`.
+pub fn init() {
+	crate::smp::init_bsp();
+	init_cpu(0);
 	if KERNEL_ROOT.load(Ordering::SeqCst) == 0 {
 		let root = unsafe { x86::read_cr3() };
 		KERNEL_ROOT.store(root, Ordering::SeqCst);
@@ -541,16 +578,16 @@ fn user_root(pid: usize) -> Option<u64> {
 	}
 }
 
-/// Called by `arch.rs` after every context switch: point TSS.RSP0 at the next
-/// user thread's kernel entry stack, or restore the kernel identity root for a
-/// kernel thread.
-pub fn on_thread_switch(_prev: usize, next: usize) {
+/// Called by `arch.rs` after every context switch on `cpu`: point that CPU's
+/// TSS.RSP0 at the next user thread's kernel entry stack, or restore the
+/// kernel identity root for a kernel thread.
+pub fn on_thread_switch(cpu: usize, _prev: usize, next: usize) {
 	let s = sched::sched();
 	let pid = s.threads[next].process as usize;
 	let current = unsafe { x86::read_cr3() };
 	if let Some(root) = user_root(pid) {
 		let p = inner().procs[pid];
-		set_rsp0(p.kstack_top);
+		set_rsp0(cpu, p.kstack_top);
 		if root != 0 && root != current {
 			unsafe {
 				x86::write_cr3(root);
@@ -694,23 +731,23 @@ fn sys_recv(pid: usize, handle: u64, out_va: u64) -> i64 {
 	}
 }
 
-fn yield_current(frame: *mut u64) -> *mut u64 {
+fn yield_current(cpu: usize, frame: *mut u64) -> *mut u64 {
 	let s = sched::sched();
-	let cur = s.current;
+	let cur = s.current_on(cpu);
 	if s.threads[cur].state != ThreadState::Running {
 		return frame;
 	}
 	s.threads[cur].state = ThreadState::Ready;
-	let next = s.pick_next();
+	let next = s.pick_next_for(cpu);
 	if next == cur {
 		s.threads[cur].state = ThreadState::Running;
 		return frame;
 	}
 	s.threads[cur].saved_rsp = frame as u64;
-	s.current = next;
+	s.current[cpu] = next;
 	s.threads[next].state = ThreadState::Running;
 	s.switches = s.switches.saturating_add(1);
-	on_thread_switch(cur, next);
+	on_thread_switch(cpu, cur, next);
 	s.threads[next].saved_rsp as *mut u64
 }
 
@@ -718,7 +755,8 @@ fn yield_current(frame: *mut u64) -> *mut u64 {
 /// register frame, validate and serve the call, and return the frame pointer
 /// to resume (the same frame, except for a yield that switched threads).
 pub fn syscall_dispatch(frame: *mut u64) -> *mut u64 {
-	let cur = sched::sched().current;
+	let cpu = crate::smp::this_cpu();
+	let cur = sched::sched().current_on(cpu);
 	let pid = sched::sched().threads[cur].process;
 	let nr = unsafe { frame_get(frame, 14) };
 	let a0 = unsafe { frame_get(frame, 8) };
@@ -730,7 +768,7 @@ pub fn syscall_dispatch(frame: *mut u64) -> *mut u64 {
 			unsafe {
 				frame_set(frame, 14, 0);
 			}
-			yield_current(frame)
+			yield_current(cpu, frame)
 		}
 		SYS_SEND => {
 			let ret = sys_send(pid as usize, a0, [a1, a2, a3]);

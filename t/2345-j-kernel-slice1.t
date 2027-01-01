@@ -1,11 +1,13 @@
-# tests-for: kernel/Cargo.toml kernel/Cargo.lock kernel/crates/j-hal/Cargo.toml kernel/crates/j-hal/src/lib.rs kernel/crates/j-hal/src/x86.rs kernel/crates/j-core/Cargo.toml kernel/crates/j-core/src/lib.rs kernel/crates/j-core/src/cpu.rs kernel/crates/j-core/src/tick.rs kernel/crates/j-core/src/arch.rs kernel/crates/j-core/src/frame.rs kernel/crates/j-core/src/paging.rs kernel/crates/j-core/src/priority.rs kernel/crates/j-core/src/sched.rs kernel/crates/j-core/src/ipc.rs kernel/crates/j-core/src/elf.rs kernel/crates/j-core/src/ring3.rs kernel/crates/j-core/src/selftest.rs kernel/crates/j-boot/src/main.rs scripts/j_kernel.pl docs/j-kernel.md docs/roadmap.md
+# tests-for: kernel/Cargo.toml kernel/Cargo.lock kernel/crates/j-hal/Cargo.toml kernel/crates/j-hal/src/lib.rs kernel/crates/j-hal/src/x86.rs kernel/crates/j-core/Cargo.toml kernel/crates/j-core/src/lib.rs kernel/crates/j-core/src/cpu.rs kernel/crates/j-core/src/tick.rs kernel/crates/j-core/src/arch.rs kernel/crates/j-core/src/frame.rs kernel/crates/j-core/src/paging.rs kernel/crates/j-core/src/priority.rs kernel/crates/j-core/src/sched.rs kernel/crates/j-core/src/ipc.rs kernel/crates/j-core/src/elf.rs kernel/crates/j-core/src/ring3.rs kernel/crates/j-core/src/smp.rs kernel/crates/j-core/src/selftest.rs kernel/crates/j-boot/src/main.rs scripts/j_kernel.pl docs/j-kernel.md docs/roadmap.md
 # covers:    J slice 1: the j-hal crate, the physical frame allocator, 4-level
 #            paging and per-process address spaces, the J priority number
 #            scheduler (RT class, weighted fairness, touch leases, shedding
 #            and weighted CPU load), capability IPC, the ELF64 loader, ring-3
 #            user mode (GDT/TSS, user address spaces, int 0x80 syscalls and
-#            two user programs) and the QEMU boot-time selftests for
-#            isolation, preemption, IPC and ring 3.
+#            two user programs), SMP bring-up (local APIC, INIT/SIPI AP
+#            trampoline, per-CPU GDT/TSS/scheduler state) and the QEMU
+#            boot-time selftests for isolation, preemption, IPC, ring 3 and
+#            SMP.
 
 use strict;
 use warnings;
@@ -41,6 +43,7 @@ like($lib, qr/^pub mod ipc;$/m, 'j-core exports capability IPC');
 like($lib, qr/^pub mod elf;$/m, 'j-core exports the ELF loader');
 like($lib, qr/^pub mod arch;$/m, 'j-core exports the timer/interrupt arch code');
 like($lib, qr/^pub mod ring3;$/m, 'j-core exports ring-3 user mode');
+like($lib, qr/^pub mod smp;$/m, 'j-core exports SMP after UP');
 like($lib, qr/pub fn boot_with_region\(/, 'the boot path takes a physical memory region');
 
 my $frame = read_file("$root/kernel/crates/j-core/src/frame.rs");
@@ -115,8 +118,28 @@ like($ring3, qr/pub fn syscall_dispatch\(/, 'the int 0x80 syscall dispatcher exi
 like($ring3, qr/pub const SYS_RECV: u64 = 3;/, 'with send/send_cap/recv syscalls');
 like($ring3, qr/pub const SYS_SCHED_SET_PRIORITY: u64 = 6;/, 'and Slice 9 j_sched_set_priority as syscall 6');
 like($ring3, qr/pub fn on_thread_switch\(/, 'and the CR3/TSS.RSP0 switch hook');
+like($ring3, qr/pub fn init_cpu\(/, 'per-CPU GDT/TSS init exists');
+like($ring3, qr/pub fn on_thread_switch\(cpu: usize, _prev: usize, next: usize\)/, 'and the per-CPU switch hook');
+like($ring3, qr/on_thread_switch\(cpu, cur, next\)/, 'which yield passes the CPU index');
 like($ring3, qr/\.global j_user_program_a/, 'two user programs are embedded for the self-test');
 like($ring3, qr/pub const SYS_RECV/, 'and their data is written only through user pointers');
+
+my $smp = read_file("$root/kernel/crates/j-core/src/smp.rs");
+like($smp, qr/pub const LAPIC_BASE: u64 = 0xFEE0_0000;/, 'the local APIC base is mapped');
+like($smp, qr/pub fn init_bsp\(/, 'the BSP registers with the local APIC');
+like($smp, qr/pub fn start_aps\(/, 'start_aps brings up the application processors');
+like($smp, qr/pub extern "C" fn j_smp_ap_entry\(cpu: u32\) -> !/, 'an AP long-mode entry exists');
+like($smp, qr/\.global j_ap_trampoline_start/, 'the real-mode AP trampoline exists');
+like($smp, qr/pub fn this_cpu\(/, 'the calling CPU is identified from the APIC id');
+like($smp, qr/pub fn lapic_eoi\(/, 'and the local APIC is acknowledged');
+like($smp, qr/pub fn user_ticks\(/, 'per-CPU user-mode tick accounting is exported');
+like($smp, qr/TRAMPOLINE_ADDR: u64 = 0x8000;/, 'the trampoline copy page is 0x8000');
+like($sched, qr/pub const MAX_CPUS: usize = 2;/, 'the scheduler describes two CPUs');
+like($sched, qr/pub fn pick_next_for\(/, 'a per-CPU picker exists');
+like($sched, qr/pub fn on_tick_cpu\(/, 'and a per-CPU timer tick');
+like($sched, qr/pub fn lock\(/, 'with a cross-CPU scheduler lock');
+like($sched, qr/pub idle: \[usize; MAX_CPUS\]/, 'and a per-CPU idle thread');
+like($sched, qr/pub cpu_online: \[bool; MAX_CPUS\]/, 'and per-CPU online flags');
 
 my $selftest = read_file("$root/kernel/crates/j-core/src/selftest.rs");
 like($selftest, qr/J: selftest done passed=/, 'the selftest reports a summary');
@@ -124,6 +147,8 @@ like($selftest, qr/fn test_preempt\(/, 'including a real timer-preemption test')
 like($selftest, qr/fn test_ipc\(/, 'and a capability IPC test');
 like($selftest, qr/fn test_elf\(/, 'and an ELF loader test');
 like($selftest, qr/fn test_ring3\(/, 'and a ring-3 user-program syscall test');
+like($selftest, qr/fn test_smp\(/, 'and an SMP bring-up test');
+like($selftest, qr/report\.record\("smp", test_smp\(\)\)/, 'whose record is wired into run_all');
 like($selftest, qr/report\.record\("priority", priority::selftest_policy\(\)\)/, 'the priority policy selftest is delegated to priority.rs');
 like($selftest, qr/report\.record\("sched_policy", sched::selftest_policy\(\)\)/, 'the scheduler policy selftest is delegated to sched.rs');
 
@@ -137,6 +162,7 @@ like($roadmap, qr/slices 0.{0,4}1 mechanisms built/, 'the roadmap status row nam
 my $runner = read_file("$script");
 like($runner, qr/'--selftest'/, 'the runner has a selftest mode');
 like($runner, qr/J: selftest done/, 'which waits for the selftest summary');
+like($runner, qr/'-smp', '2'/, 'the QEMU runner boots two CPUs');
 
 # --- the QEMU selftest boot ------------------------------------------------
 sub find_exe {
@@ -176,7 +202,7 @@ $why ||= 'qemu-system-x86_64 is not available' unless length $qemu;
 $why ||= 'no OVMF firmware found' unless length $ovmf;
 
 SKIP: {
-	skip $why, 11 if length $why;
+	skip $why, 12 if length $why;
 	my $target_dir = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target_dir;
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
@@ -191,6 +217,7 @@ SKIP: {
 	like($out, qr/^J: selftest elf ok$/m, 'ELF64 loader self-test passes');
 	like($out, qr/^J: selftest preempt ok$/m, 'real timer preemption and touch lease self-test passes');
 	like($out, qr/^J: selftest ring3 ok$/m, 'ring-3 user programs, syscalls and timer preemption self-test passes');
+	like($out, qr/^J: selftest smp ok$/m, 'SMP bring-up and per-CPU timer preemption self-test passes');
 	unlike($out, qr/^J: selftest \S+ FAIL/m, 'no selftest failed');
 	like($out, qr/^J: selftest done/m, 'and the run reports completion');
 }

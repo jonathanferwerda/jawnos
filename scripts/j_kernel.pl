@@ -97,7 +97,7 @@ sub boot_qemu {
 	my $drive = boot_drive($tmp, $efi);
 	my $err = gensym;
 	my $pid = open3(my $in, my $out, $err,
-		$qemu, '-m', '128M', '-bios', $ovmf, '-drive', $drive,
+		$qemu, '-m', '128M', '-smp', '2', '-bios', $ovmf, '-drive', $drive,
 		'-display', 'none', '-serial', 'stdio', '-no-reboot', '-no-shutdown');
 	close $in;
 	$out->blocking(0);

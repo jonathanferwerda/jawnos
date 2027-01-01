@@ -251,7 +251,12 @@ pub fn build_kernel_identity() -> u64 {
 			write_entry(pdpt, g, pd | PTE_PRESENT | PTE_WRITE);
 			for j in 0..512usize {
 				let phys = ((g * 512 + j) as u64) * 0x20_0000;
-				write_entry(pd, j, phys | PTE_PRESENT | PTE_WRITE | PTE_HUGE);
+				let mut flags = PTE_PRESENT | PTE_WRITE | PTE_HUGE;
+				// The local APIC is MMIO: map its 2 MiB page uncached (PCD|PWT).
+				if phys == 0xFEE0_0000 {
+					flags |= PTE_PCD | PTE_PWT;
+				}
+				write_entry(pd, j, phys | flags);
 			}
 		}
 		pml4
