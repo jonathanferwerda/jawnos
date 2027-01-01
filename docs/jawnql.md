@@ -1420,6 +1420,21 @@ VFS design above; the phase-1 `vfs_node`/`vfs_chunk_ref` columns stay unchanged.
   node/chunk counts and the VFS-off fallback unchanged. Recorded in `docs/jawnql-scorecard.md`
   when the implementation lands.
 
+**VFS migration Perl seam replacements part A (2026-12-31, job 00001149).**
+`Domain/Archive.pm` gains a feature-gated VFS seam (`$subs::VFS_MIGRATION_ENABLED`
+or misc setting `vfs_migration_enabled`, with a phase-3 VfsClient backend hash in
+`$subs::VFS_MIGRATION_BACKEND`: `put_file`/`resolve`/`list`), off by default so
+the direct-folder/manifest paths stay unchanged. When on: `archive_send_file`,
+`archive_local_transfer_job` and `archive_transfer_job` put each file through
+`put_file` (`/archive/<location>/<relative>`, progress, delete-original guard
+kept); `archive_file_path` resolves a missing local path through `resolve` (the
+`-e` fast path and manifest lookup remain the fallback); and
+`Backup.pm::backup_verify_retained` lists local and card snapshots through
+`list` (`/machines/<name>/Backups`, `/archive/backup/Backups`) with the direct
+glob fallback; sealed verification, retention and mirroring are unchanged.
+Scanner import (part B) is job 00001151. Tests:
+`t/jawnql-vfs-migration-seams.t`.
+
 **Per-collection compression policy (decision 25 open question resolved, job 00001141, 2027-01-01).**
 `CompressionPolicies` (the per-collection twin of `PlacementPolicy`, in `engine/crates/jawnql-chunk`) carries
 the compression stance per VFS collection and `ChunkStore::store_blob_with` applies it. Policy:

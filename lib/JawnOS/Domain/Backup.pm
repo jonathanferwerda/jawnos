@@ -723,8 +723,24 @@ sub backup_verify_file($path, $secret) {
 # decrypting every monthly archive on a phone.
 sub backup_verify_retained {
 	my $secret = eval { &subs::suds_grabber() } || '';
+	# VFS list seam (job 00001149): feature-gated off by default; the
+	# direct-folder glob below is the fallback while VFS is off. Only the
+	# listing changes; sealed verification, retention and mirroring stay.
+	my $vfs_on = $subs::VFS_MIGRATION_ENABLED;
+	$vfs_on = eval { &subs::setting_grabber({ app => 'misc', setting => 'vfs_migration_enabled' }) } || 0 unless defined $vfs_on;
+	my $vfs_client = ref($subs::VFS_MIGRATION_BACKEND) eq 'HASH' ? $subs::VFS_MIGRATION_BACKEND : undef;
+	my $vfs_list = sub {
+		my ($namespace) = @_;
+		return undef unless $vfs_on && $vfs_client && ref($vfs_client->{'list'}) eq 'CODE';
+		my $listed = eval { $vfs_client->{'list'}->({ namespace_path => $namespace, kind => 'backup' }) };
+		return undef unless ref $listed eq 'ARRAY';
+		my @paths = map { ref $_ eq 'HASH' && defined $_->{'path'} && length $_->{'path'} ? $_->{'path'} : () } @$listed;
+		@paths = grep { -f $_ } @paths;
+		return @paths ? \@paths : undef;
+	};
+	my $local_list = $vfs_list->('/machines/' . (&subs::machine_name() || 'this') . '/Backups');
 	my @local = sort { &backup_file_stamp($b) <=> &backup_file_stamp($a) }
-		grep { -f $_ } glob(&subs::backups_dir() . '/jawnos_*.enc');
+		grep { -f $_ } (defined $local_list ? @$local_list : glob(&subs::backups_dir() . '/jawnos_*.enc'));
 	my @pick;
 	push @pick, $local[0] if scalar @local;
 	push @pick, $local[-1] if scalar @local > 1;
@@ -735,8 +751,9 @@ sub backup_verify_retained {
 		undef $card if defined $owner && length $owner && length $mine && $owner ne $mine;
 	}
 	if ($card) {
+		my $card_list = $vfs_list->('/archive/backup/Backups');
 		my @copies = sort { &backup_file_stamp($b) <=> &backup_file_stamp($a) }
-			grep { -f $_ } glob($card . '/jawnos_*.enc');
+			grep { -f $_ } (defined $card_list ? @$card_list : glob($card . '/jawnos_*.enc'));
 		push @pick, $copies[0] if scalar @copies;
 	}
 	my %seen;

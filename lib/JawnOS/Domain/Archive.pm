@@ -58,6 +58,14 @@ our $archive_manifest_rescan_ms = 60 * 1000;
 # The receive route's own last note per location, so a batch is one small cache
 # write every ten seconds rather than one per file.
 our %archive_receive_note_memo;
+
+# VFS migration seams (job 00001149, docs/jawnql.md decision 25): off by
+# default. Set $VFS_MIGRATION_ENABLED (or the misc setting
+# vfs_migration_enabled) and install a phase-3 VfsClient backend hash in
+# $VFS_MIGRATION_BACKEND with put_file/resolve/list coderefs. While off or
+# without a backend the direct-folder/manifest paths below are untouched.
+our $VFS_MIGRATION_ENABLED;
+our $VFS_MIGRATION_BACKEND;
 our $device;
 our %m;
 # The queue for work that has to outlive the request that asked for it: its own
@@ -411,6 +419,34 @@ sub archive_send_file {
 	my $url = $data->{'url'} || '/manager/folders/archive/receive';
 	my $discard_url = $data->{'discard_url'};
 	$discard_url = '/manager/folders/archive/discard' if (!defined $discard_url && !$data->{'url'});
+	my $vfs_on = $VFS_MIGRATION_ENABLED;
+	$vfs_on = eval { &subs::setting_grabber({ app => 'misc', setting => 'vfs_migration_enabled' }) } || 0 unless defined $vfs_on;
+	my $vfs_client = ref($VFS_MIGRATION_BACKEND) eq 'HASH' ? $VFS_MIGRATION_BACKEND : undef;
+	if ($vfs_on && $vfs_client && ref($vfs_client->{'put_file'}) eq 'CODE') {
+		my $relative = defined $data->{'relative'} && length $data->{'relative'} ? $data->{'relative'} : ($source || $file);
+		my $location = $data->{'location'} || 'archive';
+		my ($put, $vfs_error);
+		my $ok = eval {
+			$put = $vfs_client->{'put_file'}->({
+				file => $file, relative => $relative, location => $location,
+				namespace_path => "/archive/$location/$relative",
+				source => $source, mtime => $data->{'mtime'},
+				progress => sub { my ($done, $tot) = @_; return $progress->($done, $tot) },
+			});
+			1;
+		};
+		$vfs_error = $@ unless $ok;
+		if ($ok && ref $put eq 'HASH' && !$put->{'error'}) {
+			my $bytes_out = defined $put->{'bytes'} ? $put->{'bytes'} : ($total || 0);
+			$progress->($bytes_out, $total || 0);
+			return ($bytes_out, undef, {
+				size => $bytes_out, sha256 => $put->{'sha256'},
+				resumed => 0, kept => undef, deleted_at => undef,
+				vfs => 1, chunks => $put->{'chunks'}, node => $put->{'node'}
+			});
+		}
+		return (0, ($put && $put->{'error'}) || $vfs_error || 'the VFS put failed', { resumed => 0, vfs => 1 });
+	}
 	my $post_chunk = sub {
 		my ($path, $offset, $final, $chunked) = @_;
 		my %form = (
@@ -564,6 +600,9 @@ sub archive_local_transfer_job {
 	};
 	$note_progress->('copying', bytes_done => 0);
 
+	my $vfs_on = $VFS_MIGRATION_ENABLED;
+	$vfs_on = eval { &subs::setting_grabber({ app => 'misc', setting => 'vfs_migration_enabled' }) } || 0 unless defined $vfs_on;
+	my $vfs_client = ref($VFS_MIGRATION_BACKEND) eq 'HASH' ? $VFS_MIGRATION_BACKEND : undef;
 	my $root = &archive_root();
 	foreach my $file ( @files ) {
 		$count++;
@@ -577,9 +616,39 @@ sub archive_local_transfer_job {
 		my $mtime = (stat($file))[9];
 
 		if (($job->info->{'notes'} || {})->{'cancel'}) {
-			$note_progress->('cancelled', file => $relative, index => $count, file_bytes_done => 0, file_bytes_total => $size);
+			my $note_cancelled = $note_progress->('cancelled', file => $relative, index => $count, file_bytes_done => 0, file_bytes_total => $size);
 			$job->finish({ sent => $sent, skipped => $skipped, bytes => $bytes, files => $files_count, cancelled => 1, deleted => $deleted, resumed => $resumed_files });
 			return;
+		}
+
+		if ($vfs_on && $vfs_client && ref($vfs_client->{'put_file'}) eq 'CODE') {
+			my $start_bytes = $bytes_done;
+			my ($put, $vfs_error);
+			my $ok = eval {
+				$put = $vfs_client->{'put_file'}->({
+					file => $file, relative => $relative, location => $location,
+					namespace_path => "/archive/$location/$relative",
+					source => $relative, mtime => $mtime,
+					progress => sub { my ($done) = @_; $note_progress->('copying', file => $relative, index => $count, file_bytes_done => $done, file_bytes_total => $size, bytes_done => $start_bytes + ($done || 0)) },
+				});
+				1;
+			};
+			$vfs_error = $@ unless $ok;
+			if ($ok && ref $put eq 'HASH' && !$put->{'error'}) {
+				my $sz = defined $put->{'bytes'} ? $put->{'bytes'} : ($size || 0);
+				$sent++;
+				$bytes += $sz;
+				$bytes_done = $start_bytes + $sz;
+				if ($delete_source) {
+					my $removed = &archive_delete_source({ source => $file, verified => 1, dest_size => $sz, dest_sha256 => $put->{'sha256'} });
+					if ($removed->{'deleted'}) { $deleted++; }
+					else { push @errors, ($relative || $file) . ': ' . ($removed->{'error'} || 'the original was not removed'); }
+				}
+				$note_progress->('copying', file => $relative, index => $count, file_bytes_done => $sz, file_bytes_total => $size, bytes_done => $bytes_done);
+				next;
+			}
+			push @errors, ($relative || $file) . ': ' . (($put && $put->{'error'}) || $vfs_error || 'the VFS put failed');
+			next;
 		}
 
 		my $dest = &archive_destination({ location => $location, path => $relative, root => $root });
@@ -767,6 +836,10 @@ sub archive_transfer_job {
 	};
 	$note_progress->('copying', bytes_done => 0);
 
+	my $vfs_on = $VFS_MIGRATION_ENABLED;
+	$vfs_on = eval { &subs::setting_grabber({ app => 'misc', setting => 'vfs_migration_enabled' }) } || 0 unless defined $vfs_on;
+	my $vfs_client = ref($VFS_MIGRATION_BACKEND) eq 'HASH' ? $VFS_MIGRATION_BACKEND : undef;
+
 	foreach my $file ( @files ) {
 		$count++;
 		my $relative = $data->{'relative'};
@@ -785,6 +858,36 @@ sub archive_transfer_job {
 			$note_progress->('cancelled', file => $relative, index => $count, file_bytes_done => 0, file_bytes_total => $size);
 			$job->finish({ sent => $sent, skipped => $skipped, bytes => $bytes, files => $files_count, cancelled => 1, deleted => $deleted, resumed => $resumed_files });
 			return;
+		}
+
+		if ($vfs_on && $vfs_client && ref($vfs_client->{'put_file'}) eq 'CODE') {
+			my $start_bytes = $bytes_done;
+			my ($put, $vfs_error);
+			my $ok = eval {
+				$put = $vfs_client->{'put_file'}->({
+					file => $file, relative => $relative, location => $data->{'location'},
+					namespace_path => '/archive/' . ($data->{'location'} || 'archive') . "/$relative",
+					source => $relative, mtime => $mtime,
+					progress => sub { my ($done) = @_; $note_progress->('copying', file => $relative, index => $count, file_bytes_done => $done, file_bytes_total => $size, bytes_done => $start_bytes + ($done || 0)) },
+				});
+				1;
+			};
+			$vfs_error = $@ unless $ok;
+			if ($ok && ref $put eq 'HASH' && !$put->{'error'}) {
+				my $sz = defined $put->{'bytes'} ? $put->{'bytes'} : ($size || 0);
+				$sent++;
+				$bytes += $sz;
+				$bytes_done = $start_bytes + $sz;
+				if ($delete_source) {
+					my $removed = &archive_delete_source({ source => $file, verified => 1, dest_size => $sz, dest_sha256 => $put->{'sha256'} });
+					if ($removed->{'deleted'}) { $deleted++; }
+					else { push @errors, ($relative || $file) . ': ' . ($removed->{'error'} || 'the original was not removed'); }
+				}
+				$note_progress->('copying', file => $relative, index => $count, file_bytes_done => ($size || 0), file_bytes_total => $size, bytes_done => $bytes_done);
+				next;
+			}
+			push @errors, ($relative || $file) . ': ' . (($put && $put->{'error'}) || $vfs_error || 'the VFS put failed');
+			next;
 		}
 
 		my $probe_tx = eval {
@@ -1840,6 +1943,29 @@ sub archive_file_path {
 	my $settings = $cache->{'settings'} ||= ($misc->{&subs::device_setter()} || {});
 	my ($location, $base) = &archive_location_for($path, $settings);
 	return $path unless ($location && defined $base && length $base);
+	# VFS resolve seam (job 00001149): feature-gated off by default; a miss
+	# falls through to the existing manifest lookup below.
+	{
+		my $vfs_on = $VFS_MIGRATION_ENABLED;
+		$vfs_on = eval { &subs::setting_grabber({ app => 'misc', setting => 'vfs_migration_enabled' }) } || 0 unless defined $vfs_on;
+		my $vfs_client = ref($VFS_MIGRATION_BACKEND) eq 'HASH' ? $VFS_MIGRATION_BACKEND : undef;
+		if ($vfs_on && $vfs_client && ref($vfs_client->{'resolve'}) eq 'CODE') {
+			my $relative = $path;
+			my $prefix = $base;
+			$prefix =~ s{/+$}{};
+			$relative =~ s/^\Q$prefix\E// if length $prefix;
+			$relative =~ s{^/+}{};
+			if (length $relative) {
+				my $resolved = eval {
+					$vfs_client->{'resolve'}->({
+						namespace_path => "/archive/$location/$relative",
+						location => $location, relative => $relative, path => $path,
+					});
+				};
+				return $resolved->{'path'} if (ref $resolved eq 'HASH' && defined $resolved->{'path'} && length $resolved->{'path'} && -e $resolved->{'path'});
+			}
+		}
+	}
 	my $key = $location . '|' . $base;
 	my $lookups = $cache->{'lookups'} ||= {};
 	$lookups->{$key} ||= &archive_file_lookup({
