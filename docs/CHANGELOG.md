@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8616 - crypto-profile S2 follow-up: refresh the factory seed on the rebased trunk
+- crypto-profile S2 follow-up: rebuild the factory seed and the jawnql differential golden for share_pubkey_kem
+- crypto-profile S2 follow-up: server-side device share key transport carries the ML-KEM-768 half
 - v0.1.8615 - IDE progress "Last" age unit fix + Message modal Enter/Shift+Enter (jobs 00001322, 00001321) - templates/apps/intelligence/claim_board.html.ep: $prog_upd keeps epoch seconds (scales a millisecond value down), so the project "last" age is a real age instead of 20799d, and data-updated carries the same seconds the recency sort reads. - public/js/manager/ide_agent.js: bare Enter in the Message box (and an inline Reply box) sends through the existing send handler, Shift+Enter adds a new line, Alt/Ctrl/Meta+Enter and an IME composition are left to the browser; the send handlers' disabled-button guard stops a double send while one is in flight. - perl/help/topics_apps.pl, docs/AGENTS-web.md, docs/agent-teams.md: record the keys. - t/2144-roadmap-slices.t: pin the 2h age for an epoch-seconds and an epoch-milliseconds timestamp. - t/2248-person-messages.t: pin the Enter/Shift+Enter keydown handlers and the help and doc wording. Jawn-Job: 00001322 Jawn-Job: 00001321
 - v0.1.8614 - docs: QA-box v0.1.8599 IDE Message send/panel — 400 'the peer did not answer' still at ~10 s (job 00001005)
 - v0.1.8613 - jawnql: LIKE ... ESCAPE and COLLATE NOCASE lower and execute
