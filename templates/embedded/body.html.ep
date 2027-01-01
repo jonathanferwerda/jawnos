@@ -348,7 +348,7 @@
 				<%# A board keeps the IR captures it learns. The board POSTs a capture to
 				    /watch/ir as a pending entry; this panel names it, then replays or
 				    deletes a named remote. Every row is a name, its pin and length. %>
-				<div id="embedded_ir_panel" class="teletype_card" style="text-align:left;margin-top:8px;">
+				<div id="embedded_ir_panel" class="teletype_card" <% if (!&subs::device_supports_action($embedded, 'ir')) { %>style="display:none;"<% } else { %>style="text-align:left;margin-top:8px;"<% } %>>
 					<h4><%= &subs::ui('IR remotes') %></h4>
 					<div id="embedded_ir_learn_row" style="margin:4px 0;">
 						<label for="embedded_ir_learn_pin"><%= &subs::ui('Receiver pin') %></label>

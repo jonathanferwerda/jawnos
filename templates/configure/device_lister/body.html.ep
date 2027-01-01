@@ -419,7 +419,7 @@
 													<% if ($n->{'purpose'} eq 'teletype') { %>
 														<button class="teletype_backup" ip="<%= $n->{'ip'} %>" mac="<%= $n->{'mac'} %>">Backup</button>
 													<% } %>
-													<% if ($n->{'purpose'} eq 'printer') { %>
+													<% if ($n->{'purpose'} eq 'printer' && &subs::device_supports_action($n, 'printer')) { %>
 														<span class="printer_ink" ip="<%= $n->{'ip'} %>" title="ink and toner"><span class="printer_ink_body">reading…</span></span>
 													<% } %>
 												</td>

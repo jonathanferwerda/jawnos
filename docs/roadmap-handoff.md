@@ -523,15 +523,15 @@ only an explicitly-capable device has unsupported panel actions hidden. The
 LoRa/T-Deck deck matcher (`lorawan_devices`) routes through the strict helper.
 The Embedded operator-door GPIO panel stays person-wired by design: the firmware
 `JAWNOS_CAPS` string is a board default, not a pin/app allowlist, so configured
-relay/servo/IR/media components are not hidden by it.
+relay/servo/IR/media components are not hidden by it. The App panel's camera and
+scan media actions, the Dev panel's printer readout and the Embedded panel's IR
+remotes now follow `device_supports_action`: a device that advertises capabilities
+without one hides that action, while a device with no ability list keeps every
+current action (job 00000150).
 
 Still to do:
-- Gate the Dev/App device-list house actions (camera/scan/print/IR remote) with
-  `device_supports_action` once that action menu's template/JS is mapped, and
-  decide the component<->capability mapping if Embedded pin-app gating is wanted;
-  the Embedded GPIO panel itself does not filter user-wired apps. Original note:
-  a device's abilities are shown but the `App`/Embedded panels do not yet offer
-  only what a device can do.
+- Decide the component<->capability mapping if general Embedded pin-app gating is
+  wanted; the Embedded GPIO panel itself does not filter user-wired apps.
 
 ## Handheld / Controller — Odroid Go Ultra (deferred)
 
