@@ -41,6 +41,10 @@ use crate::ServiceError;
 
 /// Opaque op byte for a retrieval search.
 pub const RETRIEVAL_SEARCH: u8 = 1;
+/// Opaque op byte for a batch retrieval_index import.
+pub const RETRIEVAL_IMPORT: u8 = 2;
+/// Largest row count accepted in one retrieval import body.
+pub const MAX_IMPORT_ROWS: usize = 4096;
 
 /// Version tag carried first in every `Opcode::Retrieval` request body.
 pub const RETRIEVAL_WIRE_VERSION: u8 = 1;
@@ -134,6 +138,22 @@ fn get_f64(body: &[u8], at: &mut usize, what: &str) -> Result<f64, ServiceError>
         .ok_or_else(|| bad(format!("short retrieval {what}")))?;
     *at += 8;
     Ok(f64::from_le_bytes(bytes.try_into().expect("8 bytes")))
+}
+
+/// Read the version and op byte of an `Opcode::Retrieval` request body,
+/// checked without decoding the rest so a handler can dispatch search vs
+/// batch import.
+pub fn retrieval_op(body: &[u8]) -> Result<u8, ServiceError> {
+    if body.len() < 2 {
+        return Err(bad("short retrieval request"));
+    }
+    if body[0] != RETRIEVAL_WIRE_VERSION {
+        return Err(bad(format!(
+            "unsupported retrieval wire version {}",
+            body[0]
+        )));
+    }
+    Ok(body[1])
 }
 
 /// Encode a retrieval search request into its wire body.
@@ -395,6 +415,112 @@ pub fn decode_retrieval_reply(body: &[u8]) -> Result<Vec<RetrievalItem>, Service
     Ok(out)
 }
 
+/// A batch `retrieval_index` import reply: rows stored, durable pages used
+/// and the last assigned commit id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetrievalImportReply {
+    /// Rows accepted into the native store.
+    pub imported: u32,
+    /// Durable pages (commits) the rows were packed into.
+    pub pages: u32,
+    /// Commit id of the last page committed (0 when nothing was imported).
+    pub last_commit: u64,
+}
+
+/// Encode a batch retrieval import body: version, op, count, then each JSONL
+/// line as `u32 len | UTF-8 bytes`.
+pub fn encode_retrieval_import(lines: &[String]) -> Result<Vec<u8>, ServiceError> {
+    if lines.len() > MAX_IMPORT_ROWS {
+        return Err(bad(format!(
+            "retrieval import has {} rows, cap {MAX_IMPORT_ROWS}",
+            lines.len()
+        )));
+    }
+    let mut out = Vec::new();
+    out.push(RETRIEVAL_WIRE_VERSION);
+    out.push(RETRIEVAL_IMPORT);
+    out.extend_from_slice(&(lines.len() as u32).to_le_bytes());
+    for line in lines {
+        let bytes = line.as_bytes();
+        let len =
+            u32::try_from(bytes.len()).map_err(|_| bad("retrieval import row too long"))?;
+        if out.len() + 4 + bytes.len() > crate::MAX_PAYLOAD {
+            return Err(bad("retrieval import body exceeds payload cap"));
+        }
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(bytes);
+    }
+    Ok(out)
+}
+
+/// Decode a batch retrieval import body.
+pub fn decode_retrieval_import(body: &[u8]) -> Result<Vec<String>, ServiceError> {
+    if body.len() < 6 {
+        return Err(bad("short retrieval import request"));
+    }
+    if body[0] != RETRIEVAL_WIRE_VERSION {
+        return Err(bad(format!(
+            "unsupported retrieval wire version {}",
+            body[0]
+        )));
+    }
+    if body[1] != RETRIEVAL_IMPORT {
+        return Err(bad(format!("unknown retrieval op {}", body[1])));
+    }
+    let mut at = 2usize;
+    let count = get_u32(body, &mut at, "import count")? as usize;
+    if count > MAX_IMPORT_ROWS {
+        return Err(bad(format!(
+            "retrieval import count {count} exceeds cap {MAX_IMPORT_ROWS}"
+        )));
+    }
+    let mut lines = Vec::with_capacity(count.min(1024));
+    for _ in 0..count {
+        let len = get_u32(body, &mut at, "import row length")? as usize;
+        let raw = body
+            .get(at..at + len)
+            .ok_or_else(|| bad("short retrieval import row"))?;
+        at += len;
+        lines.push(
+            std::str::from_utf8(raw)
+                .map_err(|_| bad("retrieval import row is not UTF-8"))?
+                .to_string(),
+        );
+    }
+    if at != body.len() {
+        return Err(bad("trailing bytes after retrieval import request"));
+    }
+    Ok(lines)
+}
+
+/// Encode a retrieval import reply body: `[ok][u32 imported][u32 pages][u64 last_commit]`.
+pub fn encode_retrieval_import_reply(reply: &RetrievalImportReply) -> Vec<u8> {
+    let mut out = Vec::with_capacity(17);
+    out.push(1u8);
+    out.extend_from_slice(&reply.imported.to_le_bytes());
+    out.extend_from_slice(&reply.pages.to_le_bytes());
+    out.extend_from_slice(&reply.last_commit.to_le_bytes());
+    out
+}
+
+/// Decode a retrieval import reply body.
+pub fn decode_retrieval_import_reply(body: &[u8]) -> Result<RetrievalImportReply, ServiceError> {
+    if body.len() < 17 {
+        return Err(bad("short retrieval import reply"));
+    }
+    if body[0] != 1 {
+        return Err(bad("retrieval import reply is not ok"));
+    }
+    if body.len() != 17 {
+        return Err(bad("trailing bytes after retrieval import reply"));
+    }
+    Ok(RetrievalImportReply {
+        imported: u32::from_le_bytes(body[1..5].try_into().expect("4 bytes")),
+        pages: u32::from_le_bytes(body[5..9].try_into().expect("4 bytes")),
+        last_commit: u64::from_le_bytes(body[9..17].try_into().expect("8 bytes")),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,5 +608,50 @@ mod tests {
         // flipping the leading ok byte is enough to prove the guard.
         bad_flag[0] = 0;
         assert!(decode_retrieval_reply(&bad_flag).is_err());
+    }
+
+    #[test]
+    fn import_body_round_trips_and_refuses_bad_frames() {
+        let lines = vec![
+            "{\"index\":\"memory\",\"pointer\":\"note:u-1\"}".to_string(),
+            "{\"index\":\"code\",\"pointer\":\"lib/Foo.pm:1-2\"}".to_string(),
+        ];
+        let body = encode_retrieval_import(&lines).unwrap();
+        assert_eq!(retrieval_op(&body).unwrap(), RETRIEVAL_IMPORT);
+        assert_eq!(decode_retrieval_import(&body).unwrap(), lines);
+        for cut in 0..body.len() {
+            assert!(decode_retrieval_import(&body[..cut]).is_err());
+        }
+        let mut trailing = body.clone();
+        trailing.push(0);
+        assert!(decode_retrieval_import(&trailing).is_err());
+        let mut wrong_op = body.clone();
+        wrong_op[1] = RETRIEVAL_SEARCH;
+        assert!(decode_retrieval_import(&wrong_op).is_err());
+        let mut wrong_version = body.clone();
+        wrong_version[0] = 9;
+        assert!(decode_retrieval_import(&wrong_version).is_err());
+        let too_many = vec!["x".to_string(); MAX_IMPORT_ROWS + 1];
+        assert!(encode_retrieval_import(&too_many).is_err());
+    }
+
+    #[test]
+    fn import_reply_round_trips() {
+        let reply = RetrievalImportReply {
+            imported: 60,
+            pages: 5,
+            last_commit: 19,
+        };
+        let body = encode_retrieval_import_reply(&reply);
+        assert_eq!(decode_retrieval_import_reply(&body).unwrap(), reply);
+        for cut in 0..body.len() {
+            assert!(decode_retrieval_import_reply(&body[..cut]).is_err());
+        }
+        let mut trailing = body.clone();
+        trailing.push(1);
+        assert!(decode_retrieval_import_reply(&trailing).is_err());
+        let mut bad = body.clone();
+        bad[0] = 0;
+        assert!(decode_retrieval_import_reply(&bad).is_err());
     }
 }

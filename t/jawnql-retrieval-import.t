@@ -315,6 +315,41 @@ is(sha_file($semantic_json), $before{$semantic_json}, 'the semantic index JSON i
 				if ($opcode == 1) {
 					$send->(6, $id, pack('Q<', $session) . $token);
 				}
+				elsif ($opcode == 16) {
+					my ($sid, $tok) = unpack('Q< a16', substr($payload, 0, 24));
+					my $body = substr($payload, 24);
+					my ($version, $rop, $count) = unpack('C C V', substr($body, 0, 6));
+					my $at = 6;
+					my @rows;
+					for (1 .. $count) {
+						my ($rl) = unpack('V', substr($body, $at, 4));
+						$at += 4;
+						push @rows, substr($body, $at, $rl);
+						$at += $rl;
+					}
+					if ($sid != $session || $tok ne $token) {
+						$send->(7, $id, "SVC_UNAUTHORIZED\0bad session");
+					}
+					elsif ($version != 1 || $rop != 2 || $at != length $body) {
+						$send->(7, $id, "SVC_BAD_FRAME\0expected a retrieval import");
+					}
+					else {
+						open my $lfh, '>>:raw', $log_path;
+						if ($lfh) {
+							for my $value (@rows) {
+								my $doc = eval { JSON::PP->new->utf8(1)->decode($value) };
+								my $key = ref $doc eq 'HASH'
+									? (($doc->{'index'} // '') . ':' . ($doc->{'pointer'} // '')) : '';
+								print $lfh JSON::PP->new->utf8(1)->canonical(1)->encode({
+									collection => 'retrieval_index', key => $key, value => $value,
+								}), "\n";
+							}
+							close $lfh;
+						}
+						$commit++;
+						$send->(6, $id, pack('C V V Q<', 1, scalar @rows, 1, $commit));
+					}
+				}
 				elsif ($opcode == 4) {
 					my ($sid, $tok) = unpack('Q< a16', substr($payload, 0, 24));
 					my $body = substr($payload, 24);
@@ -367,11 +402,12 @@ is(sha_file($semantic_json), $before{$semantic_json}, 'the semantic index JSON i
 	my ($rc, $out) = run_script('--root', $dir, '--socket', $sock_path, '--json');
 	is($rc, 0, 'socket push exits 0') or diag($out);
 	my $sum = eval { JSON::PP->new->utf8(1)->decode($out) };
-	is(ref $sum eq 'HASH' ? $sum->{'pushed'} : undef, 8, 'socket push commits every row');
+	is(ref $sum eq 'HASH' ? $sum->{'pushed'} : undef, 8, 'socket push imports every row');
+	is(ref $sum eq 'HASH' ? $sum->{'pages'} : undef, 1, 'socket push reports one packed page');
 	is(ref $sum eq 'HASH' ? $sum->{'mode'} : undef, 'socket', 'socket push reports socket mode');
 	my @commits = map { eval { JSON::PP->new->utf8(1)->decode($_) } }
 		grep { length } split /\n/, (read_bytes($log_path) // '');
-	is(scalar @commits, 8, 'the fake jawnqld saw eight Commit frames');
+	is(scalar @commits, 8, 'the fake jawnqld saw eight imported rows');
 	my %by_commit_key;
 	foreach my $c (@commits) {
 		next unless ref $c eq 'HASH';

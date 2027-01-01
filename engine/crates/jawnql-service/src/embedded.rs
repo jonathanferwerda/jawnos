@@ -340,6 +340,35 @@ fn retrieval_search_body(
     Ok(crate::retrieval_wire::encode_retrieval_reply(&items))
 }
 
+/// Slack kept below the page payload limit when packing a retrieval import
+/// page (cell header, cell length prefix and payload header).
+const RETRIEVAL_IMPORT_PAGE_MARGIN: usize = 128;
+
+/// Encoded cost of one retrieval row inside a commit cell (table, key and
+/// value framing), used to pack as many rows per durable page as fit.
+fn retrieval_import_row_cost(key: &str, line: &[u8]) -> usize {
+    4 + RETRIEVAL_INDEX.len() + 4 + key.len() + 1 + 4 + line.len()
+}
+
+/// The durable page payload budget for a packed retrieval import page.
+fn retrieval_import_page_budget(page_size: usize) -> usize {
+    jawnql_storage::max_payload_size(page_size).saturating_sub(RETRIEVAL_IMPORT_PAGE_MARGIN)
+}
+
+/// Validate every line of an import batch before anything is written and
+/// return `(key, doc, trimmed line bytes)` in input order.
+fn parse_retrieval_import_lines(
+    lines: &[String],
+) -> Result<Vec<(String, crate::retrieval::RetrievalDoc, Vec<u8>)>, ServiceError> {
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let trimmed = line.trim();
+        let doc = crate::retrieval::RetrievalDoc::from_json_line(trimmed)?;
+        out.push((doc.key(), doc, trimmed.as_bytes().to_vec()));
+    }
+    Ok(out)
+}
+
 /// An in-memory embedded handler: same wire bodies, no disk, for tests and
 /// the simulator.
 #[derive(Debug, Default)]
@@ -535,6 +564,29 @@ impl MemoryHandler {
         self.retrieval.remove(key)
     }
 
+    /// Import a batch of native retrieval rows into the in-memory rows and
+    /// store: every line is validated first so a malformed row refuses the
+    /// whole batch with nothing inserted.
+    pub fn retrieval_import_lines(
+        &mut self,
+        lines: &[String],
+    ) -> Result<crate::retrieval_wire::RetrievalImportReply, ServiceError> {
+        let parsed = parse_retrieval_import_lines(lines)?;
+        let imported = parsed.len() as u32;
+        for (key, doc, line) in parsed {
+            self.retrieval.upsert(doc);
+            self.rows.insert((RETRIEVAL_INDEX.to_string(), key), line);
+        }
+        if imported > 0 {
+            self.next_commit += 1;
+        }
+        Ok(crate::retrieval_wire::RetrievalImportReply {
+            imported,
+            pages: u32::from(imported > 0),
+            last_commit: self.next_commit,
+        })
+    }
+
     /// The native retrieval store (read-only).
     pub fn retrieval_index(&self) -> &RetrievalStore {
         &self.retrieval
@@ -610,6 +662,13 @@ impl ServiceHandler for MemoryHandler {
     }
 
     fn retrieval(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        if crate::retrieval_wire::retrieval_op(payload)?
+            == crate::retrieval_wire::RETRIEVAL_IMPORT
+        {
+            let lines = crate::retrieval_wire::decode_retrieval_import(payload)?;
+            let reply = self.retrieval_import_lines(&lines)?;
+            return Ok(crate::retrieval_wire::encode_retrieval_import_reply(&reply));
+        }
         retrieval_search_body(&self.retrieval, payload)
     }
 
@@ -865,6 +924,57 @@ impl DurableHandler {
             let _ = self.store.commit_txn(txn);
         }
         removed
+    }
+
+    /// Import a batch of native retrieval rows: every line is validated
+    /// first (a malformed row refuses the whole batch with nothing written),
+    /// then rows are packed together into as few durable pages as fit the
+    /// page payload — one commit (one page) per packed group instead of one
+    /// page per row. The in-memory store updates only after each page commit.
+    pub fn retrieval_import_lines(
+        &mut self,
+        lines: &[String],
+    ) -> Result<crate::retrieval_wire::RetrievalImportReply, ServiceError> {
+        let parsed = parse_retrieval_import_lines(lines)?;
+        if parsed.is_empty() {
+            return Ok(crate::retrieval_wire::RetrievalImportReply {
+                imported: 0,
+                pages: 0,
+                last_commit: self.store.last_commit(),
+            });
+        }
+        let budget = retrieval_import_page_budget(self.store.storage().options().page_size);
+        let mut imported = 0u32;
+        let mut pages = 0u32;
+        let mut last_commit = self.store.last_commit();
+        let mut at = 0usize;
+        while at < parsed.len() {
+            let start = at;
+            let mut bytes = 0usize;
+            let mut txn = self.store.begin(Isolation::Snapshot);
+            while at < parsed.len() {
+                let (key, _, line) = &parsed[at];
+                let cost = retrieval_import_row_cost(key, line);
+                if at > start && bytes + cost > budget {
+                    break;
+                }
+                self.store.put(&mut txn, RETRIEVAL_INDEX, key, line.clone());
+                bytes += cost;
+                at += 1;
+            }
+            let id = self.store.commit_txn(txn).map_err(map_durable)?;
+            imported += (at - start) as u32;
+            pages += 1;
+            last_commit = id;
+            for (_, doc, _) in &parsed[start..at] {
+                self.retrieval.upsert(doc.clone());
+            }
+        }
+        Ok(crate::retrieval_wire::RetrievalImportReply {
+            imported,
+            pages,
+            last_commit,
+        })
     }
 
     /// The native retrieval store (read-only).
@@ -1317,6 +1427,13 @@ impl ServiceHandler for DurableHandler {
     }
 
     fn retrieval(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        if crate::retrieval_wire::retrieval_op(payload)?
+            == crate::retrieval_wire::RETRIEVAL_IMPORT
+        {
+            let lines = crate::retrieval_wire::decode_retrieval_import(payload)?;
+            let reply = self.retrieval_import_lines(&lines)?;
+            return Ok(crate::retrieval_wire::encode_retrieval_import_reply(&reply));
+        }
         retrieval_search_body(&self.retrieval, payload)
     }
 
@@ -2805,5 +2922,142 @@ mod tests {
             }
         }
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn durable_retrieval_import_packs_rows_into_few_pages_and_reopens() {
+        let path = temp_path("retrieval-packed");
+        let key = [7u8; 32];
+        let n = 80usize;
+        let mut lines = Vec::new();
+        for i in 0..n {
+            let doc = retrieval_doc(
+                "memory",
+                &format!("note:u-{i}"),
+                &format!("u-{i}"),
+                "notes",
+                "note",
+                1_700_000_000_000 + i as i64,
+                &format!("Garden note {i}"),
+                &format!("the garden gate code for note {i} is {}", "x".repeat(600)),
+            );
+            lines.push(doc.to_json_line());
+        }
+        let body = crate::retrieval_wire::encode_retrieval_import(&lines).unwrap();
+        {
+            let mut core =
+                ServiceCore::new(DurableHandler::open_default(&path, &key).unwrap(), 53);
+            let (session, token) = hello(&mut core);
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    2,
+                    authenticated_body(session, &token, &body),
+                ))
+                .unwrap();
+            assert_eq!(reply.opcode, Opcode::Result);
+            let report =
+                crate::retrieval_wire::decode_retrieval_import_reply(&reply.payload).unwrap();
+            assert_eq!(report.imported, n as u32);
+            assert!(report.pages >= 1);
+            assert!(
+                report.pages * 4 <= n as u32,
+                "{n} rows must pack into fewer pages than one per row ({} pages)",
+                report.pages
+            );
+            assert!(report.last_commit > 0);
+            let mut request = crate::retrieval::RetrievalSearchRequest::new("garden gate");
+            request.limit = 128;
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    3,
+                    authenticated_body(
+                        session,
+                        &token,
+                        &crate::retrieval_wire::encode_retrieval_search(&request),
+                    ),
+                ))
+                .unwrap();
+            let hits = crate::retrieval_wire::decode_retrieval_reply(&reply.payload).unwrap();
+            assert_eq!(hits.len(), n);
+
+            // A malformed row refuses the whole batch before any page commits.
+            let bad_lines = vec![lines[0].clone(), "not json".to_string()];
+            let bad_body = crate::retrieval_wire::encode_retrieval_import(&bad_lines).unwrap();
+            let reply = core
+                .handle(&Frame::new(
+                    Opcode::Retrieval,
+                    4,
+                    authenticated_body(session, &token, &bad_body),
+                ))
+                .unwrap();
+            assert_eq!(reply.opcode, Opcode::Error);
+            assert_eq!(core.handler().retrieval_index().len(), n);
+        }
+        {
+            let handler = DurableHandler::open_default(&path, &key).unwrap();
+            assert_eq!(handler.retrieval_index().len(), n);
+            let mut request = crate::retrieval::RetrievalSearchRequest::new("garden gate");
+            request.limit = 128;
+            let hits = handler.retrieval_index().search(&request).unwrap();
+            assert_eq!(hits.len(), n);
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn memory_retrieval_import_serves_search_and_refuses_bad_rows() {
+        let mut core = ServiceCore::new(MemoryHandler::default(), 59);
+        let (session, token) = hello(&mut core);
+        let doc = retrieval_doc(
+            "memory",
+            "note:u-1",
+            "u-1",
+            "notes",
+            "note",
+            1_700_000_000_000,
+            "Garden gate",
+            "the garden gate code",
+        );
+        let lines = vec![doc.to_json_line()];
+        let body = crate::retrieval_wire::encode_retrieval_import(&lines).unwrap();
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Retrieval,
+                2,
+                authenticated_body(session, &token, &body),
+            ))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        let report = crate::retrieval_wire::decode_retrieval_import_reply(&reply.payload).unwrap();
+        assert_eq!(report.imported, 1);
+        let mut request = crate::retrieval::RetrievalSearchRequest::new("garden gate");
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Retrieval,
+                3,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::retrieval_wire::encode_retrieval_search(&request),
+                ),
+            ))
+            .unwrap();
+        let hits = crate::retrieval_wire::decode_retrieval_reply(&reply.payload).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].pointer, "note:u-1");
+
+        let bad_lines = vec!["not json".to_string()];
+        let bad_body = crate::retrieval_wire::encode_retrieval_import(&bad_lines).unwrap();
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Retrieval,
+                4,
+                authenticated_body(session, &token, &bad_body),
+            ))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Error);
+        assert_eq!(core.handler().retrieval_index().len(), 1);
     }
 }

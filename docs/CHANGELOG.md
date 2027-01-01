@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8414 - jawnql slice 11: packed retrieval_index import — batched Retrieval op 2, page-packed durable commits, DBD/script/test/docs (job 00001113) Opcode::Retrieval gains op 2 (RETRIEVAL_IMPORT): DurableHandler::retrieval_import_lines validates every line then packs rows per durable page (one commit for many rows); MemoryHandler serves the same op; DBD::JawnQL adds jawnql_retrieval_import and scripts/jawnql_import_retrieval.pl --socket batches 256 rows / 256 KiB. Measured on the live derived corpus (65,505 rows, 30.9 MB): in-process release import 3.09-3.49 s (18,763-21,196 rows/s), 4,640 packed pages, database 38.0 MB (was 509 MB for 65,088 rows at one page per row), reopen 4,640 page-cache misses (was 65,024); socket import 65,513 rows in 14.6 s wall, 4,752 pages, 38.8 MB db + 135 KB WAL. Tests: retrieval_wire import round-trip/refusal, durable/memory packed import crate tests, t/jawnql-retrieval-import.t fake jawnqld speaks op 2, t/jawnql-service.t pins; 12 files / 1390 assertions PASS; docs_gate pass. Jawn-Job: 00001113
 - v0.1.8413 - Design board pack and PCB editor (slice 10): Board.pm, packs/board.js, board route, DRC
 - v0.1.8412 - jawnql slice 10 cutover closeout: record the SQLite runtime entries kept by design (rollback/test engine + maintenance VACUUM) and close 00001111/00001105/00000957
 - v0.1.8411 - jawnql slice 13 follow-up: leaf/hub capability index split (job 00001102)

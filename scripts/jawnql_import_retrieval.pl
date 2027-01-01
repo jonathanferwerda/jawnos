@@ -18,10 +18,10 @@
 #   --verify             regenerate rows and compare with the written rows and
 #                        the manifest (row count, sha256, per-index counts and
 #                        source freshness watermarks); exit 1 on any mismatch
-#   --socket PATH        push every row to a running jawnqld via DBD::JawnQL
-#                        Commit `retrieval_index` (Put body matching
-#                        embedded.rs encode_put); combine with --write to also
-#                        write the local files
+#   --socket PATH        push every row to a running jawnqld via the batched
+#                        Opcode::Retrieval import op (op 2, rows packed per
+#                        durable page so one page holds many rows); combine
+#                        with --write to also write the local files
 #   --json               machine-readable summary on stdout
 #
 # The source index DBs and the live house database are never altered: SQLite
@@ -92,7 +92,7 @@ usage: jawnql_import_retrieval.pl [options]
   --dry-run         read and report only (no files written, no socket push)
   --write           write retrieval_index.jsonl and retrieval_manifest.json
   --verify          regenerate rows and verify the written rows + manifest
-  --socket PATH     push rows to a running jawnqld via Commit retrieval_index
+  --socket PATH     push rows to a running jawnqld (packed retrieval import)
   --json            print a machine-readable summary on stdout
   --help            this help
 USAGE
@@ -574,7 +574,10 @@ if ($write && !$dry_run) {
 }
 $summary{'wrote'} = \@wrote if @wrote;
 
+my $IMPORT_BATCH_ROWS = 256;
+my $IMPORT_BATCH_BYTES = 256 * 1024;
 my $pushed = 0;
+my $pushed_pages = 0;
 if (defined $socket && length $socket && !$dry_run) {
 	require DBI;
 	require DBD::JawnQL;
@@ -583,20 +586,29 @@ if (defined $socket && length $socket && !$dry_run) {
 	my $priv = { sock => $sock, next_id => 1 };
 	my $ok = eval {
 		my ($sid, $tok) = DBD::JawnQL::_hello_on($priv, 'jawnql-import-retrieval');
-		$priv->{session_id} = $sid;
+		my $sid_ok = $sid;
+		$priv->{session_id} = $sid_ok;
 		$priv->{token} = $tok;
-		for my $i (0 .. $#all_lines) {
-			my $doc = $all_docs[$i][0];
-			my $line = $all_lines[$i];
-			my $key = "$doc->{'index'}:$doc->{'pointer'}";
-			my $value = utf8::is_utf8($line) ? Encode::encode('UTF-8', $line) : $line;
-			my $body = pack('C', 2) . str16($COLLECTION) . str16($key)
-				. pack('V', length $value) . $value;
+		my @batch;
+		my $batch_bytes = 0;
+		my $flush = sub {
+			return unless @batch;
+			my $body = DBD::JawnQL::_encode_retrieval_import(\@batch);
 			my $reply = DBD::JawnQL::_authenticated_request_on(
-				$priv, DBD::JawnQL::OP_COMMIT(), $body);
-			die "short commit reply\n" unless defined $reply && length($reply) >= 8;
-			$pushed++;
+				$priv, DBD::JawnQL::OP_RETRIEVAL(), $body);
+			my $res = DBD::JawnQL::_decode_retrieval_import_reply($reply);
+			$pushed += $res->{'imported'};
+			$pushed_pages += $res->{'pages'};
+			@batch = ();
+			$batch_bytes = 0;
+		};
+		for my $line (@all_lines) {
+			my $value = utf8::is_utf8($line) ? Encode::encode('UTF-8', $line) : $line;
+			push @batch, $value;
+			$batch_bytes += length $value;
+			$flush->() if @batch >= $IMPORT_BATCH_ROWS || $batch_bytes >= $IMPORT_BATCH_BYTES;
 		}
+		$flush->();
 		eval { DBD::JawnQL::_authenticated_request_on($priv, DBD::JawnQL::OP_BYE(), '') };
 		$sock->close;
 		1;
@@ -608,6 +620,7 @@ if (defined $socket && length $socket && !$dry_run) {
 	}
 }
 $summary{'pushed'} = $pushed if defined $socket && length $socket && !$dry_run;
+$summary{'pages'} = $pushed_pages if defined $socket && length $socket && !$dry_run;
 
 $summary{'mode'} = $dry_run ? 'dry-run'
 	: ($write && defined $socket ? 'write+socket' : ($write ? 'write' : 'socket'));

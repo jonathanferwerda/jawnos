@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-ffi/src/lib.rs engine/crates/jawnql-ffi/Cargo.toml engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs engine/crates/jawnql-service/src/jawncode_wire.rs engine/crates/jawnql-service/src/retrieval.rs engine/crates/jawnql-service/src/retrieval_wire.rs engine/crates/jawnql-service/examples/retrieval_bench.rs
+# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-ffi/src/lib.rs engine/crates/jawnql-ffi/Cargo.toml engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs engine/crates/jawnql-service/src/jawncode_wire.rs engine/crates/jawnql-service/src/retrieval.rs engine/crates/jawnql-service/src/retrieval_wire.rs engine/crates/jawnql-service/examples/retrieval_bench.rs engine/crates/jawnql-service/examples/retrieval_import_bench.rs
 # covers:    jawnql slice 6 part 1 (job 768, child of 706): length-prefixed
 #            binary framing with incremental decoding, per-process session
 #            tokens stored as hashes only, the ServiceHandler embedded-mode
@@ -332,6 +332,14 @@ like($retrieval_bench, qr/use jawnql_service::retrieval::\{RetrievalSearchReques
 like($retrieval_bench, qr/VmHWM/, 'the retrieval bench records process peak RSS');
 like($retrieval_bench, qr/retrieval search/, 'the retrieval bench carries the representative queries');
 like($retrieval_bench, qr/percentile\(&samples, 0\.95\)/, 'the retrieval bench reports p50/p95');
+my $retrieval_import_bench = slurp("$root/engine/crates/jawnql-service/examples/retrieval_import_bench.rs");
+like($retrieval_import_bench, qr/retrieval_import_lines/, 'the retrieval import bench example drives the packed import');
+like($retrieval_import_bench, qr/reopen_cache_misses/, 'the retrieval import bench reports reopen cache misses and size');
+my $retrieval_wire_src = slurp("$crate/src/retrieval_wire.rs");
+like($retrieval_wire_src, qr/pub const RETRIEVAL_IMPORT/, 'the retrieval wire carries the batch import op');
+like($embedded, qr/pub fn retrieval_import_lines/, 'both embedded handlers expose the packed batch import');
+like($embedded, qr/fn durable_retrieval_import_packs_rows_into_few_pages_and_reopens/, 'a crate test pins packed rows per page and reopen');
+like($embedded, qr/fn memory_retrieval_import_serves_search_and_refuses_bad_rows/, 'a crate test pins the memory handler import');
 my $scorecard_budgets = slurp("$root/t/fixtures/jawnql-scorecard-budgets.json");
 like($scorecard_budgets, qr/"retrieval": \{/, 'the scorecard budgets fixture carries the retrieval measurement section');
 like($scorecard_budgets, qr/"latency_cell": "met \(job 00001101\): full-corpus native search p50 5\.795 ms \/ p95 9\.579 ms/, 'the retrieval latency budget cell records the met parity note');

@@ -78,6 +78,7 @@ use constant IR_BODY_VERSION => 1;
 # retrieval_wire.rs: the Opcode::Retrieval search body version and flags.
 use constant RETRIEVAL_WIRE_VERSION => 1;
 use constant RETRIEVAL_SEARCH      => 1;
+use constant RETRIEVAL_IMPORT      => 2;
 use constant RETRIEVAL_FLAG_INDEX           => 0x0001;
 use constant RETRIEVAL_FLAG_UUID            => 0x0002;
 use constant RETRIEVAL_FLAG_APP             => 0x0004;
@@ -679,6 +680,31 @@ sub _decode_retrieval_reply {
     return \@hits;
 }
 
+sub _encode_retrieval_import {
+    my ($lines) = @_;
+    $lines = [$lines] if defined $lines && !ref $lines;
+    $lines = [] unless ref $lines eq 'ARRAY';
+    die "SVC_BAD_FRAME: too many retrieval import rows\n" if @$lines > 4096;
+    my $out = pack('C C V', RETRIEVAL_WIRE_VERSION, RETRIEVAL_IMPORT, scalar @$lines);
+    for my $line (@$lines) {
+        my $bytes = _wire_utf8($line);
+        $out .= pack('V', length $bytes) . $bytes;
+    }
+    die "SVC_FRAME_TOO_LARGE: retrieval import body exceeds cap\n" if length($out) > MAX_PAYLOAD;
+    return $out;
+}
+
+sub _decode_retrieval_import_reply {
+    my ($payload) = @_;
+    die "SVC_BAD_FRAME: short retrieval import reply\n"
+        unless defined $payload && length($payload) >= 17;
+    my ($ok, $imported, $pages, $last_commit) = unpack('C V V Q<', substr($payload, 0, 17));
+    die "SVC_BAD_FRAME: retrieval import reply is not ok\n" unless $ok == 1;
+    die "SVC_BAD_FRAME: trailing bytes after retrieval import reply\n"
+        if length($payload) != 17;
+    return { imported => $imported, pages => $pages, last_commit => $last_commit };
+}
+
 sub _authenticated_body {
     my ($session_id, $token, $body) = @_;
     $body = '' unless defined $body;
@@ -1032,6 +1058,20 @@ sub jawnql_retrieval_search {
     };
     die _svc_text_on($self, $@) . "\n" if $@;
     return DBD::JawnQL::_decode_retrieval_reply($payload);
+}
+
+# Batch retrieval_index import (op 2 of Opcode::Retrieval): packs the JSONL
+# rows per durable page instead of one Commit page per row. Returns
+# { imported, pages, last_commit }.
+sub jawnql_retrieval_import {
+    my ($self, $lines) = @_;
+    my $priv = _priv_of($self);
+    my $body = DBD::JawnQL::_encode_retrieval_import($lines);
+    my $payload = eval {
+        DBD::JawnQL::_authenticated_request_on($priv, DBD::JawnQL::OP_RETRIEVAL(), $body);
+    };
+    die _svc_text_on($self, $@) . "\n" if $@;
+    return DBD::JawnQL::_decode_retrieval_import_reply($payload);
 }
 
 # SQL statement bodies are not wired on the service yet (query-core IR

@@ -888,8 +888,33 @@ imports 40 rows beyond one page and reopens, and the daemon CLI integration
 test `daemon_imports_more_than_a_page_of_retrieval_rows_and_reopens` imports
 20 rows over the socket, searches, restarts `jawnqld` and searches again;
 `t/jawnql-service.t` pins both and the fixed `durable_import_limit` fixture
-note. Follow-up: the 509 MB database growth from one page per row Commit is a
-known cost of per-row import.
+note.
+
+**Slice 11 packed retrieval import (2026-12-31, job 00001113).**
+`Opcode::Retrieval` gains op 2 (`RETRIEVAL_IMPORT`): JSONL `RetrievalDoc` lines
+are sent in one batch (`version | op | u32 count | u32 len + line*`), every
+line is validated before anything is written, and
+`DurableHandler::retrieval_import_lines` packs rows together into each durable
+page up to the page payload budget — one commit (one page) for many rows
+instead of one page per row. `MemoryHandler` serves the same op in memory;
+`DBD::JawnQL` adds `_encode_retrieval_import` /
+`_decode_retrieval_import_reply` and `jawnql_retrieval_import`, and
+`scripts/jawnql_import_retrieval.pl --socket` batches 256 rows / 256 KiB per
+request and reports `pages`. Measured on the live derived indexes
+(`retrieval_index.jsonl`: 65,505 rows, 30.9 MB): the release bench
+`cargo run --release -p jawnql-service --example retrieval_import_bench -- PATH DB`
+imported all rows in 3.09–3.49 s (18,763–21,196 rows/s), packed into 4,640
+pages, database 38.0 MB (was 509 MB for 65,088 rows at one page per row) and
+reopened with 4,640 page-cache misses (was 65,024) — reopen wall time stays
+~2.3–2.6 s because rebuilding the in-memory retrieval index over 65k documents
+now dominates the page scan. Over the socket into a fresh release `jawnqld`,
+the same script imported 65,513 rows in 14.6 s wall (including reading the
+three source indexes and building the JSONL) with 4,752 pages and a 38.8 MB
+database (+135 KB WAL). Tests: `retrieval_wire` import round-trip/refusal tests,
+`embedded::tests::durable_retrieval_import_packs_rows_into_few_pages_and_reopens`,
+`memory_retrieval_import_serves_search_and_refuses_bad_rows`,
+`t/jawnql-retrieval-import.t` (socket fake server speaks op 2) and
+`t/jawnql-service.t` pins.
 
 **Slice 11 native retrieval latency fix (2026-12-31, job 00001101).**
 `RetrievalIndex::search` now filters `index`/`action_kind` in the candidate pass
