@@ -90,7 +90,7 @@ function designAnalysisPanelEnsure() {
 	if (!$rail.length) { return; }
 	var html = ''
 		+ '<section id="design_analysis" class="design_group design_analysis" data-open="yes">'
-		+ '<button class="design_group_head" group="analysis"><span class="design_group_caret">&#9662;</span> ' + designT('Analysis') + '</button>'
+		+ '<button class="design_group_head" group="analysis" hint="' + designAnalysisEscape(designT('Show or hide the analysis tools')) + '"><span class="design_group_caret">&#9662;</span> ' + designT('Analysis') + '</button>'
 		+ '<div class="design_group_body">'
 		+ '<button class="button design_analysis_refresh hover" hint="Refresh the parameters, analyses and rules">' + designT('Refresh') + '</button>'
 		+ '<div id="design_analysis_message" class="design_hint_line"></div>'
@@ -114,14 +114,14 @@ function designAnalysisRenderParams(response) {
 	var params = (response && response.params && typeof response.params === 'object') ? response.params : {};
 	var errors = (response && response.errors && response.errors.length) ? response.errors : [];
 	var html = '<div class="design_param_form">';
-	html += '<input type="text" id="design_param_name" class="design_param_name" placeholder="' + designAnalysisEscape(designT('name')) + '">';
-	html += '<input type="text" id="design_param_value" class="design_param_value" placeholder="' + designAnalysisEscape(designT('value or expression')) + '">';
-	html += '<select id="design_param_unit" class="design_param_unit">';
+	html += '<input type="text" id="design_param_name" class="design_param_name" aria-label="' + designAnalysisEscape(designT('name')) + '" hint="' + designAnalysisEscape(designT('The parameter name')) + '" placeholder="' + designAnalysisEscape(designT('name')) + '">';
+	html += '<input type="text" id="design_param_value" class="design_param_value" aria-label="' + designAnalysisEscape(designT('value or expression')) + '" hint="' + designAnalysisEscape(designT('The parameter value or expression')) + '" placeholder="' + designAnalysisEscape(designT('value or expression')) + '">';
+	html += '<select id="design_param_unit" class="design_param_unit" aria-label="' + designAnalysisEscape(designT('Unit')) + '" hint="' + designAnalysisEscape(designT('The parameter unit')) + '">';
 	$.each((typeof designState !== 'undefined' && designState.units) ? designState.units : ['mm', 'cm', 'in'], function (i, u) {
 		html += '<option value="' + designAnalysisEscape(u) + '">' + designAnalysisEscape(u) + '</option>';
 	});
 	html += '</select>';
-	html += '<button class="button design_param_set hover">' + designT('Set') + '</button>';
+	html += '<button class="button design_param_set hover" hint="' + designAnalysisEscape(designT('Set the parameter value')) + '">' + designT('Set') + '</button>';
 	html += '</div>';
 	var names = Object.keys(params).sort();
 	if (!names.length) {
@@ -140,7 +140,7 @@ function designAnalysisRenderParams(response) {
 			html += '<td class="design_param_display">' + designAnalysisEscape(designQuantityText(q));
 			if (q.expr != null && q.expr !== '') { html += ' <span class="design_param_expr">= ' + designAnalysisEscape(q.expr) + '</span>'; }
 			html += '</td>';
-			html += '<td><button class="button design_param_edit hover" data-name="' + designAnalysisEscape(name) + '">' + designT('Edit') + '</button></td>';
+			html += '<td><button class="button design_param_edit hover" data-name="' + designAnalysisEscape(name) + '" hint="' + designAnalysisEscape(designT('Edit this parameter')) + '">' + designT('Edit') + '</button></td>';
 			html += '</tr>';
 		});
 		html += '</tbody></table>';
@@ -199,7 +199,7 @@ function designAnalysisRenderAnalyses() {
 		html += '<table class="design_analysis_outputs"><tbody>';
 		$.each(output_names, function (j, name) {
 			html += '<tr><td class="design_analysis_output_name">' + designAnalysisEscape(name) + '</td>';
-			html += '<td><input type="text" class="design_derived_value" readonly data-id="' + designAnalysisEscape(id)
+			html += '<td><input type="text" class="design_derived_value" aria-label="' + designAnalysisEscape(designT('Derived value')) + '" hint="' + designAnalysisEscape(designT('A derived value is read-only')) + '" readonly data-id="' + designAnalysisEscape(id)
 				+ '" data-output="' + designAnalysisEscape(name) + '" value="'
 				+ designAnalysisEscape(designQuantityText(outputs[name])) + '"></td>';
 			html += '<td class="design_analysis_readonly">' + designAnalysisEscape(designT('read-only')) + '</td></tr>';
@@ -224,11 +224,11 @@ function designAnalysisRenderAnalyses() {
 			});
 			html += '</ul>';
 		}
-		html += '<button class="button design_analysis_recompute hover" data-id="' + designAnalysisEscape(id) + '">' + designAnalysisEscape(designT('Recompute')) + '</button>';
-		html += ' <button class="button design_derived_try hover" data-id="' + designAnalysisEscape(id) + '">' + designAnalysisEscape(designT('Try to edit')) + '</button>';
+		html += '<button class="button design_analysis_recompute hover" data-id="' + designAnalysisEscape(id) + '" hint="' + designAnalysisEscape(designT('Recompute this analysis')) + '">' + designAnalysisEscape(designT('Recompute')) + '</button>';
+		html += ' <button class="button design_derived_try hover" data-id="' + designAnalysisEscape(id) + '" hint="' + designAnalysisEscape(designT('A derived value is read-only; try to edit it')) + '">' + designAnalysisEscape(designT('Try to edit')) + '</button>';
 		html += '</div>';
 	});
-	html += '<button class="button design_analysis_summary hover">' + designAnalysisEscape(designT('Engineering summary')) + '</button>';
+	html += '<button class="button design_analysis_summary hover" hint="' + designAnalysisEscape(designT('Show the engineering summary sheet')) + '">' + designAnalysisEscape(designT('Engineering summary')) + '</button>';
 	host.innerHTML = html;
 }
 
@@ -262,7 +262,7 @@ function designAnalysisRenderRules(response) {
 	var results = (run.results && run.results.length) ? run.results : [];
 	var summary = run.summary || {};
 	var html = '<div class="design_analysis_head">' + designAnalysisEscape(designT('Rules')) + '</div>';
-	html += '<button class="button design_rules_run hover">' + designAnalysisEscape(designT('Run rules')) + '</button>';
+	html += '<button class="button design_rules_run hover" hint="' + designAnalysisEscape(designT('Run the advisory rules')) + '">' + designAnalysisEscape(designT('Run rules')) + '</button>';
 	if (summary.total != null) {
 		html += '<div class="design_rules_summary">'
 			+ designAnalysisEscape(designT('Passed')) + ': ' + designAnalysisEscape(summary.passed != null ? summary.passed : 0)
@@ -295,8 +295,8 @@ function designAnalysisRenderVariants() {
 	var doc = (typeof designDoc === 'function') ? designDoc() : {};
 	var variants = (doc && doc.variants && doc.variants.length) ? doc.variants : [];
 	var html = '<div class="design_analysis_head">' + designAnalysisEscape(designT('Variants')) + '</div>';
-	html += '<button class="button design_variant_clone hover">' + designAnalysisEscape(designT('Clone')) + '</button>';
-	html += ' <button class="button design_variant_set hover">' + designAnalysisEscape(designT('Set variant input')) + '</button>';
+	html += '<button class="button design_variant_clone hover" hint="' + designAnalysisEscape(designT('Clone the design as a variant')) + '">' + designAnalysisEscape(designT('Clone')) + '</button>';
+	html += ' <button class="button design_variant_set hover" hint="' + designAnalysisEscape(designT('Set a variant input value')) + '">' + designAnalysisEscape(designT('Set variant input')) + '</button>';
 	if (!variants.length) {
 		html += '<div class="design_hint_line">' + designAnalysisEscape(designT('No variants yet.')) + '</div>';
 	}
@@ -305,14 +305,14 @@ function designAnalysisRenderVariants() {
 		html += '<div class="design_variant_row" data-name="' + designAnalysisEscape(name) + '">';
 		html += '<span class="design_variant_name">' + designAnalysisEscape(name) + '</span>';
 		if (v && v.note) { html += ' <span class="design_hint_line">' + designAnalysisEscape(v.note) + '</span>'; }
-		html += ' <button class="button design_variant_keep hover" data-name="' + designAnalysisEscape(name) + '">' + designAnalysisEscape(designT('Keep')) + '</button>';
-		html += ' <button class="button design_variant_discard hover" data-name="' + designAnalysisEscape(name) + '">' + designAnalysisEscape(designT('Discard')) + '</button>';
+		html += ' <button class="button design_variant_keep hover" data-name="' + designAnalysisEscape(name) + '" hint="' + designAnalysisEscape(designT('Keep this variant')) + '">' + designAnalysisEscape(designT('Keep')) + '</button>';
+		html += ' <button class="button design_variant_discard hover" data-name="' + designAnalysisEscape(name) + '" hint="' + designAnalysisEscape(designT('Discard this variant')) + '">' + designAnalysisEscape(designT('Discard')) + '</button>';
 		html += '</div>';
 	});
 	html += '<div class="design_variant_compare_controls">';
-	html += '<input type="text" id="design_variant_a" class="design_variant_a" value="base" placeholder="' + designAnalysisEscape(designT('base')) + '">';
-	html += '<input type="text" id="design_variant_b" class="design_variant_b" placeholder="' + designAnalysisEscape(designT('variant')) + '">';
-	html += '<button class="button design_variant_compare hover">' + designAnalysisEscape(designT('Compare')) + '</button>';
+	html += '<input type="text" id="design_variant_a" class="design_variant_a" value="base" aria-label="' + designAnalysisEscape(designT('base')) + '" hint="' + designAnalysisEscape(designT('The base variant to compare')) + '" placeholder="' + designAnalysisEscape(designT('base')) + '">';
+	html += '<input type="text" id="design_variant_b" class="design_variant_b" aria-label="' + designAnalysisEscape(designT('variant')) + '" hint="' + designAnalysisEscape(designT('The variant to compare with the base')) + '" placeholder="' + designAnalysisEscape(designT('variant')) + '">';
+	html += '<button class="button design_variant_compare hover" hint="' + designAnalysisEscape(designT('Compare the two variants')) + '">' + designAnalysisEscape(designT('Compare')) + '</button>';
 	html += '</div>';
 	html += '<div id="design_variant_delta"></div>';
 	host.innerHTML = html;

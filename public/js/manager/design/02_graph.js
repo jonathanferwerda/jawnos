@@ -317,9 +317,9 @@ function designGraphShow() {
 		panel.setAttribute('data-ready', '1');
 		panel.innerHTML = '<div class="design_graph_bar">'
 			+ '<span class="design_graph_title">' + designGraphEscape(designGraphT('Graph')) + '</span>'
-			+ '<button class="button hover design_graph_layout">' + designGraphEscape(designGraphT('Auto layout')) + '</button>'
-			+ '<button class="button hover design_graph_export_svg">' + designGraphEscape(designGraphT('Export SVG')) + '</button>'
-			+ '<button class="button hover design_graph_export_pdf">' + designGraphEscape(designGraphT('Export PDF')) + '</button>'
+			+ '<button class="button hover design_graph_layout" hint="' + designGraphEscape(designGraphT('Arrange the nodes automatically')) + '">' + designGraphEscape(designGraphT('Auto layout')) + '</button>'
+			+ '<button class="button hover design_graph_export_svg" hint="' + designGraphEscape(designGraphT('Download the graph as SVG')) + '">' + designGraphEscape(designGraphT('Export SVG')) + '</button>'
+			+ '<button class="button hover design_graph_export_pdf" hint="' + designGraphEscape(designGraphT('Download the graph as PDF')) + '">' + designGraphEscape(designGraphT('Export PDF')) + '</button>'
 			+ '</div>'
 			+ '<div class="design_graph_body">'
 			+ '<canvas id="design_graph_canvas" class="design_graph_canvas" width="900" height="600"></canvas>'

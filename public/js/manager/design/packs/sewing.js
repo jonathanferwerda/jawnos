@@ -319,8 +319,8 @@ function designSewingPreviewShow(res) {
 		host = document.createElement('div');
 		host.id = 'design_sewing_preview';
 		host.className = 'design_sewing_preview';
-		host.style.cssText = 'position:fixed;right:16px;top:60px;z-index:9999;background:#fff;border:1px solid #b9c0cd;border-radius:6px;padding:6px;box-shadow:0 4px 18px rgba(0,0,0,0.25);';
-		host.innerHTML = '<div class="design_sewing_preview_bar"><span class="design_sewing_preview_label"></span> <button class="button hover design_sewing_preview_close">' + designSewingT('Close') + '</button></div>'
+		host.style.cssText = 'position:fixed;right:16px;top:60px;z-index:9999;background:Canvas;color:CanvasText;border:1px solid ButtonBorder;border-radius:6px;padding:6px;box-shadow:0 4px 18px rgba(0,0,0,0.25);';
+		host.innerHTML = '<div class="design_sewing_preview_bar"><span class="design_sewing_preview_label"></span> <button class="button hover design_sewing_preview_close" hint="' + designSewingT('Close the preview') + '">' + designSewingT('Close') + '</button></div>'
 			+ '<canvas class="design_sewing_preview_canvas" width="360" height="520"></canvas>';
 		document.body.appendChild(host);
 	}

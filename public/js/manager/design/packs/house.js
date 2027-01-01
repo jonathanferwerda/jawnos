@@ -405,10 +405,10 @@ function designHouseEnsurePacketButtons() {
 	var sheet = document.getElementById('design_sheet');
 	if (!sheet || document.getElementById('design_house_packet_btns')) { return; }
 	var html = '<div id="design_house_packet_btns" class="design_house_packet_btns">'
-		+ '<button class="button design_house_solids hover">' + designHouseT('House 3D') + '</button>'
-		+ '<button class="button design_house_analyses hover">' + designHouseT('House analyses') + '</button>'
-		+ '<button class="button design_house_packet hover">' + designHouseT('Contractor packet') + '</button>'
-		+ '<button class="button design_house_glb hover">' + designHouseT('House GLB') + '</button>'
+		+ '<button class="button design_house_solids hover" hint="' + designHouseT('Build the house walls as 3D solids') + '">' + designHouseT('House 3D') + '</button>'
+		+ '<button class="button design_house_analyses hover" hint="' + designHouseT('Read the house analyses') + '">' + designHouseT('House analyses') + '</button>'
+		+ '<button class="button design_house_packet hover" hint="' + designHouseT('Build the contractor packet') + '">' + designHouseT('Contractor packet') + '</button>'
+		+ '<button class="button design_house_glb hover" hint="' + designHouseT('Download the house as GLB') + '">' + designHouseT('House GLB') + '</button>'
 		+ '</div>';
 	sheet.insertAdjacentHTML('beforeend', html);
 }

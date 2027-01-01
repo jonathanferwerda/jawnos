@@ -641,3 +641,12 @@ is fixed.
 - Golden-number acceptance for the general primitives (e-bike, speaker cabinet, shelf, house,
   board, network IP plan) so a primitive change is visible.
 - Landing through the queue only: `scripts/land_enqueue.pl --trunk working --wait`.
+
+## 8. JS parts audit (2026-01-01)
+
+The Design JS parts (`public/js/manager/design/01_sketch.js`, `02_graph.js`, `02_ingest.js`,
+`03_view3d.js`, `04_analysis.js`, `05_library.js`, `packs/*.js`) carry a hint or aria-label on
+every control they build, use the house `jawnosPrompt` dialog instead of a native
+`window.prompt` (the ingest Correct flow), keep no stale old-layout ids (`design_bar`,
+`design_body`), and draw the sewing preview overlay in theme-safe system colours.
+`t/2357-design-parts-audit.t` scans every part and pack for those rules plus `node --check`.

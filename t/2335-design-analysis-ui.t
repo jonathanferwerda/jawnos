@@ -73,7 +73,8 @@ like($js, qr/sheet\.rules/, 'the summary sheet renders its rules');
 like($js, qr/sheet\.variants/, 'the summary sheet renders its variants');
 
 # --- derived values are read-only ---------------------------------------------
-like($js, qr/class="design_derived_value" readonly/, 'a derived output field is a read-only input');
+like($js, qr/class="design_derived_value"[^>]*readonly/, 'a derived output field is a read-only input');
+like($js, qr/class="design_derived_value"[^>]*aria-label=/, 'a derived output field carries an aria-label');
 like($js, qr/derived_read_only/, 'the derived_write refusal is named');
 like($js, qr/Derived values are read-only/, 'the person sees the refusal reason');
 

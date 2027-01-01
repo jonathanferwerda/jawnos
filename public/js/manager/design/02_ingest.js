@@ -78,7 +78,7 @@ function designIngestEnsure() {
 	if (!document.getElementById('design_ingest')) {
 		var html = ''
 			+ '<section id="design_ingest" class="design_group design_ingest" data-open="yes">'
-			+ '<button class="design_group_head" group="ingest"><span class="design_group_caret">&#9662;</span> ' + designIngestEscape(designIngestT('Underlay and trace')) + '</button>'
+			+ '<button class="design_group_head" group="ingest" hint="' + designIngestEscape(designIngestT('Show or hide the underlay and trace tools')) + '"><span class="design_group_caret">&#9662;</span> ' + designIngestEscape(designIngestT('Underlay and trace')) + '</button>'
 			+ '<div class="design_group_body">'
 			+ '<input type="file" id="design_ingest_file" class="design_ingest_file" accept="image/*" hint="' + designIngestEscape(designIngestT('Add a photo or drawing as the underlay')) + '">'
 			+ '<label class="design_hint_line">' + designIngestEscape(designIngestT('Rotation (degrees)')) + '</label>'

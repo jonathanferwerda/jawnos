@@ -113,8 +113,8 @@ function designLibraryRenderCandidate(candidate) {
 		html += '</tr>';
 	});
 	html += '</tbody></table>';
-	html += '<button class="button design_library_accept hover">' + designLibraryEscape(designT('Accept part')) + '</button>';
-	html += ' <button class="button design_library_discard hover">' + designLibraryEscape(designT('Discard candidate')) + '</button>';
+	html += '<button class="button design_library_accept hover" hint="' + designLibraryEscape(designT('Accept this part into the library')) + '">' + designLibraryEscape(designT('Accept part')) + '</button>';
+	html += ' <button class="button design_library_discard hover" hint="' + designLibraryEscape(designT('Discard this candidate')) + '">' + designLibraryEscape(designT('Discard candidate')) + '</button>';
 	host.innerHTML = html;
 	designState.libraryCandidate = candidate;
 }
@@ -132,7 +132,7 @@ function designLibraryRenderList(parts) {
 		html += '<span class="design_library_mpn">' + designLibraryEscape(part.mpn || part.description || part.uuid || '') + '</span>';
 		if (part.manufacturer) { html += ' <span class="design_hint_line">' + designLibraryEscape(part.manufacturer) + '</span>'; }
 		if (part.category) { html += ' <span class="design_library_category">' + designLibraryEscape(part.category) + '</span>'; }
-		html += ' <button class="button design_library_get hover" data-uuid="' + designLibraryEscape(part.uuid || '') + '">' + designLibraryEscape(designT('Show')) + '</button>';
+		html += ' <button class="button design_library_get hover" data-uuid="' + designLibraryEscape(part.uuid || '') + '" hint="' + designLibraryEscape(designT('Show this part')) + '">' + designLibraryEscape(designT('Show')) + '</button>';
 		html += '</div>';
 	});
 	host.innerHTML = html;
@@ -163,7 +163,7 @@ function designLibraryRenderPart(part) {
 		html += '<div class="design_hint_line">' + designLibraryEscape(designT('Revision')) + ': '
 			+ designLibraryEscape(part.revision || '') + ' ' + designLibraryEscape(part.source_date || '') + '</div>';
 	}
-	html += '<button class="button design_library_provenance_check hover" data-uuid="' + designLibraryEscape(part.uuid || '') + '">'
+	html += '<button class="button design_library_provenance_check hover" data-uuid="' + designLibraryEscape(part.uuid || '') + '" hint="' + designLibraryEscape(designT('Check the provenance of this part')) + '">'
 		+ designLibraryEscape(designT('Check provenance')) + '</button>';
 	host.innerHTML = html;
 }
@@ -270,24 +270,24 @@ function designLibraryPanelEnsure() {
 	if (!$rail.length) { return; }
 	var html = ''
 		+ '<section id="design_library" class="design_group design_library" data-open="yes">'
-		+ '<button class="design_group_head" group="library"><span class="design_group_caret">&#9662;</span> ' + designT('Part library') + '</button>'
+		+ '<button class="design_group_head" group="library" hint="' + designLibraryEscape(designT('Show or hide the part library tools')) + '"><span class="design_group_caret">&#9662;</span> ' + designT('Part library') + '</button>'
 		+ '<div class="design_group_body">'
 		+ '<button class="button design_library_refresh hover" hint="Refresh the part library">' + designT('Refresh') + '</button>'
 		+ '<div id="design_library_message" class="design_hint_line"></div>'
 		+ '<div id="design_library_capture">'
-		+ '<input type="text" id="design_library_url" class="design_library_url" placeholder="' + designLibraryEscape(designT('URL')) + '">'
-		+ '<button class="button design_library_capture_url hover">' + designLibraryEscape(designT('Read URL')) + '</button>'
-		+ '<textarea id="design_library_text" class="design_library_text" placeholder="' + designLibraryEscape(designT('Datasheet text')) + '"></textarea>'
-		+ '<input type="text" id="design_library_source" class="design_library_source" placeholder="' + designLibraryEscape(designT('Source or page')) + '">'
-		+ '<button class="button design_library_capture_text hover">' + designLibraryEscape(designT('Read text')) + '</button>'
-		+ '<input type="text" id="design_library_photo" class="design_library_photo" placeholder="' + designLibraryEscape(designT('Label photo')) + '">'
-		+ '<button class="button design_library_capture_photo hover">' + designLibraryEscape(designT('Read photo')) + '</button>'
+		+ '<input type="text" id="design_library_url" class="design_library_url" aria-label="' + designLibraryEscape(designT('URL')) + '" hint="' + designLibraryEscape(designT('The page URL to read a part spec from')) + '" placeholder="' + designLibraryEscape(designT('URL')) + '">'
+		+ '<button class="button design_library_capture_url hover" hint="' + designLibraryEscape(designT('Read the datasheet page at the URL')) + '">' + designLibraryEscape(designT('Read URL')) + '</button>'
+		+ '<textarea id="design_library_text" class="design_library_text" aria-label="' + designLibraryEscape(designT('Datasheet text')) + '" hint="' + designLibraryEscape(designT('Paste the datasheet text to read a part spec')) + '" placeholder="' + designLibraryEscape(designT('Datasheet text')) + '"></textarea>'
+		+ '<input type="text" id="design_library_source" class="design_library_source" aria-label="' + designLibraryEscape(designT('Source or page')) + '" hint="' + designLibraryEscape(designT('Where the datasheet text came from')) + '" placeholder="' + designLibraryEscape(designT('Source or page')) + '">'
+		+ '<button class="button design_library_capture_text hover" hint="' + designLibraryEscape(designT('Read the pasted datasheet text')) + '">' + designLibraryEscape(designT('Read text')) + '</button>'
+		+ '<input type="text" id="design_library_photo" class="design_library_photo" aria-label="' + designLibraryEscape(designT('Label photo')) + '" hint="' + designLibraryEscape(designT('The label photo to read a part spec from')) + '" placeholder="' + designLibraryEscape(designT('Label photo')) + '">'
+		+ '<button class="button design_library_capture_photo hover" hint="' + designLibraryEscape(designT('Read the label photo')) + '">' + designLibraryEscape(designT('Read photo')) + '</button>'
 		+ '</div>'
 		+ '<div id="design_library_candidate"></div>'
 		+ '<div id="design_library_part"></div>'
 		+ '<div id="design_library_list"></div>'
 		+ '<div id="design_library_starters"></div>'
-		+ '<button class="button design_library_bom hover">' + designLibraryEscape(designT('Bill of materials')) + '</button>'
+		+ '<button class="button design_library_bom hover" hint="' + designLibraryEscape(designT('Read the bill of materials for this design')) + '">' + designLibraryEscape(designT('Bill of materials')) + '</button>'
 		+ '<div id="design_library_bom"></div>'
 		+ '</div></section>';
 	$rail.append(html);
