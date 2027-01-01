@@ -96,6 +96,11 @@ perl/sco/sco_helper
 # --- J, the JawnOS kernel (docs/j-kernel.md): a no_std workspace built and ---
 # --- booted under OVMF/QEMU by scripts/j_kernel.pl. ---
 /kernel/target/
+# --- The staged J kernel image and VPN engine crates: built per machine by ---
+# --- scripts/build_engine.pl --kernel-vpn (and on pull by restage_engines), ---
+# --- each with its .update sidecar (like perl/audio, perl/video, perl/jawnql). ---
+/perl/kernel/
+/perl/vpn/
 # --- The grep prefilter helper: built per machine by scripts/build_grep.pl ---
 /perl/grep/
 /scripts/jawnos_grep/target/

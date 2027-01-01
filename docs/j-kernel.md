@@ -230,6 +230,15 @@ regular files, plain basename, no `..`), checks every flag forwarded to `j_kerne
 The same QEMU runs also pass in about ten seconds on dev; the VM is for isolation and the
 four-core/nested-KVM work (SMP, later virtio and display tests).
 
+**Per-machine staging.** `scripts/build_engine.pl --kernel-vpn` builds the `j-boot` EFI image
+(`x86_64-unknown-uefi`, offline, `-j` capped) and stages it as `perl/kernel/jawn-kernel.efi` with a
+`.update` sidecar, and builds each VPN crate that has landed in `kernel/crates` (`j-vpn`, `j-dns`,
+`j-vpn-l3`) as a host rlib under `perl/vpn/`; `--if-stale` compares those against `kernel/Cargo.toml`,
+`kernel/Cargo.lock`, `kernel/crates` and `services`. `scripts/restage_engines.pl` runs it as its
+`kernel and vpn` program on every pull path (git watcher, boot self-update, Update now and peer
+deploy), so a device that pulls a kernel or VPN change restages instead of keeping the old artifact
+(docs/AGENTS-restart.md, docs/runtime-parts.md).
+
 ## 8. Build slices
 
 The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 0 and 1 are

@@ -38,6 +38,9 @@ like( $restage, qr/build_web\.pl', '--if-stale'/, 'the restager runs the web/UI 
 like( $restage, qr/build_jawnql\.pl', '--if-stale'/, 'the restager runs the jawnql builder' );
 like( $restage, qr/build_jawn_utility\.pl', '--if-stale'/, 'the restager runs the jawn-utility builder' );
 like( $restage, qr/build_grep\.pl', '--if-stale'/, 'the restager runs the grep helper builder' );
+like( $restage, qr/build_engine\.pl', '--if-stale', '--kernel-vpn'/, 'the restager runs the kernel and VPN builder' );
+like( $restage, qr/label => 'kernel and vpn'/, 'as its own gated program beside the audio engine' );
+like( $restage, qr/kernel\/Cargo\.toml/, 'gated on the kernel workspace' );
 like( $restage, qr/exit 1;/, 'the restager exits nonzero when a build failed' );
 like( $restage, qr/built\|fresh/, 'it prints the builder own built:/fresh: line' );
 like( $restage, qr/JAWNOS_RESTAGE_TIMEOUT/, 'and bounds one build with JAWNOS_RESTAGE_TIMEOUT' );
@@ -192,5 +195,31 @@ like( $out, qr/build failed: video engine \(exit 3\): .*boom-video/s, 'and names
 	SLEEP_FOR => 'video', JAWNOS_RESTAGE_TIMEOUT => 1 );
 isnt( $code, 0, 'a timed-out build exits nonzero' );
 like( $out, qr/build failed: video engine \(timed out after 1s, killed\)/, 'and says it timed out' );
+
+# 9. kernel and vpn: gated on cargo (or a staged artifact) and kernel/Cargo.toml.
+{
+	my $kdir = fixture();
+	unlink "$kdir/engine/Cargo.toml";
+	clear_calls($kdir);
+	( $code, $out ) = run_restage( $kdir, [] );
+	$called = calls($kdir);
+	unlike( $called, qr/--kernel-vpn/m, 'no kernel workspace, so the kernel and vpn program is not run' );
+
+	make_path("$kdir/kernel");
+	write_file( "$kdir/kernel/Cargo.toml", "[workspace]\n" );
+	clear_calls($kdir);
+	( $code, $out ) = run_restage( $kdir, [] );
+	$called = calls($kdir);
+	unlike( $called, qr/--kernel-vpn/m, 'a kernel workspace without cargo or a staged artifact is not built' );
+
+	write_file( "$kdir/bin/cargo", "#!/bin/sh\necho 'cargo 0.0.0'\n" );
+	chmod( 0755, "$kdir/bin/cargo" ) or die $!;
+	clear_calls($kdir);
+	( $code, $out ) = run_restage( $kdir, [] );
+	$called = calls($kdir);
+	like( $called, qr/^engine --if-stale --kernel-vpn$/m, 'with cargo present the kernel and vpn program runs' );
+	like( $out, qr/^built: /m, 'and its built: line is printed' );
+	unlike( $called, qr/^engine --if-stale$/m, 'the audio gate stays closed without a staged audio binary' );
+}
 
 done_testing();

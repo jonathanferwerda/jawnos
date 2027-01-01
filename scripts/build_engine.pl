@@ -10,6 +10,7 @@
 #   perl scripts/build_engine.pl --features alsa  # exactly these features
 #   perl scripts/build_engine.pl --check          # report whether it is staged
 #   perl scripts/build_engine.pl --if-stale      # build only when engine/ is newer
+#   perl scripts/build_engine.pl --kernel-vpn    # J kernel image + VPN crates only
 #   perl scripts/build_engine.pl --debug         # build without --release
 #   perl scripts/build_engine.pl --android [--ndk PATH] [--out-dir DIR]
 #                                                # cross-compile libjawn_audio.so
@@ -37,6 +38,15 @@
 # $ENV{CARGO} names the toolchain (default `cargo` on PATH), and
 # $ENV{CARGO_TARGET_DIR} is honoured so a test can build into a scratch folder.
 #
+# The J kernel image and the VPN engine crates (job 00001350) are built and
+# staged beside the audio engine whenever the kernel workspace exists: the
+# j-boot EFI image for x86_64-unknown-uefi as perl/kernel/jawn-kernel.efi and
+# each VPN crate that has landed (j-vpn, j-dns, j-vpn-l3) as a host rlib under
+# perl/vpn/, each with the same .update sidecar shape. --kernel-vpn builds only
+# those two targets (scripts/restage_engines.pl runs it as its own program so a
+# machine without the audio gate still restages them after a pull); --if-stale
+# and --check cover them too. Both cargo calls are --offline and capped -j.
+#
 # Windows is not a target: the house hears sound through the browser there
 # (docs/platform-roadmap.md), so a Windows run says so once and stages nothing.
 use strict;
@@ -55,10 +65,23 @@ use FindBin;
 my $root     = File::Spec->rel2abs("$FindBin::Bin/..");
 my $manifest = "$root/engine/Cargo.toml";
 my $out      = "$root/perl/audio/jawn-audio";
+my $KERNEL_MANIFEST = File::Spec->catfile( $root, 'kernel', 'Cargo.toml' );
+my $KERNEL_STAGE    = File::Spec->catdir( $root, 'perl', 'kernel' );
+my $KERNEL_IMAGE    = File::Spec->catfile( $KERNEL_STAGE, 'jawn-kernel.efi' );
+my $VPN_STAGE       = File::Spec->catdir( $root, 'perl', 'vpn' );
+my @VPN_CRATES      = qw(j-vpn j-dns j-vpn-l3);
+my ( $uefi_checked, $uefi_ok ) = ( 0, 0 );
 my $check    = grep { $_ eq '--check' } @ARGV;
 my $if_stale = grep { $_ eq '--if-stale' } @ARGV;
 my $debug    = grep { $_ eq '--debug' } @ARGV;
 my $android  = grep { $_ eq '--android' } @ARGV;
+my $kernel_only = grep { $_ eq '--kernel-vpn' } @ARGV;
+
+# --kernel-vpn builds only the J kernel image and the VPN engine crates, the
+# restager's own production entry for them beside the audio engine gate.
+if ($kernel_only) {
+	exit kernel_vpn_main( $check, $if_stale, $debug );
+}
 
 my ( $ndk_arg, $out_dir_arg );
 for ( my $i = 0; $i < @ARGV; $i++ ) {
@@ -159,12 +182,19 @@ if ( $^O eq 'MSWin32' && !$android ) {
 }
 
 if ($check) {
+	my $audio_ok = 0;
 	if ( -x $out ) {
 		print "built: $out\n";
-		exit 0;
+		$audio_ok = 1;
 	}
-	print "missing: $out\n";
-	exit 1;
+	else {
+		print "missing: $out\n";
+	}
+	my $kv_rc = 0;
+	if ( !$android && kernel_workspace() ) {
+		$kv_rc = kernel_vpn_main( 1, 0, $debug );
+	}
+	exit( $audio_ok && $kv_rc == 0 ? 0 : 1 );
 }
 
 # The newest file that can change the staged binary. A missing source tree is 0,
@@ -234,22 +264,29 @@ my $build_lock;
 
 if ($if_stale) {
 	my $source = newest_source_mtime();
+	my $audio_fresh = 0;
 	if ( -x $out ) {
 		my $staged = ( stat($out) )[9] || 0;
-		my $fresh = ( !$source || $staged >= $source ) ? 1 : 0;
-		if ( $fresh && $auto_sherpa ) {
+		$audio_fresh = ( !$source || $staged >= $source ) ? 1 : 0;
+		if ( $audio_fresh && $auto_sherpa ) {
 			for my $name (qw(jawn-asr jawn-speaker)) {
 				my $path = File::Spec->catfile( $root, 'perl', 'audio', $name );
 				if ( !-x $path || ( ( stat($path) )[9] || 0 ) < $source ) {
-					$fresh = 0;
+					$audio_fresh = 0;
 					last;
 				}
 			}
 		}
-		if ($fresh) {
+	}
+	if ($audio_fresh) {
+		my $kv_fresh = kernel_workspace() ? kernel_vpn_fresh() : 1;
+		if ($kv_fresh) {
 			print "fresh: $out\n";
+			for my $line ( kernel_vpn_fresh_lines() ) { print "$line\n"; }
 			exit 0;
 		}
+		print "fresh: $out\n";
+		exit kernel_vpn_main( 0, $if_stale, $debug );
 	}
 }
 
@@ -563,6 +600,296 @@ if ( defined $sherpa_lib_dir ) {
 			File::Spec->catfile( $audio_dir, $lib ), 0644 );
 	}
 	print "staged: sherpa-onnx shared libraries beside jawn-asr and jawn-speaker\n";
+}
+
+# The J kernel image and the VPN engine crates are built and staged beside the
+# audio engine whenever the kernel workspace exists (job 00001350). Their
+# failure is reported but does not undo a staged audio engine.
+if ( kernel_workspace() ) {
+	my $kv_rc = kernel_vpn_main( 0, $if_stale, $debug );
+	exit $kv_rc if $kv_rc;
+}
+exit 0;
+
+# --- the J kernel workspace and the VPN engine crates -------------------------
+# The kernel image (j-boot for x86_64-unknown-uefi, what scripts/j_kernel.pl
+# boots) stages as perl/kernel/jawn-kernel.efi; each VPN crate that has landed
+# in kernel/crates (j-vpn, j-dns, j-vpn-l3) builds for the host and stages as
+# perl/vpn/<crate>.rlib. Both carry a .update sidecar (version, channel,
+# sha256, size, artifact), are gitignored per machine like perl/audio, and
+# --if-stale compares them against kernel/Cargo.toml, kernel/Cargo.lock,
+# kernel/crates and services (the net-service asm j-core embeds). A missing
+# kernel workspace, cargo or uefi rust target is an ordinary note, never fatal
+# to the audio engine.
+
+sub kernel_workspace {
+	return -f $KERNEL_MANIFEST ? 1 : 0;
+}
+
+sub vpn_crates {
+	my @found;
+	for my $crate (@VPN_CRATES) {
+		my $manifest = File::Spec->catfile( $root, 'kernel', 'crates', $crate, 'Cargo.toml' );
+		push @found, $crate if -f $manifest;
+	}
+	return @found;
+}
+
+sub vpn_staged_path {
+	my ($crate) = @_;
+	return File::Spec->catfile( $VPN_STAGE, "$crate.rlib" );
+}
+
+# The newest kernel/VPN source file. kernel/target is build output.
+sub kernel_source_mtime {
+	my $newest = 0;
+	my @roots = grep { -e $_ } (
+		$KERNEL_MANIFEST,
+		File::Spec->catfile( $root, 'kernel', 'Cargo.lock' ),
+		File::Spec->catdir( $root, 'kernel', 'crates' ),
+		File::Spec->catdir( $root, 'services' ),
+	);
+	for my $path (@roots) {
+		if ( -d $path ) {
+			File::Find::find(
+				{
+					no_chdir => 1,
+					wanted   => sub {
+						return if $File::Find::name =~ m{/target(?:/|$)};
+						return unless -f $_;
+						my $mtime = ( stat($_) )[9];
+						$newest = $mtime if defined $mtime && $mtime > $newest;
+					},
+				},
+				$path
+			);
+		}
+		else {
+			my $mtime = ( stat($path) )[9];
+			$newest = $mtime if defined $mtime && $mtime > $newest;
+		}
+	}
+	return $newest;
+}
+
+sub kernel_cargo {
+	my $c = ( defined $ENV{'CARGO'} && length $ENV{'CARGO'} ) ? $ENV{'CARGO'} : 'cargo';
+	if ( $c eq 'cargo' ) {
+		for my $dir ( File::Spec->path ) {
+			my $p = File::Spec->catfile( $dir, 'cargo' );
+			return $p if -x $p;
+		}
+		if ( defined $ENV{'HOME'} && length $ENV{'HOME'} ) {
+			my $p = File::Spec->catfile( $ENV{'HOME'}, '.cargo', 'bin', 'cargo' );
+			return $p if -x $p;
+		}
+		return '';
+	}
+	return -x $c ? $c : '';
+}
+
+sub kernel_cargo_works {
+	my ($bin) = @_;
+	return 0 unless defined $bin && length $bin;
+	my $pid = open( my $fh, '-|', $bin, '--version' );
+	return 0 unless $pid;
+	my $line = <$fh> // '';
+	close $fh;
+	return $? == 0 ? 1 : 0;
+}
+
+# Whether the uefi target the kernel image needs is installed for the cargo
+# toolchain we found (the sibling rustc, or RUSTC).
+sub uefi_target_installed {
+	return $uefi_ok if $uefi_checked;
+	$uefi_checked = 1;
+	my @dirs;
+	my $c = kernel_cargo();
+	push @dirs, $1 if length $c && $c =~ m{^(.*)[/\\]cargo$};
+	push @dirs, File::Spec->catfile( $ENV{'HOME'}, '.cargo', 'bin' )
+		if defined $ENV{'HOME'} && length $ENV{'HOME'};
+	my $rustc = ( defined $ENV{'RUSTC'} && length $ENV{'RUSTC'} ) ? $ENV{'RUSTC'} : '';
+	if ( !length $rustc ) {
+		for my $dir ( @dirs, File::Spec->path ) {
+			next unless defined $dir && length $dir;
+			my $p = File::Spec->catfile( $dir, 'rustc' );
+			if ( -x $p ) { $rustc = $p; last; }
+		}
+	}
+	return 0 unless length $rustc;
+	my $sysroot = '';
+	if ( open( my $fh, '-|', $rustc, '--print', 'sysroot' ) ) {
+		$sysroot = <$fh> // '';
+		close $fh;
+	}
+	$sysroot =~ s/\s+\z//;
+	$uefi_ok = 1 if length $sysroot
+		&& -d File::Spec->catdir( $sysroot, 'lib', 'rustlib', 'x86_64-unknown-uefi' );
+	return $uefi_ok;
+}
+
+# The staged artifacts this machine can build: the kernel image (when the uefi
+# target is installed) and each VPN crate that has landed.
+sub kernel_vpn_targets {
+	my @targets;
+	if ( uefi_target_installed() ) {
+		push @targets, { kind => 'kernel', name => 'jawn-kernel', staged => $KERNEL_IMAGE };
+	}
+	for my $crate ( vpn_crates() ) {
+		push @targets, { kind => 'vpn', name => $crate, crate => $crate, staged => vpn_staged_path($crate) };
+	}
+	return @targets;
+}
+
+sub kernel_vpn_fresh {
+	return 1 unless kernel_workspace();
+	my $source = kernel_source_mtime();
+	for my $target ( kernel_vpn_targets() ) {
+		return 0 unless -f $target->{'staged'};
+		my $staged = ( stat( $target->{'staged'} ) )[9] || 0;
+		return 0 if $source && $staged < $source;
+	}
+	return 1;
+}
+
+sub kernel_vpn_fresh_lines {
+	my @lines;
+	for my $target ( kernel_vpn_targets() ) {
+		push @lines, "fresh: $target->{'staged'}" if -f $target->{'staged'};
+	}
+	return @lines;
+}
+
+# Stage one artifact and write its .update sidecar (the build_jawnql.pl /
+# build_engine.pl manifest shape): version, channel, sha256, artifact and size.
+sub write_update_sidecar {
+	my ( $artifact, $name, $channel_env ) = @_;
+	my $version = '';
+	if ( open my $vfh, '<', "$root/VERSION" ) {
+		local $/;
+		$version = <$vfh> // '';
+		close $vfh;
+	}
+	$version =~ s/^\s+|\s+$//g;
+	my $channel = ( defined $ENV{$channel_env} && length $ENV{$channel_env} )
+		? $ENV{$channel_env} : 'working';
+	return 0 unless $version =~ /^\d+\.\d+\.\d+$/ && $channel =~ /^(stable|working)$/;
+	my $bytes = '';
+	if ( open my $bfh, '<:raw', $artifact ) {
+		local $/;
+		$bytes = <$bfh>;
+		close $bfh;
+	}
+	$bytes = '' unless defined $bytes;
+	my $digest = sha256_hex($bytes);
+	my $size   = length($bytes);
+	my $sidecar = "$artifact.update";
+	my ( $sfh, $tmpm ) = tempfile(
+		'jawn-update.XXXXXX', DIR => File::Basename::dirname($sidecar), UNLINK => 0 );
+	print $sfh "version=$version channel=$channel sha256=$digest artifact=$name size=$size\n";
+	close $sfh;
+	if ( !rename( $tmpm, $sidecar ) ) {
+		my $err = $!;
+		unlink $tmpm if -e $tmpm;
+		die "could not stage $sidecar: $err\n";
+	}
+	print "update-manifest: $sidecar (version=$version channel=$channel sha256=",
+		substr( $digest, 0, 12 ), " size=$size)\n";
+	return 1;
+}
+
+# Build/stage (or with $check_mode report) the J kernel image and the VPN
+# crates. Returns 0 on success (or an honest skip), nonzero on a failed build
+# or a missing staged artifact under --check.
+sub kernel_vpn_main {
+	my ( $check_mode, $if_stale_mode, $debug ) = @_;
+	return 0 unless kernel_workspace();
+	my @targets = kernel_vpn_targets();
+	my $uefi = uefi_target_installed();
+	my $cargo_bin = kernel_cargo();
+
+	if ($check_mode) {
+		my $missing = 0;
+		if ( !$uefi && !-f $KERNEL_IMAGE ) {
+			print "note: the uefi rust target is not installed; the J kernel image is not staged\n";
+		}
+		for my $target ( @targets, ( !$uefi && -f $KERNEL_IMAGE
+			? { kind => 'kernel', name => 'jawn-kernel', staged => $KERNEL_IMAGE } : () ) ) {
+			if ( -f $target->{'staged'} ) {
+				print "built: $target->{'staged'}\n";
+			}
+			else {
+				print "missing: $target->{'staged'}\n";
+				$missing = 1;
+			}
+		}
+		return $missing ? 1 : 0;
+	}
+
+	if ( $if_stale_mode && kernel_vpn_fresh() ) {
+		for my $line ( kernel_vpn_fresh_lines() ) { print "$line\n"; }
+		return 0;
+	}
+
+	unless ( kernel_cargo_works($cargo_bin) ) {
+		print "note: no cargo ($cargo_bin); the J kernel image and VPN crates are not built\n";
+		return 0;
+	}
+
+	my $target = ( defined $ENV{'CARGO_TARGET_DIR'} && length $ENV{'CARGO_TARGET_DIR'} )
+		? $ENV{'CARGO_TARGET_DIR'}
+		: File::Spec->catdir( $root, 'kernel', 'target' );
+	my $profile = $debug ? 'debug' : 'release';
+	my @jobs = ( '-j', build_jobs() );
+	my $fail = 0;
+
+	if ($uefi) {
+		my @cmd = ( $cargo_bin, 'build', '--offline', '--manifest-path', $KERNEL_MANIFEST,
+			'-p', 'j-boot', '--target', 'x86_64-unknown-uefi', @jobs );
+		push @cmd, '--release' unless $debug;
+		print "+ @cmd\n";
+		if ( system(@cmd) != 0 ) {
+			print "note: the J kernel image build failed\n";
+			return 1;
+		}
+		my $built = File::Spec->catfile( $target, 'x86_64-unknown-uefi', $profile, 'j-boot.efi' );
+		if ( !-f $built ) {
+			print "note: cargo reported success but $built is missing\n";
+			return 1;
+		}
+		make_path($KERNEL_STAGE);
+		stage_file( $built, $KERNEL_IMAGE, 0644 );
+		write_update_sidecar( $KERNEL_IMAGE, 'jawn-kernel', 'JAWN_KERNEL_CHANNEL' );
+		print "built: $KERNEL_IMAGE\n";
+	}
+	else {
+		print "note: the uefi rust target is not installed; the J kernel image is not staged\n";
+	}
+
+	for my $crate ( vpn_crates() ) {
+		my @cmd = ( $cargo_bin, 'build', '--offline', '--manifest-path', $KERNEL_MANIFEST,
+			'-p', $crate, @jobs );
+		push @cmd, '--release' unless $debug;
+		print "+ @cmd\n";
+		if ( system(@cmd) != 0 ) {
+			print "note: the $crate crate build failed\n";
+			$fail = 1;
+			next;
+		}
+		(my $lib = $crate) =~ s/-/_/g;
+		my $rlib = File::Spec->catfile( $target, $profile, "lib$lib.rlib" );
+		if ( !-f $rlib ) {
+			print "note: cargo reported success but $rlib is missing\n";
+			$fail = 1;
+			next;
+		}
+		make_path($VPN_STAGE);
+		my $staged = vpn_staged_path($crate);
+		stage_file( $rlib, $staged, 0644 );
+		write_update_sidecar( $staged, $crate, 'JAWN_VPN_CHANNEL' );
+		print "built: $staged\n";
+	}
+	return $fail ? 1 : 0;
 }
 
 # The NDK a cross-build uses: an explicit --ndk, then the conventional

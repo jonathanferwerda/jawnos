@@ -318,7 +318,9 @@ sub compiles {
 # them. They are per-machine build artifacts staged under perl/ and untracked,
 # so a pull this updater makes must restage them or the device boots the
 # previous binaries: the Manager's git watcher sees origin already at HEAD
-# ('current') and never runs its own restage. scripts/restage_engines.pl
+# ('current') and never runs its own restage. The J kernel image and the VPN
+# engine crates (staged under perl/kernel and perl/vpn) follow the same rule.
+# scripts/restage_engines.pl
 # holds the one program list and the gates the watcher uses; each builder's
 # --if-stale decides, so an unchanged program is a file walk and no compile,
 # and a machine only builds what it runs. Best effort, like the dependency

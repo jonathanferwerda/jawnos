@@ -114,6 +114,13 @@ The engines and helpers are build artifacts, staged per machine and tracked only
 changes `engine/` must rebuild `perl/audio/jawn-audio` (with `jawn-asr`/`jawn-speaker` when the sherpa
 libraries are staged beside it) and `perl/video/jawn-video`, or the restart boots the previous binary.
 The web/UI engine hosts (`perl/web/jawn-web`, `perl/ui/jawn-ui-host`) follow the same rule.
+The J kernel image and the VPN engine crates follow it too: `scripts/build_engine.pl --kernel-vpn`
+builds the `j-boot` EFI image (`x86_64-unknown-uefi`, offline) as `perl/kernel/jawn-kernel.efi` and
+each VPN crate that has landed in `kernel/crates` (`j-vpn`, `j-dns`, `j-vpn-l3`) as a host rlib under
+`perl/vpn/`, each with a `.update` sidecar (version, channel, sha256, size, artifact) and a
+`JAWN_KERNEL_CHANNEL`/`JAWN_VPN_CHANNEL` override; `--if-stale` compares those staged files against
+`kernel/Cargo.toml`, `kernel/Cargo.lock`, `kernel/crates` and `services` (the net-service asm `j-core`
+embeds), and a missing cargo or uefi target is an ordinary note.
 The jawnql database engine stages each artifact its crates declare (a `[[bin]]`, a `cdylib` or a
 `staticlib`) under `perl/jawnql/` with a `.update` sidecar (version, channel, sha256, size,
 artifact) beside it, the same manifest shape as the web host; `VERSION` is stamped into
@@ -121,7 +128,9 @@ artifact) beside it, the same manifest shape as the web host; `VERSION` is stamp
 
 - **One restager, every pull path.** `scripts/restage_engines.pl --if-stale` holds the program
   list and its gates and runs each program's own builder with `--if-stale`:
-  `scripts/build_engine.pl`, `scripts/build_video.pl`, `scripts/build_jawnql.pl`,
+  `scripts/build_engine.pl`, `scripts/build_engine.pl --kernel-vpn` (the J kernel image and VPN
+  crates, gated on cargo or a staged `perl/kernel/jawn-kernel.efi`/`perl/vpn` and `kernel/Cargo.toml`),
+  `scripts/build_video.pl`, `scripts/build_jawnql.pl`,
   `scripts/build_jawn_utility.pl`, `scripts/build_grep.pl`, `scripts/build_web.pl`,
   `scripts/build_sco.pl`, the compositor's `build.sh` / `build-lock.sh`, and
   `scripts/whisper_build.pl` when this machine has a whisper Vulkan marker. The git watcher

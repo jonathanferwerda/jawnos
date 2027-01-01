@@ -407,8 +407,10 @@ sub git_watcher_check {
 		}
 	};
 	# Every per-machine artifact this machine runs (the audio/video/web/UI
-	# engines, jawnql, jawn-utility, the grep helper and the C helpers beside
-	# them) is restaged by one shared script that holds the program list and
+	# engines, jawnql, jawn-utility, the grep helper, the J kernel image and
+	# VPN engine crates staged under perl/kernel and perl/vpn, and the C
+	# helpers beside them) is restaged by one shared script that holds the
+	# program list and
 	# its gates (scripts/restage_engines.pl) - the same list the boot updater
 	# and Update now run. Each builder's --if-stale decides, so an unchanged
 	# program costs a file walk and a pull that moved no program source pays

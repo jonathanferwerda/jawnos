@@ -7,8 +7,9 @@
 # peer deploy. Each program keeps its own modular builder and decides for
 # itself with --if-stale, so an unchanged program costs a file walk rather
 # than a compile, and a machine only builds what it runs. An engine is a
-# staged artifact, so a pull that changes engine/ must never restart onto the
-# previous binary.
+# staged artifact, so a pull that changes engine/ (or kernel/ for the J
+# kernel image and VPN engine crates) must never restart onto the previous
+# binary.
 #
 #   perl scripts/restage_engines.pl              # restage whatever moved
 #   perl scripts/restage_engines.pl --if-stale   # same (the builders' own mode)
@@ -86,6 +87,20 @@ my @programs = (
 		gate  => sub {
 			( -x './perl/audio/jawn-audio' || -e '/proc/asound/cards' )
 				&& -f './scripts/build_engine.pl' && -f './engine/Cargo.toml'
+		},
+	},
+	# The J kernel image and the VPN engine crates (docs/j-kernel.md,
+	# docs/home-vpn-engine.md): built and staged per machine beside the audio
+	# engine, but with their own gate so a machine with cargo and the kernel
+	# workspace restages them after a pull even without a sound card or a
+	# staged audio binary. Each VPN crate builds only once it has landed in
+	# kernel/crates.
+	{
+		label => 'kernel and vpn',
+		cmd   => [ $^X, './scripts/build_engine.pl', '--if-stale', '--kernel-vpn' ],
+		gate  => sub {
+			( $rust_cargo || -f './perl/kernel/jawn-kernel.efi' || -d './perl/vpn' )
+				&& -f './scripts/build_engine.pl' && -f './kernel/Cargo.toml'
 		},
 	},
 	{

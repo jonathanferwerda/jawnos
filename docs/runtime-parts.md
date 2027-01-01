@@ -24,6 +24,18 @@ The aarch64 core went from **69,360,792 B** (`0.1.1706`) to **31,311,461 B**
 (`0.1.1750`) by moving ffmpeg out. A device that never uses ffmpeg downloads
 ~38 MB less; installing `video` brings the total back to roughly the old core.
 
+## Tree-side staged engine paths
+
+The per-machine build artifacts the tree stages beside the Perl code are all gitignored and each has a
+`.update` sidecar (version, channel, sha256, size, artifact): `perl/audio/*` (audio engine and sherpa),
+`perl/video/jawn-video`, `perl/web/*` and `perl/ui/*` (hosts and console), `perl/jawnql/*`,
+`perl/grep/*`, `perl/jawn-utility/*`, `perl/sco/sco_helper`, and now `perl/kernel/jawn-kernel.efi` (the J
+kernel `j-boot` image) plus `perl/vpn/<crate>.rlib` (the VPN crates `j-vpn`, `j-dns`, `j-vpn-l3` that
+have landed in `kernel/crates`). `scripts/build_engine.pl --kernel-vpn` builds and stages the last two
+(offline, `-j` capped) and `scripts/restage_engines.pl` runs it as its `kernel and vpn` program on every
+pull path (git watcher, boot self-update, Update now and peer deploy), gated on cargo or a staged
+kernel/VPN artifact and `kernel/Cargo.toml` (docs/AGENTS-restart.md).
+
 ## Manifest (`releases/jawnrt.json`, baked into the APK)
 
 `abi` is the core map old app versions already read. `parts` is new: a map of

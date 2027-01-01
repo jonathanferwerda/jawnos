@@ -864,4 +864,174 @@ SH
 	}
 }
 
+# --- the J kernel image and the VPN engine crates (job 00001350) ------------
+
+sub fake_kernel_cargo {
+	my ($dir) = @_;
+	my $log = "$dir/kcalls.log";
+	my $path = "$dir/fake-kcargo";
+	open( my $fh, '>', $path ) or die "$path: $!";
+	print {$fh} <<"SH";
+#!/bin/sh
+if [ "\$1" = "--version" ]; then
+	echo "cargo 0.0.0 (fake-k)"
+	exit 0
+fi
+if [ "\$1" = "build" ]; then
+	profile=debug
+	target=""
+	crate=""
+	prev=""
+	for arg in "\$@"; do
+		[ "\$arg" = "--release" ] && profile=release
+		case "\$prev" in
+		--target) target="\$arg" ;;
+		-p) crate="\$arg" ;;
+		esac
+		prev="\$arg"
+	done
+	if [ -z "\$CARGO_TARGET_DIR" ]; then
+		echo "fake-kcargo: CARGO_TARGET_DIR is unset" >&2
+		exit 1
+	fi
+	echo "call: \$*" >> '$log'
+	if [ -n "\$target" ]; then
+		out="\$CARGO_TARGET_DIR/\$target/\$profile"
+		mkdir -p "\$out" || exit 1
+		printf 'MZfake-efi-%s' "\$profile" > "\$out/j-boot.efi" || exit 1
+		exit 0
+	fi
+	mkdir -p "\$CARGO_TARGET_DIR/\$profile" || exit 1
+	if [ -n "\$crate" ]; then
+		lib=\$(printf '%s' "\$crate" | tr '-' '_')
+		printf 'fake-rlib-%s-%s' "\$crate" "\$profile" > "\$CARGO_TARGET_DIR/\$profile/lib\$lib.rlib" || exit 1
+		exit 0
+	fi
+	printf '#!/bin/sh\\nexit 0\\n' > "\$CARGO_TARGET_DIR/\$profile/jawn-audio" || exit 1
+	chmod 0755 "\$CARGO_TARGET_DIR/\$profile/jawn-audio" || exit 1
+	exit 0
+fi
+echo "fake-kcargo: unsupported: \$*" >&2
+exit 1
+SH
+	close $fh;
+	chmod( 0755, $path ) or die "chmod $path: $!";
+	return $path;
+}
+
+sub fake_rustc {
+	my ($dir) = @_;
+	my $sysroot = "$dir/sysroot";
+	make_path("$sysroot/lib/rustlib/x86_64-unknown-uefi");
+	my $path = "$dir/fake-rustc";
+	open( my $fh, '>', $path ) or die "$path: $!";
+	print {$fh} "#!/bin/sh\necho '$sysroot'\n";
+	close $fh;
+	chmod( 0755, $path ) or die "chmod $path: $!";
+	return $path;
+}
+
+sub kernel_fixture {
+	my $dir = fixture();
+	make_path( "$dir/kernel/crates/j-vpn/src", "$dir/kernel/crates/j-dns/src",
+		"$dir/kernel/crates/j-vpn-l3/src", "$dir/services/net-service" );
+	open( my $km, '>', "$dir/kernel/Cargo.toml" ) or die $!;
+	print {$km} "[workspace]\nmembers = [\"crates/*\"]\n";
+	close $km;
+	open( my $kl, '>', "$dir/kernel/Cargo.lock" ) or die $!;
+	print {$kl} "# lock\n";
+	close $kl;
+	for my $crate (qw(j-vpn j-dns j-vpn-l3)) {
+		open( my $m, '>', "$dir/kernel/crates/$crate/Cargo.toml" ) or die $!;
+		print {$m} "[package]\nname = \"$crate\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+		close $m;
+		open( my $s, '>', "$dir/kernel/crates/$crate/src/lib.rs" ) or die $!;
+		print {$s} "pub fn ok() {}\n";
+		close $s;
+	}
+	open( my $svc, '>', "$dir/services/net-service/service.asm" ) or die $!;
+	print {$svc} "; net service\n";
+	close $svc;
+	# The audio engine is already staged: a kernel-only build keeps it fresh.
+	open( my $audio, '>', "$dir/perl/audio/jawn-audio" ) or die $!;
+	print {$audio} "#!/bin/sh\nexit 0\n";
+	close $audio;
+	chmod( 0755, "$dir/perl/audio/jawn-audio" ) or die $!;
+	return $dir;
+}
+
+{
+	my $dir = kernel_fixture();
+	my $kcargo = fake_kernel_cargo($dir);
+	my $rustc = fake_rustc($dir);
+	my $target = tempdir( CLEANUP => 1 );
+	local $ENV{'CARGO'} = $kcargo;
+	local $ENV{'CARGO_TARGET_DIR'} = $target;
+	local $ENV{'RUSTC'} = $rustc;
+
+	my ( $status, $out ) = run_in( $dir, '--kernel-vpn', '--check' );
+	is( $status, 1, '--kernel-vpn --check reports the kernel and VPN artifacts missing' );
+	like( $out, qr/^missing: .*perl\/kernel\/jawn-kernel\.efi$/m, 'naming the kernel image path' );
+	like( $out, qr/^missing: .*perl\/vpn\/j-vpn\.rlib$/m, 'and each VPN crate' );
+	like( $out, qr/^missing: .*perl\/vpn\/j-vpn-l3\.rlib$/m, 'including j-vpn-l3' );
+
+	( $status, $out ) = run_in( $dir, '--kernel-vpn' );
+	is( $status, 0, '--kernel-vpn builds and stages' ) or diag($out);
+	like( $out, qr/^built: .*perl\/kernel\/jawn-kernel\.efi$/m, 'it stages the J kernel image' );
+	like( $out, qr/^built: .*perl\/vpn\/j-vpn\.rlib$/m, 'and the j-vpn rlib' );
+	like( $out, qr/^built: .*perl\/vpn\/j-dns\.rlib$/m, 'and j-dns' );
+	ok( -f "$dir/perl/kernel/jawn-kernel.efi", 'the kernel EFI image is staged' );
+	ok( -f "$dir/perl/kernel/jawn-kernel.efi.update", 'with its .update sidecar' );
+	ok( -f "$dir/perl/vpn/j-vpn.rlib.update", 'and a sidecar for each VPN rlib' );
+	open( my $sc, '<', "$dir/perl/kernel/jawn-kernel.efi.update" ) or die $!;
+	my $sidecar = <$sc> // '';
+	close $sc;
+	like( $sidecar, qr/^version=0\.1\.7777 channel=working sha256=[0-9a-f]{64} artifact=jawn-kernel size=\d+$/m,
+		'the kernel sidecar carries version, channel, digest, artifact and size' );
+	open( my $cl, '<', "$dir/kcalls.log" ) or die $!;
+	my $vcalls = do { local $/; <$cl> } // '';
+	close $cl;
+	like( $vcalls, qr/build --offline --manifest-path .* -p j-boot --target x86_64-unknown-uefi -j \d+ --release/,
+		'the kernel cargo build is offline, for the uefi target and job-capped' );
+	like( $vcalls, qr/-p j-vpn -j \d+ --release/, 'and a VPN crate builds offline release with capped jobs' );
+
+	unlink "$dir/kcalls.log";
+	( $status, $out ) = run_in( $dir, '--kernel-vpn', '--if-stale' );
+	is( $status, 0, '--kernel-vpn --if-stale succeeds' ) or diag($out);
+	like( $out, qr/^fresh: .*perl\/kernel\/jawn-kernel\.efi$/m, 'and reports the kernel image fresh' );
+	like( $out, qr/^fresh: .*perl\/vpn\/j-vpn\.rlib$/m, 'and the rlibs fresh' );
+	ok( !-f "$dir/kcalls.log", 'without running cargo' );
+
+	my $future = time + 30;
+	utime( $future, $future, "$dir/kernel/crates/j-vpn/src/lib.rs" ) or die $!;
+	( $status, $out ) = run_in( $dir, '--kernel-vpn', '--if-stale' );
+	is( $status, 0, '--kernel-vpn --if-stale rebuilds after a kernel crate change' ) or diag($out);
+	like( $out, qr/^built: .*perl\/kernel\/jawn-kernel\.efi$/m, 'rebuilding the kernel image' );
+	ok( -f "$dir/kcalls.log", 'by running cargo again' );
+
+	( $status, $out ) = run_in( $dir, '--kernel-vpn', '--check' );
+	is( $status, 0, '--kernel-vpn --check passes once staged' );
+	like( $out, qr/^built: .*perl\/vpn\/j-vpn\.rlib$/m, 'reporting the staged rlib' );
+
+	my $later = time + 60;
+	utime( $later, $later, "$dir/kernel/Cargo.toml" ) or die $!;
+	unlink "$dir/kcalls.log";
+	( $status, $out ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, 'default --if-stale builds a stale kernel beside a fresh audio engine' ) or diag($out);
+	like( $out, qr/^fresh: .*perl\/audio\/jawn-audio$/m, 'the audio engine stays fresh' );
+	like( $out, qr/^built: .*perl\/kernel\/jawn-kernel\.efi$/m, 'and the kernel image is rebuilt' );
+	my $past = time - 100;
+	utime( $past, $past, "$dir/kernel/Cargo.toml", "$dir/kernel/crates/j-vpn/src/lib.rs" ) or die $!;
+
+	unlink "$dir/kcalls.log";
+	( $status, $out ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, 'default --if-stale accepts the fresh run afterwards' ) or diag($out);
+	like( $out, qr/^fresh: .*perl\/kernel\/jawn-kernel\.efi$/m, 'reporting the kernel image fresh' );
+
+	local $ENV{'CARGO'} = "$dir/no-such-cargo";
+	( $status, $out ) = run_in( $dir, '--kernel-vpn' );
+	is( $status, 0, 'no cargo is an ordinary note for --kernel-vpn' );
+	like( $out, qr/^note: no cargo .* not built$/m, 'and says so in one note' );
+}
+
 done_testing();
