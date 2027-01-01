@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8366 - jawnql S9: migrate second batch of script DBI callers onto JawnOS::DB (job 00000954)
 - v0.1.8365 - jawnql slice 13: close child 00001029 (program execution, policy dispatch, wire ops verified; native retrieval via 00001041)
 
 ## 2026-12-31

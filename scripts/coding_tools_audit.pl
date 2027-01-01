@@ -16,7 +16,7 @@ use warnings;
 use utf8;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
-use DBI;
+use JawnOS::DB;
 use JSON::PP ();
 
 # Run errors and summaries are arbitrary Unicode: encode character strings on
@@ -44,10 +44,10 @@ while (@ARGV) {
 }
 
 my $root = "$FindBin::Bin/..";
-my $dbh = DBI->connect(
-	"dbi:SQLite:dbname=$root/database/jawnos.db", '', '',
-	{ RaiseError => 1, PrintError => 0, ReadOnly => 1 })
-	or die "cannot read the database: $DBI::errstr\n";
+my $adapter = eval { JawnOS::DB->new(dbfile => "$root/database/jawnos.db") };
+die "cannot read the database: " . ($@ || 'unknown error') . "\n" unless $adapter;
+my $dbh = $adapter->dbh;
+$dbh->do('PRAGMA query_only = 1');
 
 my $cutoff = time() * 1000 - $days * 86400 * 1000;
 my $runs = $dbh->selectall_arrayref(

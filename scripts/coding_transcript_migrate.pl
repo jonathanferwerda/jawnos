@@ -61,7 +61,7 @@ use warnings;
 use utf8;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
-use DBI;
+use JawnOS::DB;
 use Encode qw(encode_utf8);
 use File::Path qw(make_path);
 use JSON::PP ();
@@ -151,11 +151,9 @@ die "database not found: $db_path\n" unless -f $db_path;
 
 # sqlite_unicode so TEXT comes back as Perl characters: the 240 caps are
 # character counts, and a cut can never split a multi-byte character.
-my $dbh = DBI->connect(
-	"dbi:SQLite:dbname=$db_path", '', '',
-	{ RaiseError => 1, PrintError => 0, AutoCommit => 1,
-		ReadOnly => $apply ? 0 : 1, sqlite_unicode => 1 })
-	or die "cannot open the database $db_path: $DBI::errstr\n";
+my $adapter = eval { JawnOS::DB->new(dbfile => $db_path) };
+die "cannot open the database $db_path: " . ($@ || 'unknown error') . "\n" unless $adapter;
+my $dbh = $adapter->dbh;
 $dbh->do('pragma busy_timeout = 30000');
 $dbh->do('pragma foreign_keys = off');
 $dbh->do('pragma query_only = on') unless $apply;

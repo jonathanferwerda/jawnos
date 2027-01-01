@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl scripts/cache_clean.pl scripts/cards_spread_files.pl scripts/model_duplicates.pl scripts/notifications_dedupe.pl scripts/relational_sc_clean.pl scripts/settings_orphans.pl
+# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl scripts/cache_clean.pl scripts/cards_spread_files.pl scripts/model_duplicates.pl scripts/notifications_dedupe.pl scripts/relational_sc_clean.pl scripts/settings_orphans.pl scripts/coding_tools_audit.pl scripts/coding_transcript_migrate.pl scripts/signatorial_audit.pl scripts/settings_image_files.pl scripts/thumbs_hidden.pl scripts/find_fts_backfill.pl scripts/media_digest_backfill.pl scripts/ledger_retention.pl scripts/power_log_retention.pl scripts/jawn_utility_audit.pl
 # covers:    jawnql S9 (job 00000954 remainder, 00001036): sesh_check.pm and the
 #            remaining direct Mojo::SQLite callers (manager_configure5, Backup,
 #            Doctor, Records2, Manager/Part17) open and probe their SQLite
@@ -99,6 +99,39 @@ my @migrated_dbi_scripts = (
 );
 
 for my $entry (@migrated_dbi_scripts) {
+	my ($rel, $re, $count, $label) = @$entry;
+	my $src = slurp_src($rel);
+	unlike($src, qr/DBI->connect/, "$rel opens no DBI connection directly");
+	unlike($src, qr/^use DBI;/m, "$rel does not import DBI");
+	like($src, qr/^use JawnOS::DB;/m, "$rel imports the adapter");
+	my $open = () = $src =~ /$re/g;
+	is($open, $count, $label);
+}
+
+my @migrated_dbi_scripts_batch2 = (
+	[ 'scripts/coding_tools_audit.pl', qr/JawnOS::DB->new\(dbfile => "\$root\/database\/jawnos\.db"\)/, 1,
+		'coding_tools_audit opens the house database through the adapter' ],
+	[ 'scripts/coding_transcript_migrate.pl', qr/JawnOS::DB->new\(dbfile => \$db_path\)/, 1,
+		'coding_transcript_migrate opens the house database through the adapter' ],
+	[ 'scripts/signatorial_audit.pl', qr/JawnOS::DB->new\(dbfile => \$db_file\)/, 1,
+		'signatorial_audit opens the house database through the adapter' ],
+	[ 'scripts/settings_image_files.pl', qr/JawnOS::DB->new\(dbfile => \$database\)/, 1,
+		'settings_image_files opens the house database through the adapter' ],
+	[ 'scripts/thumbs_hidden.pl', qr/JawnOS::DB->new\(dbfile => \$db_file\)/, 1,
+		'thumbs_hidden opens the house database through the adapter' ],
+	[ 'scripts/find_fts_backfill.pl', qr/JawnOS::DB->new\(dbfile => \$db_path\)/, 1,
+		'find_fts_backfill opens the house database through the adapter' ],
+	[ 'scripts/media_digest_backfill.pl', qr/JawnOS::DB->new\(dbfile => \$db_file\)/, 1,
+		'media_digest_backfill opens the house database through the adapter' ],
+	[ 'scripts/ledger_retention.pl', qr/JawnOS::DB->new\(dbfile => \$opt\{'db'\}\)/, 1,
+		'ledger_retention opens the house database through the adapter' ],
+	[ 'scripts/power_log_retention.pl', qr/JawnOS::DB->new\(dbfile => \$db\)/, 1,
+		'power_log_retention opens the database through the adapter' ],
+	[ 'scripts/jawn_utility_audit.pl', qr/JawnOS::DB->new\(dbfile => \$db_path\)/, 1,
+		'jawn_utility_audit opens the house database through the adapter' ],
+);
+
+for my $entry (@migrated_dbi_scripts_batch2) {
 	my ($rel, $re, $count, $label) = @$entry;
 	my $src = slurp_src($rel);
 	unlike($src, qr/DBI->connect/, "$rel opens no DBI connection directly");

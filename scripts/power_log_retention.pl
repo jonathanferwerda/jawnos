@@ -19,7 +19,8 @@ use warnings;
 no warnings 'once';
 
 use FindBin;
-use DBI;
+use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 use Getopt::Long qw(GetOptionsFromArray);
 use Mojo::JSON qw(encode_json decode_json);
 use Time::HiRes qw(time);
@@ -46,9 +47,9 @@ TEXT
 
 sub connect_db {
 	my ($db) = @_;
-	return DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-		RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 30000,
-	});
+	my $dbh = JawnOS::DB->new(dbfile => $db)->dbh;
+	$dbh->do('PRAGMA busy_timeout = 30000');
+	return $dbh;
 }
 
 sub table_exists {

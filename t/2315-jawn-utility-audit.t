@@ -77,7 +77,7 @@ sub db_sig {
 # --- static promises ----------------------------------------------------------
 {
 	my $src = read_file($script);
-	like( $src, qr/ReadOnly\s*=>\s*1/, 'the audit opens the database read-only' );
+	like( $src, qr/PRAGMA query_only\s*=\s*1/, 'the audit opens the database read-only' );
 	like( $src, qr/JAWNOS_UTILITY_BIN/, 'binary resolution honours JAWNOS_UTILITY_BIN' );
 	like( $src, qr{perl/jawn-utility/jawn-utility}, 'and names the staged binary path' );
 	like( $src, qr/no jawn-utility binary/, 'and prints a clear skip when absent' );

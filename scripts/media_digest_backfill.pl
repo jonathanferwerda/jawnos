@@ -16,7 +16,7 @@
 #
 # The digest arithmetic is music_media_digest's (lib/JawnOS/Domain/Intro.pm):
 # size plus the hashes of the first and last quarter-megabyte, truncated.
-# It is repeated here because this is a standalone DBI script, like
+# It is repeated here because this is a standalone script, like
 # thumbs_hidden.pl, and must produce exactly the server's digests.
 #
 # Changed rows get a fresh server_time so the merge reaches the other
@@ -24,7 +24,9 @@
 # A backup of the database is taken first (--no-backup skips it).
 use strict;
 use warnings;
-use DBI;
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 use Digest::SHA qw(sha1_hex);
 use JSON::PP ();
 
@@ -62,9 +64,9 @@ sub media_digest_backfill_digest {
 	return substr(sha1_hex(join("\0", 'm2', $size, sha1_hex($head), sha1_hex($tail))), 0, 25);
 }
 
-my $dbh = DBI->connect("dbi:SQLite:dbname=$db_file", '', '', {
-	RaiseError => 1, PrintError => 0, AutoCommit => 1,
-}) or die "cannot open $db_file: $DBI::errstr\n";
+my $adapter = eval { JawnOS::DB->new(dbfile => $db_file) };
+die "cannot open $db_file: " . ($@ || 'unknown error') . "\n" unless $adapter;
+my $dbh = $adapter->dbh;
 $dbh->do('PRAGMA busy_timeout = 30000');
 
 if ($apply && !$no_backup) {

@@ -46,7 +46,8 @@
 use strict;
 use warnings;
 use FindBin;
-use DBI;
+use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 use POSIX qw(strftime);
 use Time::HiRes ();
 require Mojo::JSON;
@@ -236,11 +237,8 @@ sub main {
 		print STDERR "ledger_retention: no database at $opt{'db'}\n";
 		return 1;
 	}
-	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$opt{'db'}", '', '', {
-			RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 30000,
-		});
-	};
+	my $adapter = eval { JawnOS::DB->new(dbfile => $opt{'db'}) };
+	my $dbh = $adapter ? $adapter->dbh : undef;
 	unless ($dbh) {
 		print STDERR 'ledger_retention: cannot open ' . $opt{'db'} . ': ' . ($@ || 'unknown error') . "\n";
 		return 1;

@@ -20,8 +20,9 @@
 use strict;
 use warnings;
 use FindBin;
+use lib "$FindBin::Bin/../lib";
 use File::Find;
-use DBI;
+use JawnOS::DB;
 
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 
@@ -136,9 +137,9 @@ my @tables;
 # comment above), so it must not even be opened: a read-only checkout (the QA
 # fence) cannot give SQLite a writable handle, and opening it there fails.
 if (!$files_only) {
-	$dbh = DBI->connect("dbi:SQLite:dbname=$db_file", '', '', {
-		RaiseError => 1, PrintError => 0, AutoCommit => 1,
-	}) or die "cannot open $db_file: $DBI::errstr\n";
+	my $adapter = eval { JawnOS::DB->new(dbfile => $db_file) };
+	die "cannot open $db_file: " . ($@ || 'unknown error') . "\n" unless $adapter;
+	$dbh = $adapter->dbh;
 	$dbh->do('PRAGMA busy_timeout = 30000');
 
 	if ($apply && !$no_backup) {

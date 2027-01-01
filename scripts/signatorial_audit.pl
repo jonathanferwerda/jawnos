@@ -12,7 +12,8 @@
 use strict;
 use warnings;
 use FindBin;
-use DBI;
+use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 use Getopt::Long;
 
 my $db_file = "$FindBin::Bin/../database/jawnos.db";
@@ -31,14 +32,14 @@ if (!$local_id) {
 die "no local id (use --id)\n" unless $local_id =~ /^[0-9a-f]{16,64}$/i;
 $local_id = lc $local_id;
 
-my $dbh = DBI->connect("dbi:SQLite:dbname=$db_file", '', '', {
-	RaiseError => 1, AutoCommit => 1, sqlite_use_immediate_transaction => 0,
-});
+my $adapter = eval { JawnOS::DB->new(dbfile => $db_file) };
+die "cannot open $db_file: " . ($@ || 'unknown error') . "\n" unless $adapter;
+my $dbh = $adapter->dbh;
 $dbh->do('PRAGMA busy_timeout = 5000');
 
 my %ids = ($local_id => 'this machine');
 my $peers = $dbh->selectall_arrayref(
-	'SELECT signatorial, hostname FROM remote_machines WHERE signatorial IS NOT NULL AND signatorial <> ""'
+	"SELECT signatorial, hostname FROM remote_machines WHERE signatorial IS NOT NULL AND signatorial <> ''"
 );
 for my $p (@$peers) { $ids{$p->[0]} = 'peer ' . ($p->[1] || '?'); }
 

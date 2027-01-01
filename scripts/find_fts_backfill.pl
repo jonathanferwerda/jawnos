@@ -21,7 +21,8 @@
 use strict;
 use warnings;
 use FindBin;
-use DBI;
+use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 use Getopt::Long;
 
 my $store = (defined $ENV{'JAWNOS_STORE_DIR'} && length $ENV{'JAWNOS_STORE_DIR'})
@@ -68,11 +69,7 @@ my @TRIGGER = qw(appointments_fts_ai appointments_fts_ad appointments_fts_au);
 
 die "find_fts_backfill: no database at $db_path\n" unless -e $db_path;
 
-my $dbh = DBI->connect("dbi:SQLite:dbname=$db_path", '', '', {
-	RaiseError => 1,
-	PrintError => 0,
-	AutoCommit => 1,
-});
+my $dbh = JawnOS::DB->new(dbfile => $db_path)->dbh;
 $dbh->do('PRAGMA busy_timeout = 15000');
 
 my $has_appointments = $dbh->selectrow_array(

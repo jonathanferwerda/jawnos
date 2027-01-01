@@ -22,7 +22,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
 
-use DBI;
+use JawnOS::DB;
 use Digest::SHA qw(sha256_hex);
 use File::Basename qw(basename);
 use File::Path qw(make_path);
@@ -51,12 +51,8 @@ chdir $root or die "cannot enter $root: $!\n";
 require './perl/gb.pl';
 require './perl/subroutines.pl';
 
-my $dbh = DBI->connect("dbi:SQLite:dbname=$database", '', '', {
-	RaiseError => 1,
-	PrintError => 0,
-	AutoCommit => 1,
-	sqlite_busy_timeout => 15000,
-});
+my $dbh = JawnOS::DB->new(dbfile => $database)->dbh;
+$dbh->do('PRAGMA busy_timeout = 15000');
 $dbh->do('PRAGMA journal_mode=WAL');
 $dbh->do('PRAGMA synchronous=NORMAL');
 

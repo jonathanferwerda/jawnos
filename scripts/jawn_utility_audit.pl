@@ -25,10 +25,11 @@ use strict;
 use warnings;
 
 use Cwd qw(getcwd);
-use DBI;
 use File::Spec;
 use File::Temp qw(tempfile);
 use FindBin;
+use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 use IPC::Open3 qw(open3);
 use JSON::PP ();
 
@@ -145,11 +146,12 @@ if (!-f $db_path) {
 	print STDERR "jawn_utility_audit: no database at $db_path\n";
 	exit 2;
 }
-my $dbh = eval {
-	DBI->connect("dbi:SQLite:dbname=$db_path", '', '', {
-		RaiseError => 1, PrintError => 0, ReadOnly => 1, sqlite_busy_timeout => 2000,
-	})
-};
+my $adapter = eval { JawnOS::DB->new(dbfile => $db_path) };
+my $dbh = $adapter ? $adapter->dbh : undef;
+if ($dbh) {
+	$dbh->do('PRAGMA query_only = 1');
+	$dbh->do('PRAGMA busy_timeout = 2000');
+}
 if (!$dbh) {
 	my $err = $@ || 'unknown error';
 	$err =~ s/\s+\z//;
