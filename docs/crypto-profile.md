@@ -127,7 +127,8 @@ What reads it today:
   after the other under `X-Peer-Key-Kind: ed25519+ml-dsa-65`, with the second public key
   offered in `X-Peer-Key-MLDSA`. A row's `sig_len` splits the signature by component, and
   `crypto_profile_hybrid_ok` requires both halves to verify. A first verified contact pins
-  `remote_machines.pubkey`, `pubkey_kind` and (hybrid) `pubkey_ml_dsa`; a pinned hybrid peer
+  `remote_machines.pubkey`, `pubkey_kind` and (hybrid) `pubkey_ml_dsa`; the offered kind must be
+  the kind the offered key's own SPKI proves before anything is pinned. A pinned hybrid peer
   can never downgrade to a single Ed25519 signature, while a peer whose recorded kind (or an old
   row with no kind, read from the key's own SPKI) is `ed25519` still verifies its single
   signature, and a pure `ml-dsa-65` peer verifies against its ML-DSA-65 key. A retired kind is

@@ -249,6 +249,15 @@ my $pinned_hybrid = {
 	is($ok, 1, 'and its pinned signature verifies');
 }
 
+{
+	# first contact cannot pin a kind its offered key does not prove
+	my $slot = fresh_slot();
+	my ($ok, $pin) = run_verify({ signatorial => 'peer-lying', uuid => 'rm-4' }, $slot,
+		sig => sign_msg($md_key, $slot->{'msg'}, 'l1'), key => $ed_pub, kind => 'ml-dsa-65');
+	is($ok, 0, 'a first contact claiming ml-dsa-65 with an Ed25519 key is refused');
+	is($pin, undef, 'and nothing is pinned');
+}
+
 # --- this machine's own hybrid key and signed request ---------------------------
 {
 	my $home = tempdir('jawnos-peer-home-XXXXXX', TMPDIR => 1, CLEANUP => 1);

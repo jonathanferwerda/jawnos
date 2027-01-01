@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.2.2 - crypto-profile S3 review fix: first-contact peer kind must match the offered key SPKI
 - v0.2.1 - version: land the 0.2 line cut in version_bump.pl so the landing lands v0.2.1
 - v0.1.8636 - docs(engine-a): A8.2 content-process investigation — stale staged engine library shadows the APK copy (job 00001188)
 - v0.1.8635 - tinyasr: optional local:tinyasr engine seam, installer and language map

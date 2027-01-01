@@ -958,12 +958,12 @@ sub peer_key_paths {
 		my $status = $row ? ($row->{'status'} // '') : '';
 		my $alg = ($status eq 'current' || $status eq 'fallback') ? ($row->{'openssl_alg'} // '') : '';
 		if ($alg =~ /^[A-Z0-9-]+$/) {
-			`openssl genpkey -algorithm $alg -out "$key" 2>/dev/null`;
-			chmod 0600, $key;
+			system('openssl', 'genpkey', '-algorithm', $alg, '-out', $key) == 0;
+			chmod 0600, $key if -e $key;
 		}
 	}
 	unless (-e $pub && -s $pub > 0) {
-		`openssl pkey -in "$key" -pubout -out "$pub" 2>/dev/null`;
+		system('openssl', 'pkey', '-in', $key, '-pubout', '-out', $pub) == 0 if -e $key;
 	}
 	return ($key, $pub);
 }
@@ -1287,6 +1287,18 @@ sub peer_verify {
 	return 0 if length($stored_kind) && length($offered_kind) && $offered_kind ne $stored_kind;
 	my $row = &crypto_profile_row('peer_signature', $kind);
 	return 0 unless $row && &crypto_profile_allows($row, 'read');
+	# On first contact the offered kind must be the kind the offered key's own
+	# SPKI names (a hybrid checks both component keys below), so a request can
+	# never pin a kind its key does not prove.
+	if (!length($stored) && length($offered_kind)) {
+		my $key_kind = &peer_key_kind($pubkey) || '';
+		if ($row->{'hybrid'}) {
+			return 0 unless $key_kind eq 'ed25519' || $key_kind eq 'ml-dsa-65';
+		}
+		else {
+			return 0 unless $offered_kind eq $key_kind;
+		}
+	}
 	my $mldsa = length($stored) ? ($rm->{'pubkey_ml_dsa'} // '') : $offered_mldsa;
 	my $keys = &peer_key_map($pubkey, $mldsa);
 	if ($row->{'hybrid'}) {
