@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: public/js/manager/desk.js public/js/manager/windows/00_store.js public/js/manager/windows/06_emerge.js public/js/manager/windows/07_prefetch.js public/js/universal.js public/js/manager/manager/08_handbook.js lib/JawnOS/Controller/manager_misc7.pm
 # covers:    The desk keeps its clothesline rail in the one sealed windows
 #            store, so a reload hangs the appointments the rail held before the
@@ -187,7 +188,9 @@ like($handbook, qr/if \(typeof jawnosWindowsPrefetchStart == 'function'\) \{ jaw
 like($desk, qr/if \(typeof jawnosWindowsPrefetchStart == 'function'\) \{ jawnosWindowsPrefetchStart\(\); \}/,
 	'and so does the desk rail');
 
-like($centre, qr/\$c->param\('source'\) ne 'prefetch'/,
+like($centre, qr/my \$view_source = \$c->param\('source'\) \/\/ '';/, 
+	'a missing view source is the empty string');
+like($centre, qr/\$view_source ne 'prefetch'/,
 	'a prefetch is mirrored into no tab');
 
 # --- the mode and the idle scan, played in a bare context -------------------

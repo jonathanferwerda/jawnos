@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Name: extracted from subroutines.pl (package subs). Loaded on
@@ -1742,7 +1743,7 @@ sub app_window_places {
 		next unless $paired;
 		my $d = eval { &decode_json($dims->{'value'}) } || {};
 		next unless ref $d eq 'HASH';
-		my %box = ( left => 0, top => 0 );
+		my %box = ( left => 0, top => 0, width => 0, height => 0, vw => 0, vh => 0 );
 		foreach my $k ( qw(left top width height vw vh) ) {
 			next unless defined $d->{$k} && $d->{$k} =~ /^-?\d+(?:\.\d+)?$/;
 			$box{$k} = 0 + $d->{$k};

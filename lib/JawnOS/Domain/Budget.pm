@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Budget half of the domain layer: functions subroutines.pl calls that used
@@ -37,7 +38,11 @@ sub budget_calculator($data) {
 	my $returner = { app => $app, scope_name => &subs::timespan_widener($scope), value => $value };
 	my $budget = $data->{'budget'};
 	my $server_time = &subs::rightNow();
-	$budget = $data->{'budget'} || &subs::setting_grabber({ 'app' => $app, setting => 'budget' }) unless $data->{'budget'} =~ /[0-9]/gi;
+	# A caller may send no budget (or one with no number in it yet); test a defined
+	# value so the poll stops warning uninitialized on every row, and let the
+	# setting stand in. An absent setting then reads as '' so the split is quiet.
+	$budget = &subs::setting_grabber({ 'app' => $app, setting => 'budget' }) unless defined $budget && $budget =~ /[0-9]/;
+	$budget = '' unless defined $budget;
 	my @budgets = split ',', $budget;
 	foreach my $b ( @budgets ) {
 		$returner->{'app'} = $app;

@@ -550,7 +550,8 @@ sub action_25928 {
 			};
 		}
 		my $window = &centre_view_grabber({ c => $c, app => $app->{'name'}, timestamp => $timestamp, jp_report => $jp_report, source => $c->param('source'), cached => $c->param('cached') });
-		if ($c->param('source') ne 'ws' && $c->param('source') ne 'prefetch') {
+		my $view_source = $c->param('source') // '';
+		if ($view_source ne 'ws' && $view_source ne 'prefetch') {
 			# A hidden tab has nobody looking at it; mirroring into it was a
 			# 40-49 KB fetch and render that stole the main thread from the tab
 			# the person is actually using. Visible windows (including a second

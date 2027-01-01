@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Embedded2: extracted from subroutines.pl (package subs). Loaded on
@@ -149,9 +150,11 @@ sub embedded_location_grabber {
 sub embedded_internal_jobs {
 	my $op_d = shift;
 	foreach my $k ( keys %{$op_d} ) {
-		if ($gb::embedded_components->{$op_d->{$k}->{'component'}}->{'direction'} eq 'input') {
+		my $wired_in = ($gb::embedded_components->{$op_d->{$k}->{'component'} // ''} // {})->{'direction'} // '';
+		if ($wired_in eq 'input') {
 			foreach my $ko ( keys %{$op_d} ) {
-				if ($op_d->{$ko}->{'app'} eq $op_d->{$k}->{'app'} && $gb::embedded_components->{$op_d->{$ko}->{'component'}}->{'direction'} eq 'output') {
+				my $wired_out = ($gb::embedded_components->{$op_d->{$ko}->{'component'} // ''} // {})->{'direction'} // '';
+				if (($op_d->{$ko}->{'app'} // '') eq ($op_d->{$k}->{'app'} // '') && $wired_out eq 'output') {
 					$op_d->{'__specs'}->{'internal_jobs'}->{$k} = [] if !$op_d->{'__specs'}->{'internal_jobs'}->{$k};
 					# The board only needs the wiring. rgb is an array, and the Pico's
 					# JSONVar re-stringify turns [190,253,231] into invalid [,,], which

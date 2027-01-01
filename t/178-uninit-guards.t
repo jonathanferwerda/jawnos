@@ -1,4 +1,5 @@
-# tests-for: lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc3.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Domain/Budget.pm lib/JawnOS/Domain/Headless.pm lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Appointment.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/File.pm lib/JawnOS/Controller/Root_misc.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Warehouse.pm public/js/manager/websocket/03_watchdog.js
+#!/usr/bin/perl
+# tests-for: lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc3.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Domain/Budget.pm lib/JawnOS/Domain/Headless.pm lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Appointment.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/File.pm lib/JawnOS/Controller/Root_misc.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Warehouse.pm public/js/manager/websocket/03_watchdog.js lib/JawnOS/Domain/Embedded2.pm lib/JawnOS/Controller/manager_misc7.pm
 # covers:    every optional row field these warnings came from is compared
 #            with a defined default. A row that lacks the column used to write
 #            a warning per call (26,662 in one phone log); the comparison now
@@ -33,6 +34,8 @@ foreach my $f (qw(
 	lib/JawnOS/Controller/manager_ws.pm
 	lib/JawnOS/Controller/manager_misc6.pm
 	lib/JawnOS/Domain/Warehouse.pm
+	lib/JawnOS/Domain/Embedded2.pm
+	lib/JawnOS/Controller/manager_misc7.pm
 	public/js/manager/websocket/03_watchdog.js
 )) {
 	$src{$f} = read_file("$root/$f");
@@ -141,5 +144,36 @@ ok(has('lib/JawnOS/Domain/Log.pm', "if ((\$a->{'duration'} || '') !~ /[0-9]/)"),
 	'a missing duration is tested as empty, not undef');
 ok(has('lib/JawnOS/Controller/manager_misc6.pm', "(\$c->param('background_images') || '') eq 'on'"),
 	'a missing background_images flag is the empty string');
+
+# The budget calculator's missing budget (a poll hit it about 44 times per 4000
+# log lines on the QA box) and the fallback setting
+ok(has('lib/JawnOS/Domain/Budget.pm', "unless defined \$budget && \$budget =~ /[0-9]/"),
+	'a missing budget is tested as undefined before the number test');
+ok(has_not('lib/JawnOS/Domain/Budget.pm', "\$data->{'budget'} =~ /[0-9]/gi"),
+	'and the bare comparison on the raw row field is gone');
+ok(has('lib/JawnOS/Domain/Budget.pm', "\$budget = '' unless defined \$budget;"),
+	'a budget that is still absent becomes the empty string before the split');
+
+# The saved window box: vw/vh absent from the stored dimensions
+ok(has('lib/JawnOS/Domain/Name.pm', "my %box = ( left => 0, top => 0, width => 0, height => 0, vw => 0, vh => 0 );"),
+	'a stored window box starts with every dimension at zero');
+
+# A view request with no source parameter
+ok(has('lib/JawnOS/Controller/manager_misc7.pm', "my \$view_source = \$c->param('source') // '';"),
+	'a missing view source is the empty string');
+ok(has('lib/JawnOS/Controller/manager_misc7.pm', "if (\$view_source ne 'ws' && \$view_source ne 'prefetch')"),
+	'the mirror guard compares the defaulted source');
+ok(has_not('lib/JawnOS/Controller/manager_misc7.pm', "\$c->param('source') ne 'ws'"),
+	'and the bare param comparison is gone');
+
+# An embedded wiring row with no component or app
+ok(has('lib/JawnOS/Domain/Embedded2.pm', "my \$wired_in = (\$gb::embedded_components->{\$op_d->{\$k}->{'component'} // ''} // {})->{'direction'} // '';"),
+	'an embedded input row with no component reads as empty');
+ok(has('lib/JawnOS/Domain/Embedded2.pm', "if (\$wired_in eq 'input') {"),
+	'and the direction compare is on the defaulted value');
+ok(has('lib/JawnOS/Domain/Embedded2.pm', "my \$wired_out = (\$gb::embedded_components->{\$op_d->{\$ko}->{'component'} // ''} // {})->{'direction'} // '';"),
+	'an embedded output row with no component reads as empty');
+ok(has_not('lib/JawnOS/Domain/Embedded2.pm', "\$op_d->{\$ko}->{'app'} eq \$op_d->{\$k}->{'app'}"),
+	'and the wiring app compare is defaulted');
 
 done_testing();
