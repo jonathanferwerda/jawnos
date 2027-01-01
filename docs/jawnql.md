@@ -2694,6 +2694,23 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   reports `session_ring => implemented`, the fusermount3 mount command, the `/local` bind
   pass-through and `--session`; `t/jawnql-vfs.t` pins the ring, the helper and the scorecard
   rows.
+  **Pooled virtual filesystem phase 3 closeout (2027-01-01, job 00001183).**
+  Verified on origin/working v0.1.8533 that every 00001183 acceptance point is landed and
+  pinned: (1) `Opcode::Vfs = 17` (engine/crates/jawnql-service/src/lib.rs:132, `from_tag`
+  :154), transport `Client::vfs` (transport.rs:431) and the typed `VfsTransportClient`
+  (vfs.rs:993) over the local socket/pipe; (2) the real Linux FUSE 3 session ring loop in
+  `vfs_fuse.rs` behind the dependency-free `fuse = []` feature (Cargo.toml:20) with the
+  rootless `fusermount3` mount and the live laptop measurement in docs/jawnql-scorecard.md
+  (per-op stat 37.8 µs, 4 GiB sequential read 15.284 s = 268.0 MiB/s, write+commit 929.7
+  files/s, 59,828 requests, 0 errors) and `jawnos-vfsd.pl` `session_ring => implemented`;
+  (3) the storage-synced `XattrDocument` (engine/crates/jawnql-storage/src/xattrs.rs:66)
+  round-trips through `VfsService` (`xattrs_document`/`restore_xattrs_document`/
+  `sync_xattrs_to_store`/`load_xattrs_from_store`/`attach_xattr_store`; service vfs tests
+  7 passed); (4) the Backup/IDE app paths are landed (`IDE_APP_ROOT` at vfs_client.rs:73,
+  `read_file`/`write_file`, `ide_put`/`ide_get`, `Domain/Backup.pm` and `Domain/File.pm`
+  seams, `t/jawnql-vfs-migration-seams.t`); default `cargo test -p jawnql-chunk` 41 passed
+  (dependency-free) and `--features fuse` 45 passed. No gap jobs filed; job 00001183 and
+  parent 00001170 are completed.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);

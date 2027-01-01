@@ -1,4 +1,4 @@
-# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-service/src/vfs.rs engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/transport.rs engine/crates/jawnql-service/Cargo.toml scripts/jawnos-vfsd.pl engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs engine/crates/jawnql-chunk/examples/vfs_phase3_fuse.rs engine/crates/jawnql-storage/src/xattrs.rs engine/crates/jawnql-storage/src/lib.rs
+# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md docs/roadmap.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-service/src/vfs.rs engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/transport.rs engine/crates/jawnql-service/Cargo.toml scripts/jawnos-vfsd.pl engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs engine/crates/jawnql-chunk/examples/vfs_phase3_fuse.rs engine/crates/jawnql-storage/src/xattrs.rs engine/crates/jawnql-storage/src/lib.rs
 # covers:    the pooled virtual filesystem design (decision 25, job 00001082) and
 #            phase-1 prototype (job 00001132): namespace, vfs_node/vfs_chunk_ref
 #            schema, slice-8 chunk-store reuse, pooled placement and leaf eviction,
@@ -32,6 +32,7 @@ my $example2 = slurp('engine/crates/jawnql-chunk/examples/vfs_phase2.rs');
 my $client_rs = slurp('engine/crates/jawnql-chunk/src/vfs_client.rs');
 my $fuse_rs = slurp('engine/crates/jawnql-chunk/src/vfs_fuse.rs');
 my $fuse_example = slurp('engine/crates/jawnql-chunk/examples/vfs_phase3_fuse.rs');
+my $roadmap = slurp('docs/roadmap.md');
 my $chunk_cargo = slurp('engine/crates/jawnql-chunk/Cargo.toml');
 my $vfs_service_rs = slurp('engine/crates/jawnql-service/src/vfs.rs');
 my $service_lib_rs = slurp('engine/crates/jawnql-service/src/lib.rs');
@@ -332,5 +333,10 @@ like($scorecard, qr/268\.0 MiB\/s/, 'the scorecard records the measured 4 GiB se
 like($scorecard, qr/per-op stat 37\.8/, 'the scorecard records the measured per-op cost');
 like($scorecard, qr/59,828 requests/, 'the scorecard records the measured session request count');
 like($doc, qr/session_ring => implemented/, 'the doc records the implemented session ring');
+
+# --- phase 3 closeout (job 00001183) ------------------------------------------------
+like($doc, qr/Pooled virtual filesystem phase 3 closeout \(2027-01-01, job 00001183\)/, 'the phase-3 closeout note is recorded');
+like($facts, qr/Phase 3 closeout \(job 00001183\)/, 'the facts summary carries the closeout');
+like($roadmap, qr/VFS phase 3 closed 2027-01-01/, 'the roadmap records the VFS phase 3 closeout');
 
 done_testing;
