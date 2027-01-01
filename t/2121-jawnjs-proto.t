@@ -35,6 +35,8 @@ for my $needle (
     # raw get_prop missed it until job 00000483.
     'self.read_member(Value::Obj(id), "prototype")',
     'fn object_create',
+    # script-level var/function declarations define global-object properties (job 00001167)
+    'fn script_var_and_function_declarations_define_global_object_properties',
 ) {
     like($src, qr/\Q$needle\E/, "jawnjs provides $needle");
 }
@@ -52,11 +54,13 @@ if (!length $cargo) {
 }
 
 SKIP: {
-    skip 'no cargo toolchain on this machine', 2 unless length $cargo;
+    skip 'no cargo toolchain on this machine', 3 unless length $cargo;
     local $ENV{PATH} = "$ENV{HOME}/.cargo/bin:$ENV{PATH}";
     my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnjs 2>&1`;
     is($? >> 8, 0, 'cargo test -p jawnjs passes') or diag($out);
     like($out, qr/test result: ok/, 'the jawnjs unit tests ran');
+    like($out, qr/script_var_and_function_declarations_define_global_object_properties \.\.\. ok/,
+        'the global-object var/function declaration test passed');
 }
 
 done_testing();

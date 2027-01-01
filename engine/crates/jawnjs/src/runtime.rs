@@ -2514,6 +2514,15 @@ impl Runtime {
                 for (namespace, export_name) in targets {
                     self.set_prop(namespace, &export_name, value.clone());
                 }
+                // A script-level `var` mirrored onto the global object keeps
+                // that property in step when the bare identifier is assigned;
+                // lexical globals are never mirrored so they stay off window
+                // (job 00001167).
+                if Arc::ptr_eq(&e, &self.global_env)
+                    && self.has_own_property(self.global_obj, name)
+                {
+                    self.set_prop(self.global_obj, name, value.clone());
+                }
                 return;
             }
             let parent = e.lock().unwrap_or_else(|p| p.into_inner()).parent.clone();
@@ -3682,7 +3691,11 @@ impl Runtime {
         stmts: &[Stmt],
         env: Arc<Mutex<Env>>,
     ) -> Result<Value, Signal> {
-        // Hoist function declarations in this scope.
+        // Hoist function declarations in this scope. A script-level
+        // declaration also defines a property on the global object, so
+        // `window.name` reads the same function as the bare identifier
+        // (job 00001167).
+        let global_scope = Arc::ptr_eq(&env, &self.global_env);
         for stmt in stmts {
             if let Stmt::Function {
                 name,
@@ -3708,6 +3721,9 @@ impl Runtime {
                 env.lock().unwrap_or_else(|p| p.into_inner())
                     .vars
                     .insert(name.clone(), Value::Obj(id));
+                if global_scope {
+                    self.set_prop(self.global_obj, name, Value::Obj(id));
+                }
             }
         }
 
@@ -3722,9 +3738,23 @@ impl Runtime {
         }
         if !hoisted.is_empty() {
             let target = Self::var_env(&env);
-            let mut scope = target.lock().unwrap_or_else(|p| p.into_inner());
-            for name in hoisted {
-                scope.vars.entry(name).or_insert(Value::Undefined);
+            let global_target = Arc::ptr_eq(&target, &self.global_env);
+            {
+                let mut scope = target.lock().unwrap_or_else(|p| p.into_inner());
+                for name in &hoisted {
+                    scope.vars.entry(name.clone()).or_insert(Value::Undefined);
+                }
+            }
+            if global_target {
+                // A script-level `var` defines a property on the global object
+                // from the start (ECMAScript CreateGlobalVarBinding); define it
+                // only when absent so an existing global (a builtin or a host
+                // global) is kept (job 00001167).
+                for name in &hoisted {
+                    if !self.has_own_property(self.global_obj, name) {
+                        self.set_prop(self.global_obj, name, Value::Undefined);
+                    }
+                }
             }
         }
 
@@ -3842,6 +3872,12 @@ impl Runtime {
                     VarKind::Var => Self::var_env(&env),
                     _ => env.clone(),
                 };
+                // A script-level `var` also defines/writes a property on the
+                // global object so `window.name` matches the bare identifier
+                // (job 00001167). Lexical bindings (`let`/`const`) are never
+                // mirrored and stay off the global object.
+                let mirror_global = matches!(kind, VarKind::Var)
+                    && Arc::ptr_eq(&target, &self.global_env);
                 for (name, init) in decls {
                     match init {
                         Some(expr) => {
@@ -3850,7 +3886,10 @@ impl Runtime {
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
                                 .vars
-                                .insert(name.clone(), value);
+                                .insert(name.clone(), value.clone());
+                            if mirror_global {
+                                self.set_prop(self.global_obj, name, value);
+                            }
                         }
                         // A bare `var x;` keeps the binding's current value;
                         // hoisting already created it as undefined (job 00000270).
@@ -3861,6 +3900,9 @@ impl Runtime {
                                 .vars
                                 .entry(name.clone())
                                 .or_insert(Value::Undefined);
+                            if mirror_global && !self.has_own_property(self.global_obj, name) {
+                                self.set_prop(self.global_obj, name, Value::Undefined);
+                            }
                         }
                     }
                 }
@@ -13789,6 +13831,49 @@ mod tests {
         assert!(unterminated.is_incomplete(), "got {}", unterminated.message);
         assert_eq!(unterminated.line, Some(1));
         assert_eq!(unterminated.column, Some(5));
+    }
+
+    #[test]
+    fn script_var_and_function_declarations_define_global_object_properties() {
+        let mut rt = Runtime::new();
+        // A script-level `var` and function declaration define properties on the
+        // global object, so `window.name`/`globalThis.name` reads the same
+        // binding as the bare identifier (jawn-web's `window = globalThis`
+        // prelude; job 00001167).
+        rt.eval("var gvar = 7; function gfun() { return 3; }").unwrap();
+        assert_eq!(rt.eval("globalThis.gvar").unwrap(), Value::Num(7.0));
+        assert_eq!(rt.eval("globalThis.gfun()").unwrap(), Value::Num(3.0));
+        // A bare `var x;` hoists a property that reads undefined before the
+        // declaration runs, then carries the assigned value.
+        assert_eq!(
+            rt.eval("typeof globalThis.late").unwrap(),
+            Value::Str("undefined".into())
+        );
+        rt.eval("var late = 11;").unwrap();
+        assert_eq!(rt.eval("globalThis.late").unwrap(), Value::Num(11.0));
+        // Assignment through the bare identifier keeps the global property in step.
+        rt.eval("function bump() { gvar = 9; } bump();").unwrap();
+        assert_eq!(rt.eval("globalThis.gvar").unwrap(), Value::Num(9.0));
+        // Function-local `var` and top-level lexical bindings never leak onto
+        // the global object.
+        rt.eval("function localOnly() { var inner = 4; return inner; } localOnly();")
+            .unwrap();
+        assert_eq!(
+            rt.eval("typeof globalThis.inner").unwrap(),
+            Value::Str("undefined".into())
+        );
+        rt.eval("let lex = 5; const con = 6;").unwrap();
+        assert_eq!(
+            rt.eval("typeof globalThis.lex").unwrap(),
+            Value::Str("undefined".into())
+        );
+        assert_eq!(
+            rt.eval("typeof globalThis.con").unwrap(),
+            Value::Str("undefined".into())
+        );
+        // An existing global property is not overwritten by a bare `var` hoist.
+        rt.eval("globalThis.seeded = 21; var seeded;").unwrap();
+        assert_eq!(rt.eval("globalThis.seeded").unwrap(), Value::Num(21.0));
     }
 
     #[test]
