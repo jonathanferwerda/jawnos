@@ -35,6 +35,8 @@ like($src, qr/schema\s+=>\s+'jawnql-usability\/1'/, 'the report schema is pinned
 like($src, qr/^my \@PROBES = \(/m, 'the probe matrix is declared');
 like($src, qr/--check\b.*fail/m, 'the --check accounting contract is documented');
 like($src, qr/sub store_write_results/, 'the store-path writes pass is pinned (bench --writes dml/group-commit)');
+like($src, qr/sub realpath_results/, 'the real JawnOS paths pass is pinned (jawnqld + DBD::JawnQL + JawnOS::DB + Minion)');
+like($src, qr/realpath_daemon_opens_imported_store/, 'a real-path probe is pinned');
 like($src, qr/alarm \$timeout/, 'the bench write pass has a bounded timeout guard');
 like($src, qr/gap\s+=>\s+'00001282'/, 'a declared gap job is pinned (LIMIT -1 OFFSET)');
 like($src, qr/allowed non-pass answers|declares the gap job/,
@@ -70,7 +72,7 @@ my %allowed = map { $_ => 1 } qw(
 );
 
 SKIP: {
-	skip 'no jawnql engine binary on this host', 9 unless @engines;
+	skip 'no jawnql engine binary on this host', 15 unless @engines;
 	my $bin = $engines[0];
 	($code, $out, $err) = run_script('--jawnql-bin', $bin, '--json', '--check');
 	is($code, 0, 'full matrix --check exits 0 with the engine') or diag($err);
@@ -94,6 +96,19 @@ SKIP: {
 	my @gaps = grep { $_->{status} eq 'gap' || $_->{status} eq 'diff' || $_->{status} eq 'error' } @{ $rep->{results} || [] };
 	my @missing_gap = grep { !defined $_->{gap} } @gaps;
 	ok(scalar @missing_gap == 0, 'every gap/diff/error probe names the gap job that owns it');
+	my @rp = grep { $_->{realpath} } @{ $rep->{results} || [] };
+	is(scalar @rp, 12, 'the real JawnOS paths pass reported its 12 probes');
+	my @rp_ran = grep { $_->{status} ne 'unavailable' } @rp;
+	my @rp_pass = grep { $_->{status} eq 'pass' } @rp;
+	my @rp_nogap = grep { $_->{status} ne 'pass' && $_->{status} ne 'unavailable' && !defined $_->{gap} } @rp;
+	if (@rp_ran) {
+		cmp_ok(scalar @rp_pass, '>=', 6, 'at least 6 real JawnOS path probes pass on the real daemon');
+		is(scalar @rp_nogap, 0, 'every failing real-path probe names its gap job')
+			or diag(join('; ', map { $_->{name} . ':' . $_->{status} } @rp_nogap));
+	} else {
+		pass('real-path probes unavailable (no jawnql/jawnqld binary on this host)');
+		pass('real-path gap accounting skipped (no engine binary)');
+	}
 }
 
 done_testing();

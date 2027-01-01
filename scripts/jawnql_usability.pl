@@ -61,6 +61,7 @@ use IPC::Open3 qw(open3);
 use JSON::PP ();
 use Getopt::Long qw(GetOptionsFromArray);
 use Symbol qw(gensym);
+use Time::HiRes ();
 
 my $ROOT = abs_path("$FindBin::Bin/..");
 my $json = JSON::PP->new->canonical;
@@ -322,6 +323,7 @@ my @PROBES = (
 );
 
 my %CATEGORIES = map { $_ => 1 } @PROBES;
+$CATEGORIES{realpath} = 1;
 
 # --- the deterministic fixture database -------------------------------------
 
@@ -636,6 +638,282 @@ sub store_write_results {
 	return @results;
 }
 
+# --- real JawnOS paths pass --------------------------------------------------
+#
+# The real engine path the house uses: a SQLite fixture imported with
+# scripts/jawnql_import_sqlite.pl and `jawnql import-bundle`, served by a
+# running `jawnqld --device-class leaf` daemon, reached through DBD::JawnQL and
+# DBD::JawnQL::Backend into JawnOS::DB (engine => 'jawnql') and the
+# Minion::Backend::JawnQL queue. Fixture values only; the daemon, store, socket
+# and key live in a temp dir removed on exit.
+
+sub find_tool {
+	my ($name, @envs) = @_;
+	for my $e (@envs) {
+		return $ENV{$e} if defined $ENV{$e} && length $ENV{$e};
+	}
+	for my $c ("$ROOT/perl/jawnql/$name", "$ROOT/engine/target/release/$name", "$ROOT/engine/target/debug/$name") {
+		return $c if -f $c && -x $c;
+	}
+	return undef;
+}
+
+my $REAL_CLIENT = <<'CLIENT';
+use strict;
+use warnings;
+use utf8;
+$| = 1;
+my ($mode, $sock) = @ARGV;
+use JSON::PP ();
+my $json = JSON::PP->new->canonical;
+sub emit { my ($step, $ok, $detail) = @_; print $json->encode({ step => $step, ok => ($ok ? 1 : 0), detail => $detail }), "\n"; }
+sub errstr { my ($e) = @_; $e //= ''; $e =~ s/\s+/ /g; $e =~ s/^\s+|\s+$//g; return substr($e, 0, 220); }
+require DBI;
+require DBD::JawnQL;
+if ($mode eq 'basic') {
+	my $ok = eval {
+		my $dbh = DBI->connect("dbi:JawnQL:socket=$sock", '', '', { RaiseError => 1, PrintError => 0 });
+		$dbh->func('jawnql_status');
+		eval { $dbh->disconnect };
+		1;
+	};
+	emit('connect_status', $ok, $ok ? 'connected and jawnql_status ok' : errstr($@));
+}
+elsif ($mode eq 'concurrent') {
+	my $ok = eval {
+		my $a = DBI->connect("dbi:JawnQL:socket=$sock", '', '', { RaiseError => 1, PrintError => 0 });
+		$a->func('jawnql_status');
+		my $b = DBD::JawnQL::Backend->new(socket => $sock);
+		eval { $a->disconnect };
+		1;
+	};
+	emit('second_client', $ok, $ok ? 'second client answered while the first session was open' : errstr($@));
+}
+elsif ($mode eq 'crud') {
+	require JawnOS::DB;
+	my $b = eval { DBD::JawnQL::Backend->new(socket => $sock) };
+	if (!$b) { emit('open', 0, errstr($@)); exit 0 }
+	my $db = JawnOS::DB->new(engine => 'jawnql', backend => $b);
+	my @steps = (
+		['insert', sub { $db->insert('settings', { setting => 'pos', value => 'person', app => 'phone', id => 1 }) }, 'rows'],
+		['insert2', sub { $db->insert('settings', { setting => 'mab', value => 'vendor', app => 'work', id => 2 }) }, 'rows'],
+		['select_builder', sub { $db->select('settings', ['setting', 'value'], { app => 'phone' }, { order_by => 'setting' }) }, 'rows'],
+		['query', sub { $db->query('SELECT setting, value FROM settings WHERE setting = ? ORDER BY setting', 'pos') }, 'rows'],
+		['update', sub { $db->update('settings', { value => 'p2' }, { setting => 'pos' }) }, 'rows'],
+		['delete', sub { $db->delete('settings', { setting => 'mab' }) }, 'rows'],
+		['tx', sub { $db->tx(sub { $db->insert('settings', { setting => 'tx', value => 'v', app => 'u', id => 3 }); return 'tx-ok' }) }, 'value'],
+	);
+	for my $s (@steps) {
+		my ($name, $fn, $kind) = @$s;
+		my $r = eval { $fn->() };
+		if ($@) { emit($name, 0, errstr($@)); next }
+		my $detail;
+		if ($kind eq 'rows' && ref $r && $r->can('rows')) {
+			my $arrays = $r->can('arrays') ? [ map { ref $_ eq 'ARRAY' ? [@$_] : $_ } @{ $r->arrays } ] : [];
+			$detail = 'rows=' . $r->rows . ' arrays=' . $json->encode($arrays);
+			$detail .= ' wrong_result' if $name eq 'query' && !(@$arrays && $arrays->[0][0] eq 'pos' && $arrays->[0][1] eq 'person');
+		} else {
+			$detail = 'value=' . (defined $r ? "$r" : 'undef');
+		}
+		emit($name, 1, $detail);
+	}
+}
+elsif ($mode eq 'minion') {
+	require Minion::Backend::JawnQL;
+	my $b = eval { Minion::Backend::JawnQL->new(socket => $sock) };
+	if (!$b) { emit('minion_enqueue', 0, 'connect: ' . errstr($@)); exit 0 }
+	my $id = eval { $b->enqueue('usability', [1, 2], { queue => 'default', attempts => 3 }) };
+	if (!$id) { emit('minion_enqueue', 0, 'enqueue: ' . errstr($@)); exit 0 }
+	my $job = eval { $b->dequeue(7, 0, { queues => ['default'] }) };
+	if (!$job) { emit('minion_enqueue', 0, 'dequeue: ' . errstr($@)); exit 0 }
+	my $jid = ref $job eq 'HASH' ? ($job->{id} // $id) : $id;
+	my $fin = eval { $b->finish_job($jid, 0, 'ok') };
+	emit('minion_enqueue', ($fin ? 1 : 0), 'job=' . $jid . ($fin ? ' enqueued, dequeued and finished' : ' finish failed: ' . errstr($@)));
+}
+CLIENT
+
+sub start_real_daemon {
+	my ($bin, $dir, $tag, $db, $key) = @_;
+	my $sock = "$dir/$tag.sock";
+	my $out = "$dir/$tag.out";
+	my $err = "$dir/$tag.err";
+	my $pid = fork();
+	return (undef, $sock, 'fork failed: ' . ($! // 'unknown')) unless defined $pid;
+	if (!$pid) {
+		open STDOUT, '>', $out or exit 127;
+		open STDERR, '>', $err or exit 127;
+		exec($bin, '--db', $db, '--key-hex', $key, '--socket', $sock, '--device-class', 'leaf', '--json');
+		exit 127;
+	}
+	my $deadline = Time::HiRes::time() + 5;
+	my $ready = 0;
+	while (Time::HiRes::time() < $deadline) {
+		if (-S $sock) { $ready = 1; last }
+		my $alive = waitpid($pid, 1);
+		last if $alive == $pid || $alive == -1;
+		Time::HiRes::sleep(0.05);
+	}
+	my $text = '';
+	if (open my $fh, '<', $err) { local $/; $text = <$fh> // ''; close $fh }
+	if (!$ready) {
+		waitpid($pid, 0);
+		$text =~ s/\s+/ /g;
+		return (undef, $sock, substr($text, 0, 240));
+	}
+	return ($pid, $sock, $text);
+}
+
+sub stop_real_daemon {
+	my ($pid) = @_;
+	return unless $pid;
+	kill 'TERM', $pid;
+	my $deadline = Time::HiRes::time() + 5;
+	while (Time::HiRes::time() < $deadline) {
+		my $r = waitpid($pid, 1);
+		return if $r == $pid || $r == -1;
+		Time::HiRes::sleep(0.05);
+	}
+	kill 'KILL', $pid;
+	waitpid($pid, 0);
+}
+
+sub realpath_results {
+	my ($fixture_db) = @_;
+	my @names = qw(
+		realpath_import_bundle realpath_daemon_opens_imported_store realpath_daemon_fresh_store
+		realpath_dbd_connect_status realpath_dbd_second_client realpath_jawnos_db_insert
+		realpath_jawnos_db_query realpath_jawnos_db_update realpath_jawnos_db_delete
+		realpath_jawnos_db_select_builder realpath_jawnos_db_tx realpath_minion_enqueue
+	);
+	my %GAP = (
+		realpath_daemon_opens_imported_store => '00001355',
+		realpath_dbd_second_client        => '00001353',
+		realpath_jawnos_db_select_builder => '00001352',
+		realpath_jawnos_db_tx             => '00001354',
+		realpath_minion_enqueue           => '00001312',
+	);
+	my $mk = sub {
+		my ($name, $status, $detail) = @_;
+		my %r = (
+			category => 'realpath',
+			name     => $name,
+			sql      => 'real jawnqld + DBD::JawnQL + JawnOS::DB path on a copied fixture',
+			status   => $status,
+			detail   => $detail,
+			realpath => 1,
+		);
+		$r{gap} = $GAP{$name} if $GAP{$name} && $status ne 'pass';
+		return \%r;
+	};
+	my $jawnql = resolve_engine_bin();
+	my $jawnqld = find_tool('jawnqld', qw(JAWNQLD_BIN JAWNQLD));
+	unless (defined $jawnql && -x $jawnql && defined $jawnqld && -x $jawnqld) {
+		return map { $mk->($_, 'unavailable', 'no jawnql/jawnqld binary on this host') } @names;
+	}
+	my $dir = tempdir('jawnql-usability-real-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $key = join('', map { sprintf('%02x', int(rand(256))) } 1 .. 32);
+	my $client = "$dir/client.pl";
+	open my $cfh, '>', $client or return map { $mk->($_, 'error', "cannot write client: $!") } @names;
+	print {$cfh} $REAL_CLIENT;
+	close $cfh;
+	my @results;
+	my $bundle = "$dir/bundle";
+	my $imported = "$dir/imported.jawnql";
+	my ($iout, $ierr, $iexit) = run_capture(60, $^X, "$ROOT/scripts/jawnql_import_sqlite.pl",
+		'--source', $fixture_db, '--dest', $bundle, '--json');
+	my ($bout, $berr, $bexit) = run_capture(180, $jawnql, 'import-bundle', '--bundle', $bundle,
+		'--db', $imported, '--key-hex', $key, '--json');
+	my ($dout, $derr, $dexit) = run_capture(60, $jawnql, 'doctor', '--db', $imported,
+		'--key-hex', $key, '--json');
+	if ($iexit == 0 && $bexit == 0) {
+		my $doc = eval { $json->decode($dout // '') };
+		my $doctor_ok = $dexit == 0 && ref $doc eq 'HASH' && !$doc->{first_failure};
+		push @results, $mk->('realpath_import_bundle', $doctor_ok ? 'pass' : 'gap',
+			'import_sqlite ' . ($iexit == 0 ? 'ok' : 'failed') . ', import-bundle ' . ($bexit == 0 ? 'ok' : 'failed')
+			. ', store doctor ' . ($doctor_ok ? 'ok' : 'failed')) if 1;
+	} else {
+		my $why = ($ierr // '') . ' ' . ($berr // '');
+		$why =~ s/\s+/ /g;
+		push @results, $mk->('realpath_import_bundle', 'gap', 'import/bundle failed: ' . substr($why, 0, 200));
+	}
+	push @results, $mk->('realpath_daemon_opens_imported_store', 'gap',
+		'skipped: import failed') if $results[0]{status} ne 'pass';
+	my ($ipid, $isock, $ierrtext) = (undef, "$dir/imported.sock", '');
+	if ($results[0]{status} eq 'pass') {
+		($ipid, $isock, $ierrtext) = start_real_daemon($jawnqld, $dir, 'imported', $imported, $key);
+		if ($ipid) {
+			push @results, $mk->('realpath_daemon_opens_imported_store', 'pass', 'daemon ready on the imported store');
+			stop_real_daemon($ipid);
+		} else {
+			push @results, $mk->('realpath_daemon_opens_imported_store', 'gap',
+				'daemon exited or never bound the socket: ' . substr($ierrtext, 0, 200));
+		}
+	}
+	my $fresh = "$dir/fresh.jawnql";
+	my ($fpid, $fsock, $ferrtext) = start_real_daemon($jawnqld, $dir, 'fresh', $fresh, $key);
+	if (!$fpid) {
+		push @results, $mk->('realpath_daemon_fresh_store', 'error', 'fresh daemon failed: ' . substr($ferrtext, 0, 200));
+		push @results, map { $mk->($_, 'gap', 'fresh daemon unavailable (see realpath_daemon_fresh_store)') } qw(
+			realpath_dbd_connect_status realpath_dbd_second_client realpath_jawnos_db_insert
+			realpath_jawnos_db_query realpath_jawnos_db_update realpath_jawnos_db_delete
+			realpath_jawnos_db_select_builder realpath_jawnos_db_tx realpath_minion_enqueue);
+		return @results;
+	}
+	push @results, $mk->('realpath_daemon_fresh_store', 'pass', 'daemon ready on a fresh store');
+	my $run_client = sub {
+		my ($mode, $timeout) = @_;
+		my ($co, $ce, $cc) = run_capture($timeout, $^X, "-I$ROOT/lib", $client, $mode, $fsock);
+		my @lines;
+		for my $line (split /\n/, $co // '') {
+			my $d = eval { $json->decode($line) };
+			push @lines, $d if ref $d eq 'HASH' && defined $d->{step};
+		}
+		if (!@lines) {
+			my $why = ($ce // '') . ' ' . ($co // '');
+			$why =~ s/\s+/ /g;
+			$why = 'timed out after ' . $timeout . 's' if $cc == -1 && !length $ce;
+			push @lines, { step => $mode, ok => 0, detail => 'client produced no step line: ' . substr($why, 0, 180) };
+		}
+		return \@lines;
+	};
+	my $basic = $run_client->('basic', 8);
+	my $bs = $basic->[0];
+	push @results, $mk->('realpath_dbd_connect_status', $bs->{ok} ? 'pass' : 'gap', $bs->{detail});
+	my $conc = $run_client->('concurrent', 4);
+	my $cs = $conc->[0];
+	if ($cs->{ok}) {
+		push @results, $mk->('realpath_dbd_second_client', 'pass', $cs->{detail});
+	} else {
+		my $detail = $cs->{detail};
+		$detail = $detail =~ /no step line/ ? 'second client blocked while an idle first session was open (' . $detail . ')' : $detail;
+		push @results, $mk->('realpath_dbd_second_client', 'gap', $detail);
+	}
+	my $crud = $run_client->('crud', 20);
+	my %by = map { $_->{step} => $_ } @$crud;
+	for my $pair (
+		[insert => 'realpath_jawnos_db_insert'],
+		[query => 'realpath_jawnos_db_query'],
+		[update => 'realpath_jawnos_db_update'],
+		[delete => 'realpath_jawnos_db_delete'],
+		[select_builder => 'realpath_jawnos_db_select_builder'],
+		[tx => 'realpath_jawnos_db_tx'],
+	) {
+		my ($step, $name) = @$pair;
+		my $s = $by{$step};
+		if (!$s) {
+			push @results, $mk->($name, 'gap', 'client did not report the ' . $step . ' step (crashed or timed out after open)');
+			next;
+		}
+		my $ok = $s->{ok} && ($s->{detail} // '') !~ /wrong_result/;
+		push @results, $mk->($name, $ok ? 'pass' : 'gap', $s->{detail});
+	}
+	my $minion = $run_client->('minion', 10);
+	my $ms = $minion->[0];
+	push @results, $mk->('realpath_minion_enqueue', $ms->{ok} ? 'pass' : 'gap', $ms->{detail});
+	stop_real_daemon($fpid);
+	return @results;
+}
+
 # --- run the matrix ----------------------------------------------------------
 
 my $sqlite_db = $fixture_mode eq 'existing'
@@ -783,6 +1061,19 @@ if (!$opt{only} || $opt{only} eq 'write') {
 			# nothing to account for
 		} elsif ($s->{status} eq 'write_path') {
 			push @unaccounted, "$s->{name}: write_path on a store write probe";
+		} elsif (!$s->{gap}) {
+			push @unaccounted, "$s->{name}: $s->{status}" . (defined $s->{detail} ? " ($s->{detail})" : '');
+		}
+		push @results, $s;
+	}
+}
+
+# Real JawnOS paths pass (the real daemon + adapter + Minion seams).
+if (!$opt{only} || $opt{only} eq 'realpath') {
+	for my $s (realpath_results($sqlite_db)) {
+		$counts{$s->{status}}++;
+		if ($s->{status} eq 'unavailable' || $s->{status} eq 'pass' || $s->{status} eq 'pass_allowed') {
+			# nothing to account for
 		} elsif (!$s->{gap}) {
 			push @unaccounted, "$s->{name}: $s->{status}" . (defined $s->{detail} ? " ($s->{detail})" : '');
 		}
