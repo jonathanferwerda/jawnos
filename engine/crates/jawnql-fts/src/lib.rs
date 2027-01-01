@@ -12,9 +12,13 @@
 //!   exact phrase queries. Documents are multi-field (title, body, …);
 //!   positions restart per field so a phrase cannot reach across a field
 //!   boundary.
-//! * **BM25 ranking.** Standard Okapi BM25 with [`BM25_K1`] / [`BM25_B`],
-//!   exposed for the Guide/voice hybrid retrieval path (slice 11) to blend
-//!   with vector scores.
+//! * **BM25 ranking.** Okapi BM25 with [`BM25_K1`] / [`BM25_B`] using
+//!   SQLite FTS5's idf/frequency shape (job 00001245):
+//!   `idf = ln((N - n + 0.5)/(n + 0.5))` floored at `1e-6`, term frequency
+//!   aggregated across the row's columns, row length = total tokens across
+//!   columns, and the unicode61 tokenizer splits on `_` like SQLite; exposed
+//!   for the Guide/voice hybrid retrieval path (slice 11) to blend with
+//!   vector scores.
 //! * **Query grammar.** Juxtaposition and `AND` (the FTS5 default binary
 //!   operator), `OR`, binary `NOT`, `"exact phrase"` and `prefix*` terms.
 //! * **`optimize()`.** Rebuilds the postings from the stored documents —
@@ -116,12 +120,13 @@ impl fmt::Display for FtsError {
 impl std::error::Error for FtsError {}
 
 /// unicode61-fold `text` into terms: Unicode lowercase, split on any char
-/// that is not alphanumeric or `_`.
+/// that is not alphanumeric (`_`, `-` and other punctuation are separators in
+/// SQLite's unicode61 tokenizer too; job 00001245 bm25 parity).
 pub fn tokenize(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     for ch in text.chars() {
-        if ch.is_alphanumeric() || ch == '_' {
+        if ch.is_alphanumeric() {
             for folded in ch.to_lowercase() {
                 current.push(folded);
             }
@@ -133,6 +138,19 @@ pub fn tokenize(text: &str) -> Vec<String> {
         tokens.push(current);
     }
     tokens
+}
+
+/// SQLite FTS5's BM25 inverse document frequency (job 00001245):
+/// `ln((N - n + 0.5) / (n + 0.5))`, floored at `1e-6` when non-positive so a
+/// term in half or more of the rows contributes only a tiny weight — SQLite
+/// clamps this way rather than adding 1 inside the log.
+fn sqlite_idf(total_docs: f64, docs_with_term: f64) -> f64 {
+    let idf = ((total_docs - docs_with_term + 0.5) / (docs_with_term + 0.5)).ln();
+    if idf <= 0.0 {
+        1e-6
+    } else {
+        idf
+    }
 }
 
 /// A parsed MATCH-style query.
@@ -577,7 +595,7 @@ impl FtsIndex {
                 continue;
             };
             let docs_with_term = Self::term_doc_count(list) as f64;
-            let idf = ((total_docs - docs_with_term + 0.5) / (docs_with_term + 0.5) + 1.0).ln();
+            let idf = sqlite_idf(total_docs, docs_with_term);
             out.push((list.as_slice(), idf));
         }
         out
@@ -693,7 +711,7 @@ impl FtsIndex {
                     return None;
                 }
                 let docs_with_term = self.term_docs(term).len() as f64;
-                let idf = ((total_docs - docs_with_term + 0.5) / (docs_with_term + 0.5) + 1.0).ln();
+                let idf = sqlite_idf(total_docs, docs_with_term);
                 Some(TermState { idf, blocks, cursor: 0 })
             })
             .collect();
@@ -1456,7 +1474,7 @@ impl RetrievalIndex {
                     return None;
                 }
                 let docs_with_term = tfs.len() as f64;
-                let idf = ((total_docs - docs_with_term + 0.5) / (docs_with_term + 0.5) + 1.0).ln();
+                let idf = sqlite_idf(total_docs, docs_with_term);
                 Some(TermStats { idf, tfs })
             })
             .collect();
@@ -1564,9 +1582,11 @@ mod tests {
 
     #[test]
     fn tokenizer_unicode61_folds_case_and_splits() {
+        // SQLite's unicode61 tokenizer treats `_` and `-` as separators too
+        // (job 00001245 bm25 parity).
         assert_eq!(
             tokenize("The Café's Über-Cool_2 FILE—9"),
-            vec!["the", "café", "s", "über", "cool_2", "file", "9"]
+            vec!["the", "café", "s", "über", "cool", "2", "file", "9"]
         );
         assert!(tokenize("… — …").is_empty());
     }
@@ -1872,7 +1892,7 @@ mod tests {
                     continue;
                 }
                 let docs_with = FtsIndex::term_doc_count(list) as f64;
-                let idf = ((3.0 - docs_with + 0.5) / (docs_with + 0.5) + 1.0).ln();
+                let idf = sqlite_idf(3.0, docs_with);
                 let denom = freq + BM25_K1 * (1.0 - BM25_B + BM25_B * doc_len / avgdl.max(1.0));
                 expected += idf * (freq * (BM25_K1 + 1.0)) / denom;
             }
@@ -1882,6 +1902,50 @@ mod tests {
         let hits = index.search("alpha beta", 10).unwrap();
         let (blocked, _) = index.search_block_max("alpha beta", 10).unwrap();
         assert_eq!(hits, blocked, "search and block-max BM25 agree");
+    }
+
+    #[test]
+    fn sqlite_fts5_bm25_scores_and_order_match_sqlite() {
+        // Reference values from sqlite3 3.46.1 FTS5 (Perl DBD::SQLite) for the same
+        // rows: CREATE VIRTUAL TABLE g USING fts5(a,b) ... ORDER BY bm25(g), rowid.
+        // Pins the SQLite idf (ln((N-n+0.5)/(n+0.5)), 1e-6 floor), the aggregated
+        // term frequency across columns, the row length across columns and the
+        // negative-is-better direction (job 00001245).
+        let mut index = FtsIndex::new();
+        index.add_document(1, &["rare one one", "other"]);
+        index.add_document(2, &["common rare", ""]);
+        index.add_document(3, &["common common", "common"]);
+        index.add_document(4, &["common filler filler", ""]);
+        index.add_document(5, &["common", "common filler"]);
+        let cases: Vec<(&str, Vec<(u64, f64)>)> = vec![
+            ("rare", vec![(2, 0.389599431877), (1, 0.296095568227)]),
+            ("one", vec![(1, 1.381112591468)]),
+            ("rare one", vec![(1, 1.677208159695)]),
+            (
+                "common",
+                vec![
+                    (3, 0.000001571429),
+                    (5, 0.000001375),
+                    (2, 0.000001157895),
+                    (4, 0.000001),
+                ],
+            ),
+            ("filler", vec![(4, 0.462649325354), (5, 0.336472236621)]),
+        ];
+        for (query, expected) in cases {
+            let hits = index.search(query, 10).unwrap();
+            assert_eq!(hits.len(), expected.len(), "hits for {query}");
+            for (hit, (doc, want)) in hits.iter().zip(expected.iter()) {
+                assert_eq!(hit.doc_id, *doc, "rank order for {query}");
+                assert!(
+                    (hit.score - want).abs() < 1e-9,
+                    "bm25 for {query} doc {doc}: {} vs {want}",
+                    hit.score
+                );
+            }
+            let (blocked, _) = index.search_block_max(query, 10).unwrap();
+            assert_eq!(hits, blocked, "block-max parity for {query}");
+        }
     }
 
     #[test]

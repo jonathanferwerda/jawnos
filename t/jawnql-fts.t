@@ -141,4 +141,15 @@ like($notes_pm, qr/our \$NOTES_FTS_FEED;/, 'Notes.pm records legacy FTS writes o
 		'a crate test pins the JOIN ... ORDER BY bm25() call-site shape');
 }
 
+# Slice 5 FTS5 bm25() parity with SQLite (job 00001245).
+{
+	my $fts_lib_src = slurp("$root/engine/crates/jawnql-fts/src/lib.rs");
+	like($fts_lib_src, qr/fn sqlite_idf\(/, 'BM25 idf matches SQLite FTS5 (ln((N-n+0.5)/(n+0.5)), 1e-6 floor)');
+	like($fts_lib_src, qr/if ch\.is_alphanumeric\(\) \{/, 'unicode61 splits on `_` like SQLite');
+	like($fts_lib_src, qr/fn sqlite_fts5_bm25_scores_and_order_match_sqlite/, 'a crate test pins SQLite bm25 reference scores and block-max parity');
+	my $sc_src = slurp("$root/docs/jawnql-scorecard.md");
+	like($sc_src, qr/FTS5 bm25\(\) parity with SQLite \(job 00001245\)/, 'the scorecard records the bm25 parity row');
+	like($sc_src, qr/5b33b48e1a48424f17cabb707d79e7ada6657800dcc64f78bec38f93f8d3acca/, 'the scorecard records the matching house-copy digest');
+}
+
 done_testing();

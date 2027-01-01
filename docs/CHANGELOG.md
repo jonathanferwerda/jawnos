@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8553 - jawnql(fts): bm25() matches SQLite FTS5 scale and order (job 00001245)
 - v0.1.8552 - jawnql(exec): streaming top-N heap for expression ORDER BY LIMIT (job 00001254)
 - v0.1.8551 - Widen tests-for on the whole-tree pin tests so the guard runs when the tree it scans changes
 - v0.1.8550 - v0.1.xxxx - J slice 2 remainder: real legacy virtio-blk PCI transport and state partition on disk
