@@ -145,9 +145,9 @@ approx( $set->{param}{value}, 12, 1e-9, 'wall_t is 12 cm' );
 
 # The registry pins the general primitive names and the pack contract's list.
 my $reg = subs::design_analysis_registry();
-is( scalar @{ $reg->{order} }, 9, 'nine general primitives registered' );
+is( scalar @{ $reg->{order} }, 10, 'ten general primitives registered' );
 is_deeply( [ sort keys %{ $reg->{primitives} } ],
-	[ sort qw(mass_cg dc_power dc_circuit beam_deflection lumped_thermal longitudinal_motion acoustic geometry graph_flow) ],
+	[ sort qw(mass_cg dc_power dc_circuit beam_deflection lumped_thermal longitudinal_motion route_motion acoustic geometry graph_flow) ],
 	'the primitive ids match the pack contract list' );
 ok( scalar @{ $reg->{primitives}{mass_cg}{assumptions} } >= 1, 'mass_cg declares assumptions' );
 

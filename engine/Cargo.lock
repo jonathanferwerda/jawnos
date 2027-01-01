@@ -1466,6 +1466,10 @@ name = "jawn-drums"
 version = "0.1.0"
 
 [[package]]
+name = "jawn-geom"
+version = "0.1.0"
+
+[[package]]
 name = "jawn-synth"
 version = "0.1.0"
 

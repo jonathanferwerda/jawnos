@@ -1,0 +1,14 @@
+[package]
+name = "jawn-geom"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The Design geometry primitives: profile sweeps, envelope clearance/interference, mass/CG roll-up and the Tier-1 route motion ODE."
+publish = false
+
+[lib]
+name = "jawn_geom"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]

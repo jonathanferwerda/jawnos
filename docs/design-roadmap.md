@@ -261,7 +261,7 @@ OBJ and GLB export from the same document deterministically.
 
 **Estimate:** 5d
 
-**Status:** 5a kernel built in `lib/JawnOS/Domain/Design/Analysis.pm`: quantities and units (SI factors, house unit names), named parameters with expressions, the analysis registry with the nine general primitives and declared inputs/outputs/assumptions, derived records that are read-only and marked stale on an input change, the advisory rule runner (seven rules), variants (clone, set an input, compare as a delta, keep or discard), the engineering summary sheet and its packet attachment, and `POST /manager/design/kernel` (`subs::design_kernel_handle`). 5b is the analysis panel `public/js/manager/design/04_analysis.js` (landed, no JS formula mirror). Golden numbers live in `t/2329-design-analysis.t`; the sketch edits of slice 2 mark derived analyses stale.
+**Status:** 5a kernel built in `lib/JawnOS/Domain/Design/Analysis.pm`: quantities and units (SI factors, house unit names), named parameters with expressions, the analysis registry with the ten general primitives and declared inputs/outputs/assumptions, derived records that are read-only and marked stale on an input change, the advisory rule runner (seven rules), variants (clone, set an input, compare as a delta, keep or discard), the engineering summary sheet and its packet attachment, and `POST /manager/design/kernel` (`subs::design_kernel_handle`). 5b is the analysis panel `public/js/manager/design/04_analysis.js` (landed, no JS formula mirror). Golden numbers live in `t/2329-design-analysis.t`; the sketch edits of slice 2 mark derived analyses stale.
 - **Quantities/units:** a kernel quantity type (dimension + unit) with SI storage and the
   design's unit dropdown table; a formula cannot mix dimensions.
 - **Parameters and derived values:** named parameters with expressions; derived outputs carry
@@ -530,6 +530,8 @@ instructions a seamstress can cut from, plus a labelled 3D preview.
 
 Exit: an assembly of made and bought parts computes mass, centre of gravity, clearances and
 lengths, and the motion/power primitives run on a parameter set.
+
+**Status:** built — `lib/JawnOS/Domain/Design/Pack/Vehicle.pm` (`subs::design_vehicle_handle`, `POST /manager/design/vehicle` action_44904): tube/beam profile sweeps along a 3D path (round, square, rect and flat strip, hollow walls; length, swept volume, mass and length-weighted centroid), the made/purchased assembly tree with a starter purchased-part library carrying envelopes, mass and electrical values, envelope clearance and interference, the fastener and drill roll-up, the bill of materials and the mass/CG roll-up. The Tier-1 route/grade `route_motion` primitive joins the analysis registry and `mass_cg`, `route_motion`, `dc_power`, `dc_circuit` and `lumped_thermal` run over the assembly; `engine/crates/jawn-geom` (added to the `engine/Cargo.toml` workspace members) implements the same sweep, envelope pair, mass/CG and route-motion ODE in Rust with golden tests. `public/js/manager/design/packs/vehicle.js` registers the Vehicle pack; `t/2349-design-vehicle.t` pins sweep geometry, the interference fixture, mass/CG, the Tier-1 golden ride and the route/Loader/JS/help/crate pins.
 
 ### Slice 16 — Vehicle pack and workshop-class acceptance
 

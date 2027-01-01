@@ -1030,7 +1030,7 @@ sub design_param_set {
 
 my @DESIGN_ANALYSIS_ORDER = qw(
 	mass_cg dc_power dc_circuit beam_deflection lumped_thermal
-	longitudinal_motion acoustic geometry graph_flow
+	longitudinal_motion route_motion acoustic geometry graph_flow
 );
 
 sub _design_item_trim {
@@ -1458,6 +1458,121 @@ sub _design_analyses_extra {
 						tractive_force => $out->($F, $DIM{FORCE}, 'N'),
 						speed => $out->($v, $DIM{SPEED}, 'm/s'),
 						speed_kmh => $out->($v, $DIM{SPEED}, 'km/h'),
+					},
+					notes => [],
+				};
+			},
+		},
+
+		route_motion => {
+			id => 'route_motion',
+			title => 'Longitudinal motion: route/grade profile (Tier 1)',
+			inputs => [
+				{ name => 'route', kind => 'text', description => 'Route segments: "distance_m, grade_percent; ..."' },
+				{ name => 'system_mass', unit => 'kg', description => 'Total moving mass' },
+				{ name => 'motor_power', unit => 'W', description => 'Power at the drive (electrical)' },
+				{ name => 'efficiency', unit => '%', default => '100 %', description => 'Drivetrain efficiency' },
+				{ name => 'rolling_coefficient', unit => '1', default => '0.012', description => 'Rolling resistance coefficient' },
+				{ name => 'drag_area', unit => 'm2', default => '0 m2', description => 'Aerodynamic drag area Cd*A (0 = ignored)' },
+				{ name => 'air_density', unit => 'kg/m3', default => '1.2 kg/m3', description => 'Air density' },
+				{ name => 'speed_limit_kmh', unit => 'km/h', default => '0 km/h', description => 'Advisory speed cap (0 = none)' },
+				{ name => 'battery_energy', unit => 'Wh', default => '0 Wh', description => 'Usable battery energy (0 = no range)' },
+			],
+			outputs => [
+				{ name => 'distance_m', unit => 'm', description => 'Total route distance' },
+				{ name => 'climb_m', unit => 'm', description => 'Total elevation gain' },
+				{ name => 'time_s', unit => 's', description => 'Total travel time' },
+				{ name => 'avg_speed_kmh', unit => 'km/h', description => 'Average speed over the route' },
+				{ name => 'max_speed_kmh', unit => 'km/h', description => 'Highest segment speed' },
+				{ name => 'energy_wh', unit => 'Wh', description => 'Electrical energy used' },
+				{ name => 'range_km', unit => 'km', description => 'Range on the given battery energy (0 when none)' },
+				{ name => 'segment_count', unit => '1', description => 'Number of route segments' },
+			],
+			assumptions => [
+				'Steady speed on each segment: F = m*g*(Crr + grade) + 0.5*rho*CdA*v^2, v = P*efficiency/F.',
+				'Small-slope approximation for grade (rise/run * 100); g = 9.80665 m/s2.',
+				'Tier 1 lumped route profile: no acceleration, braking regeneration or thermal derating.',
+				'Range = battery_energy / energy per km; 0 when no battery energy is given.',
+			],
+			version => 1,
+			run => sub {
+				my ($in, %opt) = @_;
+				my $text = defined $in->{'route'}{'text'} ? "$in->{'route'}{'text'}" : '';
+				my $m = $in->{'system_mass'}{'qty'}{'si'};
+				my $P = $in->{'motor_power'}{'qty'}{'si'};
+				my $eff = $in->{'efficiency'}{'qty'}{'si'};
+				my $crr = $in->{'rolling_coefficient'}{'qty'}{'si'};
+				my $cda = $in->{'drag_area'}{'qty'}{'si'};
+				my $rho = $in->{'air_density'}{'qty'}{'si'};
+				my $limit_ms = $in->{'speed_limit_kmh'}{'qty'}{'si'};
+				my $battery_wh = $in->{'battery_energy'}{'qty'}{'si'} / 3600;
+				return { ok => 0, error => 'bad_input', message => 'system mass and motor power must be positive' } if !defined $m || $m <= 0 || !defined $P || $P <= 0;
+				return { ok => 0, error => 'bad_input', message => 'efficiency must be between 0 and 100 percent' } if !defined $eff || $eff <= 0 || $eff > 1;
+				my @segments;
+				foreach my $part (split /[;\n]+/, $text) {
+					$part = _design_item_trim($part);
+					next unless length $part;
+					my @fields = split /,/, $part;
+					return { ok => 0, error => 'bad_route', message => "route segment '$part' needs distance_m, grade_percent" } if scalar @fields < 1 || scalar @fields > 2;
+					my $dtxt = _design_item_trim($fields[0]);
+					return { ok => 0, error => 'bad_route', message => "route distance '$dtxt' is not a number of metres" } unless $dtxt =~ /\A[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\z/;
+					my $dist = 0 + $dtxt;
+					return { ok => 0, error => 'bad_route', message => 'route segment distance must be positive' } unless $dist > 0;
+					my $grade = 0;
+					if (defined $fields[1]) {
+						my $gtxt = _design_item_trim($fields[1]);
+						$gtxt =~ s/%\s*\z//;
+						$gtxt = _design_item_trim($gtxt);
+						return { ok => 0, error => 'bad_route', message => "route grade '$fields[1]' is not a percentage" } unless $gtxt =~ /\A[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\z/;
+						$grade = ( 0 + $gtxt ) / 100;
+					}
+					push @segments, [ $dist, $grade ];
+				}
+				return { ok => 0, error => 'bad_route', message => 'route has no segments' } unless scalar @segments;
+				my $mech = $P * $eff;
+				my ($dist_total, $time_total, $climb, $energy_j, $vmax) = ( 0, 0, 0, 0, 0 );
+				foreach my $seg (@segments) {
+					my ($dist, $grade) = @{$seg};
+					my $F0 = $m * 9.80665 * ( $crr + $grade );
+					return { ok => 0, error => 'no_resistance', message => 'a grade has no resistive force; add a speed limit or a positive grade' } if $F0 <= 0;
+					my $a3 = ( $cda > 0 && $rho > 0 ) ? 0.5 * $rho * $cda : 0;
+					my $v;
+					if ( $a3 > 0 ) {
+						my ( $lo, $hi ) = ( 0, 1 );
+						$hi *= 2 while ( $a3 * $hi ** 3 + $F0 * $hi < $mech && $hi < 1e6 );
+						for ( 1 .. 80 ) {
+							my $mid = ( $lo + $hi ) / 2;
+							if ( $a3 * $mid ** 3 + $F0 * $mid < $mech ) { $lo = $mid; } else { $hi = $mid; }
+						}
+						$v = ( $lo + $hi ) / 2;
+					}
+					else {
+						$v = $mech / $F0;
+					}
+					$v = $limit_ms if $limit_ms > 0 && $v > $limit_ms;
+					return { ok => 0, error => 'no_speed', message => 'the route segment has no steady speed' } if $v <= 0;
+					my $t = $dist / $v;
+					my $F = $F0 + $a3 * $v * $v;
+					$dist_total += $dist;
+					$time_total += $t;
+					$climb += $dist * $grade;
+					$energy_j += $F * $dist / $eff;
+					$vmax = $v if $v > $vmax;
+				}
+				my $energy_wh = $energy_j / 3600;
+				my $range_m = ( $battery_wh > 0 && $energy_j > 0 ) ? ( $battery_wh / $energy_wh ) * ( $dist_total / 1000 ) * 1000 : 0;
+				my $avg_ms = $time_total > 0 ? $dist_total / $time_total : 0;
+				return {
+					ok => 1,
+					outputs => {
+						distance_m => $out->( $dist_total, $DIM{LEN}, 'm' ),
+						climb_m => $out->( $climb, $DIM{LEN}, 'm' ),
+						time_s => $out->( $time_total, $DIM{TIME}, 's' ),
+						avg_speed_kmh => $out->( $avg_ms, $DIM{SPEED}, 'km/h' ),
+						max_speed_kmh => $out->( $vmax, $DIM{SPEED}, 'km/h' ),
+						energy_wh => $out->( $energy_j, $DIM{ENERGY}, 'Wh' ),
+						range_km => $out->( $range_m, $DIM{LEN}, 'km' ),
+						segment_count => $dim0->( scalar @segments ),
 					},
 					notes => [],
 				};

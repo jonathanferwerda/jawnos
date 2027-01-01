@@ -448,4 +448,44 @@ sub action_44903 {
 	$c->render(json => $out);
 }
 
+# POST /manager/design/vehicle
+# The vehicle pack dispatcher (slice 15): the request is a JSON object (param
+# 'request', or individual params) with op => schema | library | normalise |
+# add_tube | set_tube | tube_sweep | add_assembly | set_assembly | add_part |
+# set_part | add_fastener | add_drill | delete | mass | tree | interference |
+# fasteners | bom | analyses | rules | packet, the Design document (entities)
+# and the op's own fields. The sweep, assembly tree, clearance checks and the
+# product-neutral analyses live in
+# lib/JawnOS/Domain/Design/Pack/Vehicle.pm.
+sub action_44904 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op id name profile diameter_mm width_mm height_mm wall_mm hollow material density_kg_m3 mass_kg volume_mm3 kind assembly tube library_ref from_library part fastener size length_mm qty depth_mm through route motor_power efficiency rolling_coefficient drag_area speed_limit_kmh battery_energy voltage current duration wire_length wire_area acceptable_drop_percent thermal_power thermal_resistance ambient clearance_mm)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	my $document = $c->param('document');
+	if (defined $document && !ref $document && length $document) {
+		my $decoded = eval { decode_json $document };
+		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $document eq 'HASH') { $req->{'document'} = $document; }
+	for my $k (qw(path position envelope electrical)) {
+		next if defined $req->{$k} && ref $req->{$k};
+		my $v = $c->param($k);
+		next unless defined $v && !ref $v && length $v;
+		my $decoded = eval { decode_json $v };
+		$req->{$k} = $decoded if ref $decoded eq 'ARRAY' || ref $decoded eq 'HASH';
+	}
+	my $out = eval { &subs::design_vehicle_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'vehicle_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;

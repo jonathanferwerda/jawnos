@@ -21,7 +21,7 @@ my %DESIGN_UNIT = map { $_ => 1 } qw(mm cm in);
 # new pack is not.
 my @DESIGN_PRIMITIVES = qw(
 	mass_cg dc_power dc_circuit beam_deflection lumped_thermal
-	longitudinal_motion acoustic geometry graph_flow
+	longitudinal_motion route_motion acoustic geometry graph_flow
 );
 
 # The shared views a pack may draw in.

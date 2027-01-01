@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8472 - Design slice 15: tube sweeps, assembly tree, envelope checks and Tier-1 route motion
 - v0.1.8471 - jawn-web start menu: view/listify remaining DOM churn cut natively
 - v0.1.8470 - jawnql cold live enablement window_events (job 00001164)
 - v0.1.8469 - jawnql VFS migration part B remainder: resolver *_location auto-read, remote_machines columns fix, real-tree measurement (job 00001171)
