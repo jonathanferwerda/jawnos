@@ -204,7 +204,10 @@ perl scripts/j_kernel_vm.pl --dry-run
 
 `--dry-run` prints the planned resolve/sync/run commands without connecting; `--no-sync`
 runs against the VM's existing copy; `--address` skips the `qm config` resolution. The
-same QEMU runs also pass in about ten seconds on dev; the VM is for isolation and the
+runner validates `--host`, `--vmuser`, `--address` and `--remote-dir` strictly (plain
+names/addresses only, no `..` escapes, absolute paths, leading dashes or shell
+metacharacters) and runs tar and ssh list-form, never through a shell.
+The same QEMU runs also pass in about ten seconds on dev; the VM is for isolation and the
 four-core/nested-KVM work (SMP, later virtio and display tests).
 
 ## 8. Build slices

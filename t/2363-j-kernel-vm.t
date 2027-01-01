@@ -70,5 +70,30 @@ like($doc, qr/scripts\/j_kernel_vm\.pl/, 'the docs name the runner script');
 like($doc, qr/vmbr1/, 'the docs describe the vmbr1 address');
 like($doc, qr/x86_64-unknown-uefi/, 'the docs record the kernel Rust target on the VM');
 like($doc, qr/passed=8 failed=0/, 'the docs record the smoke selftest result');
+like($doc, qr/validates `--host`, `--vmuser`, `--address` and `--remote-dir` strictly/, 'the docs record the runner input validation');
+like($doc, qr/runs tar and ssh list-form, never through a shell/, 'the docs record the list-form exec');
+
+like($src, qr/valid_token/, 'the runner validates plain host/user/dir names');
+like($src, qr/valid_address/, 'the runner validates addresses');
+like($src, qr/exec \{ \$tar\[0\] \} \@tar/, 'tar runs list-form in the sync');
+unlike($src, qr/'sh',\s*'-c'/, 'the sync does not use sh -c shell interpolation');
+
+for my $case (
+	[ 'a host with shell metacharacters is refused', "--host 'ks5; id'" ],
+	[ 'a host with a .. escape is refused', '--host ..ks5' ],
+	[ 'a vmuser with a slash/whitespace is refused', "--vmuser 'jawn ../root'" ],
+	[ 'an address with a shell metacharacter is refused', "--address '198.51.100.10; id'" ],
+	[ 'an address with a .. escape is refused', '--address 198.51.100..10' ],
+	[ 'a remote dir with a .. escape is refused', "--remote-dir '../etc'" ],
+	[ 'an absolute remote dir is refused', "--remote-dir '/etc'" ],
+	[ 'a remote dir with a leading dash is refused', '--remote-dir -rf .' ],
+) {
+	my ($label, $args) = @{$case};
+	my $out = `'$perl' '$script' --dry-run --address 198.51.100.10 $args 2>&1`;
+	isnt($? >> 8, 0, $label);
+}
+
+my $good = `'$perl' '$script' --dry-run --address 198.51.100.10 --host ks5 --vmuser jawn --remote-dir jawnos 2>&1`;
+is($? >> 8, 0, 'plain host/user/dir values still pass validation') or diag($good);
 
 done_testing();

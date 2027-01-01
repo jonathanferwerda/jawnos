@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8540 - fix(j-kernel): harden j_kernel_vm.pl input validation and list-form exec
 - v0.1.8539 - v0.1.xxxx - J slice 2: QEMU boots from external seed/state images via fw_cfg (slice exit met)
 - v0.1.8538 - jawnql(exec): thread scanned-table layout into eval_expr_ctx for scan rows (job 00001238)
 - v0.1.8537 - fix(jawnql): implicit rowid reports the table's loaded SQLite rowids, not the row position

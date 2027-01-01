@@ -15,6 +15,11 @@
 #                               [--address ADDR] [--remote-dir jawnos]
 #                               [--no-sync] [--dry-run] [--help]
 #
+# Every option that reaches ssh or tar is validated strictly (no shell
+# metacharacters, NUL, whitespace, leading dash or '..' escapes), and both
+# the sync and the run are exec'd list-form: the sync runs tar and ssh as two
+# processes joined by a pipe, never through a shell.
+#
 # Exit: 0 the remote command succeeded - the remote exit code on failure -
 #       2 usage.
 
@@ -24,6 +29,7 @@ use warnings;
 use Cwd qw(abs_path getcwd);
 use Getopt::Long qw(GetOptions);
 use IPC::Open3 qw(open3);
+use POSIX ();
 use Symbol qw(gensym);
 
 my %opt = (
@@ -55,18 +61,33 @@ GetOptions(
 ) or usage(2);
 usage(0) if $opt{'help'};
 
-die "j_kernel_vm: --vmid must be a positive number\n" unless $opt{'vmid'} =~ /\A\d+\z/ && $opt{'vmid'} > 0;
-die "j_kernel_vm: --host is required\n" unless defined $opt{'host'} && length $opt{'host'};
-die "j_kernel_vm: --vmuser is required\n" unless defined $opt{'vmuser'} && length $opt{'vmuser'};
-die "j_kernel_vm: --remote-dir must be a simple relative name\n"
-	unless defined $opt{'remote_dir'} && $opt{'remote_dir'} =~ /\A[A-Za-z0-9_.-]+\z/;
+# A plain name/token: starts alphanumeric, then letters, digits, '_', '.', '-';
+# never a '..' escape and never empty.
+sub valid_token {
+	my ($v) = @_;
+	return defined $v && length $v && $v =~ /\A[A-Za-z0-9][A-Za-z0-9_.-]*\z/ && index($v, '..') < 0;
+}
+
+# An address: IPv4, IPv6 or hostname characters only, no '..' escape.
+sub valid_address {
+	my ($v) = @_;
+	return defined $v && length $v && $v =~ /\A[A-Za-z0-9][A-Za-z0-9.:_-]*\z/ && index($v, '..') < 0;
+}
+
+die "j_kernel_vm: --vmid must be a positive number\n" unless defined $opt{'vmid'} && $opt{'vmid'} =~ /\A\d+\z/ && $opt{'vmid'} > 0;
+die "j_kernel_vm: --host must be a plain host name (letters, digits, . _ -)\n" unless valid_token($opt{'host'});
+die "j_kernel_vm: --vmuser must be a plain user name (letters, digits, . _ -)\n" unless valid_token($opt{'vmuser'});
+die "j_kernel_vm: --remote-dir must be a plain relative directory name\n" unless valid_token($opt{'remote_dir'});
+die "j_kernel_vm: --address must be an address or host name\n"
+	if defined $opt{'address'} && length $opt{'address'} && !valid_address($opt{'address'});
 die "j_kernel_vm: --timeout must be a positive number\n"
 	if defined $opt{'timeout'} && $opt{'timeout'} !~ /\A\d+\z/;
 
 my $root = abs_path(getcwd());
+die "j_kernel_vm: could not resolve the working directory\n" unless defined $root && length $root;
+my $rd = $opt{'remote_dir'};
 my $mode_flag = $opt{'mode'} eq 'smoke' ? '--run' : '--' . $opt{'mode'};
 my $timeout_flag = defined $opt{'timeout'} ? " --timeout $opt{'timeout'}" : '';
-my $ssh_opts = "-o BatchMode=yes -o ProxyJump=$opt{'host'} -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15";
 
 # The resolve command runs on the Proxmox host; `qm config` is root-only, and
 # the host user has passwordless sudo.
@@ -79,7 +100,7 @@ if (!defined $address || !length $address) {
 		$resolve_note = " (resolved by: $resolve_cmd)";
 	}
 	else {
-		my ($rc, $out, $err) = run_capture(20, qw(ssh -o BatchMode=yes), $opt{'host'}, "sudo -n /usr/sbin/qm config $opt{'vmid'}");
+		my ($rc, $out, $err) = run_capture(20, 'ssh', '-o', 'BatchMode=yes', $opt{'host'}, "sudo -n /usr/sbin/qm config $opt{'vmid'}");
 		die "j_kernel_vm: could not read VM $opt{'vmid'} from $opt{'host'}: " . ($err =~ /\S/ ? $err : "exit $rc") . "\n"
 			if $rc != 0 || !length $out;
 		if ($out =~ /^ipconfig0:\s*ip=([0-9.]+)\/\d+/m) {
@@ -87,35 +108,55 @@ if (!defined $address || !length $address) {
 		}
 		die "j_kernel_vm: VM $opt{'vmid'} on $opt{'host'} has no static ipconfig0 address (pass --address)\n"
 			unless defined $address && length $address;
+		die "j_kernel_vm: resolved address is not a plain address\n" unless valid_address($address);
 	}
 }
 
+my @ssh = (
+	'ssh', '-o', 'BatchMode=yes', '-o', "ProxyJump=$opt{'host'}",
+	'-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=15',
+);
+my $ssh_display = join(' ', @ssh);
 my $target = "$opt{'vmuser'}\@$address";
-my @sync_argv = (
-	'sh', '-c',
-	"tar -C '$root' --exclude=kernel/target -cf - kernel/Cargo.toml kernel/Cargo.lock kernel/crates scripts/j_kernel.pl"
-	. " | ssh $ssh_opts '$target' 'mkdir -p $opt{'remote_dir'} && tar -C $opt{'remote_dir'} -xf -'",
+
+my @tar = (
+	'tar', '-C', $root, '--exclude=kernel/target', '-cf', '-',
+	'kernel/Cargo.toml', 'kernel/Cargo.lock', 'kernel/crates', 'scripts/j_kernel.pl',
 );
-my $remote_cmd = "cd $opt{'remote_dir'} && export PATH=\$HOME/.cargo/bin:\$PATH"
-	. " CARGO_TARGET_DIR=\$HOME/$opt{'remote_dir'}/kernel/target"
+my $sink_cmd = "mkdir -p $rd && tar -C $rd -xf -";
+my $remote_cmd = "cd $rd && export PATH=\$HOME/.cargo/bin:\$PATH"
+	. " CARGO_TARGET_DIR=\$HOME/$rd/kernel/target"
 	. " && perl scripts/j_kernel.pl $mode_flag$timeout_flag";
-my @run_argv = (
-	'ssh', split(/ /, $ssh_opts), $target, $remote_cmd,
-);
 
 if ($opt{'dry_run'}) {
 	if ($resolve_note) { print "resolve:$resolve_note\n"; }
-	if ($opt{'sync'}) { print "sync: " . $sync_argv[2] . "\n"; }
-	print "run: ssh $ssh_opts '$target' \"$remote_cmd\"\n";
+	if ($opt{'sync'}) {
+		print "sync: tar -C '$root' --exclude=kernel/target -cf - kernel/Cargo.toml kernel/Cargo.lock kernel/crates scripts/j_kernel.pl"
+			. " | $ssh_display '$target' '$sink_cmd'\n";
+	}
+	print "run: $ssh_display '$target' \"$remote_cmd\"\n";
 	exit 0;
 }
 
 if ($opt{'sync'}) {
-	my $sync_rc = system(@sync_argv);
-	die "j_kernel_vm: sync to $target failed (exit " . ($sync_rc >> 8) . ")\n" if $sync_rc != 0;
+	my $ssh_pid = open(my $ssh_fh, '|-', @ssh, $target, $sink_cmd)
+		or die "j_kernel_vm: could not start ssh for sync: $!\n";
+	binmode($ssh_fh);
+	my $tar_pid = fork();
+	die "j_kernel_vm: could not fork tar: $!\n" unless defined $tar_pid;
+	if ($tar_pid == 0) {
+		open(STDOUT, '>&', $ssh_fh) or POSIX::_exit(127);
+		exec { $tar[0] } @tar or POSIX::_exit(127);
+	}
+	close $ssh_fh;
+	my $ssh_ok = ($? == 0);
+	waitpid($tar_pid, 0);
+	my $tar_ok = ($? == 0);
+	die "j_kernel_vm: sync to $target failed (tar=" . ($tar_ok ? 'ok' : 'failed')
+		. ", ssh=" . ($ssh_ok ? 'ok' : 'failed') . ")\n" unless $tar_ok && $ssh_ok;
 }
 
-my $run_rc = system(@run_argv);
+my $run_rc = system(@ssh, $target, $remote_cmd);
 exit($run_rc == 0 ? 0 : ($run_rc >> 8) || 1);
 
 sub run_capture {
@@ -156,7 +197,8 @@ j_kernel_vm.pl - run the J kernel QEMU tests in the ks5 test VM
 The runner resolves the VM's vmbr1 address from `qm config <vmid>`
 (ipconfig0), syncs kernel/Cargo.toml, kernel/Cargo.lock, kernel/crates and
 scripts/j_kernel.pl over ssh (ProxyJump <host>), then runs scripts/j_kernel.pl
-in the VM with its rustup toolchain.
+in the VM with its rustup toolchain. Names and addresses are validated
+strictly, and tar/ssh run list-form (no shell interpolation).
 
 USAGE
 	exit $code;
