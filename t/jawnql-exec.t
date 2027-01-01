@@ -146,6 +146,11 @@ like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_delete_with_bindings\(/
 like(slurp("$crate/src/store_write.rs"), qr/update_and_delete_predicates_bind_parameters/, 'the DML predicate binding test is pinned');
 like(slurp("$crate/src/planner.rs"), qr/in_table_lowers_as_subquery_and_checks_column_count/, 'the IN table execution/column-count test is pinned');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_in_table_as_subquery/, 'the IN table lowering test is pinned');
+like($lib, qr/Plan::Search \{/, 'FTS search plans are in the executor');
+like($lib, qr/fn table_fts_index\(/, 'the FTS5 scan index is built lazily over the table content rows');
+like(slurp("$crate/src/planner.rs"), qr/fn compile_search\(/, 'native FTS5 search compilation is pinned');
+like(slurp("$crate/src/planner.rs"), qr/fts_match_executes_over_the_native_scan_in_rowid_order/, 'the FTS MATCH execution test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn apply_where\(/, 'MATCH lowers to a Search plan node');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

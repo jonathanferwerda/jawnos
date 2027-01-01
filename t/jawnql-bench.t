@@ -32,6 +32,8 @@ my $cargo_toml = slurp("$crate/Cargo.toml");
 like($cargo_toml, qr/^name = "jawnql-bench"$/m, 'the crate manifest names jawnql-bench');
 like($cargo_toml, qr/jawnql-types = \{ path = "\.\.\/jawnql-types" \}/, 'bench depends on jawnql-types');
 like($lib, qr/pub const CRATE_NAME: &str = "jawnql-bench";/, 'crate name constant is public');
+like(slurp("$crate/src/bench.rs"), qr/fn load_fts_content\(/, 'FTS5 virtual tables load their content rows for the bench');
+like(slurp("$crate/src/sqlite.rs"), qr/pub rowids: Vec<i64>/, 'loaded tables carry their SQLite rowids');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

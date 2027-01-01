@@ -53,6 +53,7 @@ like(slurp("$crate/src/lowering.rs"), qr/fn lower_table_constraint\(/, 'DDL lowe
 like(slurp("$crate/src/lowering.rs"), qr/lowers_ddl_options_and_column_and_table_constraints/, 'the DDL constraint lowering test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/ddl_refuses_invalid_constraint_shapes_like_sqlite/, 'the SQLite refusal test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/renames_and_drops_columns_with_dependent_metadata/, 'the ALTER RENAME/DROP COLUMN lowering test is pinned');
+like(slurp("$crate/src/lowering.rs"), qr/lowers_fts_match_to_a_search_node/, 'the FTS5 MATCH lowering test is pinned');
 my $jawnql_doc = slurp("$root/docs/jawnql.md");
 like($jawnql_doc, qr/Slice 3 acceptance audit and closeout \(2026-12-30, job 00000942\)/, 'the slice 3 acceptance audit is recorded');
 like($jawnql_doc, qr/00000962/, 'the latency parity gap job is named');

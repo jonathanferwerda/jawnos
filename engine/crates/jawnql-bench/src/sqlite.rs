@@ -36,6 +36,9 @@ pub struct TableSchema {
     pub root_page: u32,
     pub columns: Vec<ColumnInfo>,
     pub virtual_table: bool,
+    /// The `CREATE ...` SQL from `sqlite_master` (FTS5 schema parsing reads
+    /// the module arguments / `content=` options from it).
+    pub sql: String,
 }
 
 /// One decoded SQLite cell (storage class preserved).
@@ -67,6 +70,8 @@ pub struct LoadedTable {
     pub name: String,
     pub columns: Vec<ColumnInfo>,
     pub rows: Vec<Vec<Value>>,
+    /// SQLite rowids of the loaded rows (1:1 with `rows`).
+    pub rowids: Vec<i64>,
 }
 
 /// A read-only SQLite database file.
@@ -497,6 +502,7 @@ impl SqliteReader {
                     root_page,
                     columns,
                     virtual_table,
+                    sql,
                 },
             );
         }
@@ -688,6 +694,7 @@ impl SqliteReader {
         schema: &TableSchema,
         keep: &[usize],
         out: &mut Vec<Vec<Value>>,
+        rowids: &mut Vec<i64>,
     ) -> Result<(), String> {
         if page_num == 0 {
             return Ok(());
@@ -712,6 +719,7 @@ impl SqliteReader {
                     let payload = self.read_payload(&page, page_num, pos, payload_size)?;
                     let cells = decode_record(&payload)?;
                     out.push(Self::projected_row(schema, keep, rowid as i64, &cells));
+                    rowids.push(rowid as i64);
                 }
             }
             0x05 => {
@@ -721,10 +729,10 @@ impl SqliteReader {
                     let cell_at = read_u16_be(&page, pointer_at).unwrap_or(0) as usize;
                     let child = read_u32_be(&page, cell_at)
                         .ok_or_else(|| format!("interior cell on page {page_num} is short"))?;
-                    self.walk_table_projected(child, schema, keep, out)?;
+                    self.walk_table_projected(child, schema, keep, out, rowids)?;
                 }
                 let rightmost = read_u32_be(&page, base + 8).unwrap_or(0);
-                self.walk_table_projected(rightmost, schema, keep, out)?;
+                self.walk_table_projected(rightmost, schema, keep, out, rowids)?;
             }
             other => {
                 return Err(format!(
@@ -765,11 +773,13 @@ impl SqliteReader {
             .map(|&index| schema.columns[index].clone())
             .collect();
         let mut out = Vec::new();
-        self.walk_table_projected(schema.root_page, &schema, &keep, &mut out)?;
+        let mut rowids = Vec::new();
+        self.walk_table_projected(schema.root_page, &schema, &keep, &mut out, &mut rowids)?;
         Ok(LoadedTable {
             name: schema.name,
             columns,
             rows: out,
+            rowids,
         })
     }
 }
@@ -960,6 +970,7 @@ mod tests {
                 vec![Value::Int(2), Value::Text("beta".to_string())],
             ]
         );
+        assert_eq!(loaded.rowids, vec![1, 2]);
     }
 
     #[test]

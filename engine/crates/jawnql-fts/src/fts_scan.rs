@@ -196,12 +196,9 @@ impl FtsScanIndex {
         if limit == 0 || self.rows.is_empty() {
             return Ok(Vec::new());
         }
-        let hits = self
-            .index
-            .search(query, self.rows.len())
+        let parsed = crate::parse_query(query)
             .map_err(|error| FtsScanError::Query(format!("{error}")))?;
-        let matched: std::collections::BTreeSet<DocId> =
-            hits.iter().map(|hit| hit.doc_id).collect();
+        let matched = self.index.matching_docs(&parsed);
         let out = self
             .rows
             .iter()

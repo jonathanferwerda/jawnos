@@ -878,6 +878,60 @@ fn run_writes(ops: usize) -> Result<Json, String> {
     }))
 }
 
+/// Load the content rows and rowids of one FTS5 virtual table: the
+/// `content=` table when the FTS5 schema names one (columns by name), else
+/// its `<name>_content` shadow table's `c0..cN-1` columns.
+fn load_fts_content(
+    reader: &mut SqliteReader,
+    schemas: &BTreeMap<String, crate::sqlite::TableSchema>,
+    fts: &jawnql_fts::fts_scan::Fts5Schema,
+) -> Result<(Vec<Vec<Value>>, Vec<i64>), String> {
+    if let Some(content_name) = &fts.content {
+        let canonical = find_schema_name(schemas, content_name)
+            .ok_or_else(|| format!("FTS5 content table {content_name} not found"))?;
+        let wanted: BTreeSet<String> = fts
+            .columns
+            .iter()
+            .map(|column| column.to_ascii_lowercase())
+            .collect();
+        let loaded = reader.load_table(&canonical, &wanted)?;
+        let mut positions = Vec::with_capacity(fts.columns.len());
+        for column in &fts.columns {
+            let pos = loaded
+                .columns
+                .iter()
+                .position(|c| c.name.eq_ignore_ascii_case(column))
+                .ok_or_else(|| {
+                    format!("FTS5 column {column} is missing from content table {canonical}")
+                })?;
+            positions.push(pos);
+        }
+        let rows = loaded
+            .rows
+            .iter()
+            .map(|row| positions.iter().map(|&pos| row[pos].clone()).collect())
+            .collect();
+        Ok((rows, loaded.rowids))
+    } else {
+        let shadow_name = fts.content_shadow_table();
+        let canonical = find_schema_name(schemas, &shadow_name)
+            .ok_or_else(|| format!("FTS5 shadow table {shadow_name} not found"))?;
+        let mut wanted: BTreeSet<String> = BTreeSet::new();
+        for index in 0..fts.columns.len() {
+            wanted.insert(format!("c{index}"));
+        }
+        let loaded = reader.load_table(&canonical, &wanted)?;
+        if loaded.columns.len() != fts.columns.len() {
+            return Err(format!(
+                "FTS5 shadow table {shadow_name} has {} column(s), expected {}",
+                loaded.columns.len(),
+                fts.columns.len()
+            ));
+        }
+        Ok((loaded.rows, loaded.rowids))
+    }
+}
+
 fn build_catalog(tables: &[Table], schemas: &BTreeMap<String, crate::sqlite::TableSchema>) -> Result<Catalog, String> {
     let mut catalog = Catalog::new();
     for table in tables {
@@ -970,6 +1024,30 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         };
         let schema = &schemas[&canonical];
         if schema.virtual_table || schema.root_page == 0 {
+            if schema.virtual_table {
+                if let Some(fts) = jawnql_fts::fts_scan::parse_fts5_schema(&schema.sql) {
+                    let (rows, rowids) = load_fts_content(&mut reader, &schemas, &fts)?;
+                    let column_refs: Vec<&str> = fts.columns.iter().map(|s| s.as_str()).collect();
+                    let table = Table::with_rowids(
+                        &fts.name,
+                        &column_refs,
+                        rows,
+                        rowids,
+                    )
+                    .map_err(|e| format!("executor table {}: {e}", fts.name))?;
+                    let index = tables.len();
+                    table_index.insert(canonical.to_ascii_lowercase(), index);
+                    loaded_summary.insert(
+                        fts.name.clone(),
+                        json!({
+                            "columns": table.columns.len(),
+                            "rows": table.rows.len(),
+                            "fts5": true,
+                        }),
+                    );
+                    tables.push(table);
+                }
+            }
             continue;
         }
         let wanted = wanted_columns_for(schema, words, table_all_columns.contains(requested));
@@ -1018,7 +1096,9 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         if let Some(table) = sql_from_table(&sql) {
             if let Some(canonical) = find_schema_name(&schemas, &table) {
                 let schema = &schemas[&canonical];
-                if schema.virtual_table || schema.root_page == 0 {
+                if (schema.virtual_table || schema.root_page == 0)
+                    && !table_index.contains_key(&canonical.to_ascii_lowercase())
+                {
                     pending_count += 1;
                     let reason = format!("table {canonical} is a virtual table/view; the engine scan path does not read it yet");
                     pending_gaps.push(json!({"query": name, "code": "VIRTUAL_TABLE", "message": reason}));
@@ -1435,6 +1515,7 @@ mod tests {
             name: "appointments".to_string(),
             root_page: 2,
             virtual_table: false,
+            sql: String::new(),
             columns: vec![
                 crate::sqlite::ColumnInfo {
                     name: "uuid".to_string(),

@@ -29,8 +29,8 @@ use jawnql_functions::Value;
 use jawnql_planner::catalog::Catalog;
 use jawnql_planner::{
     AggKind, BinOp as PlanBinOp, CompoundOp as PlanCompoundOp, Expr as PlanExpr,
-    JoinKind as PlanJoinKind, OrderKey as PlanOrderKey, Plan as PlanNode, TableConstraintDef,
-    UnOp as PlanUnOp,
+    JoinKind as PlanJoinKind, OrderKey as PlanOrderKey, Plan as PlanNode, SearchKind as PlanSearchKind,
+    TableConstraintDef, UnOp as PlanUnOp,
 };
 use jawnql_types::Value as PlanValue;
 
@@ -116,6 +116,7 @@ struct Scope<'a> {
 fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecError> {
     match plan {
         PlanNode::Scan { table, columns } => compile_scan(table, columns, ctx),
+        PlanNode::Search { input, kind, query } => compile_search(input, kind, query, ctx),
         PlanNode::Compound { op, left, right } => compile_compound(*op, left, right, ctx),
         PlanNode::IndexLookup {
             table,
@@ -317,6 +318,49 @@ fn project_scan(
             exprs,
         },
         columns: names,
+        computed: Vec::new(),
+        qualified: false,
+    })
+}
+
+/// Compile a native FTS5 search over a table scan into the executor's
+/// [`Plan::Search`]: the table's columns in order, plus the implicit rowid
+/// column appended when the query reads a rowid (so `SELECT rowid FROM
+/// <fts>` keeps the content rowid).
+fn compile_search(
+    input: &PlanNode,
+    kind: &PlanSearchKind,
+    query: &str,
+    ctx: &CompileCtx,
+) -> Result<CompiledNode, ExecError> {
+    if *kind != PlanSearchKind::Fts {
+        return Err(ExecError::UnsupportedPlan("vector search".to_string()));
+    }
+    let PlanNode::Scan { table, .. } = input else {
+        return Err(ExecError::UnsupportedPlan(
+            "search input is not a table scan".to_string(),
+        ));
+    };
+    let definition = ctx
+        .catalog
+        .table(table)
+        .ok_or_else(|| ExecError::UnknownTable(table.clone()))?;
+    let mut layout: Vec<Option<String>> = definition
+        .columns
+        .iter()
+        .map(|column| Some(column.name.clone()))
+        .collect();
+    let with_rowid = ctx.allow_rowid;
+    if with_rowid {
+        layout.push(Some(IMPLICIT_ROWID.to_string()));
+    }
+    Ok(CompiledNode {
+        plan: Plan::Search {
+            table: table.clone(),
+            query: query.to_string(),
+            with_rowid,
+        },
+        columns: layout,
         computed: Vec::new(),
         qualified: false,
     })
@@ -2595,6 +2639,51 @@ mod tests {
             ),
             vec![vec![t("amy"), Value::Int(50)], vec![t("cy"), Value::Int(9)]]
         );
+    }
+
+    #[test]
+    fn fts_match_executes_over_the_native_scan_in_rowid_order() {
+        let mut catalog = Catalog::new();
+        catalog
+            .create_table(PlanTableDef {
+                name: "notes_fts".to_string(),
+                columns: vec![
+                    PlanColumnDef {
+                        name: "text".to_string(),
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "app".to_string(),
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    },
+                ],
+            })
+            .unwrap();
+        let table = Table::with_rowids(
+            "notes_fts",
+            &["text", "app"],
+            vec![
+                vec![t("alpha beta"), t("notes")],
+                vec![t("gamma"), t("notes")],
+                vec![t("alpha delta"), t("notes")],
+            ],
+            vec![10, 20, 30],
+        )
+        .unwrap();
+        let rows = run_sql(
+            "select rowid from notes_fts where notes_fts match 'alpha'",
+            &catalog,
+            &[table.clone()],
+        );
+        assert_eq!(rows, vec![vec![Value::Int(10)], vec![Value::Int(30)]]);
+        let rows = run_sql(
+            "select text from notes_fts where notes_fts match 'alpha' limit 1",
+            &catalog,
+            &[table],
+        );
+        assert_eq!(rows, vec![vec![t("alpha beta")]]);
     }
 
     #[test]

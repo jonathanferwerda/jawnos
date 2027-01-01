@@ -1764,8 +1764,34 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   order, and `column_value` projects `rowid` or an indexed column. Crate tests
   pin the schema parser, scan/ranked order, phrase/AND/OR matching, refusal and
   the empty table (`cargo test -p jawnql-fts`: 52 passed); `t/jawnql-fts.t`
-  pins the module. The SQL lowering (`appointments_fts`/`chunk_fts` MATCH on
-  the bench) is the next increment.
+  pins the module.
+  **FTS5 virtual-table wiring (2026-12-31, job 00001047).**
+  `jawnql-planner/src/lowering.rs` lowers `SELECT ... FROM <fts> WHERE
+  <fts> MATCH '<literal>'` to `Plan::Search { kind: Fts, query }` with the
+  MATCH predicate becoming the search node (`apply_where`); an AND keeps its
+  other conjuncts as a Filter above it, while MATCH under OR/NOT or with a
+  non-literal query is refused (`PLAN_LOWER_UNSUPPORTED`). `jawnql-exec/src/planner.rs`
+  compiles `PlanNode::Search` to `Plan::Search { table, query, with_rowid }`
+  over the FTS table's content table and appends the content rowid when the
+  query reads a rowid; execution (`jawnql-exec/src/lib.rs`) builds a lazily
+  cached `FtsScanIndex` from the table's columns, rows and content rowids and
+  returns matching rows in rowid ascending order (`FtsScanIndex::scan` uses
+  `FtsIndex::matching_docs` for the row order, so no BM25 scoring runs for a
+  bare MATCH). `jawnql-bench` parses `CREATE VIRTUAL TABLE ... USING fts5` from
+  `sqlite_master.sql` (`TableSchema.sql`), loads the `content=` table or the
+  `<name>_content` shadow rows with their rowids (`LoadedTable.rowids`,
+  `Table::with_rowids`) as the executor's FTS table, and runs the FTS fixture
+  queries instead of marking them `VIRTUAL_TABLE` pending: `appointments_fts`
+  (house, `SELECT rowid ... MATCH ? LIMIT 10`) and `chunk_fts` (code_index and
+  memory_index, `SELECT id ... MATCH ? LIMIT 10`) return the same rows and
+  hashes as SQLite FTS5 on copies of the three live databases. Tests:
+  `lowers_fts_match_to_a_search_node` and
+  `fts_match_executes_over_the_native_scan_in_rowid_order` in the crates,
+  `t/jawnql-exec.t`, `t/jawnql-planner.t`, `t/jawnql-bench.t`. Follow-up:
+  FTS query latency is not yet at SQLite parity (measured 28 ms on
+  `appointments_fts` and 74 ms on `chunk_fts` in a debug build on the live
+  copies); the scorecard's generic `query_latency` gate now sees these ok
+  queries and needs a search-specific budget or an FTS exclusion.
   Remaining:
   native service FTS maintenance (the service/exec side that drives
   `FtsIndexSet`/`FtsChangeFeed` and the jawncode hook, jobs 00000783/00000723) and the

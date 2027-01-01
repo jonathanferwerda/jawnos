@@ -15,6 +15,7 @@ jawnql-types = { path = "../jawnql-types" }
 jawnql-functions = { path = "../jawnql-functions" }
 jawnql-cold = { path = "../jawnql-cold" }
 jawnql-planner = { path = "../jawnql-planner" }
+jawnql-fts = { path = "../jawnql-fts" }
 jawnql-storage = { path = "../jawnql-storage" }
 
 [dev-dependencies]

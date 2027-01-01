@@ -29,11 +29,13 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use jawnql_cold::ColdError;
 use jawnql_functions::{
     cast_value, cmp_values, eval_aggregate, eval_scalar, values_equal, FuncError, Value,
 };
+use jawnql_fts::fts_scan::{Fts5Schema, FtsScanIndex, FtsScanRow};
 use jawnql_storage::StorageError;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
@@ -81,6 +83,8 @@ pub enum ExecError {
     UnboundParameter(String),
     /// A subquery returned a different column count than the expression expects.
     SubselectColumns { expected: usize, found: usize },
+    /// An FTS5 native search failed or was refused (code delegated).
+    Search(String),
 }
 
 impl ExecError {
@@ -101,6 +105,7 @@ impl ExecError {
             ExecError::InvalidRow(_) => "EXEC_INVALID_ROW",
             ExecError::UnboundParameter(_) => "EXEC_UNBOUND_PARAMETER",
             ExecError::SubselectColumns { .. } => "EXEC_SUBSELECT_COLUMNS",
+            ExecError::Search(_) => "EXEC_SEARCH_ERROR",
         }
     }
 }
@@ -126,6 +131,7 @@ impl fmt::Display for ExecError {
                 "sub-select returns {} columns - expected {}",
                 found, expected
             ),
+            ExecError::Search(message) => write!(f, "search: {}", message),
         }
     }
 }
@@ -150,6 +156,13 @@ pub struct Table {
     /// executed read-only).
     pub seek_cache:
         std::sync::Mutex<std::collections::BTreeMap<usize, std::sync::Arc<Vec<(Value, usize)>>>>,
+    /// Content rowids when the rows came from a SQLite table whose rowids are
+    /// not the 1-based row index (an FTS5 table's content rows); `None` falls
+    /// back to the row index + 1.
+    pub rowids: Option<Vec<i64>>,
+    /// Lazily built FTS5 scan index for an FTS5 virtual table (built on the
+    /// first `Plan::Search` over the table); derived state like `seek_cache`.
+    pub fts_cache: std::sync::Mutex<Option<Arc<FtsScanIndex>>>,
 }
 
 impl Clone for Table {
@@ -159,6 +172,8 @@ impl Clone for Table {
             columns: self.columns.clone(),
             rows: self.rows.clone(),
             seek_cache: std::sync::Mutex::new(seek_cache_lock(self).clone()),
+            rowids: self.rowids.clone(),
+            fts_cache: std::sync::Mutex::new(None),
         }
     }
 }
@@ -192,7 +207,31 @@ impl Table {
             columns: columns.iter().map(|c| c.to_string()).collect(),
             rows,
             seek_cache: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+            rowids: None,
+            fts_cache: std::sync::Mutex::new(None),
         })
+    }
+
+    /// Build a table whose rows carry their SQLite content rowids (an
+    /// FTS5 virtual table's content rows, where the rowid is the FTS5
+    /// document id rather than the 1-based row index).
+    pub fn with_rowids(
+        name: &str,
+        columns: &[&str],
+        rows: Vec<Vec<Value>>,
+        rowids: Vec<i64>,
+    ) -> Result<Self, ExecError> {
+        if rowids.len() != rows.len() {
+            return Err(ExecError::RaggedTable(format!(
+                "table {} has {} rowid(s) for {} row(s)",
+                name,
+                rowids.len(),
+                rows.len()
+            )));
+        }
+        let mut built = Self::new(name, columns, rows)?;
+        built.rowids = Some(rowids);
+        Ok(built)
     }
 }
 
@@ -343,6 +382,18 @@ pub enum JoinType {
 pub enum Plan {
     /// Read a named table.
     Scan(String),
+    /// FTS5 native search over an FTS5 virtual table's content rows:
+    /// matching rows in rowid ascending scan order, optionally with the
+    /// content rowid appended as the last column.
+    Search {
+        /// Content table name (an executor table built from the FTS5
+        /// content rows).
+        table: String,
+        /// The FTS5 MATCH query.
+        query: String,
+        /// Append each matched row's content rowid as the last column.
+        with_rowid: bool,
+    },
     /// Compound SELECT (`left UNION [ALL] right`, INTERSECT, EXCEPT).
     Compound {
         op: CompoundOp,
@@ -2043,6 +2094,39 @@ fn execute_inner(
             ))
         }
         Plan::Values { rows, width } => Ok((rows.clone(), *width)),
+        Plan::Search {
+            table: name,
+            query,
+            with_rowid,
+        } => {
+            let table = find_table(tables, name)?;
+            let index = table_fts_index(table)?;
+            let hits = index
+                .scan(query, table.rows.len())
+                .map_err(|error| ExecError::Search(format!("{}: {}", error.code(), error)))?;
+            let rowid_to_index: BTreeMap<u64, usize> = match &table.rowids {
+                Some(rowids) => rowids
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, rowid)| (*rowid as u64, idx))
+                    .collect(),
+                None => (0..table.rows.len())
+                    .map(|idx| (idx as u64 + 1, idx))
+                    .collect(),
+            };
+            let mut out = Vec::with_capacity(hits.len());
+            for hit in hits {
+                let Some(&idx) = rowid_to_index.get(&hit.rowid) else {
+                    continue;
+                };
+                let mut row = table.rows[idx].clone();
+                if *with_rowid {
+                    row.push(Value::Int(hit.rowid as i64));
+                }
+                out.push(row);
+            }
+            Ok((out, table.columns.len() + usize::from(*with_rowid)))
+        }
         Plan::Rowid { input } => {
             let (rows, width) = execute_inner(input, tables, bindings, outer)?;
             let out = rows
@@ -2055,6 +2139,62 @@ fn execute_inner(
                 .collect();
             Ok((out, width + 1))
         }
+    }
+}
+
+/// Lock the lazily built FTS5 scan index cache of a table.
+fn fts_cache_lock(
+    table: &Table,
+) -> std::sync::MutexGuard<'_, Option<Arc<FtsScanIndex>>> {
+    table
+        .fts_cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The FTS5 scan index for an FTS5 virtual table's content rows, built once
+/// from the table's columns, rows and content rowids and cached on it.
+fn table_fts_index(table: &Table) -> Result<Arc<FtsScanIndex>, ExecError> {
+    if let Some(index) = fts_cache_lock(table).as_ref() {
+        return Ok(index.clone());
+    }
+    let schema = Fts5Schema {
+        name: table.name.clone(),
+        columns: table.columns.clone(),
+        content: None,
+        content_rowid: None,
+        tokenize: None,
+    };
+    let mut rows = Vec::with_capacity(table.rows.len());
+    for (idx, row) in table.rows.iter().enumerate() {
+        let rowid = match &table.rowids {
+            Some(rowids) => rowids.get(idx).copied().unwrap_or(idx as i64 + 1),
+            None => idx as i64 + 1,
+        };
+        rows.push(FtsScanRow {
+            rowid: rowid as u64,
+            values: row.iter().map(value_fts_text).collect(),
+        });
+    }
+    let index = FtsScanIndex::build(schema, rows)
+        .map_err(|error| ExecError::Search(format!("{}: {}", error.code(), error)))?;
+    let index = Arc::new(index);
+    let mut slot = fts_cache_lock(table);
+    if let Some(existing) = slot.as_ref() {
+        return Ok(existing.clone());
+    }
+    *slot = Some(index.clone());
+    Ok(index)
+}
+
+/// The text an FTS5 index sees for one column cell.
+fn value_fts_text(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::Int(n) => n.to_string(),
+        Value::Real(f) => format!("{f}"),
+        Value::Text(text) => text.clone(),
+        Value::Blob(bytes) => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
 

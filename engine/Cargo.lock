@@ -1617,6 +1617,7 @@ version = "0.1.0"
 dependencies = [
  "jawnql-codec",
  "jawnql-exec",
+ "jawnql-fts",
  "jawnql-functions",
  "jawnql-planner",
  "jawnql-sql-parser",
@@ -1689,6 +1690,7 @@ name = "jawnql-exec"
 version = "0.1.0"
 dependencies = [
  "jawnql-cold",
+ "jawnql-fts",
  "jawnql-functions",
  "jawnql-planner",
  "jawnql-sql-parser",

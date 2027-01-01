@@ -20,7 +20,7 @@ use jawnql_types::Value;
 use crate::{
     catalog::Catalog, AggKind, BinOp, ColumnConstraintMeta, ColumnDef, CompoundOp, Expr,
     ForeignKeyRefDef, GeneratedColumn, IndexDef, IndexKind, IndexedKeyDef, JoinKind, OrderKey,
-    Plan, TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp, ViewDef,
+    Plan, SearchKind, TableConstraintDef, TableDef, TableOptions, TableSchema, UnOp, ViewDef,
 };
 
 /// Why SQL AST lowering was refused.
@@ -586,7 +586,21 @@ fn lower_expr_ctx(
                 jawnql_sql_parser::LikeOp::Glob => BinOp::Glob,
                 jawnql_sql_parser::LikeOp::Regexp => BinOp::Regexp,
                 jawnql_sql_parser::LikeOp::Match => {
-                    return Err(unsupported("MATCH lowering"));
+                    if *negated {
+                        return Err(unsupported("negated MATCH"));
+                    }
+                    let query = match &**pattern {
+                        SqlExpr::Literal(SqlLiteral::String(text)) => text.clone(),
+                        _ => {
+                            return Err(unsupported(
+                                "MATCH needs a string literal query (bind the parameter first)",
+                            ))
+                        }
+                    };
+                    return Ok(Expr::Search {
+                        kind: SearchKind::Fts,
+                        query,
+                    });
                 }
             };
             let comparison = Expr::Binary {
@@ -1039,6 +1053,59 @@ fn push_source(
     source
 }
 
+/// Attach a WHERE predicate to the plan. An FTS5 `MATCH` lowers to
+/// `Expr::Search` and becomes a [`Plan::Search`] over the scanned table; an
+/// AND keeps its other conjuncts as a Filter above the search. A search under
+/// OR or NOT is refused rather than guessed.
+fn apply_where(plan: Plan, predicate: Expr) -> Result<Plan, LowerError> {
+    match predicate {
+        Expr::Search { kind, query } => Ok(Plan::Search {
+            input: Box::new(plan),
+            kind,
+            query,
+        }),
+        Expr::Binary {
+            op: BinOp::And,
+            left,
+            right,
+        } => {
+            if !contains_search(&left) && !contains_search(&right) {
+                return Ok(plan.filter(Expr::Binary {
+                    op: BinOp::And,
+                    left,
+                    right,
+                }));
+            }
+            let plan = apply_where(plan, *left)?;
+            apply_where(plan, *right)
+        }
+        other => {
+            if contains_search(&other) {
+                return Err(unsupported("MATCH inside a non-AND predicate"));
+            }
+            Ok(plan.filter(other))
+        }
+    }
+}
+
+/// True when the expression contains an FTS/vector search predicate.
+fn contains_search(expr: &Expr) -> bool {
+    match expr {
+        Expr::Search { .. } => true,
+        Expr::Binary { left, right, .. } => contains_search(left) || contains_search(right),
+        Expr::Unary { expr, .. } | Expr::Aggregate { expr, .. } => contains_search(expr),
+        Expr::PathExtract { doc, .. } => contains_search(doc),
+        Expr::Cast { expr, .. } => contains_search(expr),
+        Expr::Function { args, .. } => args.iter().any(contains_search),
+        Expr::Case {
+            when,
+            then,
+            otherwise,
+        } => contains_search(when) || contains_search(then) || contains_search(otherwise),
+        _ => false,
+    }
+}
+
 fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     if select.distinct {
         return Err(unsupported("DISTINCT SELECT"));
@@ -1111,7 +1178,8 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
         };
     }
     if let Some(predicate) = &select.where_clause {
-        plan = plan.filter(lower_expr_ctx(predicate, &sources, joined)?);
+        let lowered = lower_expr_ctx(predicate, &sources, joined)?;
+        plan = apply_where(plan, lowered)?;
     }
 
     let mut project = Vec::new();
@@ -1461,6 +1529,54 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn lowers_fts_match_to_a_search_node() {
+        let statement = parse_statement(
+            "select rowid from appointments_fts where appointments_fts match 'needle' limit 5",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Limit { input, .. } = plan else {
+            panic!("expected Limit, got {plan:?}");
+        };
+        let Plan::Project { input, .. } = *input else {
+            panic!("expected Project");
+        };
+        let Plan::Search { input, kind, query } = *input else {
+            panic!("expected Search, got {input:?}");
+        };
+        assert_eq!(kind, SearchKind::Fts);
+        assert_eq!(query, "needle");
+        assert!(
+            matches!(*input, Plan::Scan { ref table, .. } if table == "appointments_fts")
+        );
+
+        let and_statement = parse_statement(
+            r#"select id from chunk_fts where chunk_fts match '"new"' and id > 2"#,
+        )
+        .unwrap();
+        let and_plan = lower_statement(&and_statement).unwrap();
+        let Plan::Project { input, .. } = and_plan else {
+            panic!("expected Project");
+        };
+        let Plan::Filter { input, predicate } = *input else {
+            panic!("expected a Filter over the Search");
+        };
+        assert!(matches!(predicate, Expr::Binary { op: BinOp::Gt, .. }));
+        assert!(matches!(*input, Plan::Search { .. }));
+
+        let or_statement = parse_statement(
+            "select id from chunk_fts where chunk_fts match 'new' or id = 1",
+        )
+        .unwrap();
+        match lower_statement(&or_statement) {
+            Err(LowerError::Unsupported(message)) => {
+                assert!(message.contains("MATCH inside"), "{message}");
+            }
+            other => panic!("expected a MATCH refusal, got {other:?}"),
+        }
+    }
 
     #[test]
     fn lowers_select_filter_project_order_and_limit() {
