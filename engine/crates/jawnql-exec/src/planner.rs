@@ -915,8 +915,12 @@ fn expr_uses_rowid(expr: &PlanExpr) -> bool {
         PlanExpr::Cast { expr, .. } => expr_uses_rowid(expr),
         PlanExpr::Function { args, .. } => args.iter().any(expr_uses_rowid),
         PlanExpr::PathExtract { doc, .. } => expr_uses_rowid(doc),
-        PlanExpr::InSubquery { expr, .. } => expr_uses_rowid(expr),
-        PlanExpr::RowInSubquery { exprs, .. } => exprs.iter().any(expr_uses_rowid),
+        PlanExpr::InSubquery { expr, plan, .. } => {
+            expr_uses_rowid(expr) || plan_uses_rowid(plan)
+        }
+        PlanExpr::RowInSubquery { exprs, plan, .. } => {
+            exprs.iter().any(expr_uses_rowid) || plan_uses_rowid(plan)
+        }
         PlanExpr::Exists { plan } => plan_uses_rowid(plan),
         PlanExpr::ScalarSubquery(plan) => plan_uses_rowid(plan),
         PlanExpr::Literal(_) | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
@@ -1413,10 +1417,39 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
         PlanExpr::Column(name) => {
             match resolve_column_or_rowid(scope.columns, name) {
                 Ok(idx) => Ok(Expr::Column(idx)),
-                Err(ExecError::UnknownColumn(what)) => match resolve_outer_column(ctx, name) {
-                    Some(idx) => Ok(Expr::Outer(idx)),
-                    None => Err(ExecError::UnknownColumn(what)),
-                },
+                Err(ExecError::UnknownColumn(what)) => {
+                    // A qualified reference (`t.col`) lowered from this
+                    // query's own FROM source resolves only in this scope:
+                    // outer references lower to `OuterColumn`, so a missing
+                    // inner column is an error, never a same-named column
+                    // from an enclosing query (job 00001199).
+                    if let Some((_, suffix)) = name.split_once('.') {
+                        if is_rowid_name(name) {
+                            if let Some(idx) = scope
+                                .columns
+                                .iter()
+                                .position(|column| column.as_deref() == Some(IMPLICIT_ROWID))
+                            {
+                                return Ok(Expr::Column(idx));
+                            }
+                        }
+                        let mut matches = scope.columns.iter().enumerate().filter_map(|(idx, column)| {
+                            let column = column.as_deref()?;
+                            (base_name(column) == suffix).then_some(idx)
+                        });
+                        match (matches.next(), matches.next()) {
+                            (Some(idx), None) => return Ok(Expr::Column(idx)),
+                            (Some(_), Some(_)) => {
+                                return Err(ExecError::AmbiguousColumn(name.clone()))
+                            }
+                            _ => return Err(ExecError::UnknownColumn(name.clone())),
+                        }
+                    }
+                    match resolve_outer_column(ctx, name) {
+                        Some(idx) => Ok(Expr::Outer(idx)),
+                        None => Err(ExecError::UnknownColumn(what)),
+                    }
+                }
                 Err(other) => Err(other),
             }
         }
@@ -3124,6 +3157,103 @@ mod tests {
                 &tables
             ),
             vec![vec![t("amy"), Value::Int(50)], vec![t("cy"), Value::Int(9)]]
+        );
+    }
+
+    #[test]
+    fn correlated_not_exists_sees_outer_column_when_inner_table_has_same_name() {
+        // Job 00001199: the inner warehouse table carries its own `source_uuid`
+        // column, so `j.source_uuid` must resolve to the OUTER journal row,
+        // never suffix-match the inner column.
+        let mut catalog = Catalog::new();
+        ddl(
+            &mut catalog,
+            "create table journal (uuid VARCHAR(90), source_kind VARCHAR(25), source_uuid VARCHAR(60))",
+        );
+        ddl(
+            &mut catalog,
+            "create table warehouse (timestamp VARCHAR(255), item VARCHAR(500), uuid VARCHAR(500), source_uuid VARCHAR(255))",
+        );
+        let journal = Table::new(
+            "journal",
+            &["uuid", "source_kind", "source_uuid"],
+            vec![
+                vec![t("ju1"), t("money"), t("w1")],
+                vec![t("ju2"), t("money"), t("w2")],
+                vec![t("ju3"), t("transfer"), t("w3")],
+                vec![t("ju4"), t("money"), t("nope")],
+                vec![t("ju5"), t("other"), t("w1")],
+            ],
+        )
+        .unwrap();
+        let warehouse = Table::new(
+            "warehouse",
+            &["timestamp", "item", "uuid", "source_uuid"],
+            vec![
+                vec![t("1"), t("glass"), t("w1"), t("zzz")],
+                vec![t("2"), t("wood"), t("w2"), t("yyy")],
+                vec![t("3"), t("tin"), t("w3"), t("xxx")],
+            ],
+        )
+        .unwrap();
+        let tables = [journal, warehouse];
+        assert_eq!(
+            run_sql(
+                "select count(*) as n from journal j where (j.source_kind = 'money' and not exists (select 1 from warehouse w where w.uuid = j.source_uuid)) or (j.source_kind = 'transfer' and not exists (select 1 from warehouse w where w.uuid = j.source_uuid))",
+                &catalog,
+                &tables
+            ),
+            vec![vec![Value::Int(1)]]
+        );
+        assert_eq!(
+            run_sql(
+                "select count(*) as n from journal j where j.source_kind in ('money','transfer') and exists (select 1 from warehouse w where w.uuid = j.source_uuid)",
+                &catalog,
+                &tables
+            ),
+            vec![vec![Value::Int(3)]]
+        );
+        assert_eq!(
+            run_sql(
+                "select count(*) as n from journal j where j.source_kind in ('money','transfer') and j.source_uuid in (select w.uuid from warehouse w)",
+                &catalog,
+                &tables
+            ),
+            vec![vec![Value::Int(3)]]
+        );
+        // Extra inner-only filters still apply when the EXISTS probe answers
+        // the correlated equality from the indexed inner column.
+        assert_eq!(
+            run_sql(
+                "select count(*) as n from journal j where j.source_kind in ('money','transfer') and exists (select 1 from warehouse w where w.uuid = j.source_uuid and w.item <> 'tin')",
+                &catalog,
+                &tables
+            ),
+            vec![vec![Value::Int(2)]]
+        );
+        // A qualified inner reference to a column the inner table lacks must
+        // fail, never fall through to the outer table's same-named column.
+        let plan = plan_sql(
+            "select count(*) as n from journal j where exists (select 1 from warehouse w where w.source_kind = j.source_uuid)",
+        )
+        .unwrap();
+        assert_eq!(
+            compile_plan(&plan, &catalog).unwrap_err().code(),
+            "EXEC_UNKNOWN_COLUMN"
+        );
+    }
+
+    #[test]
+    fn rowid_reference_inside_in_subquery_resolves() {
+        let catalog = catalog();
+        let tables = [users(), orders()];
+        assert_eq!(
+            run_sql(
+                "select name from users where id in (select user_id from orders order by rowid limit 1) order by name",
+                &catalog,
+                &tables
+            ),
+            vec![vec![t("amy")]]
         );
     }
 

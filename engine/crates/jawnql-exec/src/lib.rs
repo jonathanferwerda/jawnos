@@ -26,9 +26,11 @@
 //! later, and the plan/expression semantics and their tests carry over
 //! unchanged.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use jawnql_cold::ColdError;
@@ -728,6 +730,130 @@ fn in_subquery_result(left: &Value, rows: &[Vec<Value>]) -> Result<Value, ExecEr
     }
 }
 
+/// Per-execution cache for subquery work that does not depend on the outer
+/// row: an uncorrelated subquery's rows are computed once instead of once per
+/// outer row (job 00001199). Correlated subqueries over a base-table filter
+/// are served by the scan seek path using the outer row's value.
+enum SubqueryCacheEntry {
+    /// Rows produced by an uncorrelated subquery plan.
+    Rows(Vec<Vec<Value>>),
+}
+
+thread_local! {
+    static SUBQUERY_CACHE: RefCell<Option<HashMap<(usize, u8), Rc<SubqueryCacheEntry>>>> =
+        const { RefCell::new(None) };
+}
+
+/// Installs a fresh subquery cache for one top-level execution and restores
+/// the previous one when execution ends.
+struct SubqueryCacheScope {
+    previous: Option<HashMap<(usize, u8), Rc<SubqueryCacheEntry>>>,
+}
+
+impl SubqueryCacheScope {
+    fn enter() -> Self {
+        let previous = SUBQUERY_CACHE.with(|cell| cell.borrow_mut().replace(HashMap::new()));
+        Self { previous }
+    }
+}
+
+impl Drop for SubqueryCacheScope {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        SUBQUERY_CACHE.with(|cell| {
+            *cell.borrow_mut() = previous;
+        });
+    }
+}
+
+fn cached_subquery<T>(
+    key: (usize, u8),
+    build: impl FnOnce() -> Result<SubqueryCacheEntry, ExecError>,
+    render: impl FnOnce(&SubqueryCacheEntry) -> Result<T, ExecError>,
+) -> Result<T, ExecError> {
+    let cached = SUBQUERY_CACHE.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .and_then(|map| map.get(&key))
+            .cloned()
+    });
+    let entry = match cached {
+        Some(entry) => entry,
+        None => {
+            let built = Rc::new(build()?);
+            SUBQUERY_CACHE.with(|cell| {
+                if let Some(map) = cell.borrow_mut().as_mut() {
+                    map.insert(key, built.clone());
+                }
+            });
+            built
+        }
+    };
+    render(&entry)
+}
+
+fn expr_uses_outer(expr: &Expr) -> bool {
+    match expr {
+        Expr::Literal(_) | Expr::Column(_) | Expr::Param(_) => false,
+        Expr::Outer(_) => true,
+        Expr::Binary(left, _, right) => expr_uses_outer(left) || expr_uses_outer(right),
+        Expr::Func(_, args) => args.iter().any(expr_uses_outer),
+        Expr::FtsSnippet { rowid, .. } => expr_uses_outer(rowid),
+        Expr::Case {
+            when,
+            then,
+            otherwise,
+        } => expr_uses_outer(when) || expr_uses_outer(then) || expr_uses_outer(otherwise),
+        Expr::IsNull(inner) | Expr::Not(inner) | Expr::BitNot(inner) | Expr::Cast(inner, _) => {
+            expr_uses_outer(inner)
+        }
+        Expr::Exists(plan) | Expr::ScalarSubquery(plan) => plan_uses_outer(plan),
+        Expr::InSubquery { expr, plan, .. } => expr_uses_outer(expr) || plan_uses_outer(plan),
+        Expr::RowInSubquery { exprs, plan, .. } => {
+            exprs.iter().any(expr_uses_outer) || plan_uses_outer(plan)
+        }
+    }
+}
+
+fn plan_uses_outer(plan: &Plan) -> bool {
+    match plan {
+        Plan::Scan(_) | Plan::Values { .. } => false,
+        Plan::Search { .. } => false,
+        Plan::Compound { left, right, .. } => plan_uses_outer(left) || plan_uses_outer(right),
+        Plan::Filter { input, predicate } => plan_uses_outer(input) || expr_uses_outer(predicate),
+        Plan::Project { input, exprs } => {
+            plan_uses_outer(input) || exprs.iter().any(expr_uses_outer)
+        }
+        Plan::Join { left, right, .. } => plan_uses_outer(left) || plan_uses_outer(right),
+        Plan::Aggregate { input, .. } => plan_uses_outer(input),
+        Plan::JoinLoop {
+            left,
+            right,
+            predicate,
+            ..
+        } => plan_uses_outer(left) || plan_uses_outer(right) || expr_uses_outer(predicate),
+        Plan::JsonEach { input, value, path } => {
+            plan_uses_outer(input)
+                || expr_uses_outer(value)
+                || path.as_ref().map(expr_uses_outer).unwrap_or(false)
+        }
+        Plan::AggregateRows {
+            input,
+            group_by,
+            aggregates,
+        } => {
+            plan_uses_outer(input)
+                || group_by.iter().any(expr_uses_outer)
+                || aggregates
+                    .iter()
+                    .any(|agg| agg.arg.as_ref().map(expr_uses_outer).unwrap_or(false))
+        }
+        Plan::Sort { input, .. } => plan_uses_outer(input),
+        Plan::Limit { input, .. } => plan_uses_outer(input),
+        Plan::Rowid { input } => plan_uses_outer(input),
+    }
+}
+
 pub(crate) fn eval_expr_ctx(
     expr: &Expr,
     row: &[Value],
@@ -751,49 +877,82 @@ pub(crate) fn eval_expr_ctx(
             for item in exprs {
                 left_values.push(eval_expr_ctx(item, row, tables, bindings, outer)?);
             }
-            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
-            let mut saw_null = false;
-            let mut matched = false;
-            for candidate in &rows {
-                let mut state = Some(true);
-                for (idx, left) in left_values.iter().enumerate() {
-                    let right = candidate.get(idx).cloned().unwrap_or(Value::Null);
-                    if left.is_null() || right.is_null() {
-                        state = None;
-                        break;
+            let render = |rows: &[Vec<Value>]| -> Value {
+                let mut saw_null = false;
+                let mut matched = false;
+                for candidate in rows {
+                    let mut state = Some(true);
+                    for (idx, left) in left_values.iter().enumerate() {
+                        let right = candidate.get(idx).cloned().unwrap_or(Value::Null);
+                        if left.is_null() || right.is_null() {
+                            state = None;
+                            break;
+                        }
+                        if !values_equal(left, &right) {
+                            state = Some(false);
+                            break;
+                        }
                     }
-                    if !values_equal(left, &right) {
-                        state = Some(false);
-                        break;
+                    match state {
+                        Some(true) => {
+                            matched = true;
+                            break;
+                        }
+                        None => saw_null = true,
+                        Some(false) => {}
                     }
                 }
-                match state {
-                    Some(true) => {
-                        matched = true;
-                        break;
+                let result = if matched {
+                    Value::Int(1)
+                } else if saw_null {
+                    Value::Null
+                } else {
+                    Value::Int(0)
+                };
+                if *negated {
+                    match result.truthy() {
+                        Some(true) => Value::Int(0),
+                        Some(false) => Value::Int(1),
+                        None => Value::Null,
                     }
-                    None => saw_null = true,
-                    Some(false) => {}
+                } else {
+                    result
                 }
-            }
-            let result = if matched {
-                Value::Int(1)
-            } else if saw_null {
-                Value::Null
-            } else {
-                Value::Int(0)
             };
-            if *negated {
-                Ok(match result.truthy() {
-                    Some(true) => Value::Int(0),
-                    Some(false) => Value::Int(1),
-                    None => Value::Null,
-                })
-            } else {
-                Ok(result)
+            if !plan_uses_outer(plan) {
+                let key = (plan.as_ref() as *const Plan as usize, 2u8);
+                return cached_subquery(
+                    key,
+                    || {
+                        execute_inner(plan, tables, bindings, None)
+                            .map(|(rows, _)| SubqueryCacheEntry::Rows(rows))
+                    },
+                    |entry| match entry {
+                        SubqueryCacheEntry::Rows(rows) => Ok(render(rows)),
+                        _ => Ok(Value::Null),
+                    },
+                );
             }
+            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
+            Ok(render(&rows))
         }
         Expr::Exists(plan) => {
+            if !plan_uses_outer(plan) {
+                let key = (plan.as_ref() as *const Plan as usize, 1u8);
+                return cached_subquery(
+                    key,
+                    || {
+                        execute_inner(plan, tables, bindings, None)
+                            .map(|(rows, _)| SubqueryCacheEntry::Rows(rows))
+                    },
+                    |entry| match entry {
+                        SubqueryCacheEntry::Rows(rows) => {
+                            Ok(Value::Int(u8::from(!rows.is_empty()) as i64))
+                        }
+                        _ => Ok(Value::Int(0)),
+                    },
+                );
+            }
             let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
             Ok(Value::Int(u8::from(!rows.is_empty()) as i64))
         }
@@ -803,25 +962,58 @@ pub(crate) fn eval_expr_ctx(
             negated,
         } => {
             let value = eval_expr_ctx(expr, row, tables, bindings, outer)?;
-            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
-            let result = in_subquery_result(&value, &rows)?;
-            if *negated {
-                Ok(match result.truthy() {
-                    Some(true) => Value::Int(0),
-                    Some(false) => Value::Int(1),
-                    None => Value::Null,
-                })
-            } else {
-                Ok(result)
+            let render = |rows: &[Vec<Value>]| -> Result<Value, ExecError> {
+                let result = in_subquery_result(&value, rows)?;
+                if *negated {
+                    Ok(match result.truthy() {
+                        Some(true) => Value::Int(0),
+                        Some(false) => Value::Int(1),
+                        None => Value::Null,
+                    })
+                } else {
+                    Ok(result)
+                }
+            };
+            if !plan_uses_outer(plan) {
+                let key = (plan.as_ref() as *const Plan as usize, 3u8);
+                return cached_subquery(
+                    key,
+                    || {
+                        execute_inner(plan, tables, bindings, None)
+                            .map(|(rows, _)| SubqueryCacheEntry::Rows(rows))
+                    },
+                    |entry| match entry {
+                        SubqueryCacheEntry::Rows(rows) => render(rows),
+                        _ => Ok(Value::Null),
+                    },
+                );
             }
+            let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
+            render(&rows)
         }
         Expr::ScalarSubquery(plan) => {
+            let first = |rows: &[Vec<Value>]| -> Value {
+                rows.first()
+                    .and_then(|row| row.first())
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            };
+            if !plan_uses_outer(plan) {
+                let key = (plan.as_ref() as *const Plan as usize, 4u8);
+                return cached_subquery(
+                    key,
+                    || {
+                        execute_inner(plan, tables, bindings, None)
+                            .map(|(rows, _)| SubqueryCacheEntry::Rows(rows))
+                    },
+                    |entry| match entry {
+                        SubqueryCacheEntry::Rows(rows) => Ok(first(rows)),
+                        _ => Ok(Value::Null),
+                    },
+                );
+            }
             let (rows, _) = execute_inner(plan, tables, bindings, Some(row))?;
-            Ok(rows
-                .first()
-                .and_then(|row| row.first())
-                .cloned()
-                .unwrap_or(Value::Null))
+            Ok(first(&rows))
         }
         Expr::Column(idx) => column(row, *idx),
         Expr::IsNull(inner) => Ok(Value::Int(u8::from(
@@ -1070,6 +1262,7 @@ fn execute_with_bindings(
     tables: &[Table],
     bindings: &Bindings,
 ) -> Result<Vec<Vec<Value>>, ExecError> {
+    let _cache = SubqueryCacheScope::enter();
     Ok(execute_inner(plan, tables, bindings, None)?.0)
 }
 
@@ -1131,11 +1324,18 @@ fn column_seek_index(
     Ok(index)
 }
 
-/// Collect the column-vs-literal comparisons in a predicate's AND tree,
-/// flipping the operator when the literal is on the left.
+/// One seekable comparison key: a literal value, or an index into the
+/// enclosing query's row for a correlated column-to-outer-column comparison.
+enum SeekKey<'a> {
+    Literal(&'a Value),
+    Outer(usize),
+}
+
+/// Collect the column-vs-literal and column-vs-outer-column comparisons in a
+/// predicate's AND tree, flipping the operator when the value is on the left.
 fn collect_seek_comparisons<'a>(
     predicate: &'a Expr,
-    out: &mut Vec<(usize, BinOp, &'a Value)>,
+    out: &mut Vec<(usize, BinOp, SeekKey<'a>)>,
 ) {
     match predicate {
         Expr::Binary(left, BinOp::And, right) => {
@@ -1151,8 +1351,18 @@ fn collect_seek_comparisons<'a>(
                 other => *other,
             };
             match (left.as_ref(), right.as_ref()) {
-                (Expr::Column(idx), Expr::Literal(value)) => out.push((*idx, *op, value)),
-                (Expr::Literal(value), Expr::Column(idx)) => out.push((*idx, flipped, value)),
+                (Expr::Column(idx), Expr::Literal(value)) => {
+                    out.push((*idx, *op, SeekKey::Literal(value)))
+                }
+                (Expr::Literal(value), Expr::Column(idx)) => {
+                    out.push((*idx, flipped, SeekKey::Literal(value)))
+                }
+                (Expr::Column(idx), Expr::Outer(index)) => {
+                    out.push((*idx, *op, SeekKey::Outer(*index)))
+                }
+                (Expr::Outer(index), Expr::Column(idx)) => {
+                    out.push((*idx, flipped, SeekKey::Outer(*index)))
+                }
                 _ => {}
             }
         }
@@ -1174,13 +1384,14 @@ fn seek_subset(
     table: &Table,
     predicate: Option<&Expr>,
     ordered: bool,
+    outer: Option<&[Value]>,
 ) -> Result<Option<Vec<usize>>, ExecError> {
     let Some(predicate) = predicate else {
         return Ok(None);
     };
-    let mut comparisons: Vec<(usize, BinOp, &Value)> = Vec::new();
+    let mut comparisons: Vec<(usize, BinOp, SeekKey<'_>)> = Vec::new();
     collect_seek_comparisons(predicate, &mut comparisons);
-    let Some((col, op, literal)) = comparisons
+    let Some((col, op, key)) = comparisons
         .iter()
         .find(|(_, op, _)| *op == BinOp::Eq)
         .or_else(|| {
@@ -1191,7 +1402,19 @@ fn seek_subset(
     else {
         return Ok(None);
     };
-    let (col, op, literal) = (*col, *op, *literal);
+    let (col, op, key) = (*col, *op, key);
+    let owned: Value;
+    let literal: &Value = match key {
+        SeekKey::Literal(value) => value,
+        SeekKey::Outer(index) => match outer.and_then(|row| row.get(*index)) {
+            Some(value) => {
+                owned = value.clone();
+                &owned
+            }
+            // A missing or NULL outer operand makes the comparison never true.
+            None => return Ok(Some(Vec::new())),
+        },
+    };
     if literal.is_null() {
         // No comparison against NULL is ever true, so an AND containing
         // this comparison matches no rows at all.
@@ -1373,7 +1596,7 @@ fn materialize_borrowed(
                 return Ok(None);
             };
             let table = find_table(tables, name)?;
-            let candidates = seek_subset(table, Some(predicate), true)?;
+            let candidates = seek_subset(table, Some(predicate), true, outer)?;
             let mut out = Vec::new();
             match candidates {
                 Some(idxs) => {
@@ -1399,7 +1622,7 @@ fn materialize_borrowed(
                 return Ok(None);
             };
             let table = find_table(tables, name)?;
-            let candidates = seek_subset(table, predicate, true)?;
+            let candidates = seek_subset(table, predicate, true, outer)?;
             let mut out = Vec::new();
             match candidates {
                 Some(idxs) => {
@@ -1512,7 +1735,7 @@ fn topn_row_indexes(
     // Seek first when the predicate has a seekable comparison: the heap
     // only ever sees candidate rows, and its result order does not
     // depend on scan order (ties break on the row index itself).
-    let candidates = seek_subset(table, predicate, false)?;
+    let candidates = seek_subset(table, predicate, false, outer)?;
     {
         let mut consider = |idx: usize, row: &[Value]| -> Result<(), ExecError> {
             if let Some(predicate) = predicate {
@@ -1798,7 +2021,7 @@ fn execute_inner(
         Plan::Filter { input, predicate } => {
             if let Plan::Scan(name) = input.as_ref() {
                 let table = find_table(tables, name)?;
-                let candidates = seek_subset(table, Some(predicate), true)?;
+                let candidates = seek_subset(table, Some(predicate), true, outer)?;
                 let mut out = Vec::new();
                 match candidates {
                     Some(idxs) => {
@@ -1838,7 +2061,7 @@ fn execute_inner(
         Plan::Project { input, exprs } => {
             if let Some((name, predicate)) = scan_filter(input) {
                 let table = find_table(tables, name)?;
-                let candidates = seek_subset(table, predicate, true)?;
+                let candidates = seek_subset(table, predicate, true, outer)?;
                 let mut out = Vec::new();
                 let mut visit = |row: &[Value], out: &mut Vec<Vec<Value>>| -> Result<(), ExecError> {
                     if let Some(predicate) = predicate {
@@ -2014,7 +2237,7 @@ fn execute_inner(
                                 && matches!(&spec.arg, Some(Expr::Literal(v)) if !v.is_null()))
                     })
                     .collect();
-                let candidates = seek_subset(table, predicate, !group_by.is_empty())?;
+                let candidates = seek_subset(table, predicate, !group_by.is_empty(), outer)?;
                 if group_by.is_empty() && is_count_star.iter().all(|is_star| *is_star) {
                     let out = vec![vec![Value::Int(whole_scan_count(
                         table,
@@ -2067,7 +2290,7 @@ fn execute_inner(
                 let funcs: Vec<String> = aggregates.iter().map(|spec| spec.func.clone()).collect();
                 let is_count_star: Vec<bool> =
                     aggregates.iter().map(|spec| spec.column.is_none()).collect();
-                let candidates = seek_subset(table, predicate, !group_by.is_empty())?;
+                let candidates = seek_subset(table, predicate, !group_by.is_empty(), outer)?;
                 if group_by.is_empty() && is_count_star.iter().all(|is_star| *is_star) {
                     let out = vec![vec![Value::Int(whole_scan_count(
                         table,
@@ -2281,7 +2504,7 @@ fn execute_inner(
                     }
                     if let Some((name, predicate)) = scan_filter(inner) {
                         let table = find_table(tables, name)?;
-                        let candidates = seek_subset(table, predicate, true)?;
+                        let candidates = seek_subset(table, predicate, true, outer)?;
                         let mut out = Vec::new();
                         let mut skipped = 0usize;
                         match candidates {
@@ -2335,7 +2558,7 @@ fn execute_inner(
                 Plan::Filter { input: inner, predicate } => {
                     if let Plan::Scan(name) = inner.as_ref() {
                         let table = find_table(tables, name)?;
-                        let candidates = seek_subset(table, Some(predicate), true)?;
+                        let candidates = seek_subset(table, Some(predicate), true, outer)?;
                         let mut out = Vec::new();
                         let mut skipped = 0usize;
                         match candidates {

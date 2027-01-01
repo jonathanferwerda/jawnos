@@ -2828,6 +2828,25 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   row-value IN subquery and join/aggregate/DML parameter tests), pinned by
   `t/jawnql-exec.t`. Remainder: UPDATE/DELETE predicate bindings at apply time
   and `IN table_name` (closed by the next increment).
+  - **Qualified inner references, subquery caching and seek-backed correlated
+    EXISTS (2027-01-01, job 00001199).** A qualified column that names an inner
+    FROM source keeps its qualifier in the lowered plan (`table.col`) and the
+    executor planner resolves it only inside the current scope: a column the
+    inner table lacks is `EXEC_UNKNOWN_COLUMN` instead of silently
+    suffix-matching a same-named column of an enclosing query (that fallback
+    made a correlated `NOT EXISTS` over `warehouse.uuid` read the outer
+    `journal.uuid` and report every row as missing). Unqualified names still
+    fall back to the outer scope. `expr_uses_rowid` now inspects the plan inside
+    `IN` and row-value subqueries too, so `order by rowid` works there. The
+    executor caches an uncorrelated subquery's rows for one top-level execution
+    (`SubqueryCacheScope`) instead of recomputing them per outer row, and the
+    scan seek path (`seek_subset`) accepts the enclosing row's value for
+    `col = outer.col` predicates (`SeekKey::Outer`) through the table's cached
+    sorted column index, so a correlated `EXISTS`/`NOT EXISTS` over a base-table
+    filter is a binary search per outer row rather than an inner-table rescan.
+    Tests `correlated_not_exists_sees_outer_column_when_inner_table_has_same_name`
+    and `rowid_reference_inside_in_subquery_resolves`, pinned by
+    `t/jawnql-exec.t`.
   **Slice 4 DML predicate bindings and IN table increment (2026-12-30, job 00000976).**
   `apply_update_with_bindings` / `apply_delete_with_bindings` (and the direct
   `update_table_with_bindings` / `delete_from_table_with_bindings`) evaluate a

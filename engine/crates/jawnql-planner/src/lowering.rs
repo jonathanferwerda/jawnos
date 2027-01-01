@@ -547,11 +547,12 @@ fn lower_expr_ctx(
                     .iter()
                     .find(|s| &s.alias == qualifier || &s.table == qualifier)
                 {
-                    if joined {
-                        Ok(Expr::Column(format!("{}.{}", source.prefix, name)))
-                    } else {
-                        Ok(Expr::Column(name.clone()))
-                    }
+                    // A qualified reference to an inner FROM source keeps its
+                    // qualifier in the plan (`table.col`) so the executor
+                    // resolves it in this query's own scope and never lets a
+                    // missing inner column fall through to an enclosing
+                    // query's same-named column (job 00001199).
+                    Ok(Expr::Column(format!("{}.{}", source.prefix, name)))
                 } else {
                     Ok(Expr::OuterColumn(format!("{qualifier}.{name}")))
                 }
