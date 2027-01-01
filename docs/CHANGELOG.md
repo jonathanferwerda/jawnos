@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8526 - feat(j-kernel): ks5 test VM runner scripts/j_kernel_vm.pl
 - v0.1.8525 - feat(j-kernel): J slice 1 follow-up - SMP after UP (local APIC, INIT/SIPI AP trampoline, per-CPU GDT/TSS and scheduler)
 - v0.1.8524 - fix(jawnql): correlated IN/NOT EXISTS qualifier resolution and per-execution subquery caching
 - v0.1.8523 - Design 3D viewport: local clipping, dispose, resize/rAF, geometry view cache

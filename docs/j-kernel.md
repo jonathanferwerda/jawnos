@@ -177,6 +177,36 @@ implementation is Slice 9 below; the kernel scheduler in Slice 1 uses the same n
   shrink it.
 - The note is architectural; estimates in section 1 are order-of-magnitude, not commitments.
 
+## Test runner VM on ks5
+
+<a id="test-vm"></a>
+
+The kernel's QEMU selftests also run in a dedicated, disposable Debian VM on the ks5
+Proxmox host: VM 104, `j-kernel-test` (Debian 13 cloud image, 4 vCPU with nested KVM via
+`cpu: host`, 8 GB RAM, 32 GB disk on `local-zfs`, q35 + OVMF, a static address on
+`vmbr1`, cloud-init user `jawn` with the dev key). The VM carries `qemu-system-x86`,
+`ovmf` (`/usr/share/ovmf/OVMF.fd`), `mtools`/`dosfstools`, git/perl/build-essential and
+a rustup stable toolchain with the `x86_64-unknown-uefi` target; `jawn` is in the `kvm`
+group. Smoke run 2027-01-01: 8/8 selftests passed (`J: selftest done passed=8 failed=0`).
+Treat the VM as disposable: it is for kernel testing while the kernel work proceeds; the
+real JawnOS image build comes later.
+
+From dev, `scripts/j_kernel_vm.pl` resolves the VM's address from the host's
+`qm config 104` (`ipconfig0`), syncs `kernel/Cargo.toml`, `kernel/Cargo.lock`,
+`kernel/crates` and `scripts/j_kernel.pl` to the VM over ssh (`ProxyJump ks5`), and runs
+`j_kernel.pl` there with the VM's toolchain:
+
+```sh
+perl scripts/j_kernel_vm.pl --selftest
+perl scripts/j_kernel_vm.pl --run --timeout 30
+perl scripts/j_kernel_vm.pl --dry-run
+```
+
+`--dry-run` prints the planned resolve/sync/run commands without connecting; `--no-sync`
+runs against the VM's existing copy; `--address` skips the `qm config` resolution. The
+same QEMU runs also pass in about ten seconds on dev; the VM is for isolation and the
+four-core/nested-KVM work (SMP, later virtio and display tests).
+
 ## 8. Build slices
 
 The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 0 and 1 are
