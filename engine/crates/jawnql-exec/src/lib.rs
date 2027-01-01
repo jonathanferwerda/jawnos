@@ -1946,8 +1946,14 @@ fn execute_inner(
                     },
                     None => "$".to_string(),
                 };
-                let each = jawnql_functions::json_doc::json_each_sql(&doc, &path_text)
-                    .map_err(ExecError::Function)?;
+                let each = match jawnql_functions::json_doc::json_each_sql(&doc, &path_text) {
+                    Ok(rows) => rows,
+                    // A lateral json_each over a malformed JSON value contributes
+                    // no rows (the house views guard with json_valid in WHERE,
+                    // which sits above this node).
+                    Err(jawnql_functions::FuncError::InvalidJson(_)) => continue,
+                    Err(error) => return Err(ExecError::Function(error)),
+                };
                 for (index, entry) in each.into_iter().enumerate() {
                     let mut joined = row.clone();
                     joined.push(jawnql_functions::json_doc::doc_to_sql(&entry.key));

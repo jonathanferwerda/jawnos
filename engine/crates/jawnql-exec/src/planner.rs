@@ -2624,6 +2624,52 @@ mod tests {
     }
 
     #[test]
+    fn steps_daily_view_runs_json_each_cross_join_and_group_by() {
+        let mut catalog = Catalog::new();
+        ddl(
+            &mut catalog,
+            "CREATE TABLE appointments (uuid TEXT, app TEXT, pos TEXT, timestamp INTEGER, stop_timestamp INTEGER, measures TEXT)",
+        );
+        ddl(
+            &mut catalog,
+            "CREATE VIEW steps_daily AS SELECT date(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) / 1000, 'unixepoch', 'localtime') AS day, sum(cast(json_extract(j.value, '$.steps') as integer)) AS steps, count(*) AS readings, max(cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer)) AS last_ts FROM appointments a, json_each(a.measures) j WHERE a.measures is not null and length(a.measures) > 2 and json_valid(a.measures) and cast(coalesce(json_extract(j.value, '$.timestamp'), json_extract(j.value, '$.ts'), a.timestamp) as integer) between 946684800000 and 4102444800000 and json_extract(j.value, '$.steps') is not null GROUP BY day",
+        );
+        let appointments = Table::new(
+            "appointments",
+            &["uuid", "app", "pos", "timestamp", "stop_timestamp", "measures"],
+            vec![
+                vec![
+                    t("a1"),
+                    t("health"),
+                    t("idea"),
+                    Value::Int(1_700_000_000_000),
+                    Value::Null,
+                    t("[{\"steps\":10,\"timestamp\":1700000000000},{\"steps\":5,\"timestamp\":1700086400000}]"),
+                ],
+                vec![
+                    t("a2"),
+                    t("health"),
+                    t("idea"),
+                    Value::Int(1_700_000_000_000),
+                    Value::Null,
+                    t("{bad"),
+                ],
+                vec![
+                    t("a3"),
+                    t("health"),
+                    t("idea"),
+                    Value::Int(1_700_000_000_000),
+                    Value::Null,
+                    t("[]"),
+                ],
+            ],
+        )
+        .unwrap();
+        let rows = run_sql("select count(*) from steps_daily", &catalog, &[appointments]);
+        assert_eq!(rows, vec![vec![Value::Int(2)]]);
+    }
+
+    #[test]
     fn cte_lowers_and_executes_with_column_aliases() {
         let catalog = catalog();
         let rows = run_sql(
