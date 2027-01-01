@@ -16,8 +16,9 @@ use strict;
 use warnings;
 use Cwd ();
 use FindBin qw($Bin);
+use lib "$FindBin::Bin/../lib";
 use File::Copy qw(copy);
-use Mojo::SQLite;
+use JawnOS::DB;
 use Crypt::Simple;
 use JSON::PP ();
 use File::Path qw(make_path);
@@ -164,8 +165,9 @@ make_path("$ENV{HOME}/.president") unless -d "$ENV{HOME}/.president";
 # the CLI is built without FTS5 on some distributions, while the SQLite the app
 # links (and this script already uses for the factory rows) has it. Each command
 # is idempotent DDL; the split matches t/748 and the migration.
-my $sql = Mojo::SQLite->new('sqlite:' . $tmp);
-my $db  = $sql->db;
+my $adapter = JawnOS::DB->new(dbfile => $tmp);
+my $sql = $adapter->sqlite;
+my $db  = $adapter;
 my $schema = do {
 	open(my $sf, '<', 'database/schema.sql') or die "schema.sql: $!\n";
 	local $/;
@@ -211,6 +213,7 @@ foreach my $dev ( qw/computer mobile server/ ) {
 $db->query('PRAGMA wal_checkpoint(TRUNCATE)');
 undef $db;
 undef $sql;
+undef $adapter;
 
 my $temp = $tmp . '.1.db';
 copy($tmp, $temp) or die "seed copy: $!\n";

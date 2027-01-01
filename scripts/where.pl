@@ -46,6 +46,7 @@ use warnings;
 use Cwd qw(abs_path getcwd);
 use File::Find qw(find);
 use FindBin ();
+use lib "$FindBin::Bin/../lib";
 use Getopt::Long qw(GetOptionsFromArray);
 use JSON::PP ();
 use POSIX qw(strftime);
@@ -1741,11 +1742,9 @@ sub where_log {
 	my $db = $ENV{'JAWNOS_WHERE_DB'} || "$root/database/jawnos.db";
 	return 0 unless -f $db;
 	my $ok = eval {
-		require DBI;
-		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-			RaiseError => 0, PrintError => 0, AutoCommit => 1,
-			sqlite_busy_timeout => 2000,
-		}) or die "connect\n";
+		require JawnOS::DB;
+		my $dbh = JawnOS::DB->new(dbfile => $db)->dbh or die "connect\n";
+		$dbh->do('PRAGMA busy_timeout = 2000');
 		my $now    = time() * 1000;
 		my $minute = strftime('%Y-%m-%d %H:%M', localtime);
 		my $uuid   = sprintf('%d-%d-%d', time, $$, int(rand(1_000_000)));
@@ -1911,11 +1910,9 @@ sub report_feedback {
 		return 0;
 	}
 	my $ok = eval {
-		require DBI;
-		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-			RaiseError => 0, PrintError => 0, AutoCommit => 1,
-			sqlite_busy_timeout => 2000,
-		}) or die "connect\n";
+		require JawnOS::DB;
+		my $dbh = JawnOS::DB->new(dbfile => $db)->dbh or die "connect\n";
+		$dbh->do('PRAGMA busy_timeout = 2000');
 		my $now    = time() * 1000;
 		my $minute = strftime('%Y-%m-%d %H:%M', localtime);
 		my $since  = strftime('%Y-%m-%d %H:%M', localtime(time - 6 * 3600));

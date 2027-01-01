@@ -37,7 +37,7 @@ use Mojolicious::Lite;
 use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
 use JSON::PP ();
-use Mojo::SQLite;
+use JawnOS::DB;
 use File::Slurp qw(read_file write_file);
 use File::Path qw(make_path);
 use File::Copy qw(copy);
@@ -256,8 +256,9 @@ sub make_database {
 		}
 	}
 
-	my $sql = Mojo::SQLite->new('sqlite:' . $working);
-	my $db  = $sql->db;
+	my $adapter = JawnOS::DB->new(dbfile => $working);
+	my $sql = $adapter->sqlite;
+	my $db  = $adapter;
 	$db->query('PRAGMA journal_mode=WAL');
 	$db->query('PRAGMA synchronous=NORMAL');
 
@@ -344,6 +345,7 @@ sub make_database {
 	$db->query('PRAGMA wal_checkpoint(TRUNCATE)');
 	undef $db;
 	undef $sql;
+	undef $adapter;
 
 	# the live database is written straight out - no gate pick-a-database step -
 	# and a copy is sealed beside it exactly the way the app expects. The copy is
@@ -362,10 +364,11 @@ sub make_database {
 	my $probe = '';
 	my $probe_ok = 0;
 	{
-		require DBI;
+		require JawnOS::DB;
 		my $dbh = eval {
-			DBI->connect("dbi:SQLite:dbname=$live_db", '', '',
-				{ RaiseError => 1, PrintError => 0, ReadOnly => 1 });
+			my $h = JawnOS::DB->new(dbfile => $live_db)->dbh;
+			$h->do('PRAGMA query_only = 1');
+			$h;
 		};
 		if ($dbh) {
 			my $count = eval { $dbh->selectrow_array('select count(*) from sync_jobs') };

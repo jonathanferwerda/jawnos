@@ -30,6 +30,7 @@ use strict;
 use warnings;
 use utf8;
 use FindBin;
+use lib "$FindBin::Bin/../lib";
 use Getopt::Long qw(GetOptions);
 use Digest::MD5 qw(md5_hex);
 use JSON::PP ();
@@ -219,13 +220,12 @@ sub house_config_for {
 	my ($device) = @_;
 	my $db_path = defined $opt_db && length $opt_db ? $opt_db : 'database/jawnos.db';
 	return undef unless -f $db_path;
-	return undef unless eval { require DBI; 1 };
-	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$db_path", '', '', {
-			RaiseError => 0, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 2000,
-		});
-	};
+	return undef unless eval { require JawnOS::DB; 1 };
+	my $dbh = eval { JawnOS::DB->new(dbfile => $db_path)->dbh };
 	return undef unless $dbh;
+	$dbh->{RaiseError} = 0;
+	$dbh->{PrintError} = 0;
+	$dbh->do('PRAGMA busy_timeout = 2000');
 	my $rows = eval {
 		$dbh->selectall_arrayref(
 			"select value from settings where app = '__president' and setting = 'accessibility'"

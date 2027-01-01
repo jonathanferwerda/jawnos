@@ -276,7 +276,9 @@ which reads a house CA off the filesystem and dials the candidate's TLS port for
 real. On a checkout that has `server/house-ca.pem`, with a live peer on the
 tailnet, it verified a certificate and returned the TLS port - the two failures
 the ledger recorded. The file stubs it now, and `t/187-house-ca.t` owns the
-certificate side against a listener it starts itself.
+certificate side against a listener it starts itself. Its roster block copies
+`lib/JawnOS/DB.pm` into the temp tree with `scripts/house_ca.pl`, because the
+script opens `remote_machines` through the JawnOS::DB adapter.
 
 `t/75` cannot fail by assertion (it ends in `done_testing`), so a run with no
 `not ok` had a child that stopped before its plan - and the fork engine lost the

@@ -35,6 +35,8 @@ use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 use POSIX qw(strftime);
 use Socket qw(inet_aton inet_ntoa);
+use FindBin;
+use lib "$FindBin::Bin/../lib";
 
 my $PRESENCE_PORT = 45552;
 my $DEFAULT_PORT  = 45545;
@@ -443,15 +445,9 @@ sub load_config($path) {
 
 sub open_db($path) {
 	die "database not found: $path\n" unless defined $path && -f $path;
-	require DBI;
-	my %attr = (RaiseError => 1, PrintError => 0, AutoCommit => 1, ReadOnly => 1);
-	my $dbh = eval { DBI->connect("dbi:SQLite:dbname=$path", '', '', \%attr) };
-	if (!$dbh) {
-		# A live WAL database can refuse a purely read-only handle when the
-		# directory is not writable. Query-only is the guard on this path.
-		$attr{'ReadOnly'} = 0;
-		$dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', \%attr);
-	}
+	require JawnOS::DB;
+	my $dbh = eval { JawnOS::DB->new(dbfile => $path)->dbh };
+	die "cannot open the database: $path: " . ($@ || 'unknown error') . "\n" unless $dbh;
 	$dbh->do('PRAGMA query_only = 1');
 	$dbh->sqlite_busy_timeout(2000) if $dbh->can('sqlite_busy_timeout');
 	return $dbh;

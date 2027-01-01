@@ -347,9 +347,9 @@ sub cmd_peer {
 	usage() unless $all || length $host;
 	fail('the CA is not initialised; run init first') unless ca_ready();
 	fail("no database at $db") unless -f $db;
-	require DBI;
-	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 })
-		or fail("cannot open $db");
+	require JawnOS::DB;
+	my $dbh = eval { JawnOS::DB->new(dbfile => $db)->dbh };
+	fail("cannot open $db") unless $dbh;
 	my $rows = $all
 		? $dbh->selectall_arrayref('select * from remote_machines', { Slice => {} })
 		: $dbh->selectall_arrayref('select * from remote_machines where lower(hostname) = lower(?)', { Slice => {} }, $host);

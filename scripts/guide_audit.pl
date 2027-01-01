@@ -26,6 +26,7 @@
 use strict;
 use warnings;
 use FindBin;
+use lib "$FindBin::Bin/../lib";
 use File::Spec ();
 use POSIX qw(strftime tzset);
 use Time::Local qw(timegm timelocal);
@@ -1180,11 +1181,8 @@ sub _guide_audit_db_marker_set {
 	my ($path, $when) = @_;
 	return 0 unless defined $path && length $path
 		&& defined $when && !ref $when && "$when" =~ /^\d+$/ && $when > 0;
-	require DBI;
-	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$path", '', '',
-			{ RaiseError => 1, PrintError => 0 });
-	};
+	require JawnOS::DB;
+	my $dbh = eval { JawnOS::DB->new(dbfile => $path)->dbh };
 	return 0 unless $dbh;
 	my $ok = eval {
 		my $has = $dbh->selectall_arrayref("select name from pragma_table_info('settings')", { Slice => {} });
@@ -1218,11 +1216,8 @@ sub _guide_audit_db_marker_set {
 sub _guide_audit_db_mark {
 	my ($path, $uuid, $state, $note) = @_;
 	return 0 unless defined $path && length $path && defined $uuid && length $uuid;
-	require DBI;
-	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$path", '', '',
-			{ RaiseError => 1, PrintError => 0 });
-	};
+	require JawnOS::DB;
+	my $dbh = eval { JawnOS::DB->new(dbfile => $path)->dbh };
 	return 0 unless $dbh;
 	my $cols = eval { $dbh->selectall_arrayref('pragma table_info(guide_turn)', { Slice => {} }) } || [];
 	my %has = map { $_->{'name'} => 1 } grep { ref $_ eq 'HASH' } @{$cols};
@@ -1264,15 +1259,8 @@ sub _guide_audit_db_mark {
 
 sub _guide_audit_db_rows {
 	my ($path, $sql, @bind) = @_;
-	require DBI;
-	my $dbh = eval {
-		DBI->connect("dbi:SQLite:uri=file:$path?mode=ro", '', '',
-			{ RaiseError => 1, PrintError => 0 });
-	};
-	$dbh ||= eval {
-		DBI->connect("dbi:SQLite:dbname=$path", '', '',
-			{ RaiseError => 1, PrintError => 0 });
-	};
+	require JawnOS::DB;
+	my $dbh = eval { JawnOS::DB->new(dbfile => $path)->dbh };
 	return undef unless $dbh;
 	eval { $dbh->do('PRAGMA query_only=ON') };
 	my $rows = eval { $dbh->selectall_arrayref($sql, { Slice => {} }, @bind) };

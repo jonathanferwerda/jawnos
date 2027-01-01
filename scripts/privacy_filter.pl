@@ -22,6 +22,7 @@ use warnings;
 use utf8;
 
 use FindBin ();
+use lib "$FindBin::Bin/../lib";
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 use Encode qw(decode encode);
@@ -63,11 +64,12 @@ sub house_privacy_raw {
 	my ($db) = @_;
 	return undef unless defined $db && length $db && -f $db;
 	eval {
-		require DBI;
-		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-			RaiseError => 0, PrintError => 0, ReadOnly => 1,
-		});
+		require JawnOS::DB;
+		my $dbh = eval { JawnOS::DB->new(dbfile => $db)->dbh };
 		return undef unless $dbh;
+		$dbh->{RaiseError} = 0;
+		$dbh->{PrintError} = 0;
+		$dbh->do('PRAGMA query_only = 1');
 		my $val;
 		for my $q (
 			'select value from settings where app = ? and setting = ? and device = ? order by timestamp desc, id desc limit 1',
@@ -241,10 +243,8 @@ sub run_sql {
 	$max_rows = 1 if $max_rows < 1;
 	$max_rows = 1000 if $max_rows > 1000;
 	my $dbh = eval {
-		require DBI;
-		DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-			RaiseError => 1, PrintError => 0, ReadOnly => 1,
-		});
+		require JawnOS::DB;
+		JawnOS::DB->new(dbfile => $db)->dbh;
 	};
 	fail('could not open the database read-only: ' . ($@ || 'unknown error')) unless $dbh;
 	eval { $dbh->do('PRAGMA query_only = ON') };

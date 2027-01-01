@@ -54,7 +54,8 @@
 use strict;
 use warnings;
 use FindBin;
-use DBI;
+use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 require Mojo::JSON;
 
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
@@ -158,9 +159,9 @@ sub make_verified_backup {
 	}
 	chmod 0600, $backup;
 	my $copy = eval {
-		DBI->connect("dbi:SQLite:dbname=$backup", '', '', {
-			RaiseError => 1, PrintError => 0, sqlite_busy_timeout => 30000,
-		});
+		my $h = JawnOS::DB->new(dbfile => $backup)->dbh;
+		$h->do('PRAGMA busy_timeout = 30000');
+		$h;
 	};
 	unless ($copy) {
 		unlink $backup if -e $backup;
@@ -201,9 +202,9 @@ sub run_vacuum {
 		return system($tool, $db_path, 'VACUUM') == 0 ? 1 : 0;
 	}
 	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$db_path", '', '', {
-			RaiseError => 1, PrintError => 0, sqlite_busy_timeout => 30000,
-		});
+		my $h = JawnOS::DB->new(dbfile => $db_path)->dbh;
+		$h->do('PRAGMA busy_timeout = 30000');
+		$h;
 	};
 	return 0 unless $dbh;
 	my $ok = eval { $dbh->do('VACUUM'); 1 } ? 1 : 0;
@@ -327,9 +328,7 @@ sub main {
 		return 1;
 	}
 	my $dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$opt{'db'}", '', '', {
-			RaiseError => 1, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 30000,
-		});
+		JawnOS::DB->new(dbfile => $opt{'db'})->dbh;
 	};
 	unless ($dbh) {
 		print STDERR 'notifications_retention: cannot open ' . $opt{'db'} . ': ' . ($@ || 'unknown error') . "\n";

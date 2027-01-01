@@ -147,6 +147,8 @@ SKIP: {
 	my $tmp = tempdir(CLEANUP => 1);
 	make_path("$tmp/scripts");
 	copy("$root/scripts/house_ca.pl", "$tmp/scripts/house_ca.pl") or die $!;
+	make_path("$tmp/lib/JawnOS");
+	copy("$root/lib/JawnOS/DB.pm", "$tmp/lib/JawnOS/DB.pm") or die $!;
 	`cd '$tmp' && $perl scripts/house_ca.pl init >/dev/null 2>&1`;
 
 	my $db = "$tmp/jawnos.db";

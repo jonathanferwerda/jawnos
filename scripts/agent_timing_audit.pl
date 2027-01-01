@@ -35,8 +35,9 @@ binmode(STDOUT, ':encoding(UTF-8)');
 binmode(STDERR, ':encoding(UTF-8)');
 
 use Cwd qw(abs_path);
-use DBI;
 use FindBin ();
+use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 use POSIX qw(strftime);
@@ -394,11 +395,13 @@ sub open_index {
 	my $label = defined $path ? $path : '';
 	return { available => 0, path => $label, note => 'index not found' }
 		unless length $label && -f $label;
-	my $dbh = DBI->connect("dbi:SQLite:dbname=$label", '', '', {
-		RaiseError => 0, PrintError => 0, ReadOnly => 1, sqlite_busy_timeout => 2000,
-	});
+	my $dbh = eval { JawnOS::DB->new(dbfile => $label)->dbh };
 	return { available => 0, path => $label, note => 'could not open the index database' }
 		unless $dbh;
+	$dbh->{RaiseError} = 0;
+	$dbh->{PrintError} = 0;
+	$dbh->do('PRAGMA query_only = 1');
+	$dbh->do('PRAGMA busy_timeout = 2000');
 	my $have = eval {
 		$dbh->selectrow_array("select count(*) from sqlite_master where type = 'table' and name = 'chunk'");
 	};
@@ -623,13 +626,15 @@ sub spend_summary {
 	return { available => 0, models => {}, note => 'database not found' }
 		unless defined $path && length $path && -f $path;
 	$out{'path'} = $path;
-	my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
-		RaiseError => 0, PrintError => 0, ReadOnly => 1, sqlite_busy_timeout => 2000,
-	});
+	my $dbh = eval { JawnOS::DB->new(dbfile => $path)->dbh };
 	unless ($dbh) {
 		$out{'note'} = 'could not open the database';
 		return \%out;
 	}
+	$dbh->{RaiseError} = 0;
+	$dbh->{PrintError} = 0;
+	$dbh->do('PRAGMA query_only = 1');
+	$dbh->do('PRAGMA busy_timeout = 2000');
 	my $cols = eval { $dbh->selectall_arrayref('PRAGMA table_info(ai_spend)') } || [];
 	my %col = map { $_->[1] => 1 } grep { ref $_ eq 'ARRAY' && @$_ > 1 } @$cols;
 	unless (keys %col) {

@@ -22,8 +22,9 @@ use strict;
 use warnings;
 
 use Cwd qw(abs_path);
-use DBI;
 use FindBin ();
+use lib "$FindBin::Bin/../lib";
+use JawnOS::DB;
 use Getopt::Long qw(GetOptions);
 use IPC::Open3 qw(open3);
 use JSON::PP ();
@@ -70,11 +71,12 @@ my ($semantic_calls, $semantic_matches) = (0, 0);
 my (@misses, @wrong, @leads);
 
 if (-f $db) {
-	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
-		RaiseError => 0, PrintError => 0, ReadOnly => 1,
-		sqlite_busy_timeout => 2000,
-	});
+	my $dbh = eval { JawnOS::DB->new(dbfile => $db)->dbh };
 	if ($dbh) {
+		$dbh->{RaiseError} = 0;
+		$dbh->{PrintError} = 0;
+		$dbh->do('PRAGMA query_only = 1');
+		$dbh->do('PRAGMA busy_timeout = 2000');
 		my $row = eval {
 			$dbh->selectrow_arrayref(
 				'select count(*),'

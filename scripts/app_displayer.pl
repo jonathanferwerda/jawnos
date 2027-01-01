@@ -9,7 +9,6 @@ use Mojolicious::Lite -signatures;
 use File::Slurp;
 use Mojo::JSON qw(decode_json encode_json);
 use SQL::Abstract;
-use Mojo::SQLite;
 use Data::Dumper;
 use URI::Encode qw(uri_encode uri_decode);
 use Mojo::Util qw(secure_compare);

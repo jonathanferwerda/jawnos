@@ -23,6 +23,7 @@ use warnings;
 binmode(STDOUT, ':encoding(UTF-8)');
 binmode(STDERR, ':encoding(UTF-8)');
 use FindBin;
+use lib "$FindBin::Bin/../lib";
 use JSON::PP ();
 use Time::Local qw(timelocal);
 
@@ -631,15 +632,8 @@ sub guide_completion_print {
 # the audit still cannot write.
 sub _open_readonly {
 	my ($path) = @_;
-	my $dbh = eval {
-		DBI->connect("dbi:SQLite:uri=file:$path?mode=ro", '', '',
-			{ RaiseError => 1, PrintError => 0 });
-	};
-	return $dbh if $dbh;
-	$dbh = eval {
-		DBI->connect("dbi:SQLite:dbname=$path", '', '',
-			{ RaiseError => 1, PrintError => 0 });
-	};
+	require JawnOS::DB;
+	my $dbh = eval { JawnOS::DB->new(dbfile => $path)->dbh };
 	if ($dbh) {
 		eval { $dbh->do('PRAGMA query_only=ON') };
 	}
@@ -734,7 +728,7 @@ USAGE
 		return 0;
 	}
 
-	require DBI;
+	require JawnOS::DB;
 	my $db_path = $opt{'db'};
 	unless (defined $db_path && length $db_path && -e $db_path) {
 		print STDERR "guide completion audit: no database at " . ($db_path || '(unknown path)') . "\n";

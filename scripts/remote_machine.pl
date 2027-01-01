@@ -52,9 +52,10 @@ BEGIN {
 use Cwd qw(abs_path);
 use File::Basename qw(dirname);
 use FindBin ();
+use lib "$FindBin::Bin/../lib";
 use Getopt::Long qw(GetOptionsFromArray);
 use JSON::PP ();
-use DBI ();
+use JawnOS::DB ();
 
 my $JSON = JSON::PP->new->canonical(1);
 
@@ -187,7 +188,7 @@ sub normalize_row {
 sub load_rows {
 	my ($db) = @_;
 	my $handle = eval {
-		DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 })
+		JawnOS::DB->new(dbfile => $db)->dbh;
 	};
 	fail('cannot open database: ' . ($@ // 'unknown error')) unless $handle;
 	my $rows = eval {

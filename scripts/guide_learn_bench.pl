@@ -31,6 +31,7 @@ use strict;
 use warnings;
 
 use FindBin;
+use lib "$FindBin::Bin/../lib";
 use Getopt::Long qw(GetOptions);
 use Time::HiRes qw(time);
 use File::Path qw(make_path);
@@ -943,13 +944,11 @@ sub guide_learn_load_live {
 	$path = "$FindBin::Bin/../database/jawnos.db" unless defined $path && length $path;
 	return { error => "no database at $path", rows => [], volume => { total => 0, acting => 0, labelled => 0 } }
 		unless -e $path;
-	require DBI;
-	my $dsn = "dbi:SQLite:uri=file:$path?mode=ro";
-	my $dbh = eval {
-		DBI->connect($dsn, '', '', { RaiseError => 1, PrintError => 0, sqlite_unicode => 1 });
-	};
+	require JawnOS::DB;
+	my $dbh = eval { JawnOS::DB->new(dbfile => $path)->dbh };
 	return { error => "cannot open $path read-only: $@", rows => [], volume => { total => 0, acting => 0, labelled => 0 } }
 		unless $dbh;
+	$dbh->do('PRAGMA query_only = 1');
 	# A fixture table may predate the shadow path column; a table that cannot hold
 	# a shadow row needs no filter for one.
 	my $has_path = 0;

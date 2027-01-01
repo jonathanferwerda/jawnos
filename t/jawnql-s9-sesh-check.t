@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl scripts/cache_clean.pl scripts/cards_spread_files.pl scripts/model_duplicates.pl scripts/notifications_dedupe.pl scripts/relational_sc_clean.pl scripts/settings_orphans.pl scripts/coding_tools_audit.pl scripts/coding_transcript_migrate.pl scripts/signatorial_audit.pl scripts/settings_image_files.pl scripts/thumbs_hidden.pl scripts/find_fts_backfill.pl scripts/media_digest_backfill.pl scripts/ledger_retention.pl scripts/power_log_retention.pl scripts/jawn_utility_audit.pl
+# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl scripts/cache_clean.pl scripts/cards_spread_files.pl scripts/model_duplicates.pl scripts/notifications_dedupe.pl scripts/relational_sc_clean.pl scripts/settings_orphans.pl scripts/coding_tools_audit.pl scripts/coding_transcript_migrate.pl scripts/signatorial_audit.pl scripts/settings_image_files.pl scripts/thumbs_hidden.pl scripts/find_fts_backfill.pl scripts/media_digest_backfill.pl scripts/ledger_retention.pl scripts/power_log_retention.pl scripts/jawn_utility_audit.pl scripts/house_ca.pl scripts/remote_machine.pl scripts/offline_check.pl scripts/privacy_filter.pl scripts/where_audit.pl scripts/accessibility_linux.pl scripts/agent_timing_audit.pl scripts/guide_completion_audit.pl scripts/guide_learn_bench.pl scripts/settings_prune.pl scripts/notifications_retention.pl scripts/factory_seed.pl scripts/jawnos_setup.pl scripts/guide_audit.pl scripts/where.pl scripts/app_displayer.pl
 # covers:    jawnql S9 (job 00000954 remainder, 00001036): sesh_check.pm and the
 #            remaining direct Mojo::SQLite callers (manager_configure5, Backup,
 #            Doctor, Records2, Manager/Part17) open and probe their SQLite
@@ -139,6 +139,55 @@ for my $entry (@migrated_dbi_scripts_batch2) {
 	like($src, qr/^use JawnOS::DB;/m, "$rel imports the adapter");
 	my $open = () = $src =~ /$re/g;
 	is($open, $count, $label);
+}
+
+my @migrated_dbi_scripts_batch3 = (
+	[ 'scripts/house_ca.pl', qr/JawnOS::DB->new\(dbfile => \$db\)/, 1,
+		'house_ca opens the database through the adapter' ],
+	[ 'scripts/remote_machine.pl', qr/JawnOS::DB->new\(dbfile => \$db\)/, 1,
+		'remote_machine opens the database through the adapter' ],
+	[ 'scripts/offline_check.pl', qr/JawnOS::DB->new\(dbfile => \$path\)/, 1,
+		'offline_check opens the database through the adapter' ],
+	[ 'scripts/privacy_filter.pl', qr/JawnOS::DB->new\(dbfile => \$db\)/, 2,
+		'privacy_filter opens both raw and SQL databases through the adapter' ],
+	[ 'scripts/where_audit.pl', qr/JawnOS::DB->new\(dbfile => \$db\)/, 1,
+		'where_audit opens the ledger database through the adapter' ],
+	[ 'scripts/accessibility_linux.pl', qr/JawnOS::DB->new\(dbfile => \$db_path\)/, 1,
+		'accessibility_linux opens the house database through the adapter' ],
+	[ 'scripts/agent_timing_audit.pl', qr/JawnOS::DB->new\(dbfile => \$(?:label|path)\)/, 2,
+		'agent_timing_audit opens the index and spend databases through the adapter' ],
+	[ 'scripts/guide_completion_audit.pl', qr/JawnOS::DB->new\(dbfile => \$path\)/, 1,
+		'guide_completion_audit opens the database through the adapter' ],
+	[ 'scripts/guide_learn_bench.pl', qr/JawnOS::DB->new\(dbfile => \$path\)/, 1,
+		'guide_learn_bench opens the live ledger through the adapter' ],
+	[ 'scripts/settings_prune.pl', qr/JawnOS::DB->new\(dbfile => \$database\)/, 1,
+		'settings_prune opens the --db database through the adapter' ],
+	[ 'scripts/notifications_retention.pl', qr/JawnOS::DB->new\(dbfile => \$(?:backup|db_path|opt\{'db'\})\)/, 3,
+		'notifications_retention opens the main, backup and vacuum databases through the adapter' ],
+	[ 'scripts/factory_seed.pl', qr/JawnOS::DB->new\(dbfile => \$tmp\)/, 1,
+		'factory_seed opens the seed database through the adapter' ],
+	[ 'scripts/jawnos_setup.pl', qr/JawnOS::DB->new\(dbfile => \$(?:working|live_db)\)/, 2,
+		'jawnos_setup opens the working and live databases through the adapter' ],
+	[ 'scripts/guide_audit.pl', qr/JawnOS::DB->new\(dbfile => \$path\)/, 3,
+		'guide_audit opens its marker, mark and read databases through the adapter' ],
+	[ 'scripts/where.pl', qr/JawnOS::DB->new\(dbfile => \$db\)/, 2,
+		'where opens the ledger and feedback databases through the adapter' ],
+);
+
+for my $entry (@migrated_dbi_scripts_batch3) {
+	my ($rel, $re, $count, $label) = @$entry;
+	my $src = slurp_src($rel);
+	unlike($src, qr/DBI->connect/, "$rel opens no DBI connection directly");
+	unlike($src, qr/require DBI\b/, "$rel never requires DBI");
+	unlike($src, qr/^use DBI;/m, "$rel does not import DBI");
+	like($src, qr/use JawnOS::DB(?:\s*\(\))?;|require JawnOS::DB;/, "$rel loads the adapter");
+	my $open = () = $src =~ /$re/g;
+	is($open, $count, $label);
+}
+
+{
+	my $src = slurp_src('scripts/app_displayer.pl');
+	unlike($src, qr/^use Mojo::SQLite;/m, 'app_displayer does not import Mojo::SQLite');
 }
 
 subtest 'JawnOS::DB adapter surface used by the migrated callers' => sub {
