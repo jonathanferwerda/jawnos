@@ -41,6 +41,8 @@ use Mojo::UserAgent;
 use Mojo::URL;
 use Mojo::Server::Daemon;
 use Mojo::JSON qw(decode_json encode_json);
+use Mojo::Util qw(secure_compare);
+use Digest::SHA qw(hmac_sha256_hex);
 use IO::Socket::INET;
 use JawnOS::Platform::Ports ();
 
@@ -95,7 +97,8 @@ sub _log {
 }
 
 sub _txt { my ($ws, $h) = @_; $ws->send({ text   => encode_json($h) }); }
-sub _bin { my ($ws, $ch, $d) = @_; $ws->send({ binary => pack('N', $ch) . $d }); }
+sub _frame_bin { my ($ch, $d) = @_; return pack('N', $ch) . $d; }
+sub _bin { my ($ws, $ch, $d) = @_; $ws->send({ binary => _frame_bin($ch, $d) }); }
 
 # ---------------------------------------------------------------------------
 # Heartbeat freshness
@@ -147,6 +150,316 @@ sub alive_age {
 }
 
 # ---------------------------------------------------------------------------
+# VPN engine transport (docs/home-vpn-engine.md §7, job 00001315)
+# ---------------------------------------------------------------------------
+# The house VPN (kernel/crates/j-vpn packets) rides this same signed
+# websocket relay as a second channel kind beside forwarded TCP:
+#   * binary frames on a reserved channel-id space (high bits 0xF) carry one
+#     opaque j-vpn packet each, bounded to VPN_MAX_FRAME_BYTES (j_vpn's
+#     MAX_DATA_PACKET_LEN 1660, which covers the 1506-byte handshake packet);
+#   * JSON control frames named vpn_* exchange open/close, UDP hole-punch
+#     candidates (offer/answer) and pings, each signed with HMAC-SHA256 over
+#     the canonical frame using the session's vpn_key - a standard primitive
+#     named by algorithm id in the frame, no own cipher;
+#   * VPN frames are accepted only on an authenticated roster session
+#     (authenticated + roster set by the caller after the signed handshake /
+#     peer_verify). An unauthenticated or guest/non-roster session is refused
+#     and never gets a VPN channel - and no DNS is relayed at all (owner
+#     decision: guests get NO DNS).
+#   * raw TCP forwarding (channel ids 1..) is unchanged.
+our $VPN_CHANNEL_BASE      = 0xF0000000;
+our $VPN_CHANNEL_MASK      = 0xF0000000;
+our $VPN_MAX_CHANNELS      = 8;
+our $VPN_MAX_FRAME_BYTES   = 1660;
+our $VPN_MAX_CANDIDATES    = 8;
+our $VPN_RATE_PER_SEC      = 500;
+our $VPN_RATE_BURST        = 200;
+our $VPN_FRAME_ALG         = 'hmac-sha256';
+our $VPN_DIRECT_PROBE_MS   = 5000;
+our $VPN_DIRECT_TIMEOUT_MS = 15000;
+our $VPN_REPROBE_MS        = 30000;
+
+# Whether a binary 4-byte channel id belongs to the VPN datagram kind rather
+# than a forwarded TCP channel.
+sub vpn_channel_id {
+  my ($ch) = @_;
+  return defined $ch && ($ch > 0) && (($ch & $VPN_CHANNEL_MASK) == $VPN_CHANNEL_BASE) ? 1 : 0;
+}
+
+# Canonical byte string a VPN control frame's HMAC covers: sorted key=value
+# lines without the signature field (nested values JSON-encoded).
+sub vpn_control_canonical {
+  my ($m) = @_;
+  my @parts;
+  for my $k (sort keys %{$m}) {
+    next if $k eq 'sig';
+    my $v = $m->{$k};
+    my $s = ref($v) ? encode_json($v) : (defined $v ? "$v" : '');
+    push @parts, "$k=$s";
+  }
+  return join("\n", @parts);
+}
+
+sub vpn_control_frame {
+  my ($key, $op, %fields) = @_;
+  die "vpn_control_frame: need a session key\n" unless defined $key && length $key;
+  die "vpn_control_frame: bad op\n" unless defined $op && $op =~ /\Avpn_[a-z0-9_]{1,40}\z/;
+  my %m = (%fields, op => $op, alg => $VPN_FRAME_ALG, v => 1);
+  delete $m{'sig'};
+  $m{'sig'} = hmac_sha256_hex(vpn_control_canonical(\%m), $key);
+  return encode_json(\%m);
+}
+
+sub vpn_control_parse {
+  my ($key, $json) = @_;
+  return { ok => 0, error => 'oversize' } if !defined $json || length($json) > 4096;
+  my $m = eval { decode_json($json) };
+  return { ok => 0, error => 'bad_json' } unless ref $m eq 'HASH';
+  my $op = $m->{'op'};
+  return { ok => 0, error => 'unknown_op' } unless defined $op && $op =~ /\Avpn_[a-z0-9_]+\z/;
+  return { ok => 0, error => 'unsigned' } unless defined $m->{'sig'} && length $m->{'sig'};
+  return { ok => 0, error => 'bad_alg' } unless defined $m->{'alg'} && $m->{'alg'} eq $VPN_FRAME_ALG;
+  return { ok => 0, error => 'no_key' } unless defined $key && length $key;
+  my $want = hmac_sha256_hex(vpn_control_canonical($m), $key);
+  return { ok => 0, error => 'bad_signature' } unless secure_compare($want, $m->{'sig'});
+  return { ok => 1, op => $op, fields => $m };
+}
+
+# One opaque j-vpn packet on VPN channel `sub` (1..VPN_MAX_CHANNELS) as a
+# binary relay frame (4-byte channel id + datagram).
+sub vpn_datagram_frame {
+  my ($sub, $datagram) = @_;
+  die "vpn_datagram_frame: bad channel\n" unless defined $sub && $sub =~ /\A[1-9]\d*\z/ && $sub <= $VPN_MAX_CHANNELS;
+  die "vpn_datagram_frame: empty datagram\n" unless defined $datagram && length $datagram;
+  die "vpn_datagram_frame: oversize\n" if length($datagram) > $VPN_MAX_FRAME_BYTES;
+  return _frame_bin($VPN_CHANNEL_BASE | $sub, $datagram);
+}
+
+sub vpn_datagram_parse {
+  my ($bytes) = @_;
+  return { ok => 0, error => 'short' } if !defined $bytes || length($bytes) < 5;
+  my $ch = unpack('N', substr($bytes, 0, 4));
+  my $payload = substr($bytes, 4);
+  return { ok => 0, error => 'not_vpn_channel' } unless vpn_channel_id($ch);
+  my $sub = $ch & ~$VPN_CHANNEL_MASK;
+  return { ok => 0, error => 'bad_channel' } unless $sub >= 1 && $sub <= $VPN_MAX_CHANNELS;
+  return { ok => 0, error => 'empty' } unless length $payload;
+  return { ok => 0, error => 'oversize' } if length($payload) > $VPN_MAX_FRAME_BYTES;
+  return { ok => 1, channel => $sub, datagram => $payload };
+}
+
+sub _vpn_candidates {
+  my ($list) = @_;
+  return undef unless ref $list eq 'ARRAY';
+  my @out;
+  for my $c (@{$list}) {
+    last if @out >= $VPN_MAX_CANDIDATES;
+    next unless ref $c eq 'HASH';
+    my $addr = $c->{'addr'};
+    my $port = $c->{'port'};
+    next unless defined $addr && $addr =~ /\A[A-Za-z0-9.:-]{1,64}\z/;
+    next unless defined $port && $port =~ /\A\d{1,5}\z/ && $port >= 1 && $port <= 65535;
+    push @out, { addr => $addr, port => $port + 0 };
+  }
+  return \@out;
+}
+
+# Session state for the VPN channel kind: auth/roster gates, bounded channels,
+# a token-bucket rate limit and refused-frame accounting.
+sub vpn_session_new {
+  my (%opts) = @_;
+  my $now = $opts{'now'} // 0;
+  return {
+    authenticated => $opts{'authenticated'} ? 1 : 0,
+    roster        => $opts{'roster'} ? 1 : 0,
+    key           => $opts{'key'},
+    channels      => {},
+    frames        => 0,
+    refused       => 0,
+    tokens        => $VPN_RATE_BURST,
+    tokens_at_ms  => $now,
+  };
+}
+
+my $vpn_gate = sub {
+  my ($state, $now) = @_;
+  return 'unauthenticated' unless $state->{'authenticated'};
+  return 'not_roster' unless $state->{'roster'};
+  return 'no_key' unless defined $state->{'key'} && length $state->{'key'};
+  my $now_ms = $now // 0;
+  my $dt = $now_ms - ($state->{'tokens_at_ms'} // 0);
+  if ($dt > 0) {
+    my $refill = int($dt * $VPN_RATE_PER_SEC / 1000);
+    if ($refill > 0) {
+      my $t = ($state->{'tokens'} // 0) + $refill;
+      $state->{'tokens'} = $t > $VPN_RATE_BURST ? $VPN_RATE_BURST : $t;
+      $state->{'tokens_at_ms'} = $now_ms;
+    }
+  }
+  if (($state->{'tokens'} // 0) <= 0) { return 'rate_limited'; }
+  $state->{'tokens'}--;
+  return undef;
+};
+
+sub vpn_session_accept_control {
+  my ($state, $json, $now) = @_;
+  $state ||= {};
+  my $deny = $vpn_gate->($state, $now);
+  if ($deny) { $state->{'refused'}++; return { ok => 0, error => $deny }; }
+  my $parsed = vpn_control_parse($state->{'key'}, $json);
+  if (!$parsed->{'ok'}) { $state->{'refused'}++; return $parsed; }
+  my $op = $parsed->{'op'};
+  my $f = $parsed->{'fields'};
+  my $ch = $f->{'channel'};
+  if ($op eq 'vpn_open') {
+    return { ok => 0, error => 'bad_channel' } unless defined $ch && $ch =~ /\A[1-9]\d*\z/ && $ch <= $VPN_MAX_CHANNELS;
+    my $n = scalar keys %{$state->{'channels'}};
+    if (!$state->{'channels'}{$ch} && $n >= $VPN_MAX_CHANNELS) {
+      $state->{'refused'}++;
+      return { ok => 0, error => 'too_many_channels' };
+    }
+    $state->{'channels'}{$ch} = 1;
+    $state->{'frames'}++;
+    return { ok => 1, action => 'open', channel => $ch + 0 };
+  }
+  if ($op eq 'vpn_close') {
+    return { ok => 0, error => 'unknown_channel' } unless defined $ch && $state->{'channels'}{$ch};
+    delete $state->{'channels'}{$ch};
+    $state->{'frames'}++;
+    return { ok => 1, action => 'close', channel => $ch + 0 };
+  }
+  if ($op eq 'vpn_offer' || $op eq 'vpn_answer') {
+    return { ok => 0, error => 'unknown_channel' } unless defined $ch && $state->{'channels'}{$ch};
+    my $cands = _vpn_candidates($f->{'candidates'});
+    return { ok => 0, error => 'bad_candidates' } unless defined $cands;
+    $state->{'frames'}++;
+    return {
+      ok => 1,
+      action => ($op eq 'vpn_offer' ? 'offer' : 'answer'),
+      channel => $ch + 0,
+      candidates => $cands,
+      transport => (($f->{'transport'} // '') eq 'direct' ? 'direct' : 'relay'),
+    };
+  }
+  if ($op eq 'vpn_ping' || $op eq 'vpn_pong') {
+    $state->{'frames'}++;
+    return { ok => 1, action => ($op eq 'vpn_ping' ? 'ping' : 'pong'), channel => $ch, path => ($f->{'path'} // 'relay') };
+  }
+  $state->{'refused'}++;
+  return { ok => 0, error => 'unknown_op' };
+}
+
+sub vpn_session_accept_datagram {
+  my ($state, $bytes, $now) = @_;
+  $state ||= {};
+  my $deny = $vpn_gate->($state, $now);
+  if ($deny) { $state->{'refused'}++; return { ok => 0, error => $deny }; }
+  my $parsed = vpn_datagram_parse($bytes);
+  if (!$parsed->{'ok'}) { $state->{'refused'}++; return $parsed; }
+  if (!$state->{'channels'}{$parsed->{'channel'}}) {
+    $state->{'refused'}++;
+    return { ok => 0, error => 'unknown_channel' };
+  }
+  $state->{'frames'}++;
+  return { ok => 1, action => 'datagram', channel => $parsed->{'channel'}, datagram => $parsed->{'datagram'} };
+}
+
+# The path state machine: relay by default, direct UDP hole punching when both
+# peers can reach each other, fall back to the relay on direct loss without
+# dropping the session (the job Headscale DERP does today).
+sub vpn_path_new {
+  my (%opts) = @_;
+  my $now = $opts{'now'} // 0;
+  return {
+    mode           => 'relay',
+    direct_ok      => 0,
+    nat            => ($opts{'nat'} // 'unknown'),
+    probes         => 0,
+    last_probe_ms  => undef,
+    last_direct_ms => undef,
+    last_relay_ms  => $now,
+    direct_sent    => 0,
+    relay_sent     => 0,
+    switched       => 0,
+  };
+}
+
+sub vpn_path_offer {
+  my ($path, $now, $local, $remote, %opts) = @_;
+  my $lc = _vpn_candidates($local);
+  my $rc = _vpn_candidates($remote);
+  return { decision => 'relay', reason => 'no_candidates', path => $path }
+    unless $lc && $rc && @{$lc} && @{$rc};
+  my $nat = $opts{'nat'} // $path->{'nat'} // 'unknown';
+  return { decision => 'relay', reason => 'symmetric_nat', path => $path }
+    if $nat eq 'symmetric' || $nat eq 'carrier';
+  $path->{'nat'} = $nat;
+  $path->{'probes'}++;
+  $path->{'last_probe_ms'} = $now;
+  my @targets = @{$rc};
+  splice(@targets, $VPN_MAX_CANDIDATES) if @targets > $VPN_MAX_CANDIDATES;
+  return { decision => 'probe', action => 'vpn_ping_direct', targets => \@targets, path => $path };
+}
+
+sub vpn_path_on_pong {
+  my ($path, $now, $via) = @_;
+  if (defined $via && $via eq 'direct') {
+    my $was = $path->{'mode'};
+    $path->{'mode'} = 'direct';
+    $path->{'direct_ok'} = 1;
+    $path->{'last_direct_ms'} = $now;
+    $path->{'switched'}++ if $was ne 'direct';
+    return { mode => 'direct', switched => ($was ne 'direct' ? 'direct' : undef) };
+  }
+  $path->{'last_relay_ms'} = $now;
+  return { mode => $path->{'mode'}, switched => undef };
+}
+
+sub vpn_path_tick {
+  my ($path, $now) = @_;
+  if ($path->{'mode'} eq 'direct' && defined $path->{'last_direct_ms'}
+      && ($now - $path->{'last_direct_ms'}) > $VPN_DIRECT_TIMEOUT_MS) {
+    $path->{'mode'} = 'relay';
+    $path->{'direct_ok'} = 0;
+    $path->{'switched'}++;
+    $path->{'last_relay_ms'} = $now;
+    return { mode => 'relay', switched => 'relay', reason => 'direct_timeout', keep_session => 1 };
+  }
+  if ($path->{'mode'} eq 'relay' && !$path->{'direct_ok'}
+      && (!defined $path->{'last_probe_ms'} || ($now - $path->{'last_probe_ms'}) >= $VPN_REPROBE_MS)) {
+    $path->{'probes'}++;
+    $path->{'last_probe_ms'} = $now;
+    return { mode => 'relay', action => 'reprobe', reason => 'relay_reprobe', keep_session => 1 };
+  }
+  return { mode => $path->{'mode'}, action => 'hold' };
+}
+
+sub vpn_path_send {
+  my ($path, $datagram, $fx) = @_;
+  $fx ||= {};
+  if ($path->{'mode'} eq 'direct') {
+    $path->{'direct_sent'}++;
+    $fx->{'direct'}->($datagram) if $fx->{'direct'};
+    return { via => 'direct', bytes => length($datagram) };
+  }
+  $path->{'relay_sent'}++;
+  $fx->{'relay'}->($datagram) if $fx->{'relay'};
+  return { via => 'relay', bytes => length($datagram) };
+}
+
+sub vpn_path_state {
+  my ($path) = @_;
+  return {
+    mode => $path->{'mode'},
+    direct_ok => $path->{'direct_ok'} ? 1 : 0,
+    probes => $path->{'probes'} // 0,
+    direct_sent => $path->{'direct_sent'} // 0,
+    relay_sent => $path->{'relay_sent'} // 0,
+    nat => $path->{'nat'},
+  };
+}
+
+# ---------------------------------------------------------------------------
 # Hub side
 # ---------------------------------------------------------------------------
 # hub_session($tx, {
@@ -170,6 +483,12 @@ sub hub_session {
   my $session = $HUB{$sig} = {
     ws => $ws, signatorial => $sig, channel_next => 1,
     channels => {}, listeners => {}, last_seen => time(),
+    vpn => vpn_session_new(
+      authenticated => $opts->{'authenticated'},
+      roster => $opts->{'roster'},
+      key => $opts->{'vpn_key'},
+      now => int(time()*1000),
+    ),
   };
   _log('hub session for %s', $sig);
 
@@ -211,6 +530,18 @@ sub hub_session {
     my $m  = eval { decode_json $str } || {};
     my $op = $m->{'op'} // '';
     $session->{'last_seen'} = time();
+    if ($op =~ /\Avpn_[a-z0-9_]+\z/) {
+      my $res = vpn_session_accept_control($session->{'vpn'}, $str, int(time()*1000));
+      if ($res->{'ok'}) {
+        my $act = $res->{'action'} // '';
+        $opts->{'on_vpn_control'}->($res, $ws)
+          if ($act eq 'offer' || $act eq 'answer' || $act eq 'ping' || $act eq 'pong') && $opts->{'on_vpn_control'};
+      }
+      else {
+        _txt($ws, { op => 'vpn_refused', error => $res->{'error'} });
+      }
+      return;
+    }
     if ($op eq 'ping') {
       _txt($ws, { op => 'pong', ports => [ sort keys %{$session->{'listeners'}} ] });
     }
@@ -238,6 +569,16 @@ sub hub_session {
     return if length $bytes < 4;
     my $ch      = unpack('N', substr($bytes, 0, 4));
     my $payload = substr($bytes, 4);
+    if (vpn_channel_id($ch)) {
+      my $res = vpn_session_accept_datagram($session->{'vpn'}, $bytes, int(time()*1000));
+      if ($res->{'ok'}) {
+        $opts->{'on_vpn_datagram'}->($res->{'datagram'}, $res->{'channel'}) if $opts->{'on_vpn_datagram'};
+      }
+      else {
+        _txt($ws, { op => 'vpn_refused', error => $res->{'error'} });
+      }
+      return;
+    }
     my $c = $session->{'channels'}{$ch} or return;
     $c->{'tcp'}->write($payload);
   });
@@ -276,6 +617,12 @@ sub peer_session {
   my ($url, $opts) = @_;
   my $sig      = $opts->{'signatorial'} || '';
   my %channels;   # channel id => TCP stream to the local service
+  my $vpn = vpn_session_new(
+    authenticated => (($opts->{'sign'} || $opts->{'authenticated'}) ? 1 : 0),
+    roster => (defined $opts->{'roster'} ? $opts->{'roster'} : 1),
+    key => $opts->{'vpn_key'},
+    now => int(time()*1000),
+  );
   my $ua = _hub_useragent($url);
 
   # sign the ws handshake the way the HTTP peer rail signs its requests, so the
@@ -324,6 +671,18 @@ sub peer_session {
         my $m  = eval { decode_json $str } || {};
         my $op = $m->{'op'} // '';
         if ($op eq 'pong') { $last_pong = time(); touch_alive($url, $m->{'ports'}); return; }
+        if ($op =~ /\Avpn_[a-z0-9_]+\z/) {
+          my $res = vpn_session_accept_control($vpn, $str, int(time()*1000));
+          if ($res->{'ok'}) {
+            my $act = $res->{'action'} // '';
+            $opts->{'on_vpn_control'}->($res, $tx)
+              if ($act eq 'offer' || $act eq 'answer' || $act eq 'ping' || $act eq 'pong') && $opts->{'on_vpn_control'};
+          }
+          else {
+            _txt($tx, { op => 'vpn_refused', error => $res->{'error'} });
+          }
+          return;
+        }
         if ($op eq 'open') {
           my $ch = $m->{'channel'};
           Mojo::IOLoop->client({ address => '127.0.0.1', port => $m->{'dest'} } => sub {
@@ -346,6 +705,16 @@ sub peer_session {
         return if length $bytes < 4;
         my $ch      = unpack('N', substr($bytes, 0, 4));
         my $payload = substr($bytes, 4);
+        if (vpn_channel_id($ch)) {
+          my $res = vpn_session_accept_datagram($vpn, $bytes, int(time()*1000));
+          if ($res->{'ok'}) {
+            $opts->{'on_vpn_datagram'}->($res->{'datagram'}, $res->{'channel'}) if $opts->{'on_vpn_datagram'};
+          }
+          else {
+            _txt($tx, { op => 'vpn_refused', error => $res->{'error'} });
+          }
+          return;
+        }
         $channels{$ch}->write($payload) if $channels{$ch};
       });
 

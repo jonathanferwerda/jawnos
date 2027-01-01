@@ -226,6 +226,11 @@ snapshotted, rebuilt and rebooting. Mitigations, all in P5:
 - A `dev` restart is a container restart, not a host reboot. Host reboots are a scheduled event.
 - Existing tunnels survive a coordination outage (WireGuard keys and DERP paths are established);
   what breaks is new node joins, route changes and DNS refreshes.
+- **House VPN replacement (2027-01-01, `docs/home-vpn-engine.md` §7, job 00001315):** the
+  house VPN carries `j-vpn` frames over the signed Tunnel websocket relay as a VPN channel
+  kind with direct UDP hole punching and the Tunnel relay as fallback (no DERP
+  reimplementation); the roster (`remote_machines`) is the control plane instead of
+  Headscale, `tailnet_ip` stays a legacy address until parity, and guests get no relay/DNS.
 - **Do not leave the laptop pinned to the KS-5 exit node by default.** If the KS-5 is down, a
   pinned laptop has no internet. Use the exit node deliberately; the VPS no longer offers one (P4).
 

@@ -2533,6 +2533,32 @@ sub tailscale_status {
 	};
 }
 
+# The house VPN engine's transport plan (docs/home-vpn-engine.md §7, job
+# 00001315): j-vpn frames ride the signed Tunnel websocket relay as a second
+# channel kind (binary frames on the reserved 0xF channel-id space, HMAC-SHA256
+# signed control frames), with direct UDP hole punching when peers can reach
+# each other and the relay as fallback. The roster (remote_machines) is the
+# control plane - no Headscale - and guests get no relay and no DNS at all.
+sub house_vpn_plan {
+	return {
+		enabled      => 1,
+		protocol     => 'j-vpn',
+		relay        => 'tunnel-signed-websocket',
+		direct       => 'udp-hole-punch',
+		fallback     => 'tunnel-relay',
+		channel_base => 0xF0000000,
+		channel_max  => 8,
+		max_frame    => 1660,
+		control_alg  => 'hmac-sha256',
+		control_ops  => [ qw(vpn_open vpn_close vpn_offer vpn_answer vpn_ping vpn_pong) ],
+		hub_source   => 'remote_machines',
+		legacy_field => 'tailnet_ip',
+		guest_policy => 'refused',
+		guest_dns    => 'none',
+		blackout     => 'relay_works_with_control_plane_down',
+	};
+}
+
 sub vpn_status {
 	my @wireguard;
 	foreach my $file ( sort glob('/etc/wireguard/*.conf') ) {
@@ -2779,6 +2805,9 @@ elsif ($command eq 'interface') {
 }
 elsif ($command eq 'vpn_status') {
 	emit({ ok => 1, vpn => vpn_status() });
+}
+elsif ($command eq 'vpn_engine') {
+	emit({ ok => 1, engine => house_vpn_plan() });
 }
 elsif ($command eq 'vpn_tailscale') {
 	emit(vpn_tailscale(shift @ARGV));

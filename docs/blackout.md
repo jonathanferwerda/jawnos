@@ -26,6 +26,14 @@ ks5 is a Kimsufi host in a datacenter, not a machine in the house. It runs the `
 too. Existing tunnels survive a *control-plane* outage because the WireGuard keys and paths are
 already established; they do not survive the local ISP being down.
 
+**House VPN relay direction (2027-01-01, `docs/home-vpn-engine.md` §7, job 00001315):** the
+house VPN rides the same signed Tunnel hub that carries forwarded TCP as a VPN channel kind
+(`perl/tunnel.pl` reserved channel ids, HMAC-SHA256 signed `vpn_*` control frames), with direct
+UDP hole punching when peers can reach each other and the Tunnel relay as fallback — no DERP
+reimplementation. The roster (`remote_machines`; `tailnet_ip` kept as a legacy address) is the
+control plane instead of Headscale. Guests/non-roster clients are refused the relay and get no
+DNS at all; a WAN blackout still stops the hub relay and remote access from outside.
+
 The laptop is the LAN manager the devices talk to, and each machine runs its own manager and its
 own database. The panel and the app do not need ks5: the app opens loopback
 (`loopback_manager`) and the laptop already maps its own domain to loopback.

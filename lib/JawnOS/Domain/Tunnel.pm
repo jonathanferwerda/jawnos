@@ -1254,3 +1254,39 @@ sub hub_select_dynamic {
     my ($selected) = grep { $_->{'device_id'} eq $id } @{$candidates};
     return $selected;
 }
+
+# House VPN relay targets from the roster (docs/home-vpn-engine.md §7, job
+# 00001315): the control plane is remote_machines + the Tunnel hub, not a
+# separate coordination server (Headscale is not reimplemented). A peer row
+# names its Tunnel hub by fqdn (wss://fqdn:ws_port <path>) and may still carry
+# the legacy tailnet_ip address until the parity inventory is green; that one
+# is returned last and marked legacy. A non-roster or guest row (no
+# signatorial) gets no target at all - guests get no relay and no DNS.
+sub vpn_hub_targets {
+	my ($row, $opts) = @_;
+	$opts ||= {};
+	return [] unless ref $row eq 'HASH';
+	my $sig = $row->{'signatorial'};
+	return [] unless defined $sig && length $sig;
+	my $path = $opts->{'path'} // '/manager/tunnel';
+	my @targets;
+	my $fqdn = $row->{'fqdn'} // $row->{'domain'};
+	my $ws_port = $row->{'ws_port'} // $row->{'port'};
+	if (defined $fqdn && $fqdn =~ /\A[A-Za-z0-9.-]{1,253}\z/ && defined $ws_port && $ws_port =~ /\A\d{1,5}\z/ && $ws_port >= 1 && $ws_port <= 65535) {
+		my $scheme = $opts->{'scheme'} // 'wss';
+		push @targets, {
+			transport => 'relay', kind => 'tunnel_hub', host => $fqdn, port => $ws_port + 0,
+			url => "$scheme://$fqdn:$ws_port$path", signatorial => $sig,
+			legacy => ($fqdn =~ /\.(?:ts\.net|tailscale\.net)\z/i) ? 1 : 0,
+		};
+	}
+	my $tail = $row->{'tailnet_ip'};
+	if (defined $tail && $tail =~ /\A[A-Za-z0-9.:-]{1,45}\z/) {
+		my $port = (defined $ws_port && $ws_port =~ /\A\d{1,5}\z/) ? $ws_port + 0 : 0;
+		push @targets, {
+			transport => 'relay', kind => 'legacy_tailnet', host => $tail, port => $port,
+			url => ($port ? "wss://$tail:$port$path" : undef), signatorial => $sig, legacy => 1,
+		};
+	}
+	return \@targets;
+}
