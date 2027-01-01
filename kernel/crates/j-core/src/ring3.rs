@@ -15,6 +15,8 @@
 //! into the saved RAX. A capability is a small handle in the calling process's
 //! table (`ipc.rs`), so a user program can name only what it was granted; the
 //! kernel validates the handle, the right and the user pointer on every call.
+//! Syscall 6 is Slice 9's `j_sched_set_priority`, which the scheduler's
+//! `PRIORITY_GRANT` policy (`sched::sys_sched_set_priority`) enforces.
 use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::ptr;
@@ -51,6 +53,9 @@ pub const SYS_SEND_CAP: u64 = 2;
 /// Syscall number: receive one message (`rdi` handle, `rsi` user out pointer,
 /// four qwords: three payload words and the delegated handle or -1).
 pub const SYS_RECV: u64 = 3;
+/// Syscall number: `j_sched_set_priority` (`rdi` target thread, `rsi` JPN,
+/// `r10` caller capability bits). Returns the accepted JPN.
+pub const SYS_SCHED_SET_PRIORITY: u64 = 6;
 
 /// Negative syscall results (returned in RAX as a two's-complement u64).
 pub const E_INVALID_CAPABILITY: i64 = -2;
@@ -58,6 +63,12 @@ pub const E_INVALID_CAPABILITY: i64 = -2;
 pub const E_RIGHTS_DENIED: i64 = -3;
 /// Unknown syscall number.
 pub const E_UNKNOWN_SYSCALL: i64 = -10;
+/// A priority request needs `PRIORITY_GRANT`.
+pub const E_NO_CAPABILITY: i64 = -11;
+/// The requested JPN is not 0-99.
+pub const E_OUT_OF_RANGE: i64 = -12;
+/// The target thread slot does not exist.
+pub const E_NOT_FOUND: i64 = -13;
 
 /// User VAs live in PML4 slot 1 so the kernel identity map (slot 0, shared
 /// supervisor-only) never collides with a user mapping.
@@ -246,6 +257,24 @@ j_user_program_b:
     mov eax, 0
     int 0x80
     mov [r12 + 64], rax
+    mov eax, 6
+    mov edi, 0
+    mov esi, 10
+    xor r10d, r10d
+    int 0x80
+    mov [r12 + 80], rax
+    mov eax, 6
+    mov edi, 0
+    mov esi, 30
+    mov r10d, 0x10000
+    int 0x80
+    mov [r12 + 88], rax
+    mov eax, 6
+    mov edi, 11
+    mov esi, 30
+    xor r10d, r10d
+    int 0x80
+    mov [r12 + 96], rax
 .Lb_spin:
     inc qword ptr [r12 + 72]
     jmp .Lb_spin
@@ -614,6 +643,26 @@ fn sys_send_cap(pid: usize, handle: u64, cap_handle: u64, rights: u64, word: u64
 	}
 }
 
+/// `j_sched_set_priority`: the scheduler enforces the `PRIORITY_GRANT` rule
+/// (`sched::sys_sched_set_priority`); ring 3 only decodes the arguments.
+fn sys_sched_set_priority(target: u64, jpn: u64, caps: u64) -> i64 {
+	if jpn > u8::MAX as u64 {
+		return E_OUT_OF_RANGE;
+	}
+	let caps = if caps > u32::MAX as u64 {
+		u32::MAX
+	}
+	else {
+		caps as u32
+	};
+	match sched::sched().sys_sched_set_priority(caps, target as usize, jpn as u8) {
+		Ok(accepted) => accepted as i64,
+		Err(priority::PriorityError::NoCapability) => E_NO_CAPABILITY,
+		Err(priority::PriorityError::OutOfRange) => E_OUT_OF_RANGE,
+		Err(priority::PriorityError::NotFound) => E_NOT_FOUND,
+	}
+}
+
 fn sys_recv(pid: usize, handle: u64, out_va: u64) -> i64 {
 	let root = match user_root(pid) {
 		Some(r) => r,
@@ -699,6 +748,13 @@ pub fn syscall_dispatch(frame: *mut u64) -> *mut u64 {
 		}
 		SYS_RECV => {
 			let ret = sys_recv(pid as usize, a0, a1);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_SCHED_SET_PRIORITY => {
+			let ret = sys_sched_set_priority(a0, a1, a3);
 			unsafe {
 				frame_set(frame, 14, ret as u64);
 			}

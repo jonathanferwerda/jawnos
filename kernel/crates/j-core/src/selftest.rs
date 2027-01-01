@@ -16,8 +16,8 @@ use crate::elf::{load_elf, ElfError};
 use crate::frame::{FrameAllocator, FRAME_SIZE};
 use crate::ipc::{Ipc, IpcError, RIGHT_RECV, RIGHT_SEND};
 use crate::paging::{AddressSpace, PTE_NX, PTE_USER, PTE_WRITE};
-use crate::priority::{self, LoadSnapshot, TouchLease};
-use crate::sched::{self, Sched, ThreadState};
+use crate::priority;
+use crate::sched::{self, ThreadState};
 
 static mut SMALL_FRAMES: FrameAllocator = FrameAllocator::new();
 
@@ -207,217 +207,6 @@ fn test_paging() -> Result<(), &'static str> {
 	}
 	if shared.translate(va).is_some() {
 		return Err("shared space leaked user mapping");
-	}
-	Ok(())
-}
-
-// --- priority ---------------------------------------------------------------
-
-fn test_priority() -> Result<(), &'static str> {
-	if priority::weight(priority::PRIO_HOUSE) != 1024 {
-		return Err("house weight");
-	}
-	if priority::weight(priority::PRIO_TOUCH) != 4096 {
-		return Err("touch weight");
-	}
-	if priority::weight(priority::PRIO_VISIBLE) != 2048 {
-		return Err("visible weight");
-	}
-	if priority::weight(priority::PRIO_AGENT) != 256 {
-		return Err("agent weight");
-	}
-	if priority::weight(priority::PRIO_BATCH) != 64 {
-		return Err("batch weight");
-	}
-	if priority::weight(priority::PRIO_IDLE) != 16 {
-		return Err("idle weight");
-	}
-	if priority::weight(priority::PRIO_DEFERRED) != 4 {
-		return Err("deferred weight");
-	}
-	if priority::weight(priority::PRIO_KERNEL) != 16_384 {
-		return Err("rt weight");
-	}
-	if priority::band(25) != priority::BAND_VISIBLE || priority::grade(25) != 5 {
-		return Err("band/grade");
-	}
-	if !priority::is_rt(5) || priority::is_rt(10) {
-		return Err("is_rt");
-	}
-	let mut lease = TouchLease::NONE;
-	lease.grant(priority::PRIO_TOUCH, 0, priority::TOUCH_LEASE_TICKS);
-	if lease.effective(priority::PRIO_AGENT, 0) != priority::PRIO_TOUCH {
-		return Err("lease grant");
-	}
-	if lease.effective(priority::PRIO_AGENT, 199) != priority::PRIO_TOUCH {
-		return Err("lease early expiry");
-	}
-	if !lease.expire(200) {
-		return Err("lease did not expire");
-	}
-	if lease.effective(priority::PRIO_AGENT, 200) != priority::PRIO_AGENT {
-		return Err("lease did not decay");
-	}
-	if lease.expire(201) {
-		return Err("lease expired twice");
-	}
-	let mut snap = LoadSnapshot::EMPTY;
-	snap.add(priority::PRIO_TOUCH);
-	snap.add(priority::PRIO_HOUSE);
-	snap.add(priority::PRIO_AGENT);
-	if snap.total_weight != 4096 + 1024 + 256 {
-		return Err("load total");
-	}
-	if snap.interactive_weight() != 4096 + 1024 {
-		return Err("load interactive");
-	}
-	if snap.background_weight() != 256 {
-		return Err("load background");
-	}
-	if snap.load_milli() != 5376 * 1000 / priority::LOAD_UNIT {
-		return Err("load milli");
-	}
-	let cap = priority::capacity_weight(1);
-	if cap != 1024 {
-		return Err("capacity");
-	}
-	if !priority::should_shed(1024, cap, priority::BAND_AGENT) {
-		return Err("shed agent at full");
-	}
-	if priority::should_shed(1024, cap, priority::BAND_HOUSE) {
-		return Err("shed house at full");
-	}
-	if priority::should_shed(768, cap, priority::BAND_AGENT) {
-		return Err("shed agent at 3/4");
-	}
-	if !priority::should_shed(768, cap, priority::BAND_BATCH) {
-		return Err("shed batch at 3/4");
-	}
-	if priority::should_shed(512, cap, priority::BAND_BATCH) {
-		return Err("shed batch at 1/2");
-	}
-	if !priority::should_shed(512, cap, priority::BAND_IDLE) {
-		return Err("shed idle at 1/2");
-	}
-	if priority::should_shed(256, cap, priority::BAND_IDLE) {
-		return Err("shed idle at 1/4");
-	}
-	if !priority::should_shed(256, cap, priority::BAND_DEFERRED) {
-		return Err("shed deferred at 1/4");
-	}
-	if priority::should_shed(0, cap, priority::BAND_DEFERRED) {
-		return Err("shed while idle");
-	}
-	Ok(())
-}
-
-// --- scheduler policy simulation -------------------------------------------
-
-fn sim_entry() {}
-
-fn sim_ticks(s: &mut Sched, ticks: u64) {
-	let mut dummy: u64 = 0;
-	let frame = &mut dummy as *mut u64;
-	for _ in 0..ticks {
-		let _ = s.on_tick(frame);
-	}
-}
-
-fn test_sched_policy() -> Result<(), &'static str> {
-	// Weighted fair share: Touch (4096) vs House (1024) = 4:1.
-	let mut s = Sched::new();
-	s.init_main(priority::PRIO_HOUSE);
-	let touch = s
-		.spawn_simulated(sim_entry, priority::PRIO_TOUCH, 1)
-		.ok_or("sim spawn touch")?;
-	sim_ticks(&mut s, 100);
-	let main_ticks = s.threads[0].cpu_ticks;
-	let touch_ticks = s.threads[touch].cpu_ticks;
-	if main_ticks + touch_ticks != 100 {
-		return Err("tick accounting");
-	}
-	if touch_ticks < 60 || main_ticks == 0 || touch_ticks <= main_ticks * 2 {
-		return Err("weighted share touch/house");
-	}
-
-	// RT band runs ahead of weighted work.
-	let mut s = Sched::new();
-	s.init_main(priority::PRIO_HOUSE);
-	let rt = s
-		.spawn_simulated(sim_entry, priority::PRIO_MEDIA_RT, 1)
-		.ok_or("sim spawn rt")?;
-	let house = s
-		.spawn_simulated(sim_entry, priority::PRIO_HOUSE, 2)
-		.ok_or("sim spawn house")?;
-	sim_ticks(&mut s, 20);
-	if s.threads[rt].cpu_ticks < 18 {
-		return Err("rt not ahead");
-	}
-	if s.threads[house].cpu_ticks != 0 {
-		return Err("weighted thread ran during rt");
-	}
-
-	// Interactive demand sheds Agents/Batch/Idle bottom-up.
-	let mut s = Sched::new();
-	s.init_main(priority::PRIO_HOUSE);
-	let touch = s
-		.spawn_simulated(sim_entry, priority::PRIO_TOUCH, 1)
-		.ok_or("sim spawn touch")?;
-	let agent = s
-		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 2)
-		.ok_or("sim spawn agent")?;
-	let batch = s
-		.spawn_simulated(sim_entry, priority::PRIO_BATCH, 3)
-		.ok_or("sim spawn batch")?;
-	let idle = s
-		.spawn_simulated(sim_entry, priority::PRIO_IDLE, 4)
-		.ok_or("sim spawn idle")?;
-	sim_ticks(&mut s, 100);
-	if s.threads[touch].cpu_ticks == 0 {
-		return Err("touch starved");
-	}
-	if s.threads[agent].cpu_ticks != 0
-		|| s.threads[batch].cpu_ticks != 0
-		|| s.threads[idle].cpu_ticks != 0
-	{
-		return Err("background not shed under touch load");
-	}
-
-	// Quiet box: background gets weighted share (Agent 256 vs Batch 64).
-	let mut s = Sched::new();
-	s.init_main(priority::PRIO_AGENT);
-	let agent2 = s
-		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 2)
-		.ok_or("sim spawn agent2")?;
-	let batch = s
-		.spawn_simulated(sim_entry, priority::PRIO_BATCH, 3)
-		.ok_or("sim spawn batch")?;
-	sim_ticks(&mut s, 100);
-	let agent_ticks = s.threads[agent2].cpu_ticks;
-	let batch_ticks = s.threads[batch].cpu_ticks;
-	if agent_ticks == 0 || batch_ticks == 0 || agent_ticks <= batch_ticks {
-		return Err("background share");
-	}
-
-	// A touch lease raises an agent to Touch, then decays to its base band.
-	let mut s = Sched::new();
-	s.init_main(priority::PRIO_HOUSE);
-	let agent = s
-		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 1)
-		.ok_or("sim spawn agent")?;
-	if !s.grant_touch(agent, priority::PRIO_TOUCH, 10) {
-		return Err("grant touch");
-	}
-	if s.threads[agent].effective_priority != priority::PRIO_TOUCH
-		|| s.threads[agent].weight != 4096
-	{
-		return Err("lease raise");
-	}
-	sim_ticks(&mut s, 11);
-	if s.threads[agent].effective_priority != priority::PRIO_AGENT
-		|| s.threads[agent].weight != 256
-	{
-		return Err("lease decay");
 	}
 	Ok(())
 }
@@ -942,6 +731,15 @@ fn check_ring3(thread_a: usize, thread_b: usize) -> Result<(), &'static str> {
 	}
 	if read_phys_u64(b_phys, 64) != 0 {
 		return Err("B yield failed");
+	}
+	if read_phys_u64(b_phys, 80) != crate::ring3::E_NO_CAPABILITY as u64 {
+		return Err("B priority raise without PRIORITY_GRANT not refused");
+	}
+	if read_phys_u64(b_phys, 88) != 30 {
+		return Err("B priority set did not accept the JPN");
+	}
+	if read_phys_u64(b_phys, 96) != crate::ring3::E_NOT_FOUND as u64 {
+		return Err("B priority set on an empty thread slot not refused");
 	}
 	if read_phys_u64(b_phys, 72) == 0 {
 		return Err("B never spun in ring 3");

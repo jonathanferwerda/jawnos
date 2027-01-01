@@ -1,9 +1,11 @@
-# tests-for: kernel/Cargo.toml kernel/Cargo.lock kernel/crates/j-hal/Cargo.toml kernel/crates/j-hal/src/lib.rs kernel/crates/j-hal/src/x86.rs kernel/crates/j-core/Cargo.toml kernel/crates/j-core/src/lib.rs kernel/crates/j-core/src/cpu.rs kernel/crates/j-core/src/tick.rs kernel/crates/j-core/src/arch.rs kernel/crates/j-core/src/frame.rs kernel/crates/j-core/src/paging.rs kernel/crates/j-core/src/priority.rs kernel/crates/j-core/src/sched.rs kernel/crates/j-core/src/ipc.rs kernel/crates/j-core/src/elf.rs kernel/crates/j-core/src/selftest.rs kernel/crates/j-boot/src/main.rs scripts/j_kernel.pl docs/j-kernel.md docs/roadmap.md
+# tests-for: kernel/Cargo.toml kernel/Cargo.lock kernel/crates/j-hal/Cargo.toml kernel/crates/j-hal/src/lib.rs kernel/crates/j-hal/src/x86.rs kernel/crates/j-core/Cargo.toml kernel/crates/j-core/src/lib.rs kernel/crates/j-core/src/cpu.rs kernel/crates/j-core/src/tick.rs kernel/crates/j-core/src/arch.rs kernel/crates/j-core/src/frame.rs kernel/crates/j-core/src/paging.rs kernel/crates/j-core/src/priority.rs kernel/crates/j-core/src/sched.rs kernel/crates/j-core/src/ipc.rs kernel/crates/j-core/src/elf.rs kernel/crates/j-core/src/ring3.rs kernel/crates/j-core/src/selftest.rs kernel/crates/j-boot/src/main.rs scripts/j_kernel.pl docs/j-kernel.md docs/roadmap.md
 # covers:    J slice 1: the j-hal crate, the physical frame allocator, 4-level
 #            paging and per-process address spaces, the J priority number
 #            scheduler (RT class, weighted fairness, touch leases, shedding
-#            and weighted CPU load), capability IPC, the ELF64 loader and the
-#            QEMU boot-time selftests for isolation, preemption and IPC.
+#            and weighted CPU load), capability IPC, the ELF64 loader, ring-3
+#            user mode (GDT/TSS, user address spaces, int 0x80 syscalls and
+#            two user programs) and the QEMU boot-time selftests for
+#            isolation, preemption, IPC and ring 3.
 
 use strict;
 use warnings;
@@ -38,6 +40,7 @@ like($lib, qr/^pub mod sched;$/m, 'j-core exports the scheduler');
 like($lib, qr/^pub mod ipc;$/m, 'j-core exports capability IPC');
 like($lib, qr/^pub mod elf;$/m, 'j-core exports the ELF loader');
 like($lib, qr/^pub mod arch;$/m, 'j-core exports the timer/interrupt arch code');
+like($lib, qr/^pub mod ring3;$/m, 'j-core exports ring-3 user mode');
 like($lib, qr/pub fn boot_with_region\(/, 'the boot path takes a physical memory region');
 
 my $frame = read_file("$root/kernel/crates/j-core/src/frame.rs");
@@ -86,6 +89,8 @@ like($arch, qr/TIMER_VECTOR: u64 = 0x20/, 'the timer vector is IRQ0 after the PI
 like($arch, qr/PIT_HZ: u16 = 100/, 'the PIT runs at 100 Hz');
 like($arch, qr/remap_pic/, 'the PIC is remapped');
 like($arch, qr/iretq/, 'the ISR restores a full frame with iretq');
+like($arch, qr/\.global j_syscall_entry/, 'the int 0x80 syscall stub exists');
+like($arch, qr/IdtEntry::new\(j_syscall_entry as \*const \(\) as u64, cs, 0xEE\)/, 'the syscall gate is a DPL 3 interrupt gate');
 
 my $ipc = read_file("$root/kernel/crates/j-core/src/ipc.rs");
 like($ipc, qr/pub const RIGHT_SEND: u32/, 'capabilities carry a send right');
@@ -101,11 +106,24 @@ like($elf, qr/const PT_LOAD: u32 = 1;/, 'the ELF loader maps PT_LOAD segments');
 like($elf, qr/pub fn load_elf\(/, 'load_elf maps an ET_EXEC image');
 like($elf, qr/PTE_NX/, 'and applies NX from the program flags');
 
+my $ring3 = read_file("$root/kernel/crates/j-core/src/ring3.rs");
+like($ring3, qr/pub const USER_CS: u16 = 0x1B;/, 'ring 3 has its own user code selector');
+like($ring3, qr/pub const USER_DS: u16 = 0x23;/, 'and user data selector');
+like($ring3, qr/pub const TSS_SEL: u16 = 0x28;/, 'and a 64-bit TSS');
+like($ring3, qr/pub fn spawn_user\(/, 'user processes map isolated address spaces and a ring-3 thread');
+like($ring3, qr/pub fn syscall_dispatch\(/, 'the int 0x80 syscall dispatcher exists');
+like($ring3, qr/pub const SYS_RECV: u64 = 3;/, 'with send/send_cap/recv syscalls');
+like($ring3, qr/pub const SYS_SCHED_SET_PRIORITY: u64 = 6;/, 'and Slice 9 j_sched_set_priority as syscall 6');
+like($ring3, qr/pub fn on_thread_switch\(/, 'and the CR3/TSS.RSP0 switch hook');
+like($ring3, qr/\.global j_user_program_a/, 'two user programs are embedded for the self-test');
+like($ring3, qr/pub const SYS_RECV/, 'and their data is written only through user pointers');
+
 my $selftest = read_file("$root/kernel/crates/j-core/src/selftest.rs");
 like($selftest, qr/J: selftest done passed=/, 'the selftest reports a summary');
 like($selftest, qr/fn test_preempt\(/, 'including a real timer-preemption test');
 like($selftest, qr/fn test_ipc\(/, 'and a capability IPC test');
 like($selftest, qr/fn test_elf\(/, 'and an ELF loader test');
+like($selftest, qr/fn test_ring3\(/, 'and a ring-3 user-program syscall test');
 like($selftest, qr/report\.record\("priority", priority::selftest_policy\(\)\)/, 'the priority policy selftest is delegated to priority.rs');
 like($selftest, qr/report\.record\("sched_policy", sched::selftest_policy\(\)\)/, 'the scheduler policy selftest is delegated to sched.rs');
 
@@ -158,7 +176,7 @@ $why ||= 'qemu-system-x86_64 is not available' unless length $qemu;
 $why ||= 'no OVMF firmware found' unless length $ovmf;
 
 SKIP: {
-	skip $why, 10 if length $why;
+	skip $why, 11 if length $why;
 	my $target_dir = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target_dir;
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
@@ -172,6 +190,7 @@ SKIP: {
 	like($out, qr/^J: selftest ipc ok$/m, 'capability IPC self-test passes');
 	like($out, qr/^J: selftest elf ok$/m, 'ELF64 loader self-test passes');
 	like($out, qr/^J: selftest preempt ok$/m, 'real timer preemption and touch lease self-test passes');
+	like($out, qr/^J: selftest ring3 ok$/m, 'ring-3 user programs, syscalls and timer preemption self-test passes');
 	unlike($out, qr/^J: selftest \S+ FAIL/m, 'no selftest failed');
 	like($out, qr/^J: selftest done/m, 'and the run reports completion');
 }

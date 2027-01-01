@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8513 - feat(j-kernel): J slice 1 ring-3 user mode, int 0x80 syscalls, two user programs and syscall 6
+- feat(j-kernel): J slice 1 ring-3 user mode, int 0x80 syscalls and two user programs
 - v0.1.8512 - feat(j-kernel): parallel slice 4b capability-gated socket endpoint table
 - v0.1.8511 - jawnql(vfs): typed transport VfsClient wrapper + storage-synced xattrs document (job 00001193)
 - v0.1.8510 - budget: same-day date-only reconcile lines keep the recording time
