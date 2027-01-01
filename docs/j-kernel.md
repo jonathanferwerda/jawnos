@@ -1,6 +1,7 @@
-# jawnkernel — a JawnOS kernel, the HAL and the boundary above it
+# J — the JawnOS kernel, the HAL and the boundary above it
 
 **Status:** planned — hypothetical design note, 2026-12-31; **not this season**.
+**Name:** J — we know J means kernel. Crates and paths use the `j-*` prefix so J stays a display name, not a bare identifier.
 **Single home:** the kernel-mechanism/device-HAL boundary, the OS storage split (seed filesystem +
 JawnQL state store) and media routing below the apps.
 **Read with:** `docs/roadmap.md` (direction and the single-home table),
@@ -116,7 +117,7 @@ proposed open work; none are built.
 
 **Estimate:** 2w
 
-**Paths:** `kernel/Cargo.toml`, `kernel/crates/jawnkernel-boot/`, `kernel/crates/jawnkernel-core/`
+**Paths:** `kernel/Cargo.toml`, `kernel/crates/j-boot/`, `kernel/crates/j-core/`
 
 - Add a separate `kernel/` Rust workspace (no_std) beside `engine/`, so kernel work never touches
   the userland engines.
@@ -126,14 +127,14 @@ proposed open work; none are built.
   timeout).
 - Keep the kernel free of product names, JawnQL and media code.
 
-Exit: `qemu-system-x86_64` boots the jawnkernel image to a serial banner and a timer tick, and
+Exit: `qemu-system-x86_64` boots the J image to a serial banner and a timer tick, and
 the smoke test passes.
 
 ### Slice 1 — Memory, scheduler and capability IPC
 
 **Estimate:** 6w
 
-**Paths:** `kernel/crates/jawnkernel-core/`, `kernel/crates/jawnkernel-hal/`
+**Paths:** `kernel/crates/j-core/`, `kernel/crates/j-hal/`
 
 - Physical frame allocator, page tables and per-process address spaces; kernel and user mappings.
 - Preemptive timer scheduling with priorities (including a real-time class) and a minimal
@@ -149,7 +150,7 @@ preempted by a timer; QEMU tests pass.
 
 **Estimate:** 6w
 
-**Paths:** `kernel/crates/jawnkernel-block/`, `kernel/crates/jawnkernel-fs/`
+**Paths:** `kernel/crates/j-block/`, `kernel/crates/j-fs/`
 
 - Block-device abstraction (virtio-blk first), read/write with an atomic-update/journal
   primitive.
@@ -164,7 +165,7 @@ simulated power cut without losing committed state.
 
 **Estimate:** 6w
 
-**Paths:** `kernel/crates/jawnkernel-hal/`, `kernel/crates/jawnkernel-pci/`, `kernel/crates/jawnkernel-drivers/`
+**Paths:** `kernel/crates/j-hal/`, `kernel/crates/j-pci/`, `kernel/crates/j-drivers/`
 
 - HAL interface per device class: IRQ, MMIO mapping, DMA/IOMMU grants, clocks, power; PCI
   enumeration.
@@ -180,7 +181,7 @@ DMA buffers, and is isolated from other devices; tests pass.
 
 **Estimate:** 4w
 
-**Paths:** `kernel/crates/jawnkernel-net/`, `services/`, `t/`
+**Paths:** `kernel/crates/j-net/`, `services/`, `t/`
 
 - virtio-net driver service plus a minimal network stack (or a ported one) behind a
   capability-gated socket/IPC endpoint.
@@ -195,7 +196,7 @@ answers a capability-scoped request; the suite passes.
 
 **Estimate:** 6w
 
-**Paths:** `kernel/crates/jawnkernel-display/`, `kernel/crates/jawnkernel-input/`, `desktop/compositor/`
+**Paths:** `kernel/crates/j-display/`, `kernel/crates/j-input/`, `desktop/compositor/`
 
 - KMS/framebuffer mode setting, page flip and cursor; keyboard/pointer input (virtio-input first,
   then USB HID).
@@ -210,7 +211,7 @@ windows redraw on damage; the suite passes.
 
 **Estimate:** 6w
 
-**Paths:** `kernel/crates/jawnkernel-media/`, `engine/crates/jawn-audio-core/`, `engine/crates/jawn-video/`
+**Paths:** `kernel/crates/j-media/`, `engine/crates/jawn-audio-core/`, `engine/crates/jawn-video/`
 
 - Kernel mechanisms: audio DMA rings and clocks, DMA-BUF + IOMMU zero-copy buffer sharing,
   interrupt delivery, real-time scheduling and device power states.
@@ -227,7 +228,7 @@ authorised service; tests pass.
 
 **Estimate:** 6w
 
-**Paths:** `engine/crates/jawnql-service/`, `kernel/crates/jawnkernel-fs/`, `lib/JawnOS/DB.pm`
+**Paths:** `engine/crates/jawnql-service/`, `kernel/crates/j-fs/`, `lib/JawnOS/DB.pm`
 
 - Run `jawnql-service` on the state partition as a userspace file server: typed objects plus
   content-addressed blob extents (`jawnql-chunk`), encryption at rest, WAL/MVCC recovery.
@@ -242,7 +243,7 @@ state partition, survives a power-cut injection and syncs to a peer; tests pass.
 
 **Estimate:** 12w
 
-**Paths:** `kernel/crates/jawnkernel-acpi/`, `kernel/crates/jawnkernel-gpu/`, `kernel/crates/jawnkernel-power/`
+**Paths:** `kernel/crates/j-acpi/`, `kernel/crates/j-gpu/`, `kernel/crates/j-power/`
 
 - ACPI/APIC/timers, NVMe/SATA, USB HID, Ethernet/WiFi and power management (suspend, lid) on the
   box (i5-6500T, Skylake HD 530).
@@ -251,6 +252,6 @@ state partition, survives a power-cut injection and syncs to a peer; tests pass.
 - The daily-driver acceptance is explicit and measured: idle CPU/PSS targets, suspend/resume,
   audio, network, compositor and the JawnOS UI.
 
-Exit: the box boots jawnkernel from disk to the JawnOS desktop, suspends and resumes, plays
+Exit: the box boots J from disk to the JawnOS desktop, suspends and resumes, plays
 audio, networks and runs the compositor with measured idle cost at or below the Linux baseline;
 the laptop follows with the rollback kept.

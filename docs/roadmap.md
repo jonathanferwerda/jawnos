@@ -104,7 +104,7 @@ this file; an existing task slug is skipped.
 | Battery/power logging and the week history graph | `docs/power-log.md` | the start menu's System page opens the history view; Process Monitor owns the chart |
 | Travel AI panel, saved looks, named-place plates, usual paths | `docs/travel-ai-roadmap.md` | `perl/help/topics_people.pl` (travel topic) describes the UI words |
 | Design workbench: kernel, packs, analyses, part library, handoff packets | `docs/design-roadmap.md` | Marker supplies the raster drawing and underlay; `docs/bench-roadmap.md` supplies measured values |
-| JawnOS kernel, device HAL and the boundary above Linux | `docs/jawnkernel-architecture.md` | `docs/roadmap-handoff.md` owns the OS image and boot; `docs/jawnql.md` owns the database engine; `docs/compositor-backed-engine.md` owns the UI/web engines |
+| J — the JawnOS kernel, device HAL and the boundary above Linux | `docs/j-kernel.md` | `docs/roadmap-handoff.md` owns the OS image and boot; `docs/jawnql.md` owns the database engine; `docs/compositor-backed-engine.md` owns the UI/web engines |
 | Bench instruments: Pico 2 W probe, calibration, Bench page | `docs/bench-roadmap.md` | `docs/design-roadmap.md` consumes readings as `measured` provenance |
 
 ## Documents, by status
@@ -129,7 +129,7 @@ this file; an existing task slug is skipped.
 | `docs/travel-ai-roadmap.md` | **planned — 2026-12-28; slice 2 building** | Travel AI panel, saved looks (1y warranty, refreshed on relook), named-place plates from OSM boundaries and auto start/stop, usual paths and one-time spots; board job `00000613`+ |
 | `docs/design-roadmap.md` | **active — slice 1 app shell landing (1a: Design page, routes, lazy chunk, help topic; 1b: document store and Marker handoff); 17 slices seeded with paths, dependencies and estimates** | The Design app: kernel (document, 2D sketch + constraints, 3D extrude, units/analysis primitives, part library + spec capture, consultant) and the house, PCB + enclosure, network, sewing and workshop-vehicle packs; slice 1 blocks all, then the sketch/3D UI track and the numerics track run in parallel, then the packs; e-bike, speaker cabinet, shelf, house, board and network are acceptance examples only |
 | `docs/bench-roadmap.md` | **planned — 2026-12-31; 5 slices seeded with paths, dependencies and estimates** | A Pico 2 W bench probe (multimeter, logic analyzer, audio-band scope, signal source), calibration, Bench page, and the Design hook that promotes a reading to a `measured` part field (slice 5 depends on Design slices 5 and 6) |
-| `docs/jawnkernel-architecture.md` | **planned — hypothetical; 9 slices seeded; not this season** | a JawnOS kernel and device HAL: kernel mechanisms vs userspace services, seed filesystem + JawnQL state store, media routing, and a staged QEMU-to-box build ladder |
+| `docs/j-kernel.md` | **planned — hypothetical; 9 slices seeded; not this season** | J — the JawnOS kernel and device HAL: kernel mechanisms vs userspace services, seed filesystem + JawnQL state store, media routing, and a staged QEMU-to-box build ladder |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |
 | `docs/infrastructure-roadmap.md` | **active but off-path** | hub/VPS/tailnet move |
 | `docs/studio-audio-roadmap.md` | **under way** | the native audio engine and the house patchbay |
