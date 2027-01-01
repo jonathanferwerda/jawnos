@@ -253,6 +253,30 @@
          "source" : "(define-capability (crypto_rate)\n  (words \"read one coin's current rate in the house currency\")\n  (desc \"read one coin's current rate in the house currency\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/crypto/rate\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read one coin's current rate in the house currency?\" \"please read one coin's current rate in the house currency\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (base string \"the currency to price it in, optional (the house reporting currency)\")\n    (coin string \"the coin to read, a code or a name, e.g. BTC or Bitcoin (required)\" required \"the coin to read\")\n  )\n  (does (app \"crypto\" \"rate\" (base $base) (coin $coin)))\n)\n"
       },
       {
+         "app" : "design",
+         "do" : "document",
+         "name" : "design_document",
+         "source" : "(define-capability (design_document)\n  (words \"read a Design document and its layers by session\")\n  (desc \"read a Design document and its layers by session\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/design/document\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read a Design document and its layers by session?\" \"please read a Design document and its layers by session\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (session string \"the design session uuid to read\" required \"the design session to read\")\n  )\n  (does (app \"design\" \"document\" (session $session)))\n)\n"
+      },
+      {
+         "app" : "design",
+         "do" : "kernel_edit",
+         "name" : "design_kernel_edit",
+         "source" : "(define-capability (design_kernel_edit)\n  (words \"change a Design parameter, or run, recompute, check the rules of, or compare a variant of the design analyses\")\n  (desc \"change a Design parameter, or run, recompute, check the rules of, or compare a variant of the design analyses\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/design/kernel\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you change a Design parameter, or run, recompute, check the rules of, or compare a variant of the design analyses?\" \"please change a Design parameter, or run, recompute, check the rules of, or compare a variant of the design analyses\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can change the design parameters or run its analyses. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (op string \"param_set, run, recompute, rules or variant\" required \"the kernel op to run\")\n    (request string \"a JSON object of the op's own fields (name, value, expr, analysis, variant), optional\")\n    (session string \"the design session uuid\")\n  )\n  (does (app \"design\" \"kernel_edit\" (op $op) (request $request) (session $session)))\n)\n"
+      },
+      {
+         "app" : "design",
+         "do" : "packs",
+         "name" : "design_packs",
+         "source" : "(define-capability (design_packs)\n  (words \"read the Design pack contract\")\n  (desc \"read the Design pack contract\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/design/packs\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the Design pack contract?\" \"please read the Design pack contract\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"design\" \"packs\"))\n)\n"
+      },
+      {
+         "app" : "design",
+         "do" : "sketch_edit",
+         "name" : "design_sketch_edit",
+         "source" : "(define-capability (design_sketch_edit)\n  (words \"edit the Design 2D sketch: add a line, circle or arc, add a constraint, move, delete, trim or extend\")\n  (desc \"edit the Design 2D sketch: add a line, circle or arc, add a constraint, move, delete, trim or extend\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/design/sketch\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you edit the Design 2D sketch: add a line, circle or arc, add a constraint, move, delete, trim or extend?\" \"please edit the Design 2D sketch: add a line, circle or arc, add a constraint, move, delete, trim or extend\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can edit the design sketch. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (op string \"add, constrain, delete, move, trim or extend\" required \"the sketch edit to run\")\n    (request string \"a JSON object of the op's own fields (tool, from, to, points, centre, radius, id, other, constraint, sketch), optional\")\n    (session string \"the design session uuid\")\n  )\n  (does (app \"design\" \"sketch_edit\" (op $op) (request $request) (session $session)))\n)\n"
+      },
+      {
          "app" : "email",
          "do" : "count",
          "name" : "email_count",

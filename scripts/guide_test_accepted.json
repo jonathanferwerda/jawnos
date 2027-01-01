@@ -6,6 +6,8 @@
 	"budget/record_payable": "a new payable's row id is not returned to the Guide for a read-back",
 	"camera/photo": "the capture returns a file, not a field on an app read",
 	"camera/video": "the recording returns a file, not a field on an app read",
+	"design/kernel_edit": "the kernel op returns its own result (parameters, analyses, rules, variants); the document read reports no derived value to compare",
+	"design/sketch_edit": "the sketch edit returns the updated sketch; the document read has no field that proves a constraint or solver result changed",
 	"chat/read_aloud_rule": "a per-person read-aloud rule has no read action that reports its value",
 	"chat/send_text": "an outgoing SMS has no sent-text field readable from the house app",
 	"clock/alarm": "an alarm row is keyed by a generated uuid the Guide does not get back",

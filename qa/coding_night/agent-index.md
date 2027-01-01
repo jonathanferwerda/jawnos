@@ -175,7 +175,7 @@ One route: `perl scripts/where.pl /manager/pen`.
 
 ## capabilities
 
-205 app actions across 48 app(s), plus 5 cross-cutting (page, remote_control, web_measure).
+209 app actions across 49 app(s), plus 5 cross-cutting (page, remote_control, web_measure).
 One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 
 ## helpers

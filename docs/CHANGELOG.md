@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8535 - Design app Guide capabilities: packs + document reads, sketch and kernel confirmed writes
 - v0.1.8534 - feat(j-kernel): J parallel slice 6a - media buffer descriptors and DMA ring (j-media); SMP AP picker fix
 - v0.1.8533 - jawnql-exec: scan-predicate affinity uses the scanned table
 - v0.1.8532 - t/91: claim the whole lib/JawnOS/Domain/ tree so an unmapped domain sub cannot red the trunk

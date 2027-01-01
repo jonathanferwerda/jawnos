@@ -767,3 +767,77 @@ push @app_actions_fallback, (
 },
 );
 
+# Design app Guide rows (job 00001236): read-only design state and the safe
+# design ops over the existing Design routes. Derived-value writes stay out
+# (the kernel refuses them) and so does the Marker handoff (open-as-drawing,
+# save). A row names only the parameters its route's action reads; the op's
+# own JSON fields travel in `request`.
+push @app_actions_fallback, (
+{
+	app => 'design', do => 'packs', kind => 'read',
+	method => 'get', route => '/manager/design/packs',
+	params => {},
+	desc => 'read the Design pack contract',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		my $c = (ref $d->{'contract'} eq 'HASH') ? $d->{'contract'} : {};
+		my @keys = sort keys %{$c};
+		return 'The Design pack contract is empty.' unless @keys;
+		return 'The Design pack contract declares ' . join(', ', map { (my $k = $_) =~ s/_/ /g; $k } @keys) . '.';
+	},
+},
+{
+	app => 'design', do => 'document', kind => 'read',
+	method => 'get', route => '/manager/design/document',
+	params => { session => 'the design session uuid to read' },
+	required => { session => 'the design session to read' },
+	desc => 'read a Design document and its layers by session',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		return 'I need a design session to read the document.' if ($d->{'error'} // '') eq 'no session';
+		my $doc = (ref $d->{'document'} eq 'HASH') ? $d->{'document'} : {};
+		my $name = defined $doc->{'name'} && length $doc->{'name'} ? $doc->{'name'} : 'the design';
+		my $n = (ref $doc->{'entities'} eq 'ARRAY') ? scalar @{$doc->{'entities'}} : 0;
+		return 'The design "' . $name . '" has ' . $n . ' entit' . ($n == 1 ? 'y' : 'ies') . '.';
+	},
+},
+{
+	app => 'design', do => 'sketch_edit', kind => 'write',
+	method => 'post', route => '/manager/design/sketch',
+	params => {
+		op => 'add, constrain, delete, move, trim or extend',
+		session => 'the design session uuid',
+		request => 'a JSON object of the op\'s own fields (tool, from, to, points, centre, radius, id, other, constraint, sketch), optional',
+	},
+	required => { op => 'the sketch edit to run' },
+	confirm => 'I can edit the design sketch. Confirm it and I will.',
+	desc => 'edit the Design 2D sketch: add a line, circle or arc, add a constraint, move, delete, trim or extend',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		return 'The design sketch answered: ' . $d->{'error'} . '.'
+			if ($d->{'error'} // '') ne '';
+		return $d->{'message'} if defined $d->{'message'} && !ref $d->{'message'} && length $d->{'message'};
+		return 'The design sketch was updated.';
+	},
+},
+{
+	app => 'design', do => 'kernel_edit', kind => 'write',
+	method => 'post', route => '/manager/design/kernel',
+	params => {
+		op => 'param_set, run, recompute, rules or variant',
+		session => 'the design session uuid',
+		request => 'a JSON object of the op\'s own fields (name, value, expr, analysis, variant), optional',
+	},
+	required => { op => 'the kernel op to run' },
+	confirm => 'I can change the design parameters or run its analyses. Confirm it and I will.',
+	desc => 'change a Design parameter, or run, recompute, check the rules of, or compare a variant of the design analyses',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		return 'The design kernel answered: ' . $d->{'error'} . '.'
+			if ($d->{'error'} // '') ne '';
+		return $d->{'message'} if defined $d->{'message'} && !ref $d->{'message'} && length $d->{'message'};
+		return 'The design kernel answered.';
+	},
+},
+);
+
