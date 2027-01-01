@@ -1,0 +1,10 @@
+[package]
+name = "j-vpn"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J house VPN protocol framing: no_std, no-dependency, allocation-free data and 1-RTT handshake headers, replay window and capability grants over caller buffers; crypto sits behind a trait seam"
+
+[lib]
+name = "j_vpn"
+crate-type = ["rlib"]

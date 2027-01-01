@@ -1,7 +1,9 @@
 # House VPN engine — replacing Tailscale with our own protocol, relay, kernel interface and DNS
 
 **Status:** design note, 2027-01-01, owner-approved research; work packages live on the job board under
-umbrella job **00001313** (`vpn-engine`, team `vpn`). No implementation landed yet.
+umbrella job **00001313** (`vpn-engine`, team `vpn`). The `j-vpn` protocol framing crate (job
+00001316) is built: `kernel/crates/j-vpn` — data and handshake headers, replay window, capability grants
+and the crypto trait seams; no cipher implemented yet.
 **Single home:** the house VPN engine — its protocol, its transport over the Tunnel system, the J kernel
 interface, the Linux/Android clients, and the migration off Tailscale.
 **Read with:** `docs/j-kernel.md` (kernel slices 1/4 and the padding crates 4a–4d), `docs/crypto-profile.md`
@@ -128,6 +130,10 @@ header, a bounded error enum, no panic on malformed input.
   with a counted refusal, never silently.
 - **Bounded:** max payload sized for a 1500-byte MTU plus the header; oversize, truncated, bad checksum,
   bad algorithm id, stale epoch and replay are named errors, not panics.
+- **Two-phase replay:** the window takes a non-mutating `peek` before the AEAD open and a `commit` only
+  after it authenticates, so a forged frame moves nothing; a newer key epoch is accepted only one step
+  ahead (`EpochJump`) and a counter jump is bounded, and the header (algorithm id included) is the AEAD
+  AAD, so a header field flip fails the tag check.
 - **Handshake size:** ML-KEM-768 adds ~1.1 KB to a handshake message — handshake framing must be sized for
   it; data packets stay AEAD-only over symmetric keys.
 

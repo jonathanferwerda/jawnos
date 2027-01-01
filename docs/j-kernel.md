@@ -726,3 +726,16 @@ Exit: a touch lease raises the touched process to band 10–19 and decays back t
 band on time; under synthetic overload the weighted scheduler sheds Deferred/Idle/Batch then
 Agents while the Touch/Visible response meets its latency target; the J priority table and
 weights are identical in the kernel and the userland mapping; tests pass.
+
+## House VPN protocol crate (j-vpn)
+
+`kernel/crates/j-vpn` (job 00001316, `docs/home-vpn-engine.md`) is the house VPN framing crate beside the
+networking parallel crates above: no_std, no-dependency and allocation-free over caller buffers, with the
+fixed 60-byte data header (`JVPN0001` magic, version, cipher algorithm id, key epoch, peer id, 64-bit
+counter, payload length, FNV-1a 32 header checksum), the 1-RTT handshake header sized for a ~1.2 KiB hybrid
+X25519 + ML-KEM-768 payload, a 64-counter sliding replay window bound to the key epoch, per-peer capability
+grants (bounded IPv4 prefixes plus the exit-node grant, longest-prefix lookup) and a bounded `PeerTable`.
+**The crate implements no cryptography**: encryption and key agreement sit behind the `CryptoSuite` and
+`HandshakeSuite` traits, and the header bytes are the AAD so the algorithm id in the header cannot be
+flipped to force a downgrade. The kernel L3 VPN slice (00001317) pins to the parallel crates 4a–4d and
+slice 4; key agreement stays in a service.
