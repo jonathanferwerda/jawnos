@@ -67,6 +67,7 @@
 			// is how a page that came back on an old worker knows it is old.
 			<% my $jawnos_page_revision = $desk->{'page_revision'}; %>
 			var jawnos_page_parts = <%== $desk->{'page_parts_json'} %>;
+			window.jawnos_page_parts = jawnos_page_parts;
 			var jawnos_page_revision = '<%= $jawnos_page_revision %>';
 			// Windows-style display zoom. 100% is the size everything was designed
 			// at; the misc settings' slider runs 25%–200% in 5% steps. Applied on the
@@ -249,11 +250,18 @@
 			// same way windowPlaceRestore does; an empty roster falls back to the
 			// cascade and the retarget still fixes the real rectangle.
 			var jawnos_app_places = <%== $desk->{'app_places_json'} %>;
+			window.jawnos_app_places = jawnos_app_places;
 			// the core bundle is only what every window needs; an app's scripts are
 			// loaded on first open (lazy.js asks /js/manager/app.js for these lists)
 			var jawnos_app_scripts = <%== $desk->{'app_scripts_json'} %>;
 			var jawnos_app_entry = <%== $desk->{'app_entry_json'} %>;
 			var jawnos_toggle_apps = <%== $desk->{'toggle_apps_json'} %>;
+			// jawn-web keeps a top-level `var` in the global environment rather than
+			// on the window object, so expose the lazy-app maps there too and lazy.js
+			// finds them through window whichever engine is running
+			window.jawnos_app_scripts = jawnos_app_scripts;
+			window.jawnos_app_entry = jawnos_app_entry;
+			window.jawnos_toggle_apps = jawnos_toggle_apps;
 			// a centre view preloaded into #preload may belong to a lazy app. A page
 			// that preloads a window of its own names it in the stash; /manager's
 			// ?app= keeps its old meaning.

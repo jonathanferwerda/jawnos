@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/widget_host.js public/js/manager/lazy.js public/js/manager/websocket/02_heartbeat_and_reload.js lib/JawnOS/Domain/Generate.pm
+# tests-for: public/js/manager/widget_host.js public/js/manager/lazy.js public/js/manager/websocket/02_heartbeat_and_reload.js templates/layouts/manager.html.ep templates/printer/widget.html.ep lib/JawnOS/Domain/Generate.pm
 # covers:    The classic half of the hot-swap contract. A chunk under
 #            public/js/chunks/ registers a factory; the host fetches and
 #            syntax-checks the new build BEFORE it tears the old instance down,
@@ -21,6 +21,8 @@ my $host     = read_file("$root/public/js/manager/widget_host.js");
 my $lazy     = read_file("$root/public/js/manager/lazy.js");
 my $reload   = read_file("$root/public/js/manager/websocket/02_heartbeat_and_reload.js");
 my $generate = read_file("$root/lib/JawnOS/Domain/Generate.pm");
+my $layout   = read_file("$root/templates/layouts/manager.html.ep");
+my $widget   = read_file("$root/templates/printer/widget.html.ep");
 
 # --- the classic API --------------------------------------------------------
 like($host, qr/function jawnosChunkRegister\(name, factory\)/, 'a chunk registers a factory');
@@ -87,7 +89,7 @@ like($reload, qr/if \(what\.js \|\| what\.shell\) \{ jawnosUpdateQuietReload\(pa
 like($lazy, qr/function jawnosAppIsChunk\(app\)/, 'the loader can tell a chunk app');
 like($lazy, qr/files\[i\]\.indexOf\('\/js\/chunks\/'\) !== 0/,
 	'an app whose scripts are all under /js/chunks/ is a chunk app');
-like($lazy, qr/window\.jawnos_chunk_apps/, 'an explicit map can force the path for a mixed app');
+like($lazy, qr/jawnos_chunk_apps/, 'an explicit map can force the path for a mixed app');
 like($lazy, qr/if \(jawnosAppIsChunk\(job\.app\) && typeof jawnosChunkMount === 'function'\)/,
 	'the loader only uses the host when it is present');
 like($lazy, qr/jawnosChunkMount\(job\.app, url, version, root, \{ app: job\.app \}\)/,
@@ -95,6 +97,35 @@ like($lazy, qr/jawnosChunkMount\(job\.app, url, version, root, \{ app: job\.app 
 like($lazy, qr/script\.src = url;/, 'the raw path still injects a plain script for every other app');
 like($lazy, qr/jawnos_loaded_scripts\[need\[i\]\] = 1;/,
 	'the loaded-scripts bookkeeping still marks the chunk after it mounts');
+
+# --- the lazy-app maps resolve in the jawn-web runtime ----------------------
+# jawn-web keeps a top-level `var` in the global environment instead of on the
+# window object, so lazy.js reads the bare identifier first and the templates
+# expose the maps on window as well (job 00001152).
+like($lazy, qr/typeof jawnos_app_scripts != 'undefined' && jawnos_app_scripts/,
+	'the app scripts map is read from the bare identifier jawn-web exposes');
+like($lazy, qr/jawnosWindowMap\('jawnos_app_scripts'\)/,
+	'with the window property as a fallback');
+like($lazy, qr/typeof jawnos_toggle_apps != 'undefined' && jawnos_toggle_apps/,
+	'the toggle-app map is read the same way');
+like($lazy, qr/typeof jawnos_app_entry != 'undefined' && jawnos_app_entry/,
+	'the app-entry map is read the same way');
+like($lazy, qr/typeof jawnos_page_parts != 'undefined' && jawnos_page_parts/,
+	'the page-parts map is read the same way');
+like($lazy, qr/typeof jawnos_chunk_apps != 'undefined' && jawnos_chunk_apps/,
+	'the chunk-app map is read the same way');
+like($layout, qr/window\.jawnos_app_scripts = jawnos_app_scripts;/,
+	'the manager layout exposes the lazy-app scripts map on window');
+like($layout, qr/window\.jawnos_app_entry = jawnos_app_entry;/,
+	'the manager layout exposes the app-entry map on window');
+like($layout, qr/window\.jawnos_toggle_apps = jawnos_toggle_apps;/,
+	'the manager layout exposes the toggle-app map on window');
+like($layout, qr/window\.jawnos_app_places = jawnos_app_places;/,
+	'the manager layout exposes the app-places map on window');
+like($layout, qr/window\.jawnos_page_parts = jawnos_page_parts;/,
+	'the manager layout exposes the page-parts map on window');
+like($widget, qr/window\.jawnos_app_scripts = jawnos_app_scripts;/,
+	'the printer widget exposes the lazy-app scripts map on window');
 
 # --- runtime: the ordering and lifecycle a static scan cannot prove --------
 my $node = `command -v node 2>/dev/null`;

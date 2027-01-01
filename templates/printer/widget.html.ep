@@ -70,6 +70,7 @@
 		// canvas state from the displaypaint chunk, so lazy.js loads that chunk (and
 		// its registered factory) before it injects the layout script.
 		var jawnos_app_scripts = <%== encode_json(\%Manager::manager_app_scripts) %>;
+		window.jawnos_app_scripts = jawnos_app_scripts;
 		window.jawnos_lang = window.jawnos_lang || {};
 		window.jawnos_lang_code = 'en';
 		window.jawnos_lang_dir = 'ltr';

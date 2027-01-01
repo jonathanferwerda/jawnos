@@ -28,8 +28,18 @@ var jawnos_load_queue = [];
 var jawnos_toggle_replay = false;
 var jawnos_toggle_pending = {};
 
+// jawn-web keeps a top-level `var` in the global environment rather than on
+// the window object; read the bare identifier first (the browser resolves the
+// same binding) and fall back to the window property for pages that set it only
+// there.
+function jawnosWindowMap(name) {
+	if (typeof window != 'undefined' && window[name]) { return window[name]; }
+	return {};
+}
+
 function jawnosAppFiles(app) {
-	var map = window.jawnos_app_scripts || {};
+	var map = (typeof jawnos_app_scripts != 'undefined' && jawnos_app_scripts) ||
+		jawnosWindowMap('jawnos_app_scripts');
 	return map[app] || [];
 }
 
@@ -49,7 +59,8 @@ function jawnosAppIsLoaded(app) {
 // the path for an app that mixes chunk and manager files; everything else stays
 // on the raw <script> path.
 function jawnosAppIsChunk(app) {
-	var forced = window.jawnos_chunk_apps || {};
+	var forced = (typeof jawnos_chunk_apps != 'undefined' && jawnos_chunk_apps) ||
+		jawnosWindowMap('jawnos_chunk_apps');
 	if (forced[app]) { return true; }
 	var files = jawnosAppFiles(app);
 	if (!files.length) { return false; }
@@ -113,7 +124,11 @@ function jawnosLoadPump() {
 		// tear it down and re-run it. The version is the page's chunks hash; the
 		// host appends it as &v= because this route URL already has a query.
 		var version = '';
-		try { version = (window.jawnos_page_parts && window.jawnos_page_parts.chunks) || ''; } catch (e) { version = ''; }
+		try {
+			var parts = (typeof jawnos_page_parts != 'undefined' && jawnos_page_parts) ||
+				jawnosWindowMap('jawnos_page_parts');
+			version = parts.chunks || '';
+		} catch (e) { version = ''; }
 		var root = document.body || document.documentElement;
 		Promise.resolve(jawnosChunkMount(job.app, url, version, root, { app: job.app })).then(done, failed);
 		return;
@@ -235,7 +250,8 @@ function jawnosLoadLayoutScript() {
 // app and the id/class token that matched, so the replay can find the icon
 // again if the start menu was re-rendered while the chunk was loading.
 function jawnosToggleApp(el) {
-	var map = window.jawnos_toggle_apps || {};
+	var map = (typeof jawnos_toggle_apps != 'undefined' && jawnos_toggle_apps) ||
+		jawnosWindowMap('jawnos_toggle_apps');
 	var node = el;
 	for (var depth = 0; depth < 5 && node && node.nodeType === 1; depth++) {
 		var id = node.id || '';
@@ -298,7 +314,8 @@ $(document).on('pointerdown mousedown touchstart', function (e) {
 // Stubs for the entry points core code may call directly. The app's own
 // definition replaces the stub when the chunk executes.
 (function () {
-	var entries = window.jawnos_app_entry || {};
+	var entries = (typeof jawnos_app_entry != 'undefined' && jawnos_app_entry) ||
+		jawnosWindowMap('jawnos_app_entry');
 	for (var app in entries) {
 		if (!entries.hasOwnProperty(app)) { continue; }
 		var names = entries[app] || [];
