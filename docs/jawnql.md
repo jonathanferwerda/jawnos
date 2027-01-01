@@ -1222,6 +1222,31 @@ chunker uses the 1 MiB profile. Media-shaped data is used rather than private ho
 real-video spot-check remains a phase-3 acceptance item. Pinned by
 `engine/crates/jawnql-chunk/tests/chunk_size_sweep.rs` and `t/jawnql-chunk-size-sweep.t`.
 
+**Pooled VFS phase 1 verification (2026-12-31, job 00001143).** Re-verified
+jobs 00001132 and 00001137 on origin/working v0.1.8432 (3f2b80862) with a
+fresh build. `cargo test --offline -p jawnql-chunk` green (unit tests plus
+`tests/chunk_size_sweep.rs` 3 passed). `cargo run --offline -p jawnql-chunk
+--example vfs_prototype` reproduced the recorded scorecard numbers exactly:
+299 unique chunks, 3.375 MiB unique plaintext, 1.211 MiB stored, dedupe
+2.688 MiB, compression 2.164 MiB, 4.852 MiB saved (80.0% saved,
+stored/logical 0.200); 4 MiB leaf cache 299 fetched / 100 hits / 3.875 MiB
+materialized; 128 GiB phone floor 12.800 GiB = min(10%, 20 GiB), a 0.25 MiB
+shortfall freed 0.251 MiB by evicting 60 chunks (223 protected, 3.124 MiB
+cached, met). `cargo run --offline --release -p jawnql-chunk --example
+chunk_size_sweep` reproduced the deterministic sweep rows exactly: default
+6,448 chunks / 3,224 unique / 7.6 / 3.9 / 30.7 KiB / 15,221 KiB stored /
+69.0%; 256 KiB 120 / 60 / 409.6 / 357.8 / 1024.0 / 15,336 / 68.8%; 1 MiB 24 /
+12 / 2048.0 / 2348.6 / 3144.9 / 15,307 / 68.9%; 4 MiB 6 / 3 / 8192.0 /
+4317.7 / 16384.0 / 15,309 / 68.9%. Throughput MB/s varies with concurrent host
+load (recorded 366.3/438.3/728.2/788.4 vs fresh 79.1/395.1/204.1/397.4 on
+this shared box), so the 1 MiB recommendation rests on the stable
+counts/manifest size and the 4 MiB range-read amplification, which match.
+Schema columns, profile bounds (min 256 KiB, mask 0xFFFFF, max 4 MiB), the
+1 MiB recommendation and the recording floor in decision 25 and the design
+section agree with the landed code and scorecard rows. Verdict: accepted;
+gaps found: none beyond the host-load-noisy throughput row (no code change).
+Tests: `t/jawnql-vfs.t`, `t/jawnql-chunk-size-sweep.t`, crate tests.
+
 **Phase 3 preparation design (2026-12-31, job 00001139).**
 
 - **Projection choice and cost estimate.** Per device class:
