@@ -1,4 +1,4 @@
-# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs
+# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs
 # covers:    the pooled virtual filesystem design (decision 25, job 00001082) and
 #            phase-1 prototype (job 00001132): namespace, vfs_node/vfs_chunk_ref
 #            schema, slice-8 chunk-store reuse, pooled placement and leaf eviction,
@@ -29,6 +29,9 @@ my $vfs_rs = slurp('engine/crates/jawnql-chunk/src/vfs.rs');
 my $vfs_pool_rs = slurp('engine/crates/jawnql-chunk/src/vfs_pool.rs');
 my $example = slurp('engine/crates/jawnql-chunk/examples/vfs_prototype.rs');
 my $example2 = slurp('engine/crates/jawnql-chunk/examples/vfs_phase2.rs');
+my $client_rs = slurp('engine/crates/jawnql-chunk/src/vfs_client.rs');
+my $fuse_rs = slurp('engine/crates/jawnql-chunk/src/vfs_fuse.rs');
+my $chunk_cargo = slurp('engine/crates/jawnql-chunk/Cargo.toml');
 
 like($doc, qr/^25\. \*\*Pooled virtual filesystem \(VFS\) over jawnql chunks/m,
 	'decision 25 records the pooled VFS');
@@ -135,5 +138,76 @@ like($vfs_pool_rs, qr/fn outbox_enforces_max_entries/, 'the outbox limit test ex
 like($vfs_pool_rs, qr/conflict phone 1700000000000 2/, 'the conflict collision test exists');
 like($doc, qr/Pooled virtual filesystem phase 2 review fixes \(2026-12-31, job 00001147/, 'the implementation note records the review fixes');
 like($scorecard, qr/Review fixes \(job 00001147\)/, 'the scorecard records the review fixes');
+# --- phase 3 (job 00001148): VfsClient seam, FUSE dispatcher, media path -------
+like($client_rs, qr/pub const VFS_CLIENT_VERSION: u32 = 1/, 'the VfsClient seam version is pinned');
+like($client_rs, qr/pub const VFS_ROOT_TABLE: &str = "vfs_root"/, 'the vfs_root table is declared');
+like($client_rs, qr/pub const VFS_ROOT_COLUMNS: &str = "path_id, owner_app, collection, visibility"/, 'vfs_root carries app/collection/visibility');
+like($client_rs, qr/CREATE TABLE IF NOT EXISTS vfs_root/, 'the vfs_root DDL is present');
+like($client_rs, qr/pub enum Visibility/, 'root visibility policy is public');
+like($client_rs, qr/Visibility::(Private|Sealed|Shared)/, 'private/sealed/shared visibility rules are implemented');
+like($client_rs, qr/pub struct VfsIdentity/, 'the caller identity is modelled');
+like($client_rs, qr/SVC_SHUNNED/, 'shun refusal is a stable error');
+like($client_rs, qr/pub struct VfsClient/, 'the VfsClient seam is public');
+like($client_rs, qr/pub fn resolve\(/, 'resolve is on the seam');
+like($client_rs, qr/pub fn readdir\(/, 'readdir is on the seam');
+like($client_rs, qr/pub fn open_read\(/, 'open(read) is on the seam');
+like($client_rs, qr/pub fn open_write\(/, 'open(write/create) is on the seam');
+like($client_rs, qr/pub fn read\(/, 'range read is on the seam');
+like($client_rs, qr/pub fn write\(/, 'write staging is on the seam');
+like($client_rs, qr/pub fn commit\(/, 'CAS commit is on the seam');
+like($client_rs, qr/pub fn rename\(/, 'rename is on the seam');
+like($client_rs, qr/pub fn unlink\(/, 'unlink is on the seam');
+like($client_rs, qr/pub fn mkdir\(/, 'mkdir is on the seam');
+like($client_rs, qr/pub fn getxattr\(/, 'getxattr is on the seam');
+like($client_rs, qr/pub fn setxattr\(/, 'setxattr is on the seam');
+like($client_rs, qr/pub fn removexattr\(/, 'removexattr is on the seam');
+like($client_rs, qr/pub fn listxattr\(/, 'listxattr is on the seam');
+like($client_rs, qr/pub fn statfs\(/, 'statfs is on the seam');
+like($client_rs, qr/pub fn materialize_read\(/, 'materialize-on-read fallback exists');
+like($client_rs, qr/pub fn materialize_write\(/, 'materialize-on-write fallback exists');
+like($client_rs, qr/pub fn acquire_lease\(/, 'the exclusive lease fallback exists');
+like($client_rs, qr/pub const PREFETCH_CHUNKS: usize = 4/, 'range reads prefetch the next four chunks');
+like($client_rs, qr/user\.jawnos\./, 'only user.jawnos.<key> xattrs map');
+like($client_rs, qr/pub fn link\(/, 'hardlink request is handled');
+like($client_rs, qr/CrossDevice\("hardlinks are refused \(EXDEV\/ENOTSUP\)/, 'hardlinks are refused EXDEV');
+like($client_rs, qr/pub fn symlink\(/, 'symlinks are created inside the namespace');
+like($client_rs, qr/pub fn read_link\(/, 'symlink targets are read');
+like($client_rs, qr/pub const MEDIA_APP_ROOT: &str = "\/apps\/photos"/, 'the photo/video app path root is declared');
+like($client_rs, qr/pub fn media_put\(/, 'the photo/video app path writes through the seam');
+like($client_rs, qr/pub fn media_get\(/, 'the photo/video app path reads through the seam');
+like($client_rs, qr/fn seam_resolves_reads_and_commits_cas_with_posix_fidelity/, 'the seam round-trip/CAS test exists');
+like($client_rs, qr/fn visibility_owner_write_checks_and_shun_refusal/, 'the visibility/shun test exists');
+like($client_rs, qr/fn range_read_fetches_manifest_chunks_and_prefetches_next_four/, 'the range/prefetch test exists');
+like($client_rs, qr/fn materialize_lease_fallback_blocks_second_writer_and_releases/, 'the materialize lease test exists');
+like($client_rs, qr/pub const PREFETCH_CACHE_MAX: usize = 16/, 'the prefetch cache is bounded');
+like($client_rs, qr/Conflict\(String\)/, 'the rename/CAS conflict error is modelled');
+like($client_rs, qr/"EEXIST"/, 'the conflict code is EEXIST');
+like($client_rs, qr/fn review_edge_cases_are_pinned/, 'the review edge-case test exists');
+like($vfs_rs, qr/pub fn get_xattr\(/, 'xattrs are stored on the namespace node');
+like($vfs_rs, qr/pub fn set_xattr\(/, 'xattrs can be set on the namespace node');
+like($vfs_rs, qr/pub fn remove_xattr\(/, 'xattrs can be removed from the namespace node');
+like($vfs_rs, qr/pub fn list_xattr\(/, 'xattrs can be listed from the namespace node');
+like($fuse_rs, qr/pub const EEXIST: i32 = 17/, 'EEXIST is mapped in the FUSE errno table');
+like($vfs_rs, qr/pub fn paths\(/, 'the namespace exposes its path map');
+like($vfs_rs, qr/pub fn put_symlink\(/, 'symlink nodes are created in the namespace');
+like($vfs_rs, qr/pub fn read_link\(/, 'symlink targets are read from the manifest');
+like($chunk_cargo, qr/^fuse = \[\]/m, 'the FUSE mounter is feature-gated and dependency-free');
+like($fuse_rs, qr/#!\[cfg\(feature = "fuse"\)\]/, 'vfs_fuse compiles only under the fuse feature');
+like($fuse_rs, qr/pub struct FuseDispatcher/, 'the low-level FUSE dispatcher is public');
+like($fuse_rs, qr/pub enum FuseOp/, 'the FUSE op set is public');
+like($fuse_rs, qr/pub enum FuseReply/, 'the FUSE reply set is public');
+like($fuse_rs, qr/pub const ENOENT: i32 = 2/, 'ENOENT is mapped');
+like($fuse_rs, qr/pub const EACCES: i32 = 13/, 'EACCES is mapped');
+like($fuse_rs, qr/pub const EXDEV: i32 = 18/, 'EXDEV is mapped');
+like($fuse_rs, qr/pub const ENOTSUP: i32 = 95/, 'ENOTSUP is mapped');
+like($fuse_rs, qr/pub fn mount_rootless\(/, 'the rootless fusermount3 mount helper exists');
+like($fuse_rs, qr/fusermount3/, 'rootless fusermount3 is used');
+like($fuse_rs, qr/\/dev\/fuse/, '/dev/fuse is checked');
+like($fuse_rs, qr/fn fuse_dispatcher_reads_writes_commits_and_maps_posix_errors/, 'the FUSE dispatcher test exists');
+like($doc, qr/Phase 3 implementation: VfsClient seam, FUSE 3 dispatcher and photo\/video path \(2026-12-31, job 00001148\)/, 'the phase-3 implementation note is recorded');
+like($doc, qr/VfsClient seam/, 'the doc names the VfsClient seam');
+like($doc, qr/vfs_root\(path_id, owner_app, collection, visibility\)/, 'the doc names the vfs_root schema');
+like($facts, qr/Phase 3 implementation \(job 00001148\)/, 'the facts summary carries phase 3');
+like($scorecard, qr/VFS phase 3 seam, FUSE dispatcher and media path \(job 00001148\)/, 'the scorecard records the phase-3 seam row');
 
 done_testing;

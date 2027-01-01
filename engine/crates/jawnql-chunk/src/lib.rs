@@ -46,7 +46,10 @@
 //! role/hub ordering and the chunk store those roles move around.
 
 pub mod vfs;
+pub mod vfs_client;
 pub mod vfs_pool;
+#[cfg(feature = "fuse")]
+pub mod vfs_fuse;
 
 use hmac::{Hmac, Mac};
 use jawnql_crypto::{

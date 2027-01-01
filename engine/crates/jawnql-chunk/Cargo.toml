@@ -14,6 +14,10 @@ path = "src/lib.rs"
 # Hybrid/chunked placement and envelope encryption are optional (offline leaves
 # and the dynamic hub); the skeleton declares the flag, real deps land later.
 chunk = []
+# Phase-3 Linux FUSE 3 low-level projection (VfsClient seam + dispatcher).
+# No external crate: the default build stays dependency-free; the mounter
+# session is the daemon step that shells out to rootless fusermount3.
+fuse = []
 
 [dependencies]
 jawnql-types = { path = "../jawnql-types" }

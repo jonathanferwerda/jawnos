@@ -1345,6 +1345,41 @@ VFS design above; the phase-1 `vfs_node`/`vfs_chunk_ref` columns stay unchanged.
   `--auth-token-file` gates `Hello`/ops. Perl: extend `t/jawnql-device-shun.t` with VFS outbox
   commit refusal and post-clear reconciliation and `t/jawnql-vfs.t` with the design/columns; a
   house-copy shun drill shows the withheld outbox commit reconciling after clear. Fixtures only.
+
+**Phase 3 implementation: VfsClient seam, FUSE 3 dispatcher and photo/video path (2026-12-31, job 00001148).**
+
+- `engine/crates/jawnql-chunk/src/vfs_client.rs` implements the one `VfsClient` seam over
+  `PooledVfs`: resolve, readdir, open(read/write/create), range read (1 MiB manifest chunks +
+  next-4 prefetch), write staging, CAS commit, rename, unlink, mkdir, get/list/set/removexattr,
+  statfs, symlink/readlink and the materialize-on-read + commit-on-write fallback with an
+  exclusive lease. Access control uses the declared `vfs_root(path_id, owner_app, collection,
+  visibility)` root (private/sealed/shared visibility; hidden/private/sealed/tombstone/
+  `local_only`-elsewhere nodes return `ENOENT`, denied writes `EACCES`), owner/mode write checks,
+  and a shunned identity refused with `SVC_SHUNNED` before any chunk/metadata access or commit.
+  POSIX fidelity: hardlinks `EXDEV`, symlinks `kind=symlink` with an in-namespace target, mode
+  (executable bit)/mtime carried, only `user.jawnos.<key>` xattrs (other namespaces `ENOTSUP`).
+- `engine/crates/jawnql-chunk/src/vfs_fuse.rs` (feature `fuse`, added to `Cargo.toml`; the
+  default build stays dependency-free) is the Linux FUSE 3 low-level projection dispatcher:
+  every `FuseOp` translates to one seam call with POSIX errno mapping (`ENOENT`/`EACCES`/`EXDEV`/
+  `ENOTSUP`/`EBUSY`), and `mount_rootless` checks `/dev/fuse` + rootless `fusermount3` with the
+  `/local` pass-through. `vfs.rs` gains additive `paths`, `put_symlink` and `read_link` helpers.
+- One app path is wired through the seam: photo/video under `/apps/photos` (owner app `photos`,
+  collection `media`, private root) with `media_put`/`media_get`; Backup/IDE files are the next.
+  Tests: `cargo test -p jawnql-chunk` (40 passed default, 42 passed with `--features fuse`) and
+  `t/jawnql-vfs.t` pins the seam, schema, FUSE feature gate and media path.
+- Review edge cases pinned: rename only tombstones the source on a `Written`/`NoOp` CAS outcome
+  (a `Conflict` returns `EEXIST` and leaves the source intact); a directory rename refuses moving
+  into its own subtree/ancestor and moves files, dirs and symlinks with target revisions; a commit
+  error releases the exclusive lease; `open_write` on a hidden/private/sealed node returns `ENOENT`;
+  the prefetch cache is bounded (`PREFETCH_CACHE_MAX = 16`) and dropped on commit/release;
+  `symlink` replacing an existing node applies its owner/mode write check; write offsets are
+  overflow-checked; a short manifest chunk is an error rather than a silent truncation. Xattrs
+  are stored on the namespace node (`PooledVfs::get/set/remove/list_xattr`) so they survive a
+  client restart, but syncing the `xattrs` document through the service remains a follow-up.
+- Remainder (honest): the `jawnqld` service opcode/socket framing for the seam, the real FUSE
+  session ring loop in `jawnos-vfsd` and syncing the xattr document are follow-ups; the phase-3
+  projection cost estimates above stay design estimates until a live laptop FUSE session is
+  measured.
 **Migration design (2026-12-31, job 00001142).** Design only; the implementation is a later slice.
 
 - **Scanner input.** The scanner walks (a) every machine whose `remote_machines.archive_dir` is set
@@ -2512,6 +2547,17 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `Archive.pm`/`File.pm::archive_file_path`/`Backup.pm` seams and the measurement plan;
   `docs/AGENTS-facts.md` VFS summary and the `docs/jawnql-scorecard.md` plan updated. No code
   changes; implementation is a later slice.
+  **Pooled virtual filesystem phase 3 seam, FUSE dispatcher and media path (2026-12-31, job
+  00001148, Cora).** `engine/crates/jawnql-chunk/src/vfs_client.rs` adds the `VfsClient` seam
+  (resolve/readdir/open/read/write/commit CAS/rename/unlink/mkdir/xattr/statfs, declared
+  `vfs_root(path_id, owner_app, collection, visibility)` private/sealed/shared access rules,
+  `SVC_SHUNNED` refusal, exclusive materialize lease, 1 MiB range fetch + next-4 prefetch,
+  symlink kind + hardlink EXDEV, `user.jawnos.<key>` xattrs) and the photo/video app path
+  (`/apps/photos`, collection `media`); `vfs_fuse.rs` behind the new `fuse` feature maps the
+  Linux FUSE 3 low-level ops to the seam with POSIX errno mapping and a rootless
+  `fusermount3`/`/dev/fuse` mount check (default build dependency-free); `vfs.rs` gains
+  `paths`/`put_symlink`/`read_link`. Tests: crate 36 default / 38 with `--features fuse` plus
+  `t/jawnql-vfs.t`; service opcode/socket wiring and the live FUSE session loop remain follow-ups.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);

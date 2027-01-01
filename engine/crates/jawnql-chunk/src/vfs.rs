@@ -478,6 +478,7 @@ pub struct PooledVfs {
     nodes: BTreeMap<PathId, VfsNode>,
     paths: BTreeMap<String, PathId>,
     chunk_refs: BTreeMap<PathId, Vec<VfsChunkRef>>,
+    xattrs: BTreeMap<PathId, BTreeMap<String, Vec<u8>>>,
     revision_clock: u64,
 }
 
@@ -507,6 +508,7 @@ impl PooledVfs {
             nodes: BTreeMap::new(),
             paths: BTreeMap::new(),
             chunk_refs: BTreeMap::new(),
+            xattrs: BTreeMap::new(),
             revision_clock: 0,
         };
         let root_id = path_id("/");
@@ -535,6 +537,11 @@ impl PooledVfs {
         self.revision_clock
     }
 
+    /// All live and tombstoned path -> id mappings (namespace replay).
+    pub fn paths(&self) -> &BTreeMap<String, PathId> {
+        &self.paths
+    }
+
     /// The underlying dedupe chunk store.
     pub fn store(&self) -> &ChunkStore {
         &self.store
@@ -543,6 +550,45 @@ impl PooledVfs {
     /// All node rows (including tombstones, for namespace replay).
     pub fn nodes(&self) -> &BTreeMap<PathId, VfsNode> {
         &self.nodes
+    }
+
+    /// Get one synced xattr value on a live node (phase 3: `user.jawnos.<key>`).
+    pub fn get_xattr(&self, path: &str, name: &str) -> Result<Option<Vec<u8>>, VfsError> {
+        let node = self.node(path)?;
+        Ok(self
+            .xattrs
+            .get(&node.path_id)
+            .and_then(|map| map.get(name))
+            .cloned())
+    }
+
+    /// Set one synced xattr value on a live node.
+    pub fn set_xattr(&mut self, path: &str, name: &str, value: &[u8]) -> Result<(), VfsError> {
+        let id = self.node(path)?.path_id;
+        self.xattrs
+            .entry(id)
+            .or_default()
+            .insert(name.to_string(), value.to_vec());
+        Ok(())
+    }
+
+    /// Remove one synced xattr value from a live node.
+    pub fn remove_xattr(&mut self, path: &str, name: &str) -> Result<(), VfsError> {
+        let id = self.node(path)?.path_id;
+        if let Some(map) = self.xattrs.get_mut(&id) {
+            map.remove(name);
+        }
+        Ok(())
+    }
+
+    /// List synced xattr names on a live node.
+    pub fn list_xattr(&self, path: &str) -> Result<Vec<String>, VfsError> {
+        let node = self.node(path)?;
+        Ok(self
+            .xattrs
+            .get(&node.path_id)
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default())
     }
 
     /// Manifest rows for one node id.
@@ -778,6 +824,43 @@ impl PooledVfs {
         self.store.read_blob(&manifest).map_err(VfsError::Chunk)
     }
 
+    /// Create a symlink node (`kind=symlink`) whose target string is stored
+    /// in the namespace's chunk manifest (phase 3, decision 25 POSIX fidelity).
+    pub fn put_symlink(
+        &mut self,
+        path: &str,
+        target: &str,
+        attrs: &NodeAttrs,
+    ) -> Result<VfsNode, VfsError> {
+        let outcome = self.put_file(path, target.as_bytes(), attrs)?;
+        let id = outcome.node.path_id;
+        let mut node = self
+            .nodes
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        node.kind = VfsNodeKind::Symlink;
+        node.revision = self.next_revision();
+        self.nodes.insert(id, node.clone());
+        Ok(node)
+    }
+
+    /// Read a symlink node's in-namespace target string.
+    pub fn read_link(&self, path: &str) -> Result<String, VfsError> {
+        let node = self.node(path)?;
+        if node.kind != VfsNodeKind::Symlink {
+            return Err(VfsError::NotAFile(path.to_string()));
+        }
+        let refs = self
+            .chunk_refs_for_id(&node.path_id)
+            .ok_or_else(|| VfsError::NotFound(path.to_string()))?;
+        let manifest = manifest_from_node(node, refs);
+        let bytes = self.store.read_blob(&manifest).map_err(VfsError::Chunk)?;
+        String::from_utf8(bytes).map_err(|_| VfsError::Chunk(ChunkError::CorruptChunk(
+            "symlink target is not UTF-8".to_string(),
+        )))
+    }
+
     /// The canonical path of a node id (`vfs_node.path_id`), if known.
     pub fn node_path(&self, id: &PathId) -> Option<&str> {
         self.paths
@@ -910,6 +993,7 @@ impl PooledVfs {
         node.revision = self.next_revision();
         self.nodes.insert(id, node.clone());
         self.paths.remove(&canonical);
+        self.xattrs.remove(&id);
         Ok(node)
     }
 
