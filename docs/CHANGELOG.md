@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8627 - jawn-web QA-box after-number: native jQuery click dispatch 0.53-0.60 s (v0.1.8623, job 00001165)
 - v0.1.8626 - Add the team-manager skill: the Manager seat over many teams
 - v0.1.8625 - vpn(docs): tailnet parity inventory (job 00001314)
 - v0.1.8624 - claims relay review fix: cause class token, mapped-only error copy (job 00001345; review of 00001341)
