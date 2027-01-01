@@ -38,3 +38,7 @@ version = "0.1.0"
 dependencies = [
  "j-block",
 ]
+
+[[package]]
+name = "j-virtio"
+version = "0.1.0"

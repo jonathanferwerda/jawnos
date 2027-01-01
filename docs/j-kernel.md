@@ -196,6 +196,18 @@ Exit: `perl scripts/tests_for.pl --staged --run` passes and `t/2347-jpn-userland
 Exit: QEMU boots from a seed image, mounts it read-only, opens the state partition and survives a
 simulated power cut without losing committed state.
 
+### Parallel slice — Virtio split virtqueue (3c)
+
+**Estimate:** 1w
+
+**Status:** built 2027-01-01 — `kernel/crates/j-virtio`: allocation-free split virtqueue over a caller byte buffer (descriptor table, available and used rings, aligned layout); `add_buffer`/`add_chain` with NEXT/WRITE flags, `publish`, `pop_used` chain reclaim, bounded errors (BadQueueSize, BufferTooSmall, EmptyChain, ChainTooLong, Unavailable, RingFull, BadIndex, Loop); host tests `cargo test -p j-virtio` and `t/2355-j-virtio-queue.t`. Feeds slice 3/4/5 virtio drivers.
+
+- **Layout:** 16-byte descriptors, available ring (flags, idx, ring, used_event) and used ring (flags, idx, ring, avail_event) at the standard alignments; `required_bytes(size)` sizes the buffer.
+- **Queue ops:** chain building links descriptors with NEXT and marks write buffers with WRITE; publish pushes a head to the available ring; pop_used validates and reclaims the completed chain; loop and bad-index detection keep a corrupted ring from hanging.
+- **Tests:** `t/2355-j-virtio-queue.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-virtio` passes and `t/2355-j-virtio-queue.t` passes.
+
 ### Parallel slice — Device-capability grant table (3b)
 
 **Estimate:** 1w

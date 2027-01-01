@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8483 - J parallel slice 3c: virtio split virtqueue (j-virtio)
 - v0.1.8482 - jawnql pooled VFS phase 3 remainder part 2: Opcode::Vfs=17 dispatch, ServiceHandler::vfs, transport Client::vfs (partial job 00001183)
 - v0.1.8481 - docs/jawnql-scorecard.md: aggregate-output affinity guard and round-2 results (job 00001181)
 - docs/jawnql.md: aggregate-output affinity guard increment (job 00001181)

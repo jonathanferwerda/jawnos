@@ -1,0 +1,10 @@
+[package]
+name = "j-virtio"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J virtio split virtqueue: descriptor table, available and used rings over a caller buffer"
+
+[lib]
+name = "j_virtio"
+crate-type = ["rlib"]
