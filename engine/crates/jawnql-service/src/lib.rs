@@ -73,6 +73,11 @@ pub mod queue;
 pub mod shun;
 #[cfg(feature = "service")]
 pub mod transport;
+/// The JawnQL state filesystem (slice 7, job 00001130): typed objects and
+/// content-addressed blob extents over the durable MVCC store under a state
+/// partition directory.
+#[cfg(feature = "service")]
+pub mod statefs;
 
 /// Package/crate name for per-crate `-p` test selection and build_jawnql.pl.
 pub const CRATE_NAME: &str = "jawnql-service";

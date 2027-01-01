@@ -763,6 +763,53 @@ sub _subst_params {
 	return $node;
 }
 
+# --- statefs namespace shim (j-kernel slice 7) ----------------------------
+# Existing JawnOS code names a state entry as a POSIX-like path
+# (/settings/clock_timezone, /media/photo.raw) or as the URI form
+# jawnos-state:///notes/1. These pure helpers apply the same path rules as
+# jawnql-service's statefs module (engine/crates/jawnql-service/src/statefs.rs):
+# absolute, no . or .. segments, no empty or trailing segments, segments in
+# [A-Za-z0-9._-] up to 64 bytes. The kernel never parses JawnQL; the
+# jawnql-service state filesystem resolves these paths to typed objects and
+# content-addressed blobs on the state partition.
+sub statefs_normalize_path {
+	my ($path) = @_;
+	return undef unless defined $path && $path =~ /\A\//;
+	return '/' if $path eq '/';
+	return undef if $path =~ m{/\z};
+	my @segments = split m{/}, substr($path, 1), -1;
+	my @out;
+	for my $segment (@segments) {
+		return undef if !length $segment || $segment eq '.' || $segment eq '..';
+		return undef if length $segment > 64;
+		return undef if $segment !~ /\A[A-Za-z0-9._-]+\z/;
+		push @out, $segment;
+	}
+	return '/' . join('/', @out);
+}
+
+sub statefs_uri {
+	my ($path) = @_;
+	my $normal = statefs_normalize_path($path);
+	die "statefs_uri: bad path\n" unless defined $normal;
+	return 'jawnos-state://' . $normal;
+}
+
+sub statefs_parse_uri {
+	my ($uri) = @_;
+	return undef unless defined $uri && $uri =~ m{\Ajawnos-state://(/.*)\z}s;
+	return statefs_normalize_path($1);
+}
+
+sub statefs_kind_for_path {
+	my ($path) = @_;
+	my $normal = statefs_normalize_path($path);
+	return undef unless defined $normal;
+	return 'blob' if $normal =~ m{^/media/};
+	return 'json' if $normal =~ /\.json\z/;
+	return 'text';
+}
+
 # ---------------------------------------------------------------- results
 
 package JawnOS::DB::Results;
