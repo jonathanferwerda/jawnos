@@ -544,9 +544,18 @@ function startMenuSort(main) {
 		if (a.label == b.label) { return 0; }
 		return a.label < b.label ? -1 : 1;
 	});
-	var sorted = new Array(keyed.length);
-	for (var j = 0; j < keyed.length; j++) { sorted[j] = keyed[j].el; }
-	$(sorted).appendTo(group);
+	// move the rows into sorted order with one raw appendChild each instead of
+	// wrapping the array and going through jQuery's domManip on every open
+	// (job 00001135)
+	var group_el = group[0];
+	if (group_el && typeof group_el.appendChild == 'function') {
+		for (var j = 0; j < keyed.length; j++) { group_el.appendChild(keyed[j].el); }
+	}
+	else {
+		var sorted = new Array(keyed.length);
+		for (var s = 0; s < keyed.length; s++) { sorted[s] = keyed[s].el; }
+		$(sorted).appendTo(group);
+	}
 }
 // the name is part of the button: pressing it presses the icon next to it
 $(document).on('click', '.start_menu_item_text', function () {
@@ -696,15 +705,23 @@ function startMenuFavouriteLabels() {
 function startMenuFavouritePaint() {
 	var labels = startMenuFavouriteLabels();
 	$('.start_menu_all_group .start_menu_item').each(function () {
-		var row = $(this);
-		var on = startMenuFavouriteHas(startMenuRowKey(row));
-		var star = row.find('.start_menu_favourite_toggle').first();
+		var el = this;
+		// read the row's own attributes first; only wrap it when a key or star is
+		// missing, and write only what actually changed (job 00001135)
+		var key = (el && typeof el.getAttribute == 'function') ? (el.getAttribute('data-start-menu-key') || '') : '';
+		if (!key) { key = startMenuRowKey($(el)); }
+		var on = startMenuFavouriteHas(key);
+		var star_el = (el && typeof el.querySelector == 'function') ? el.querySelector('.start_menu_favourite_toggle') : null;
+		var star = star_el ? $(star_el) : $(el).find('.start_menu_favourite_toggle').first();
 		if (!star.length) { return; }
-		star.text(on ? '★' : '☆')
-			.toggleClass('is_favourite', on)
-			.attr('aria-pressed', on ? 'true' : 'false')
-			.attr('aria-label', on ? labels.remove : labels.add)
-			.attr('title', on ? labels.remove : labels.add);
+		var text = on ? '★' : '☆';
+		if (star.text() !== text) { star.text(text); }
+		if (star.hasClass('is_favourite') !== on) { star.toggleClass('is_favourite', on); }
+		var pressed = on ? 'true' : 'false';
+		if (star.attr('aria-pressed') !== pressed) { star.attr('aria-pressed', pressed); }
+		var label = on ? labels.remove : labels.add;
+		if (star.attr('aria-label') !== label) { star.attr('aria-label', label); }
+		if (star.attr('title') !== label) { star.attr('title', label); }
 	});
 }
 
@@ -797,7 +814,16 @@ function startMenuView() {
 	}
 	// every row stays parked in the catalogue, sorted alphabetically; the
 	// Favourites and Recent groups get copies, so All keeps listing them all
-	rows.appendTo(all_group);
+	// catalogue rows already live in the all-apps group (listify appends them
+	// there), so a normal open moves each row once (in the sort), not twice
+	// (job 00001135)
+	var all_group_el = all_group[0];
+	if (all_group_el) {
+		for (var mi = 0; mi < rows.length; mi++) {
+			var mrow = rows[mi];
+			if (mrow && mrow.parentNode !== all_group_el) { all_group_el.appendChild(mrow); }
+		}
+	}
 	startMenuSort(main);
 	startMenuFavouritePaint();
 	var category = $('.start_menu_category.selected').attr('category') || 'all';
@@ -857,14 +883,26 @@ function startMenuView() {
 			copied++;
 		});
 	}
-	// a row stays when it is in the chosen shelf
+	// a row stays when it is in the chosen shelf; read the category off the raw
+	// row/img and only touch the style when the row's visibility changes
+	// (job 00001135)
 	var all_visible = 0;
-	rows.each(function () {
-		var row = $(this);
-		var visible = (category === 'all' || startMenuRowCategory(row) === category);
-		row.toggle(visible);
+	for (var ri = 0; ri < rows.length; ri++) {
+		var el = rows[ri];
+		var visible = true;
+		if (category !== 'all') {
+			var cat = (el && typeof el.getAttribute == 'function') ? (el.getAttribute('data-start-menu-category') || '') : '';
+			if (!cat && el && typeof el.querySelector == 'function') {
+				var img = el.querySelector('img');
+				cat = (img && typeof img.getAttribute == 'function') ? (img.getAttribute('category') || '') : '';
+			}
+			if (!cat) { cat = startMenuRowCategory($(el)); }
+			visible = (cat === category);
+		}
+		var hidden_now = !!(el && el.style && el.style.display === 'none');
+		if (visible === hidden_now) { $(el).toggle(visible); }
 		if (visible) { all_visible++; }
-	});
+	}
 	// the X is the recents' own: a catalogue row or a shelf's rows do not wear it
 	recent_group.find('.start_menu_recent_clear').show();
 	all_group.find('.start_menu_recent_clear').hide();
