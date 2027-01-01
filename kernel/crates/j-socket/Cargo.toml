@@ -1,0 +1,10 @@
+[package]
+name = "j-socket"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J capability-gated socket endpoint table (4b): bound endpoints behind attenuated capability tokens with bounded receive rings"
+
+[lib]
+name = "j_socket"
+crate-type = ["rlib"]

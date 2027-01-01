@@ -446,6 +446,18 @@ virtio-net driver service and minimal stack behind the capability-gated socket/I
 
 Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-net` passes and `t/2358-j-net-ipv4-udp.t` passes.
 
+### Parallel slice — Capability-gated socket endpoint table (4b)
+
+**Estimate:** 1w
+
+**Status:** built 2027-01-01 — job 00001222 — `kernel/crates/j-socket` (no_std, no dependencies, allocation-free): `SocketTable` holds up to 16 bound endpoints (protocol `Proto::Udp`/`Proto::Stream`, port, attenuated capability token and operation mask `OP_SEND`/`OP_RECV`/`OP_CLOSE`) with a bounded receive ring of 4 datagrams of up to 256 bytes each; `bind`/`deliver`/`recv`/`send`/`close`/`dropped`/`queued`. An incoming datagram reaches only the endpoint whose protocol and port match, and a capability for one endpoint cannot read, write or close another's (token and operation-mask check); a full ring counts the drop and reports `QueueFull`; `send` builds a checked `proto+port+len+payload` frame into a caller buffer; `close` drops queued datagrams and later calls with the token are refused as `Closed` until the slot is reused; a bounded `SocketError` covers table full, port in use, duplicate token, unknown endpoint, capability denied, oversize payload, small buffer, empty ring, closed, bad capability and port 0. Host tests `cargo test -p j-socket` (7 tests) and `t/2360-j-socket-endpoint.t`. Slice 4 integrates the table between the j-net codec and the capability-gated socket/IPC endpoint.
+
+- **Table:** 16 endpoints, each a token + operation mask, protocol and port, and a 4-slot receive ring (max 256 bytes per datagram).
+- **Refusals:** wrong token/port, operation outside the mask, closed endpoint, full table, duplicate port/token, oversize payload, small buffer, empty or full ring.
+- **Tests:** `t/2360-j-socket-endpoint.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-socket` passes and `t/2360-j-socket-endpoint.t` passes.
+
 ### Slice 5 — Display, input and the compositor port
 
 **Estimate:** 6w
@@ -460,6 +472,23 @@ Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-net` passes a
 
 Exit: a user-space compositor presents a frame on the kernel's display, receives input, and two
 windows redraw on damage; the suite passes.
+
+### Parallel slice — Display mode table and damage-region helpers (5a)
+
+**Estimate:** 1w
+
+**Status:** proposed — job 00001225; ready now, no slice 1 dependency. A `kernel/crates/j-display`
+no_std, no-dependency, allocation-free EDID 128-byte base-block parser (header, established
+timings, standard and detailed timing descriptors, preferred mode into a bounded mode list
+with bounded errors for bad header, truncation and zero timing) and a bounded damage-region
+rect list (add, clamp to screen, coalesce overlapping or adjacent rects, count, clear).
+Slice 5 integrates it with the KMS/framebuffer mechanism and the compositor port.
+
+- **Parser:** EDID base block header/manufacturer/product, established timings, detailed timing descriptors for preferred/additional modes (width, height, refresh, preferred flag); bounded mode count; error enum.
+- **Damage:** bounded rectangle list with add, clamp to a screen extent, coalesce overlapping or adjacent rects, count, clear.
+- **Tests:** `t/2361-j-display-mode.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-display` passes and `t/2361-j-display-mode.t` passes.
 
 ### Slice 6 — Audio/video mechanisms and the media router
 
