@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Design/Parts.pm public/js/manager/design/05_library.js database/schema.sql docs/design-roadmap.md
+# tests-for: lib/JawnOS/Domain/Design/Parts.pm lib/JawnOS/Controller/manager_design.pm lib/JawnOS/Routes/manager_design.pm lib/JawnOS/Domain/Loader.pm public/js/manager/design/05_library.js database/schema.sql docs/design-roadmap.md
 # covers:    Slice 6: the Design part library (provenance per field, unknown is not zero),
 #            the starter packs, spec capture from a URL/text/photo into a quote-carrying
 #            candidate, review acceptance, the parts table, a changed part marking the
@@ -21,6 +21,20 @@ require "$root/lib/JawnOS/Domain/Design/Parts.pm";
 package FakeResult;
 sub new { my ($class, $rows) = @_; return bless { rows => $rows }, $class }
 sub hashes { return [ @{ $_[0]->{'rows'} } ] }
+package FakeController;
+sub new {
+	my ($class, %params) = @_;
+	return bless { params => \%params, rendered => undef }, $class;
+}
+sub param {
+	my ($self, $name) = @_;
+	return $self->{params}{$name};
+}
+sub render {
+	my ($self, %args) = @_;
+	$self->{rendered} = \%args;
+	return;
+}
 package main;
 
 # --- the parts table in memory ------------------------------------------------
@@ -300,5 +314,49 @@ for my $control (qw(
 )) {
 	like($js, qr/\.on\('click',\s*'\.\Q$control\E'/, "the $control control has a click handler");
 }
+
+# --- the library route and controller action (live smoke fix) -----------------
+require "$root/lib/JawnOS/Controller/manager_design.pm";
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_design.pm");
+my $controller = read_file("$root/lib/JawnOS/Controller/manager_design.pm");
+like($routes, qr/\[44907, 'post', '\/manager\/design\/library', 'action_44907'\]/, 'the library route is registered as POST /manager/design/library action_44907');
+like($controller, qr/\bsub\s+action_44907\b/, 'the controller defines action_44907');
+my ($library_action) = $controller =~ /(sub\s+action_44907\b.*?\n\})/s;
+ok(defined $library_action, 'the library action body is readable');
+like($library_action // '', qr/&subs::design_parts_handle\(\$req\)/, 'action_44907 calls &subs::design_parts_handle($req) directly (AUTOLOAD loads it)');
+unlike($library_action // '', qr/defined\s*\(\s*&subs::design_parts_handle\s*\)/, 'action_44907 has no dead defined-& guard');
+unlike($library_action // '', qr/library_unavailable/, 'action_44907 does not answer library_unavailable');
+
+my $fc_starters = FakeController->new(request => { op => 'starters' });
+Manager::action_44907($fc_starters);
+my $starters_out = $fc_starters->{rendered} ? $fc_starters->{rendered}{json} : undef;
+ok(ref $starters_out eq 'HASH', 'POST /manager/design/library starters renders JSON');
+ok($starters_out->{ok}, 'the library route answers ok => 1 for starters');
+is($starters_out->{error}, undef, 'the library route does not answer a dead-route error');
+is(scalar @{ $starters_out->{packs} || [] }, 5, 'the library route returns the five starter packs');
+
+my $fc_list = FakeController->new(request => { op => 'list' });
+Manager::action_44907($fc_list);
+my $list_out = $fc_list->{rendered} ? $fc_list->{rendered}{json} : undef;
+ok(ref $list_out eq 'HASH' && $list_out->{ok}, 'the library route answers ok => 1 for list');
+is(scalar @{ $list_out->{parts} || [] }, 1, 'the library route returns the saved library list');
+
+my $fc_get = FakeController->new(request => { op => 'get', uuid => $saved->{'uuid'} });
+Manager::action_44907($fc_get);
+my $get_out = $fc_get->{rendered} ? $fc_get->{rendered}{json} : undef;
+ok(ref $get_out eq 'HASH' && $get_out->{ok}, 'the library route answers ok => 1 for get');
+is($get_out->{part}{mpn}, 'WB-100', 'the library route returns the handler part for get');
+
+my $fc_text = FakeController->new(op => 'candidate_text', text => "MPN: P-9\n", source => 'note');
+Manager::action_44907($fc_text);
+my $text_out = $fc_text->{rendered} ? $fc_text->{rendered}{json} : undef;
+ok(ref $text_out eq 'HASH' && $text_out->{ok}, 'the library route accepts individual params as well as the request JSON');
+is($text_out->{candidate}{fields}{mpn}, 'P-9', 'and reaches the handler candidate_text op');
+
+my $fc_bom = FakeController->new(op => 'bom', document => JSON::PP::encode_json({ entities => [] }));
+Manager::action_44907($fc_bom);
+my $bom_out = $fc_bom->{rendered} ? $fc_bom->{rendered}{json} : undef;
+ok(ref $bom_out eq 'HASH' && $bom_out->{ok}, 'the library route decodes a JSON-string document param for bom');
+is_deeply($bom_out->{rows}, [], 'and the empty document answers an empty BOM');
 
 done_testing();

@@ -519,4 +519,38 @@ sub action_44906 {
 	$c->render(json => $out);
 }
 
+# POST /manager/design/library
+# The Design part library and spec capture dispatcher (slice 6): JSON request
+# (param 'request') with op => blank | starters | list | get | save |
+# provenance_validate | candidate_validate | candidate_text | candidate_url |
+# candidate_accept | bom | analyses_stale and the op's own fields; the request
+# may also arrive as individual params (candidate/review/document as JSON
+# strings). The call is direct (&subs::design_parts_handle) so the Domain
+# Loader AUTOLOAD loads Parts.pm; a defined-& dynamic guard never triggers
+# AUTOLOAD and would answer that the library was unavailable on the live page.
+sub action_44907 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op category query uuid part candidate review text source revision url document session part_uuid)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	for my $k (qw(candidate review document)) {
+		next if defined $req->{$k} && ref $req->{$k};
+		my $v = $c->param($k);
+		next unless defined $v && !ref $v && length $v;
+		my $decoded = eval { decode_json $v };
+		$req->{$k} = $decoded if ref $decoded eq 'HASH';
+	}
+	my $out = eval { &subs::design_parts_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'library_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;
