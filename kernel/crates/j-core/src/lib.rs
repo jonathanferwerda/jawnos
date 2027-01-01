@@ -34,6 +34,7 @@ pub mod sched;
 pub mod selftest;
 pub mod serial;
 pub mod smp;
+pub mod storage;
 pub mod tick;
 
 use core::fmt::Write;

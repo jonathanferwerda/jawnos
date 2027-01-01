@@ -370,7 +370,9 @@ Exit: `perl scripts/tests_for.pl --staged --run` passes and `t/2347-jpn-userland
 
 **Estimate:** 6w
 
-**Paths:** `kernel/crates/j-block/`, `kernel/crates/j-fs/`
+**Status:** mechanisms built 2027-01-01 (job 00001125, partial) — the host-testable pieces (`j-block` 512-byte seam, `j-fs` read-only `JSEEDIMG` seed image, `j-state` append-only commit journal) are joined by the new `kernel/crates/j-virtio-blk` first block driver (16-byte request header encode/decode, status mapping, `VirtioBlk<T: BlkTransport>` implementing `j_block::BlockDevice`, 5 host tests including the state journal over the virtio device) and `kernel/crates/j-core/src/storage.rs` (mount_seed/read_seed_file over j-fs; mount_state formats a blank partition or recovers an existing one; append_state; recover_state_into; `storage::selftest()` run by `selftest::run_all` under QEMU, which builds and mounts a seed image read-only, formats the state partition, appends two records, writes a torn uncommitted tail, recovers the committed prefix discarding the tail, re-opens without reformatting and appends a third record). Remaining: a real PCI/MMIO virtio-blk transport for the device seam, and the QEMU boot path reading an external seed-image drive plus a writable state partition from the UEFI boot crate (`scripts/j_kernel.pl` drive argument rides after the SMP landing).
+
+**Paths:** `kernel/crates/j-block/`, `kernel/crates/j-fs/`, `kernel/crates/j-state/`, `kernel/crates/j-virtio-blk/`, `kernel/crates/j-core/src/storage.rs`
 
 - Block-device abstraction (virtio-blk first), read/write with an atomic-update/journal
   primitive.

@@ -17,6 +17,8 @@ pub enum BlockError {
 	ReadOnly,
 	/// The backing buffer is not a whole number of blocks.
 	Device,
+	/// The device reported an I/O failure.
+	Io,
 }
 
 /// A device that reads and writes fixed 512-byte blocks.

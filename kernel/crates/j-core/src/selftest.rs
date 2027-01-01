@@ -18,6 +18,7 @@ use crate::ipc::{Ipc, IpcError, RIGHT_RECV, RIGHT_SEND};
 use crate::paging::{AddressSpace, PTE_NX, PTE_USER, PTE_WRITE};
 use crate::priority;
 use crate::sched::{self, ThreadState};
+use crate::storage;
 
 static mut SMALL_FRAMES: FrameAllocator = FrameAllocator::new();
 
@@ -67,6 +68,7 @@ pub fn run_all() {
 	report.record("preempt", test_preempt());
 	report.record("ring3", test_ring3());
 	report.record("smp", test_smp());
+	report.record("storage", storage::selftest());
 	report.finish();
 }
 

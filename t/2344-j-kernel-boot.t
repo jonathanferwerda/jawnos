@@ -32,8 +32,12 @@ like($core_manifest, qr/^name = "j-core"$/m, 'j-core manifest names j-core');
 my ($core_deps) = $core_manifest =~ /^\[dependencies\]\s*\n(.*?)(?:\n\[|\z)/ms;
 $core_deps //= '';
 my @core_dep_lines = grep { /\S/ } split /\n/, $core_deps;
-is_deeply(\@core_dep_lines, ['j-hal = { path = "../j-hal" }'],
-	'j-core depends only on the internal j-hal crate');
+is_deeply(\@core_dep_lines, [
+	'j-hal = { path = "../j-hal" }',
+	'j-block = { path = "../j-block" }',
+	'j-fs = { path = "../j-fs" }',
+	'j-state = { path = "../j-state" }'],
+	'j-core depends only on internal j-* path crates');
 like(read_file("$root/kernel/crates/j-boot/Cargo.toml"), qr/^name = "j-boot"$/m,
 	'j-boot manifest names j-boot');
 

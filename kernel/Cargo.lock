@@ -17,7 +17,10 @@ dependencies = [
 name = "j-core"
 version = "0.1.0"
 dependencies = [
+ "j-block",
+ "j-fs",
  "j-hal",
+ "j-state",
 ]
 
 [[package]]
@@ -73,6 +76,15 @@ dependencies = [
 [[package]]
 name = "j-virtio"
 version = "0.1.0"
+
+[[package]]
+name = "j-virtio-blk"
+version = "0.1.0"
+dependencies = [
+ "j-block",
+ "j-state",
+ "j-virtio",
+]
 
 [[package]]
 name = "j-virtio-pci"

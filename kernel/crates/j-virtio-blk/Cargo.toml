@@ -1,0 +1,17 @@
+[package]
+name = "j-virtio-blk"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J virtio-blk first block driver: request encoding and a BlockDevice over a transport seam (host-testable, no_std)"
+
+[lib]
+name = "j_virtio_blk"
+crate-type = ["rlib"]
+
+[dependencies]
+j-block = { path = "../j-block" }
+j-virtio = { path = "../j-virtio" }
+
+[dev-dependencies]
+j-state = { path = "../j-state" }
