@@ -17,6 +17,8 @@
 //! kernel validates the handle, the right and the user pointer on every call.
 //! Syscall 6 is Slice 9's `j_sched_set_priority`, which the scheduler's
 //! `PRIORITY_GRANT` policy (`sched::sys_sched_set_priority`) enforces.
+//! Syscalls 7-9 are the slice-3 ring-3 driver service (`driver_service.rs`);
+//! syscalls 10-13 are the slice-4 network service (`net_service.rs`).
 use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::ptr;
@@ -62,6 +64,14 @@ pub const SYS_DRIVER_BIND: u64 = 7;
 pub const SYS_DRIVER_CHECK: u64 = 8;
 /// Driver service: the IRQ line granted to the caller.
 pub const SYS_DRIVER_IRQ: u64 = 9;
+/// Net service: bind the caller's virtio-net driver device.
+pub const SYS_NET_BIND: u64 = 10;
+/// Net service: open a capability-gated UDP socket endpoint.
+pub const SYS_NET_SOCKET: u64 = 11;
+/// Net service: receive one datagram into a user buffer.
+pub const SYS_NET_RECV: u64 = 12;
+/// Net service: transmit one UDP reply built from a user buffer.
+pub const SYS_NET_SEND: u64 = 13;
 
 /// Negative syscall results (returned in RAX as a two's-complement u64).
 pub const E_INVALID_CAPABILITY: i64 = -2;
@@ -830,6 +840,34 @@ pub fn syscall_dispatch(frame: *mut u64) -> *mut u64 {
 		}
 		SYS_DRIVER_IRQ => {
 			let ret = crate::driver_service::sys_irq(pid as usize, a0);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_NET_BIND => {
+			let ret = crate::net_service::sys_bind(pid as usize, a0, a3);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_NET_SOCKET => {
+			let ret = crate::net_service::sys_socket(pid as usize, a0, a1, a3);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_NET_RECV => {
+			let ret = crate::net_service::sys_recv(pid as usize, a0, a3);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_NET_SEND => {
+			let ret = crate::net_service::sys_send(pid as usize, a0, a1, a3);
 			unsafe {
 				frame_set(frame, 14, ret as u64);
 			}

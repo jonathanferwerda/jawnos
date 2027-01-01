@@ -17,6 +17,7 @@
 //! - `handoff_boot` — warm handoff to a staged kernel image (hot reload H2);
 //! - `live_swap` — live core swap state transfer, ABI check and rollback (H3);
 //! - `services` — privileged service reconnect block for the handoff (H4);
+//! - `net_service` — the ring-3 network service and minimal stack (Slice 4);
 //! - `ring3` — ring-3 user mode: our GDT/TSS, user address spaces and the
 //!   `int 0x80` syscall path;
 //! - `smp` — SMP after UP: the local APIC, the AP INIT/SIPI trampoline and
@@ -33,6 +34,7 @@ pub mod frame;
 pub mod handoff_boot;
 pub mod ipc;
 pub mod live_swap;
+pub mod net_service;
 pub mod paging;
 pub mod panics;
 pub mod priority;
@@ -91,6 +93,7 @@ pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 	storage::boot_if_present();
 	virtio_blk::boot_if_present();
 	drivers::boot_if_present();
+	net_service::boot_if_present();
 	let _ = writeln!(serial::Console, "J: ready");
 	idle_forever()
 }

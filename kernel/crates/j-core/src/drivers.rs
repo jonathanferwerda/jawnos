@@ -109,6 +109,10 @@ pub struct Scan {
 	pub blocks: [DeviceId; 2],
 	/// How many virtio block devices were found (0..=2).
 	pub block_count: usize,
+	/// The first two virtio network devices found.
+	pub nets: [DeviceId; 2],
+	/// How many virtio network devices were found (0..=2).
+	pub net_count: usize,
 	/// How many PCI devices were registered in the HAL.
 	pub found: usize,
 }
@@ -128,6 +132,8 @@ pub fn scan_into(hal: &mut Hal) -> Scan {
 	let mut found = 0usize;
 	let mut blocks: [DeviceId; 2] = [DeviceId::new(0, 0, 0); 2];
 	let mut block_count = 0usize;
+	let mut nets: [DeviceId; 2] = [DeviceId::new(0, 0, 0); 2];
+	let mut net_count = 0usize;
 	for slot in raw.iter().flatten() {
 		let device = *slot;
 		let config = read_config(&mut io, &device);
@@ -151,12 +157,16 @@ pub fn scan_into(hal: &mut Hal) -> Scan {
 				blocks[block_count] = info.id;
 				block_count += 1;
 			}
+			if virtio.class == DeviceClass::Network && net_count < 2 {
+				nets[net_count] = info.id;
+				net_count += 1;
+			}
 		}
 		if hal.register_device(info).is_ok() {
 			found += 1;
 		}
 	}
-	Scan { blocks, block_count, found }
+	Scan { blocks, block_count, nets, net_count, found }
 }
 
 /// Run the HAL driver-service proof when two virtio block devices are present;
@@ -167,6 +177,11 @@ pub fn boot_if_present() {
 	let mut hal = Hal::new();
 	let scan = scan_into(&mut hal);
 	if scan.found == 0 {
+		return;
+	}
+	// A net-only boot (the Slice 4 network service) has no block device to
+	// prove; print nothing rather than a drivers failure.
+	if scan.block_count == 0 {
 		return;
 	}
 	if scan.block_count < 2 {

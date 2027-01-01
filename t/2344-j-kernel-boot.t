@@ -42,7 +42,11 @@ is_deeply(\@core_dep_lines, [
 		'j-pci = { path = "../j-pci" }',
 		'j-virtio-blk = { path = "../j-virtio-blk" }',
 		'j-drivers = { path = "../j-drivers" }',
-		'j-virtio-pci = { path = "../j-virtio-pci" }'],
+		'j-virtio-pci = { path = "../j-virtio-pci" }',
+		'j-net = { path = "../j-net" }',
+		'j-socket = { path = "../j-socket" }',
+		'j-route = { path = "../j-route" }',
+		'j-virtio-net = { path = "../j-virtio-net" }'],
 	'j-core depends only on internal j-* path crates');
 like(read_file("$root/kernel/crates/j-boot/Cargo.toml"), qr/^name = "j-boot"$/m,
 	'j-boot manifest names j-boot');

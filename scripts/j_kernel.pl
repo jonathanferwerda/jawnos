@@ -14,6 +14,8 @@
 #               kernel B's warm ready, a refusal, or the watchdog abort.
 #   --drivers   slice-3 HAL proof: two legacy virtio-blk-pci disks registered
 #               in the j-drivers HAL and wait for "J: drivers done ok"
+#   --net       slice-4 network service: one legacy virtio-net-pci device on a
+#               user-mode NIC and wait for "J: net ring3 ok"
 #   --build     build only
 # Exit 0 when the requested boot contract holds.
 use strict;
@@ -38,7 +40,7 @@ my $blk_file = '';
 
 sub usage {
 	my ($code) = @_;
-	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--blk-image [FILE]] [--handoff FILE [--expect ready|refused|aborted]] [--drivers] [--timeout SECONDS]\n";
+	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--blk-image [FILE]] [--handoff FILE [--expect ready|refused|aborted]] [--drivers] [--net] [--timeout SECONDS]\n";
 	exit $code;
 }
 
@@ -211,6 +213,9 @@ sub boot_qemu {
 		elsif (($mode // 'smoke') eq 'drivers') {
 			last if $buffer =~ /J: drivers ring3 ok/ || $buffer =~ /J: drivers FAIL/;
 		}
+		elsif (($mode // 'smoke') eq 'net') {
+			last if $buffer =~ /J: net ring3 ok/ || $buffer =~ /J: net FAIL/;
+		}
 		elsif (($mode // 'smoke') eq 'handoff') {
 			last if $buffer =~ /^J: ready$/m;
 		}
@@ -250,6 +255,7 @@ while (my $arg = shift @ARGV) {
 		}
 	}
 	elsif ($arg eq '--drivers') { $mode = 'drivers'; }
+	elsif ($arg eq '--net') { $mode = 'net'; }
 	elsif ($arg eq '--handoff') {
 		$mode = 'handoff';
 		$handoff_file = shift @ARGV;
@@ -366,6 +372,13 @@ if ($mode eq 'drivers') {
 		'-device', 'virtio-blk-pci,drive=jother,disable-modern=on';
 }
 
+if ($mode eq 'net') {
+	push @extra,
+		'-fw_cfg', 'name=opt/j/fast,string=1',
+		'-netdev', 'user,id=jn0',
+		'-device', 'virtio-net-pci,netdev=jn0,disable-modern=on';
+}
+
 my $output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode, \@extra);
 print $output;
 print "\n" if length($output) && $output !~ /\n\z/;
@@ -376,6 +389,15 @@ if ($mode eq 'drivers') {
 		exit 0;
 	}
 	print STDERR "j_kernel: drivers HAL proof failed\n";
+	exit 1;
+}
+if ($mode eq 'net') {
+	my $ok = ($output =~ /^J: net done ok$/m && $output =~ /^J: net ring3 ok$/m && $output !~ /^J: net FAIL/m) ? 1 : 0;
+	if ($ok) {
+		print "j_kernel: net service proof ok\n";
+		exit 0;
+	}
+	print STDERR "j_kernel: net service proof failed\n";
 	exit 1;
 }
 if ($mode eq 'blkimage') {

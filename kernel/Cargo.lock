@@ -26,10 +26,14 @@ dependencies = [
  "j-fs",
  "j-hal",
  "j-handoff",
+ "j-net",
  "j-pci",
  "j-reload",
+ "j-route",
+ "j-socket",
  "j-state",
  "j-virtio-blk",
+ "j-virtio-net",
  "j-virtio-pci",
 ]
 
