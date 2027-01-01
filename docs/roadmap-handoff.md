@@ -1083,26 +1083,77 @@ not processes.
 
 ### Decisions needed before code
 
-1. **Tenancy boundary**: is the container the club, or the top-level `team` in
-   `master_plan`? The nesting is authoritative; the container follows the level
-   that owns the business.
-2. **App identity**: one identity per app across every device, even for an app
-   with `unique` checked (`unique` governs settings, not identity)? The
-   recommendation is yes.
-3. **Canonical copy**: when two devices already disagree, which one wins (the
-   oldest row, the server, the one with references)?
-4. **Person id**: one id minted once per person, reused across every club/team,
-   with the house bound separately? Recommendation: yes.
-5. **Trust**: since there are no clients, may a member house enforce `can()` on
-   its own copy, or must membership rosters arrive as signed deltas (with
-   per-construct keys) so a house cannot grant itself a role?
-6. **Shared device**: with no clients, a family/work computer runs several house
-   containers (one per person) or one house with multiple people?
-   Recommendation: containers.
-7. **iOS**: foreground iSH house, or a native Swift local-first house that uses
-   the same schema but not the Perl tree?
-8. **Windows**: WSL2, Cygwin/MSYS2, or the native process/IPC layer? And in what
-   order do those platforms ship relative to Linux/Android?
+Recorded 2027-01-01 (job 00000155) after walking each question against the tree.
+Each answer is grounded in what the tree does today; where it is only the
+section's recommendation or needs the owner's word, that is marked.
+
+1. **Tenancy boundary — chosen: the club.** The container is the `clubs` entry
+   inside a top-level `team` in `$gb::master_plan` (`perl/gb/07_master_plan.pl`
+   8: top-level `team` -> `clubs` -> `communities` -> `projects`), because the
+   master plan nests the business units as clubs under the top-level teams and
+   the section already says a team becomes its own container only for a
+   separate trust/legal tenant. The top-level `team` is the community umbrella;
+   teams and projects are construct rows inside the club container. *Owner
+   confirmation needed: confirm the master_plan word mapping (top-level `team`
+   = community, its `clubs` entries = the business tenants).*
+2. **App identity — chosen: yes, one identity per app across every device,**
+   **even for an app with `unique` checked.** `settings.setting = 'uuid'` is what
+   `sc_*` arrays and `settings_grabber({ uuid => ... })` resolve
+   (`lib/JawnOS/Domain/Name.pm` 879-880, 1564-1565), while `settings_grabber`
+   mints a fresh random `uuid` when the current device lacks one (Name.pm
+   1652-1656); `merge_table_rows` skips all settings for a `unique` app today.
+   `unique` governs the app's operational settings (device-local values); the
+   identity row (plus `pos`/`mab`/name/`aka`) must always merge. *Owner
+   confirmation needed (the section's recommendation is yes).*
+3. **Canonical copy — chosen: the copy the house already references wins;**
+   **tie-break the oldest settings row, then the lexically smallest uuid.**
+   Today sync merge is newer-wins on `server_time` with table-specific special
+   cases (`lib/JawnOS/Manager/Part17.pm` 99 onward), and no rule counts inbound
+   `sc_*`/`uuid` lookups. Pick the value the other machines' `sc_*` arrays and
+   `settings_grabber({ uuid => ... })` references already point at so the
+   migration rewrites the fewest rows, and rewrite the losing side's references
+   in the same pass; the deterministic tie-break keeps two empty-reference
+   clones from picking differently on each device. *Owner confirmation needed.*
+4. **Person id — chosen: one id minted once per person, reused across every**
+   **club/team, with the house bound separately.** A person is already an app
+   (`pos`/`mab` = person) whose app `uuid` setting is per-device, so the
+   canonical `person_id` must come from one dedicated record reused across
+   houses; a house gets its own `house_uuid` + keypair (the tree already has a
+   `house_uuid` setting used by the crest/publication path, `lib/JawnOS/Manager/
+   Part20.pm` 553-558, and `Part21.pm` 211, but not yet for admission). This lets
+   a person hold a personal and a work house under the same id. *Owner
+   confirmation needed (recommendation is yes).*
+5. **Trust — chosen: membership rosters arrive as signed deltas, with**
+   **per-construct keys, and each house enforces `can()` locally against the**
+   **signed roster.** Every peer is fully trusted and holds the one `house_key`
+   today (peer sync replicates every table with `server_time` except the
+   forbidden list), and `remote_machines.pubkey` / `peer_verify` and
+   `paired_devices` challenge/response already give the signed substrate. A
+   member house holding a replicated club copy could grant itself a role if it
+   were the sole authority, so the signed delta is the authority and the local
+   `can()` check is enforcement. *Owner confirmation needed: this chooses the
+   stricter option.*
+6. **Shared device — chosen: containers (one house container per person);**
+   **a household that genuinely shares data is a small club/tenant with members**
+   **and roles.** Each machine already has its own `~/jawnos` tree and
+   `database/jawnos.db` (AGENTS.md) and the deployment model already runs a
+   club per container; this avoids building per-appointment visibility for a
+   shared database, and the club/tenant model gives shared household data the
+   same ACLs. *Owner confirmation needed.*
+7. **iOS — chosen: foreground iSH house first; the native Swift local-first**
+   **house is deferred.** iSH runs the same Perl tree and schema with no rewrite
+   (`docs/platform-roadmap.md` notes macOS is dropped and this document keeps
+   the iOS question); iOS suspends the app, so it is a foreground house and
+   never an always-on one, which matches a phone. It is a house, not a client,
+   and is revisited only if the Perl tree proves impractical on iSH. *Owner
+   confirmation needed (this chooses one of the two options the section names).*
+8. **Windows — chosen: pure native Windows via `platform-roadmap` D4/D10**
+   **(signed per-user `Setup.exe`, no WSL/Docker; D9 direct distribution), and**
+   **the shipping order is Linux + Android now, Windows next (P3 in progress),**
+   **then iOS via iSH; macOS stays dropped (D3/D10).** This is the accepted
+   platform-roadmap decision and the Windows installer is already built and
+   live-verified on VM200; Android ships today as the mobile house. *Owner
+   confirmation needed only for the iOS-after-Windows ordering.*
 
 ## Coding nightly (06:00)
 
