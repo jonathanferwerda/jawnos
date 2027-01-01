@@ -1,0 +1,256 @@
+# jawnkernel — a JawnOS kernel, the HAL and the boundary above it
+
+**Status:** planned — hypothetical design note, 2026-12-31; **not this season**.
+**Single home:** the kernel-mechanism/device-HAL boundary, the OS storage split (seed filesystem +
+JawnQL state store) and media routing below the apps.
+**Read with:** `docs/roadmap.md` (direction and the single-home table),
+`docs/compositor-backed-engine.md` (the native UI and web engines), `docs/jawnql.md` (the sealed
+database engine), `docs/desktop-wayland.md` (the compositor session),
+`docs/roadmap-handoff.md#operating-system-backbones` (the mkosi image, live USB, `jawnos-state`,
+A/B root).
+
+This note answers a design question raised on 2026-12-31: could JawnOS grow its own kernel and
+stop depending on Linux, add a HAL so its devices run it, use JawnQL as the filesystem, and put the
+video and audio engines in the kernel? It records the boundary decisions and a bounded build
+ladder. No kernel code exists yet; every slice below is proposed.
+
+## 1. What is hard
+
+| Layer | What it means | Rough effort, one x86_64 box, focused solo |
+| --- | --- | --- |
+| Kernel core | boot, virtual memory, scheduler, IPC, syscalls, ELF/process model, security | 6–18 months to something real |
+| HAL + drivers | UEFI/ACPI, APIC/SMP, timers, PCIe, NVMe/SATA, USB HID, NIC, audio (HDA), suspend, Intel GPU/KMS | 1–3+ years; GPU and power are long |
+| Userland port | libc, Perl, Rust target, Wayland compositor, `jawn-web`, `jawnql`, Mesa/Vulkan, PipeWire/ALSA | 1–3+ years with aggressive reuse |
+| Ecosystem | filesystems, networking, TLS, logging, updates, security, tooling | permanent |
+
+The kernel core is the cheap part. Replacing Linux end-to-end for the house is a **multi-year,
+multi-person** project: roughly 3–5 years solo to a daily-drivable box (GPU, audio, network,
+suspend), ~1.5–2.5 years for a small dedicated team (4–6) with heavy reuse, plus later years for
+the laptop; arbitrary hardware is effectively unbounded. A HAL organises drivers; it does not
+remove the per-device work. The phone (SM-S721W, Android 17) stays Android/Linux (bootloader,
+vendor firmware, TrustZone, blobs); the ESP32/LoRa boards stay firmware (a different, much smaller
+RTOS/HAL problem). This is not a season plan and must not block the roadmaps.
+
+## 2. Decisions recorded (2026-12-31)
+
+| Question | Decision |
+| --- | --- |
+| Kernel boundary | **Kernel owns mechanism only**: scheduling, memory/address spaces, capability IPC, interrupts, DMA-BUF/IOMMU, timers, KMS/display modes, audio DMA rings, power states. No product, no codecs, no pipeline policy. |
+| Video/audio engines | Stay **privileged userspace services** (`engine/crates/jawn-audio-*`, `jawn-video-*`) with real-time scheduling and pinned cores; a userspace **media router** (the Studio patchbay generalised) routes buffers. A decoder or pipeline bug must be a restarted service, not a Ring-0 crash. |
+| JawnQL | Is the **state/model store layer** (typed objects, provenance, encryption at rest, MVCC, sync), not the boot filesystem. Boot reads a tiny read-only seed filesystem (ESP/root, dm-verity, A/B); the writable state partition holds the JawnQL store. Large media are extent/content-addressed blobs (`jawnql-chunk`) referenced from JawnQL objects. The kernel does not know the schema: JawnQL is a userspace file server over the block device. |
+| "Kernel reads everything" | Split control from reading: the kernel **controls** hardware, timing and DMA; content access is **policy** gated by per-device capabilities, the gate/permissions model and the privacy filter. The router needs buffer descriptors, not payload inspection. |
+| Hardware order | Box (i5-6500T, Skylake HD 530) first, laptop (i5-1235U, Iris Xe) second. Phone and ESP32/LoRa out of scope. |
+| First target | QEMU x86_64 + serial console; then a spare disk/box; never the daily machine first. |
+| Scope | Not this season; separate from the Design and OS-image roadmaps; no code until a slice is claimed. |
+
+## 3. Architecture
+
+```
+apps (Design, Marker, Studio, ...)
+  └─ jawn-ui / jawn-web / compositor                userspace
+       └─ media services (jawn-audio, jawn-video) + media router   userspace, RT-scheduled
+            └─ jawnql-service (typed objects + blob extents)      userspace file server
+                 └─ kernel mechanisms: sched, memory, capabilities/IPC, IRQ,
+                    DMA-BUF/IOMMU, KMS/audio rings, timers, power
+                      └─ HAL/driver services (mostly userspace; MMIO/IRQ/DMA grants)
+                           └─ hardware
+```
+
+Kernel mechanism vs service:
+
+| Concern | Kernel owns | Service owns |
+| --- | --- | --- |
+| Scheduling | policy hooks, preemption, RT priorities, core pinning | which thread/component gets which class |
+| Memory | page tables, physical frames, DMA pinning, IOMMU | allocation policy, heaps, buffers |
+| Devices | enumeration, MMIO mapping, IRQ delivery, DMA grants | most drivers, firmware protocols |
+| Display | KMS modes, framebuffer/page flip, cursor | compositor, `jawn-ui` scene |
+| Audio/video | DMA rings, clocks, buffer sharing, interrupts | `jawn-audio-*`, `jawn-video-*`, codecs, routing |
+| Storage | block device, atomic update/WAL primitive | seed filesystem read, JawnQL object store + blobs |
+| Security | capabilities, isolation, MMU/IOMMU | permissions, gate, privacy filter, auth |
+
+## 4. Storage: seed filesystem + JawnQL state store
+
+- **Seed (read-only):** a minimal read-only filesystem on the ESP/root slot (dm-verity, A/B updated
+  as in `docs/roadmap-handoff.md#operating-system-backbones`) carrying the kernel image, the boot
+  loader, the first services and recovery.
+- **State (read/write):** the `jawnos-state` partition holds `jawnql-service` data; a kernel-level
+  journal/atomic-write primitive keeps power-cut recovery simple, and JawnQL's own WAL/MVCC covers
+  the database.
+- **Hybrid objects + extents:** structured data lives as JawnQL entities; photos, video takes,
+  STLs and PDFs are content-addressed extent blobs referenced by objects (the `jawnql-chunk`
+  path). No "every byte is a row".
+- **Namespace:** JawnQL exposes typed objects over a userspace file server (Plan 9/FUSE-style); a
+  POSIX/object shim lets existing binaries and languages resolve paths. The kernel sees only a
+  block device and IPC.
+- **Updates:** A/B root + dm-verity + systemd-sysupdate (or the kernel's own slot switch) keep the
+  state partition untouched.
+
+## 5. Media: mechanisms in the kernel, routing in userspace
+
+- Kernel provides: display/KMS, audio DMA rings and clocks, DMA-BUF + IOMMU zero-copy buffer
+  sharing, interrupt delivery, real-time scheduling policy and power states (suspend/resume of the
+  device).
+- Services provide: decode/encode, DSP, mixing, capture, the media graph/router, per-app streams.
+  Routing is a userspace graph with capability-gated endpoints; devices are granted to a service,
+  not to every caller.
+- A capture device (camera, mic, screen) is opened through a capability; the privacy filter and
+  permissions decide who may receive buffers. The kernel never inspects payloads.
+
+## 6. Honest limits
+
+- This is a bounded hobby/research ladder, not a plan to replace Linux for arbitrary hardware.
+- No in-kernel codecs, pipelines or product policy; no "kernel reads everything" model.
+- Phone (SM-S721W) and ESP32/LoRa firmware are out of scope; they keep their current stacks.
+- Real hardware bring-up begins only after QEMU milestones; the daily machine is never the first
+  target.
+- The ecosystem (drivers, GPU, WiFi, power) is where the years go; a HAL organises it but does not
+  shrink it.
+- The note is architectural; estimates in section 1 are order-of-magnitude, not commitments.
+
+## 7. Build slices
+
+The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. All slices are
+proposed open work; none are built.
+
+### Slice 0 — Boot skeleton in QEMU
+
+**Estimate:** 2w
+
+**Paths:** `kernel/Cargo.toml`, `kernel/crates/jawnkernel-boot/`, `kernel/crates/jawnkernel-core/`
+
+- Add a separate `kernel/` Rust workspace (no_std) beside `engine/`, so kernel work never touches
+  the userland engines.
+- x86_64 UEFI entry, a serial console, a panic handler and a QEMU target (`qemu-system-x86_64`
+  with `-serial stdio`); print a boot banner and a tick.
+- A `scripts/` runner and a `t/` test claiming the boot path (build + QEMU smoke check under a
+  timeout).
+- Keep the kernel free of product names, JawnQL and media code.
+
+Exit: `qemu-system-x86_64` boots the jawnkernel image to a serial banner and a timer tick, and
+the smoke test passes.
+
+### Slice 1 — Memory, scheduler and capability IPC
+
+**Estimate:** 6w
+
+**Paths:** `kernel/crates/jawnkernel-core/`, `kernel/crates/jawnkernel-hal/`
+
+- Physical frame allocator, page tables and per-process address spaces; kernel and user mappings.
+- Preemptive timer scheduling with priorities (including a real-time class) and a minimal
+  thread/process model; SMP bring-up after UP works.
+- Capability-based IPC endpoints; no ambient authority; a small ELF/image loader for a user
+  program.
+- Unit and QEMU tests for isolation, preemption and IPC.
+
+Exit: two user programs run in isolated address spaces, exchange capability messages and are
+preempted by a timer; QEMU tests pass.
+
+### Slice 2 — Storage mechanism and the seed filesystem
+
+**Estimate:** 6w
+
+**Paths:** `kernel/crates/jawnkernel-block/`, `kernel/crates/jawnkernel-fs/`
+
+- Block-device abstraction (virtio-blk first), read/write with an atomic-update/journal
+  primitive.
+- Read-only seed filesystem (A/B root, dm-verity) and the writable state-partition layout; the
+  kernel exposes the state partition as a block device to user space rather than interpreting it.
+- Boot from the seed image in QEMU; crash-consistency test for power-cut recovery.
+
+Exit: QEMU boots from a seed image, mounts it read-only, opens the state partition and survives a
+simulated power cut without losing committed state.
+
+### Slice 3 — HAL and the user-space driver framework
+
+**Estimate:** 6w
+
+**Paths:** `kernel/crates/jawnkernel-hal/`, `kernel/crates/jawnkernel-pci/`, `kernel/crates/jawnkernel-drivers/`
+
+- HAL interface per device class: IRQ, MMIO mapping, DMA/IOMMU grants, clocks, power; PCI
+  enumeration.
+- Drivers run as unprivileged user-space services by default; the kernel grants only the device
+  ranges, interrupts and DMA windows a service declares.
+- virtio drivers (blk, net, console, input) behind the HAL; a test proving a driver service cannot
+  touch another device's MMIO.
+
+Exit: a user-space driver service binds a virtio device through the HAL, handles interrupts and
+DMA buffers, and is isolated from other devices; tests pass.
+
+### Slice 4 — Networking and one JawnOS service
+
+**Estimate:** 4w
+
+**Paths:** `kernel/crates/jawnkernel-net/`, `services/`, `t/`
+
+- virtio-net driver service plus a minimal network stack (or a ported one) behind a
+  capability-gated socket/IPC endpoint.
+- Boot a real JawnOS process in user space (a small native service first, then a Perl/Rust
+  service) with a capability-scoped service launch.
+- No house data yet; just prove the launch and the workspace IPC.
+
+Exit: the kernel boots to a user-space JawnOS service that listens on a network endpoint and
+answers a capability-scoped request; the suite passes.
+
+### Slice 5 — Display, input and the compositor port
+
+**Estimate:** 6w
+
+**Paths:** `kernel/crates/jawnkernel-display/`, `kernel/crates/jawnkernel-input/`, `desktop/compositor/`
+
+- KMS/framebuffer mode setting, page flip and cursor; keyboard/pointer input (virtio-input first,
+  then USB HID).
+- Run the existing `desktop/compositor` (or the `jawn-ui` host) as a user-space service over the
+  kernel's display/input mechanisms; compositing and damage stay in user space.
+- A QEMU display test that presents a frame and reacts to an injected input event.
+
+Exit: a user-space compositor presents a frame on the kernel's display, receives input, and two
+windows redraw on damage; the suite passes.
+
+### Slice 6 — Audio/video mechanisms and the media router
+
+**Estimate:** 6w
+
+**Paths:** `kernel/crates/jawnkernel-media/`, `engine/crates/jawn-audio-core/`, `engine/crates/jawn-video/`
+
+- Kernel mechanisms: audio DMA rings and clocks, DMA-BUF + IOMMU zero-copy buffer sharing,
+  interrupt delivery, real-time scheduling and device power states.
+- Port `jawn-audio-core` and `jawn-video` as privileged user-space services; implement the
+  userspace media router (Studio patchbay graph generalised to system endpoints).
+- Capability-gated device grants for mic/camera/screen; the privacy filter/permission layer gates
+  capture. No codec or pipeline in the kernel.
+
+Exit: a user-space audio service and a video service exchange a zero-copy buffer through the
+router, an audio stream plays at real-time priority, and a device is granted only to the
+authorised service; tests pass.
+
+### Slice 7 — JawnQL as the state filesystem
+
+**Estimate:** 6w
+
+**Paths:** `engine/crates/jawnql-service/`, `kernel/crates/jawnkernel-fs/`, `lib/JawnOS/DB.pm`
+
+- Run `jawnql-service` on the state partition as a userspace file server: typed objects plus
+  content-addressed blob extents (`jawnql-chunk`), encryption at rest, WAL/MVCC recovery.
+- A POSIX/object namespace shim so existing JawnOS code resolves objects; the kernel never parses
+  JawnQL.
+- Migrate a small JawnOS dataset onto it and prove a power-cut recovery and a sync round-trip.
+
+Exit: a JawnOS service reads and writes typed objects and a blob through `jawnql-service` on the
+state partition, survives a power-cut injection and syncs to a peer; tests pass.
+
+### Slice 8 — Real-hardware bring-up: box first, then laptop
+
+**Estimate:** 12w
+
+**Paths:** `kernel/crates/jawnkernel-acpi/`, `kernel/crates/jawnkernel-gpu/`, `kernel/crates/jawnkernel-power/`
+
+- ACPI/APIC/timers, NVMe/SATA, USB HID, Ethernet/WiFi and power management (suspend, lid) on the
+  box (i5-6500T, Skylake HD 530).
+- Intel GPU/KMS bring-up and the user-space GPU stack; then repeat the ladder on the laptop
+  (i5-1235U, Iris Xe), keeping the Linux dual-boot rollback.
+- The daily-driver acceptance is explicit and measured: idle CPU/PSS targets, suspend/resume,
+  audio, network, compositor and the JawnOS UI.
+
+Exit: the box boots jawnkernel from disk to the JawnOS desktop, suspends and resumes, plays
+audio, networks and runs the compositor with measured idle cost at or below the Linux baseline;
+the laptop follows with the rollback kept.
