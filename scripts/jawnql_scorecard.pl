@@ -282,8 +282,7 @@ sub compare_profile {
 		my $s = $sq->{$name};
 		my $j = $jq->{$name};
 		next unless ($s->{'status'} // '') eq 'ok' && defined $j && ($j->{'status'} // '') eq 'ok';
-		# FTS queries are measured on the search row of the scorecard and
-		# are not yet at SQLite FTS5 parity, so they do not take part in
+		# FTS queries are measured by the search_latency gate below, not by
 		# the generic supported-query latency ratio gate.
 		next if (($j->{'kind'} // $s->{'kind'} // '') eq 'fts');
 		for my $pct (['p50_ms', 'p50', $p50_max], ['p95_ms', 'p95', $p95_max]) {
@@ -308,6 +307,36 @@ sub compare_profile {
 	}
 	else {
 		$add->('query_latency', 'pass', "all queries within p50<=$p50_max, p95<=$p95_max of SQLite");
+	}
+
+	# search: FTS (kind=fts) query latency parity against SQLite FTS5
+	my $search = $budgets->{'search'} || {};
+	my $search_p50_max = defined $search->{'latency_p50_ratio_max'} ? $search->{'latency_p50_ratio_max'} : 1.0;
+	my $search_p95_max = defined $search->{'latency_p95_ratio_max'} ? $search->{'latency_p95_ratio_max'} : 1.0;
+	my (@search_measured, @search_bad);
+	for my $name (sort keys %$sq) {
+		my $s = $sq->{$name};
+		my $j = $jq->{$name};
+		next unless ($s->{'status'} // '') eq 'ok' && defined $j && ($j->{'status'} // '') eq 'ok';
+		next unless (($j->{'kind'} // $s->{'kind'} // '') eq 'fts');
+		for my $pct (['p50_ms', 'p50', $search_p50_max], ['p95_ms', 'p95', $search_p95_max]) {
+			my ($field, $label, $limit) = @$pct;
+			my $sv = $s->{'latency'}{$field};
+			my $jv = $j->{'latency'}{$field};
+			next unless defined $sv && defined $jv;
+			my $ratio = $sv > 0 ? $jv / $sv : ($jv > 0 ? 9e9 : 1.0);
+			push @search_measured, sprintf('%s %s ratio=%.2f', $name, $label, $ratio);
+			push @search_bad, "$name $label ratio=$ratio > $limit" if $ratio > $limit;
+		}
+	}
+	if (@search_measured) {
+		if (@search_bad) {
+			$add->('search_latency', 'fail', join('; ', @search_bad) . ' (' . join('; ', @search_measured) . ')');
+		} else {
+			$add->('search_latency', 'pass',
+				sprintf('FTS queries within p50<=%s, p95<=%s of SQLite (%s)',
+					$search_p50_max, $search_p95_max, join('; ', @search_measured)));
+		}
 	}
 	my $write_ratio_min = defined $speed->{'write_ops_per_sec_ratio_min'} ? $speed->{'write_ops_per_sec_ratio_min'} : 1.0;
 	my $jwrite_status = $jawnql->{'writes'}{'status'} // 'ok';

@@ -1879,6 +1879,22 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   the generic `query_latency` ratio gate and the search cell stays measured (not
   gated). Tests: crate tests plus `t/jawnql-scorecard.t`, `t/jawnql-exec.t`,
   `t/jawnql-fts.t`.
+  **FTS search latency parity budget (2026-12-31, job 00001103).**
+  `t/fixtures/jawnql-scorecard-budgets.json` gains a `search` budget
+  (`latency_p50_ratio_max`/`latency_p95_ratio_max` 1.0) and
+  `scripts/jawnql_scorecard.pl` records a `search_latency` gate for `kind=fts`
+  queries (pass at parity, fail beyond the budget; the generic `query_latency`
+  gate keeps excluding FTS queries). `FtsScanIndex::scan` walks a single-term
+  query's sorted postings directly to the limit; `jawnql-exec`'s `Table` caches
+  `rowids_sorted`; `FtsIndex::search`/`search_block_max` precompute `avgdl`,
+  per-term `idf` and a `partition_point` doc-range term frequency, and
+  `term_doc_tfs` no longer re-sorts sorted postings. Release build on copies of
+  the live databases (repeat 25, writes 0): jawnql/SQLite p50/p95 ratios house
+  `appointments_fts` 0.10/0.11, code_index `chunk_fts` 0.05/0.05, memory_index
+  `chunk_fts` 0.07/0.08, all within parity and matching result hashes. Tests:
+  `bm25_precomputed_matches_the_reference_formula_and_block_max_order`,
+  `t/jawnql-scorecard.t` (budget pins plus a synthetic FTS5 pass/fail compare),
+  `t/jawnql-fts.t`, `t/jawnql-exec.t`.
   Remaining:
   native service FTS maintenance (the service/exec side that drives
   `FtsIndexSet`/`FtsChangeFeed` and the jawncode hook, jobs 00000783/00000723) and the

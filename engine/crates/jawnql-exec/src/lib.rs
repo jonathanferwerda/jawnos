@@ -160,6 +160,9 @@ pub struct Table {
     /// not the 1-based row index (an FTS5 table's content rows); `None` falls
     /// back to the row index + 1.
     pub rowids: Option<Vec<i64>>,
+    /// Whether `rowids` is strictly ascending (computed once at build time so
+    /// the FTS scan can binary-search it instead of re-checking every query).
+    pub rowids_sorted: bool,
     /// Lazily built FTS5 scan index for an FTS5 virtual table (built on the
     /// first `Plan::Search` over the table); derived state like `seek_cache`.
     pub fts_cache: std::sync::Mutex<Option<Arc<FtsScanIndex>>>,
@@ -173,6 +176,7 @@ impl Clone for Table {
             rows: self.rows.clone(),
             seek_cache: std::sync::Mutex::new(seek_cache_lock(self).clone()),
             rowids: self.rowids.clone(),
+            rowids_sorted: self.rowids_sorted,
             fts_cache: std::sync::Mutex::new(None),
         }
     }
@@ -208,6 +212,7 @@ impl Table {
             rows,
             seek_cache: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             rowids: None,
+            rowids_sorted: true,
             fts_cache: std::sync::Mutex::new(None),
         })
     }
@@ -230,6 +235,7 @@ impl Table {
             )));
         }
         let mut built = Self::new(name, columns, rows)?;
+        built.rowids_sorted = rowids.windows(2).all(|pair| pair[0] < pair[1]);
         built.rowids = Some(rowids);
         Ok(built)
     }
@@ -2207,11 +2213,7 @@ fn search_matched_rows(
     let hits = index
         .scan(query, max_hits)
         .map_err(|error| ExecError::Search(format!("{}: {}", error.code(), error)))?;
-    let sorted = table
-        .rowids
-        .as_ref()
-        .map(|ids| ids.windows(2).all(|pair| pair[0] < pair[1]))
-        .unwrap_or(true);
+    let sorted = table.rowids_sorted;
     let mut out = Vec::with_capacity(hits.len());
     for hit in hits {
         let idx = match &table.rowids {

@@ -198,6 +198,35 @@ impl FtsScanIndex {
         }
         let parsed = crate::parse_query(query)
             .map_err(|error| FtsScanError::Query(format!("{error}")))?;
+        // A single-term query (a bare term or a one-token phrase) can walk
+        // the term's sorted postings directly and stop at `limit`, without
+        // collecting every matching doc id first.
+        let simple_term = match &parsed {
+            crate::Query::Term(term) => Some(term.as_str()),
+            crate::Query::Phrase(phrase) if phrase.len() == 1 => Some(phrase[0].as_str()),
+            _ => None,
+        };
+        if let Some(term) = simple_term {
+            let mut out = Vec::new();
+            let mut last: Option<DocId> = None;
+            if let Some(list) = self.index.postings.get(term) {
+                for posting in list {
+                    if last == Some(posting.doc_id) {
+                        continue;
+                    }
+                    last = Some(posting.doc_id);
+                    if let Ok(idx) =
+                        self.rows.binary_search_by_key(&posting.doc_id, |row| row.rowid)
+                    {
+                        out.push(&self.rows[idx]);
+                        if out.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+            return Ok(out);
+        }
         let matched = self.index.matching_docs(&parsed);
         let mut out = Vec::with_capacity(matched.len().min(limit));
         for doc in matched.iter().take(limit) {

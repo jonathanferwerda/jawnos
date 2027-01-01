@@ -541,30 +541,71 @@ impl FtsIndex {
         }
     }
 
-    /// BM25 score of one document for the query's positive terms.
-    fn bm25(&self, doc_id: DocId, terms: &[String]) -> f64 {
-        let total_docs = self.documents.len() as f64;
-        if total_docs == 0.0 {
+    /// Average document length (tokens across fields), the BM25 length norm.
+    fn average_doc_length(&self) -> f64 {
+        let total_docs = self.documents.len();
+        if total_docs == 0 {
             return 0.0;
         }
-        let doc_len = *self.doc_lengths.get(&doc_id).unwrap_or(&0) as f64;
         let total_len: usize = self.doc_lengths.values().sum();
-        let avgdl = total_len as f64 / total_docs;
-        let mut score = 0.0;
+        total_len as f64 / total_docs as f64
+    }
+
+    /// Distinct documents in a sorted postings list.
+    fn term_doc_count(list: &[Posting]) -> usize {
+        let mut count = 0usize;
+        let mut last: Option<DocId> = None;
+        for posting in list {
+            if last != Some(posting.doc_id) {
+                count += 1;
+                last = Some(posting.doc_id);
+            }
+        }
+        count
+    }
+
+    /// Per-term BM25 data precomputed once per query: the term's sorted
+    /// postings list and its idf.
+    fn bm25_terms<'a>(&'a self, terms: &[String]) -> Vec<(&'a [Posting], f64)> {
+        let total_docs = self.documents.len() as f64;
+        if total_docs == 0.0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
         for term in terms {
             let Some(list) = self.postings.get(term) else {
                 continue;
             };
-            let freq = list.iter().filter(|p| p.doc_id == doc_id).count() as f64;
+            let docs_with_term = Self::term_doc_count(list) as f64;
+            let idf = ((total_docs - docs_with_term + 0.5) / (docs_with_term + 0.5) + 1.0).ln();
+            out.push((list.as_slice(), idf));
+        }
+        out
+    }
+
+    /// BM25 score of one document from precomputed per-term data, counting the
+    /// doc's term frequency by binary-searching the sorted postings doc range.
+    fn bm25_precomputed(&self, doc_id: DocId, avgdl: f64, terms: &[(&[Posting], f64)]) -> f64 {
+        let doc_len = *self.doc_lengths.get(&doc_id).unwrap_or(&0) as f64;
+        let mut score = 0.0;
+        for (list, idf) in terms {
+            let from = list.partition_point(|p| p.doc_id < doc_id);
+            let until = list.partition_point(|p| p.doc_id <= doc_id);
+            let freq = (until - from) as f64;
             if freq == 0.0 {
                 continue;
             }
-            let docs_with_term = self.term_docs(term).len() as f64;
-            let idf = ((total_docs - docs_with_term + 0.5) / (docs_with_term + 0.5) + 1.0).ln();
             let denom = freq + BM25_K1 * (1.0 - BM25_B + BM25_B * doc_len / avgdl.max(1.0));
             score += idf * (freq * (BM25_K1 + 1.0)) / denom;
         }
         score
+    }
+
+    /// BM25 score of one document for the query's positive terms.
+    fn bm25(&self, doc_id: DocId, terms: &[String]) -> f64 {
+        let avgdl = self.average_doc_length();
+        let precomputed = self.bm25_terms(terms);
+        self.bm25_precomputed(doc_id, avgdl, &precomputed)
     }
 
     /// Parse and run a MATCH-style query string, returning at most `limit`
@@ -574,11 +615,13 @@ impl FtsIndex {
         let docs = self.matching_docs(&query);
         let mut terms = Vec::new();
         Self::collect_terms(&query, true, &mut terms);
+        let avgdl = self.average_doc_length();
+        let precomputed = self.bm25_terms(&terms);
         let mut hits: Vec<SearchHit> = docs
             .into_iter()
             .map(|doc_id| SearchHit {
                 doc_id,
-                score: self.bm25(doc_id, &terms),
+                score: self.bm25_precomputed(doc_id, avgdl, &precomputed),
             })
             .collect();
         hits.sort_by(|a, b| {
@@ -596,10 +639,8 @@ impl FtsIndex {
         let Some(list) = self.postings.get(term) else {
             return Vec::new();
         };
-        let mut sorted: Vec<&Posting> = list.iter().collect();
-        sorted.sort();
         let mut out: Vec<(DocId, usize)> = Vec::new();
-        for posting in sorted {
+        for posting in list {
             match out.last_mut() {
                 Some((doc, freq)) if *doc == posting.doc_id => *freq += 1,
                 _ => out.push((posting.doc_id, 1)),
@@ -638,6 +679,7 @@ impl FtsIndex {
         }
         let total_len: usize = self.doc_lengths.values().sum();
         let avgdl = (total_len as f64 / total_docs).max(1.0);
+        let precomputed = self.bm25_terms(&terms);
         struct TermState {
             idf: f64,
             blocks: Vec<BlockMax>,
@@ -686,7 +728,7 @@ impl FtsIndex {
                     continue;
                 }
             }
-            let score = self.bm25(doc_id, &terms);
+            let score = self.bm25_precomputed(doc_id, avgdl, &precomputed);
             let hit = SearchHit { doc_id, score };
             let pos = top
                 .iter()
@@ -1735,6 +1777,39 @@ mod tests {
         assert_eq!(phrase.iter().map(|hit| hit.doc_id).collect::<Vec<_>>(), vec![7]);
         let single = index.search("\"hare\"", 10).unwrap();
         assert_eq!(single.iter().map(|hit| hit.doc_id).collect::<Vec<_>>(), vec![3]);
+    }
+
+    #[test]
+    fn bm25_precomputed_matches_the_reference_formula_and_block_max_order() {
+        let mut index = FtsIndex::new();
+        index.add_document(1, &["alpha beta beta", "gamma"]);
+        index.add_document(2, &["beta", "alpha"]);
+        index.add_document(3, &["gamma delta"]);
+        let terms = vec!["alpha".to_string(), "beta".to_string()];
+        let avgdl = index.average_doc_length();
+        let precomputed = index.bm25_terms(&terms);
+        for doc in [1u64, 2, 3] {
+            let doc_len = index.doc_lengths[&doc] as f64;
+            let mut expected = 0.0;
+            for term in &terms {
+                let list = index.postings.get(term).unwrap();
+                let from = list.partition_point(|p| p.doc_id < doc);
+                let until = list.partition_point(|p| p.doc_id <= doc);
+                let freq = (until - from) as f64;
+                if freq == 0.0 {
+                    continue;
+                }
+                let docs_with = FtsIndex::term_doc_count(list) as f64;
+                let idf = ((3.0 - docs_with + 0.5) / (docs_with + 0.5) + 1.0).ln();
+                let denom = freq + BM25_K1 * (1.0 - BM25_B + BM25_B * doc_len / avgdl.max(1.0));
+                expected += idf * (freq * (BM25_K1 + 1.0)) / denom;
+            }
+            let got = index.bm25_precomputed(doc, avgdl, &precomputed);
+            assert!((got - expected).abs() < 1e-12, "doc {doc}: {got} vs {expected}");
+        }
+        let hits = index.search("alpha beta", 10).unwrap();
+        let (blocked, _) = index.search_block_max("alpha beta", 10).unwrap();
+        assert_eq!(hits, blocked, "search and block-max BM25 agree");
     }
 
     #[test]

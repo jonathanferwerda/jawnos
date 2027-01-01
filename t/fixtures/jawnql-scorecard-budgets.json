@@ -24,6 +24,11 @@
     "single_commit_p50_ratio_max": 1.0,
     "startup_ratio_max": 1.0
   },
+  "search": {
+    "latency_p50_ratio_max": 1.0,
+    "latency_p95_ratio_max": 1.0,
+    "note": "FTS5 query latency parity gate for kind=fts fixture queries (appointments_fts, chunk_fts) vs SQLite FTS5. Measured on release builds: cargo build --release -p jawnql-cli on dev, copies of the live house/code_index/memory_index databases, repeat 25, writes 0: jawnql/SQLite p50 and p95 ratios house appointments_fts 0.10/0.11 (0.004/0.0051 ms vs 0.0379/0.046), code_index chunk_fts 0.05/0.05 (0.0028/0.0049 ms vs 0.061/0.0939), memory_index chunk_fts 0.07/0.08 (0.0054/0.0086 ms vs 0.0761/0.114); all <= 1.0 parity with matching result hashes."
+  },
   "storage": {
     "total_bytes_ratio_max": 0.875,
     "min_compression_savings": 0.125,

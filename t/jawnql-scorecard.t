@@ -41,7 +41,8 @@ like($slice6b_source, qr/build_btree_index/, 'slice 6b measurement exercises the
 like($slice6b_source, qr/jawnql-bench\/1/, 'slice 6b measurement emits the jawnql-bench/1 document');
 like(slurp("$root/engine/crates/jawnql-bench/src/bin/slice6b.rs"), qr/run_slice6b/, 'slice 6b bench binary prints the measurement');
 like(slurp($scorecard_doc), qr/slice 6b jawnql-bench measurement/i, 'scorecard records the slice 6b jawnql bench cell');
-like(slurp($scorecard), qr/FTS queries are measured on the search row/, 'FTS queries are excluded from the generic query latency gate');
+like(slurp($scorecard), qr/FTS queries are measured by the search_latency gate/, 'FTS queries are excluded from the generic query latency gate');
+like(slurp($scorecard), qr/'search_latency'/, 'the search_latency gate is wired');
 
 sub slurp {
 	my ($path) = @_;
@@ -86,6 +87,8 @@ is($budgets->{'storage'}{'compression_threshold_permille'}, 125, 'compression th
 is($budgets->{'speed'}{'latency_p50_ratio_max'}, 1.0, 'p50 parity budget');
 is($budgets->{'speed'}{'latency_p95_ratio_max'}, 1.0, 'p95 parity budget');
 is($budgets->{'speed'}{'write_ops_per_sec_ratio_min'}, 1.0, 'write throughput parity budget');
+is($budgets->{'search'}{'latency_p50_ratio_max'}, 1.0, 'FTS search p50 parity budget');
+is($budgets->{'search'}{'latency_p95_ratio_max'}, 1.0, 'FTS search p95 parity budget');
 is($budgets->{'power'}{'fsyncs_per_commit_batch_max'}, 1, 'group commit one fsync per batch');
 is($budgets->{'power'}{'idle_wakeups_max'}, 0, 'no idle wakeups');
 ok($budgets->{'correctness'}{'parity_required'}, 'correctness parity required');
@@ -442,6 +445,79 @@ MUTATE
 	is($storage->{'status'}, 'fail', 'storage budget gate fails');
 	my ($latency) = grep { $_->{'name'} eq 'query_latency' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
 	is($latency->{'status'}, 'fail', 'latency budget gate fails');
+}
+
+# Search (FTS) latency budget: a tiny FTS5 database and one-query fixture
+# must pass the search_latency gate at parity and fail when the jawnql FTS
+# latency regresses beyond the search budget.
+{
+	my $fts_db = "$work/fts.db";
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$fts_db", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$dbh->do(q{CREATE VIRTUAL TABLE docs_fts USING fts5(body, tokenize='unicode61')});
+	my $ins = $dbh->prepare('INSERT INTO docs_fts (body) VALUES (?)');
+	for my $row ('alpha beta gamma', 'beta delta', 'gamma epsilon') {
+		$ins->execute($row);
+	}
+	$dbh->disconnect;
+	my $fts_fixture = "$work/fts-queries.json";
+	spew($fts_fixture, $json->encode({
+		schema => 'jawnql-scorecard-queries/1',
+		profiles => {
+			house => {
+				queries => [
+					{
+						name => 'docs_fts', kind => 'fts',
+						sql => 'SELECT rowid FROM docs_fts WHERE docs_fts MATCH ? LIMIT 10',
+						sample => [ { table => 'docs_fts', column => 'body', where => 'body IS NOT NULL', format => 'fts_phrase' } ],
+					},
+				],
+			},
+		},
+	}));
+	my $fts_budget = $json->decode(slurp($budgets_fixture));
+	# The fake CLI re-measures latency in a separate process, so use a small
+	# headroom over parity for the pass case (the fixture pins the real 1.0
+	# parity budget above) while the regression case is far beyond it.
+	$fts_budget->{'search'}{'latency_p50_ratio_max'} = 2;
+	$fts_budget->{'search'}{'latency_p95_ratio_max'} = 2;
+	$fts_budget->{'storage'}{'total_bytes_ratio_max'} = 10;
+	$fts_budget->{'speed'}{'latency_p50_ratio_max'} = 100;
+	$fts_budget->{'speed'}{'latency_p95_ratio_max'} = 100;
+	$fts_budget->{'speed'}{'write_ops_per_sec_ratio_min'} = 0.001;
+	$fts_budget->{'speed'}{'single_commit_p50_ratio_max'} = 100;
+	$fts_budget->{'speed'}{'startup_ratio_max'} = 100;
+	$fts_budget->{'power'}{'cpu_ms_ratio_max'} = 100;
+	$fts_budget->{'memory'}{'desktop_rss_peak_mb_max'} = 4096;
+	my $fts_budget_file = "$work/budgets-fts.json";
+	spew($fts_budget_file, $json->encode($fts_budget));
+	my $fake_fts_pass = write_fake_jawnql("$work/jawnql-fts-pass", '');
+	my ($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
+		'--compare-sqlite', '--jawnql-bin', $fake_fts_pass, '--only', 'house',
+		'--db', "house=$fts_db", '--fixtures', $fts_fixture,
+		'--budgets', $fts_budget_file, @no_corpus, '--repeat', '1', '--writes', '5',
+		'--slice', 'test-fts-pass', '--json');
+	is($exit, 0, 'compare passes with a parity FTS query') or diag($out);
+	my $r = eval { JSON::PP->new->decode($out) };
+	my ($search) = grep { $_->{'name'} eq 'search_latency' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
+	is($search && $search->{'status'}, 'pass', 'search_latency gate passes at parity');
+
+	my $fake_fts_slow = write_fake_jawnql("$work/jawnql-fts-slow", <<'MUTATE');
+for my $q (values %{ $result->{'queries'} }) {
+	next unless ($q->{'kind'} // '') eq 'fts';
+	$q->{'latency'}{'p50_ms'} = ($q->{'latency'}{'p50_ms'} || 0) * 2 + 1;
+	$q->{'latency'}{'p95_ms'} = ($q->{'latency'}{'p95_ms'} || 0) * 2 + 1;
+}
+MUTATE
+	($out, $exit) = run_cmd($^X, $scorecard, '--root', $work,
+		'--compare-sqlite', '--jawnql-bin', $fake_fts_slow, '--only', 'house',
+		'--db', "house=$fts_db", '--fixtures', $fts_fixture,
+		'--budgets', $fts_budget_file, @no_corpus, '--repeat', '1', '--writes', '5',
+		'--slice', 'test-fts-fail', '--json');
+	is($exit, 1, 'compare fails when FTS latency regresses beyond the search budget');
+	$r = eval { JSON::PP->new->decode($out) };
+	($search) = grep { $_->{'name'} eq 'search_latency' } @{ $r->{'profiles'}{'house'}{'compare'}{'gates'} };
+	is($search && $search->{'status'}, 'fail', 'search_latency gate fails on an FTS regression');
 }
 # Order-unspecified/tie semantics: a hash difference with the same row count is
 # accepted (SQL does not define that order), while a row-count difference fails.
