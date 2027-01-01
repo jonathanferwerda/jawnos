@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8559 - v0.1.xxxx - J slice 3 (partial): host-testable HAL driver framework (j-drivers)
 - v0.1.8558 - jawnql: mixed wildcard result columns (select rowid as _rowid, *)
 - v0.1.8557 - feat(j-kernel): hot reload H2 - warm handoff to a staged kernel (kexec-lite)
 - v0.1.8556 - Design help: add the keyboard_shortcuts 'design' row matching the landed shortcuts (job 00001263) - perl/help.pl: add the 'design' entry to %shortcuts beside marker/music/studio, listing exactly the landed keys: Ctrl/Cmd+S Save, Ctrl/Cmd+Shift+S Save project, Ctrl/Cmd+O Open project list, Ctrl/Cmd+N New, Alt+1..4 2D sketch/3D view/Sheet/Graph, ArrowLeft/ArrowRight view tabs, Enter send in the AI chat prompt, Shift+Enter newline, Escape close the Open project dialog; add design to @shortcut_order beside marker. - docs/KEYBOARD-SHORTCUTS.md: regenerated with perl scripts/keyboard_shortcuts.pl (81 shortcuts; Design section added). - docs/design-roadmap.md: record that the keyboard_shortcuts 'design' row now lists the same keys (job 00001263). - t/2354-design-layout.t: replace the named-remainder pin with assertions on the help.pl design row (all nine keys), the shortcut order, and the generated sheet's Design section and rows. Jawn-Job: 00001263

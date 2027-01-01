@@ -32,6 +32,15 @@ name = "j-display"
 version = "0.1.0"
 
 [[package]]
+name = "j-drivers"
+version = "0.1.0"
+dependencies = [
+ "j-grant",
+ "j-pci",
+ "j-virtio-pci",
+]
+
+[[package]]
 name = "j-fs"
 version = "0.1.0"
 dependencies = [

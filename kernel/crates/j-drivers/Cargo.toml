@@ -1,0 +1,15 @@
+[package]
+name = "j-drivers"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J HAL driver framework: driver-service manifests, per-device grants with isolation refusal and virtio device binding (host-testable, no_std)"
+
+[lib]
+name = "j_drivers"
+crate-type = ["rlib"]
+
+[dependencies]
+j-grant = { path = "../j-grant" }
+j-pci = { path = "../j-pci" }
+j-virtio-pci = { path = "../j-virtio-pci" }

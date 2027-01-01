@@ -453,6 +453,8 @@ Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-pci` passes a
 
 **Estimate:** 6w
 
+**Status:** host-testable core built 2027-01-01 (job 00001126, partial) — `kernel/crates/j-drivers` (no_std, no dependencies outside the kernel crates): `DriverManifest` declares a service's device (by PCI address and class), BAR windows, IRQ line, DMA windows, clock and power domains; `Hal::register_device` validates an enumerated device (bars, virtio windows inside decoded BARs, duplicate/full refusal); `Hal::bind` grants only the declared resources through `j_grant::GrantTable`, refuses an undeclared/out-of-range BAR, class mismatch, already-owned device, overlapping DMA window or duplicate clock/power/IRQ, and rolls back every grant on any refusal; `Hal::check_mmio_access`/`check_dma_access` allow only a window inside the service's own grant (a driver bound to one device cannot touch another's MMIO), `Hal::irq_owner` routes an IRQ only to the service granted it, `Hal::unbind` revokes everything; `parse_virtio_config` reads a 256-byte PCI config image over `j-virtio-pci` into the virtio type, class and common/notify/ISR/device windows with every window checked against the BAR. 6 host tests (`cargo test -p j-drivers`) and `t/2367-j-drivers-hal.t`. Remaining (follow-up): a QEMU user-space driver service launched through the ring-3/capability model that binds a virtio device through this HAL, receives its IRQ and uses DMA buffers under the confinement check.
+
 **Paths:** `kernel/crates/j-hal/`, `kernel/crates/j-pci/`, `kernel/crates/j-drivers/`
 
 - HAL interface per device class: IRQ, MMIO mapping, DMA/IOMMU grants, clocks, power; PCI
