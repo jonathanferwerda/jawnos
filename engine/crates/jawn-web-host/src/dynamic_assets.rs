@@ -510,6 +510,14 @@ impl Page {
                 .map(str::trim)
                 .filter(|src| !src.is_empty())
                 .map(str::to_string);
+            if let Some(src) = source.as_deref() {
+                if self.native_jquery
+                    && self.jquery_enabled(url)
+                    && scripts::is_vendored_jquery(url, src)
+                {
+                    continue;
+                }
+            }
             let inline_code = if source.is_none() {
                 self.dom.text_content(node)
             } else {

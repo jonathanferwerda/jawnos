@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8479 - jawn-web: keep the native jQuery core when a page loads /js/jquery.js (job 00001165)
 - v0.1.8478 - domain: guard the uninitialized-value warnings that flood the QA-box log (job 00001186 partial: Device.pm neighbour loop waits on claim 00000130)
 - v0.1.8477 - docs(engine-a): A8.1 real Manager page boots through the Android host on the phone (job 00000320) Verified on SM-S721W (R5CXA36QAZR, Android 17) over the Laptop adb: - installed 0.118.624 (1622) resolves com.jawnos/.app.JawnNativeWebActivity;   launch attaches 1080x2340, loads libjawn_web_android.so, native web:   loadHtml=1 on each 30 s refresh, non-blank screencap. - installed the newer store APK 0.118.627 (1625, CN=JawnOS, packages   JawnNativeWebActivity + libjawn_web_android.so + libjawn_web_host.so) with   adb install -r; fresh launch: transient first fetchPage ConnectException,   retry 401 remints the session, then loadHtml=1 repeating every 30 s. - still in-process host fallback (no content load=); A8.2 content-process   follow-up filed as job 00001188. Dated row in docs/engine-a-compatibility.md; Phone/Android row in docs/compositor-backed-engine.md updated. Docs-only. Jawn-Job: 00000320
 - v0.1.8476 - Design sewing pattern packet and 3D preview (slice 14): tiled 1:1 PDF, SVG/DXF/AAMA, cut list, instructions, mannequin preview

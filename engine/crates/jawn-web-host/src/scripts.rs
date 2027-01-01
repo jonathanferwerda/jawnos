@@ -530,6 +530,20 @@ fn max_scripts_failure(report: &mut ScriptReport, limit: usize, skipped: usize) 
 /// failed-to-load or failing script is recorded in the report; the function
 /// always returns control to the host. Lifecycle events are dispatched after
 /// the scripts, guarded so a page without the DOM shim is unaffected.
+/// The tree's vendored jQuery oracle (`public/js/jquery.js`). A first-party page
+/// with the native jQuery core installed keeps the native `$`/`jQuery` instead
+/// of letting this script replace it with the interpreted Sizzle event path
+/// (job 00001165: the real Manager's ~1893 delegated click handlers took
+/// ~1.75 s per click in vendored jQuery under jawnjs; the native batched
+/// delegate matcher handles the same handlers in ~100 ms).
+pub(crate) fn is_vendored_jquery(url: &str, src: &str) -> bool {
+    let Some(resolved) = resolve_url(url, src) else {
+        return false;
+    };
+    let path = resolved.split(['?', '#']).next().unwrap_or(&resolved);
+    path.ends_with("/js/jquery.js")
+}
+
 pub fn run_document_scripts(
     page: &Page,
     url: &str,
@@ -538,6 +552,7 @@ pub fn run_document_scripts(
     now: u64,
 ) -> ScriptReport {
     let specs = collect_script_specs(&page.document());
+    let keep_native_jquery = page.native_jquery && page.jquery_enabled(url);
     let mut report = ScriptReport::default();
     if specs.len() > policy.max_scripts {
         max_scripts_failure(&mut report, policy.max_scripts, specs.len() - policy.max_scripts);
@@ -561,6 +576,14 @@ pub fn run_document_scripts(
                 WatchdogStop::TurnBudget.message(),
             );
             break;
+        }
+        if keep_native_jquery {
+            if let Some(src) = spec.src.as_deref() {
+                if is_vendored_jquery(url, src) {
+                    report.skipped += 1;
+                    continue;
+                }
+            }
         }
         let loaded = match load_script(page, url, &spec, policy, now, index) {
             Ok(Some(loaded)) => loaded,
