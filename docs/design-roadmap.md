@@ -162,7 +162,7 @@ thermal + beam + DC/AC rules; a network is graph + flow.
 
 ## 5. Build slices
 
-The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 1 and 5 are built (5b pending); the rest are proposed open work.
+The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 1, 2 and 5 are built; 3, 4, 6 and 7 are being built; the rest are proposed open work.
 
 ### Slice 1 — Design app shell and shared project record
 
@@ -244,6 +244,7 @@ corrected by the person, with the photo kept as the underlay layer.
 
 **Estimate:** 4d
 
+**Status:** built — `lib/JawnOS/Domain/Design/Geometry.pm` collects the closed sketch loops (line chains, closed polylines, circles as 24-gons), triangulates and extrudes them into prisms, applies Boolean add/cut with a deterministic BSP CSG, and builds an indexed mesh with volume and bounds; it exports binary STL, OBJ and glTF 2.0 GLB and parses each back. `POST /manager/design/geometry` (`subs::design_geometry_handle`, action_44897) serves the mesh, loops and base64 export to `public/js/manager/design/03_view3d.js`: the lazy three.js viewport (orbit/pan/zoom, section and dollhouse clipping, extrude add/cut, STL/OBJ/GLB download). Golden numbers, determinism, round-trip parses and the lazy-load guard live in `t/2337-design-geometry.t`.
 - **Features:** extrude a closed sketch (prism), Boolean add/cut against existing solids,
   sketch planes and origin; the 2.5D scope (not NURBS/freeform).
 - **Viewport:** three.js lazy-loaded (`public/js/three.min.js`), orbit/pan/zoom, section and

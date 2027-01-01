@@ -293,6 +293,7 @@ function designView3dOpen() {
 }
 
 function designView3dRender() {
+	if (typeof designView3dShow === 'function') { designView3dShow(); return; }
 	var panel = document.getElementById('design_view3d');
 	if (!panel) { return; }
 	var doc = designDoc();

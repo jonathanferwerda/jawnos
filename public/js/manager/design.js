@@ -6,6 +6,8 @@
                     view is opened.
      01_sketch.js - the 2D sketch editor: tools, snap, constraints, undo/redo
                     and dimensions shown in the design unit.
+     03_view3d.js - the 2.5D solid viewport: lazy three.js, orbit/pan/zoom,
+                    section and dollhouse, extrude add/cut, STL/OBJ/GLB export.
      04_analysis.js - the analysis, rules and variants panel
      05_library.js - the part library, spec capture and bill of materials panel
    /js/manager/bundle.js concatenates the index and these parts.
