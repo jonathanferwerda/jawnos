@@ -1492,16 +1492,17 @@ fn like_prefix_matches(text: &str, prefix: &[u8], case_insensitive: bool) -> boo
 fn eval_scan_predicate(
     predicate: &Expr,
     row: &[Value],
+    table: &Table,
     tables: &[Table],
     bindings: &Bindings,
     outer: Option<&[Value]>,
 ) -> Result<bool, ExecError> {
     match predicate {
         Expr::Binary(left, BinOp::And, right) => {
-            if !eval_scan_predicate(left, row, tables, bindings, outer)? {
+            if !eval_scan_predicate(left, row, table, tables, bindings, outer)? {
                 return Ok(false);
             }
-            eval_scan_predicate(right, row, tables, bindings, outer)
+            eval_scan_predicate(right, row, table, tables, bindings, outer)
         }
         Expr::Binary(left, op, right) => {
             // LIKE/GLOB column-vs-literal: reject on the literal prefix
@@ -1527,24 +1528,15 @@ fn eval_scan_predicate(
                 }
             }
             let affinity_at = |idx: usize| -> Option<Affinity> {
-                // Base-table affinity applies only when the row has the base
-                // layout (see the comparison path in eval_expr_ctx).
-                let total_width: usize = tables.iter().map(|t| t.columns.len()).sum();
-                if row.len() != total_width {
+                // The predicate row is this scanned table's own base layout, so
+                // its declared column affinity applies even when the executor
+                // was handed more loaded tables than the row spans (the bench
+                // passes every loaded table; a TEXT-affinity comparison like
+                // `timestamp <= 0` must still coerce the literal like SQLite).
+                if table.column_affinities.is_empty() || idx >= table.columns.len() {
                     return None;
                 }
-                let mut offset = 0usize;
-                for table in tables {
-                    let width = table.columns.len();
-                    if idx < offset + width {
-                        if table.column_affinities.is_empty() {
-                            return None;
-                        }
-                        return Some(table.column_affinity(idx - offset));
-                    }
-                    offset += width;
-                }
-                None
+                Some(table.column_affinity(idx))
             };
             let resolved = match (left.as_ref(), right.as_ref()) {
                 (Expr::Column(idx), Expr::Literal(value)) => row
@@ -1602,14 +1594,14 @@ fn materialize_borrowed(
                 Some(idxs) => {
                     for idx in idxs {
                         let row = &table.rows[idx];
-                        if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                        if eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                             out.push(row.clone());
                         }
                     }
                 }
                 None => {
                     for row in &table.rows {
-                        if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                        if eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                             out.push(row.clone());
                         }
                     }
@@ -1629,7 +1621,7 @@ fn materialize_borrowed(
                     for idx in idxs {
                         let row = &table.rows[idx];
                         if let Some(predicate) = predicate {
-                            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                            if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                                 continue;
                             }
                         }
@@ -1643,7 +1635,7 @@ fn materialize_borrowed(
                 None => {
                     for row in &table.rows {
                         if let Some(predicate) = predicate {
-                            if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                            if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                                 continue;
                             }
                         }
@@ -1739,7 +1731,7 @@ fn topn_row_indexes(
     {
         let mut consider = |idx: usize, row: &[Value]| -> Result<(), ExecError> {
             if let Some(predicate) = predicate {
-                if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                     return Ok(());
                 }
             }
@@ -1826,14 +1818,14 @@ fn whole_scan_count(
     match candidates {
         Some(idxs) => {
             for idx in idxs {
-                if eval_scan_predicate(predicate, &table.rows[*idx], tables, bindings, outer)? {
+                if eval_scan_predicate(predicate, &table.rows[*idx], table, tables, bindings, outer)? {
                     count += 1;
                 }
             }
         }
         None => {
             for row in &table.rows {
-                if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                if eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                     count += 1;
                 }
             }
@@ -1892,7 +1884,7 @@ where
     {
         let mut visit = |row: &[Value]| -> Result<(), ExecError> {
             if let Some(predicate) = predicate {
-                if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                     return Ok(());
                 }
             }
@@ -2027,14 +2019,14 @@ fn execute_inner(
                     Some(idxs) => {
                         for idx in idxs {
                             let row = &table.rows[idx];
-                            if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                            if eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                                 out.push(row.clone());
                             }
                         }
                     }
                     None => {
                         for row in &table.rows {
-                            if eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                            if eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                                 out.push(row.clone());
                             }
                         }
@@ -2065,7 +2057,7 @@ fn execute_inner(
                 let mut out = Vec::new();
                 let mut visit = |row: &[Value], out: &mut Vec<Vec<Value>>| -> Result<(), ExecError> {
                     if let Some(predicate) = predicate {
-                        if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                        if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                             return Ok(());
                         }
                     }
@@ -2512,7 +2504,7 @@ fn execute_inner(
                                 for idx in idxs {
                                     let row = &table.rows[idx];
                                     if let Some(predicate) = predicate {
-                                        if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                        if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                                             continue;
                                         }
                                     }
@@ -2533,7 +2525,7 @@ fn execute_inner(
                             None => {
                                 for row in &table.rows {
                                     if let Some(predicate) = predicate {
-                                        if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                        if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                                             continue;
                                         }
                                     }
@@ -2565,7 +2557,7 @@ fn execute_inner(
                             Some(idxs) => {
                                 for idx in idxs {
                                     let row = &table.rows[idx];
-                                    if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                    if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                                         continue;
                                     }
                                     if skipped < *offset {
@@ -2580,7 +2572,7 @@ fn execute_inner(
                             }
                             None => {
                                 for row in &table.rows {
-                                    if !eval_scan_predicate(predicate, row, tables, bindings, outer)? {
+                                    if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
                                         continue;
                                     }
                                     if skipped < *offset {
@@ -3206,6 +3198,60 @@ mod tests {
         let mut untyped = tbl;
         untyped.column_affinities.clear();
         assert_eq!(execute(&le_zero, &[untyped]).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn scan_predicate_affinity_survives_extra_loaded_tables() {
+        // The executor can be handed more loaded tables than a scan row spans
+        // (the bench passes every loaded table). A single-table scan row keeps
+        // its declared TEXT affinity, so `timestamp <= 0` coerces the literal
+        // to '0' like SQLite instead of comparing text against an integer.
+        let mut tbl = Table::new(
+            "events",
+            &["id", "timestamp", "stop_seen"],
+            vec![
+                vec![Value::Int(1), t("-137921505368"), t("yes")],
+                vec![Value::Int(2), t("0"), Value::Null],
+                vec![Value::Int(3), t("250"), Value::Null],
+            ],
+        )
+        .unwrap();
+        tbl.set_column_affinities(vec![Affinity::Integer, Affinity::Text, Affinity::Text]);
+        let extra =
+            Table::new("other", &["a", "b"], vec![vec![Value::Int(1), t("x")]]).unwrap();
+        let tables = vec![extra, tbl];
+
+        let le_zero = Plan::Filter {
+            input: Box::new(Plan::Scan("events".to_string())),
+            predicate: bin(col(1), BinOp::Le, lit(Value::Int(0))),
+        };
+        let rows = execute(&le_zero, &tables).unwrap();
+        assert_eq!(rows.len(), 2, "'-137...' and '0' are both <= '0'");
+
+        let null_and_le = Plan::Filter {
+            input: Box::new(Plan::Scan("events".to_string())),
+            predicate: bin(
+                Expr::IsNull(Box::new(col(2))),
+                BinOp::And,
+                bin(col(1), BinOp::Le, lit(Value::Int(0))),
+            ),
+        };
+        let rows = execute(&null_and_le, &tables).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][0], Value::Int(2));
+
+        let count_le_zero = Plan::AggregateRows {
+            input: Box::new(le_zero),
+            group_by: vec![],
+            aggregates: vec![AggArg {
+                func: "count".to_string(),
+                arg: None,
+            }],
+        };
+        assert_eq!(
+            execute(&count_le_zero, &tables).unwrap(),
+            vec![vec![Value::Int(2)]]
+        );
     }
 
     #[test]

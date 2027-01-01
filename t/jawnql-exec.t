@@ -139,6 +139,7 @@ like($lib, qr/Expr::RowInSubquery/, 'row-value IN subqueries are in the executor
 like($lib, qr/streaming_filter_project_limit_matches_generic_plans/, 'the streaming fast-path test is pinned');
 like($lib, qr/fn materialize_borrowed\(/, 'borrowed scan/filter/project materialization stays in the executor');
 like($lib, qr/fn eval_scan_predicate\(/, 'the column-vs-literal scan predicate fast path stays in the executor');
+like($lib, qr/scan_predicate_affinity_survives_extra_loaded_tables/, 'scan-predicate affinity with extra loaded tables is pinned');
 like($lib, qr/fn fast_compare\(/, 'scan predicate comparisons use SQLite comparison semantics');
 like($lib, qr/EXEC_SUBSELECT_COLUMNS/, 'sub-select column-count stable code is carried');
 like(slurp("$crate/src/store_write.rs"), qr/pub fn apply_update_with_bindings\(/, 'UPDATE predicate bindings apply');
