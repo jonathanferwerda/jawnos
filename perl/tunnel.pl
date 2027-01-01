@@ -186,18 +186,27 @@ sub vpn_channel_id {
   return defined $ch && ($ch > 0) && (($ch & $VPN_CHANNEL_MASK) == $VPN_CHANNEL_BASE) ? 1 : 0;
 }
 
-# Canonical byte string a VPN control frame's HMAC covers: sorted key=value
-# lines without the signature field (nested values JSON-encoded).
+# Canonical byte string a VPN control frame's HMAC covers: sorted entries of
+# `kind + key_len + ':' + key + value_len + ':' + value` without the signature
+# field, where kind is 's' for a scalar and 'j' for JSON-encoded nested data.
+# The length prefixes make the encoding unambiguous, so a newline or '=' in a
+# value is data and two different field sets can never share one signature.
 sub vpn_control_canonical {
   my ($m) = @_;
-  my @parts;
+  my $out = '';
   for my $k (sort keys %{$m}) {
     next if $k eq 'sig';
     my $v = $m->{$k};
-    my $s = ref($v) ? encode_json($v) : (defined $v ? "$v" : '');
-    push @parts, "$k=$s";
+    if (ref $v) {
+      my $j = encode_json($v);
+      $out .= 'j' . length($k) . ':' . $k . length($j) . ':' . $j;
+    }
+    else {
+      my $s = defined $v ? "$v" : '';
+      $out .= 's' . length($k) . ':' . $k . length($s) . ':' . $s;
+    }
   }
-  return join("\n", @parts);
+  return $out;
 }
 
 sub vpn_control_frame {
@@ -219,6 +228,7 @@ sub vpn_control_parse {
   return { ok => 0, error => 'unknown_op' } unless defined $op && $op =~ /\Avpn_[a-z0-9_]+\z/;
   return { ok => 0, error => 'unsigned' } unless defined $m->{'sig'} && length $m->{'sig'};
   return { ok => 0, error => 'bad_alg' } unless defined $m->{'alg'} && $m->{'alg'} eq $VPN_FRAME_ALG;
+  return { ok => 0, error => 'bad_version' } unless defined $m->{'v'} && "$m->{'v'}" eq '1';
   return { ok => 0, error => 'no_key' } unless defined $key && length $key;
   my $want = hmac_sha256_hex(vpn_control_canonical($m), $key);
   return { ok => 0, error => 'bad_signature' } unless secure_compare($want, $m->{'sig'});

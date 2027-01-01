@@ -86,6 +86,13 @@ my $bad_alg = $offer;
 $bad_alg =~ s/"alg":"hmac-sha256"/"alg":"own-cipher"/;
 is(Tunnel::vpn_control_parse($key, $bad_alg)->{error}, 'bad_alg', 'an unknown algorithm id is refused');
 is(Tunnel::vpn_control_parse($key, 'x' x 5000)->{error}, 'oversize', 'an oversize control frame is refused');
+isnt(Tunnel::vpn_control_canonical({ path => "a\nx=y" }), Tunnel::vpn_control_canonical({ path => 'a', x => 'y' }),
+	'the canonical form cannot collide across different field sets');
+is(Tunnel::vpn_control_canonical({ path => "a\nx=y" }), Tunnel::vpn_control_canonical({ path => "a\nx=y" }),
+	'the canonical form is deterministic');
+my $v0 = Tunnel::vpn_control_frame($key, 'vpn_ping', path => 'relay');
+$v0 =~ s/"v":1/"v":0/;
+is(Tunnel::vpn_control_parse($key, $v0)->{error}, 'bad_version', 'an unknown control-frame version is refused');
 
 # Session gates: authenticated roster only; guests refused; rate bounded.
 my $now = 1_000_000;
