@@ -31,7 +31,7 @@ like($worker, qr/sync\.input\.drain\(\.\.\)/, 'input is drained with priority ov
 like($worker, qr/pump_page_sliced\(/, 'the worker runs one cooperative pump slice per turn');
 
 like($lib, qr/mod page_worker;/, 'the host crate declares the worker module');
-like($lib, qr/pub use page_worker::\{PageWorker, PageWorkerConfig\};/, 'and exports it');
+like($lib, qr/pub use page_worker::\{[^}]*PAGE_THREAD_STACK_BYTES[^}]*\};/, 'and exports it with its thread stack budget');
 
 like($timers, qr/pub fn take_due_limited\(&self, now_ms: u64, limit: usize\)/,
     'the timer queue fires a bounded number of due timers');

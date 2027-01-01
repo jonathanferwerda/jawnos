@@ -302,6 +302,15 @@ fn spawn_raster_thread(
     (handle, join)
 }
 
+/// Stack size for the page worker thread. The jawnjs runtime bounds the JS
+/// call depth (256 frames) and the parser nesting (128); a page that reaches
+/// near those budgets must fit inside this stack in debug and release builds
+/// (job 00001165: the real Manager bundle's load overflowed the 2 MiB default
+/// thread stack in a debug build, and a debug JS call costs ~100 KiB of Rust
+/// stack across eval/call frames, so 256 frames need ~25 MiB). Only virtual
+/// address space is reserved, not RSS.
+pub const PAGE_THREAD_STACK_BYTES: usize = 32 * 1024 * 1024;
+
 /// Handle to a running [`PageWorker`]. All methods are non-blocking except
 /// [`PageWorker::wait_ready`] and [`PageWorker::eval`].
 pub struct PageWorker {
@@ -345,6 +354,7 @@ impl PageWorker {
         let thread_raf_active = Arc::clone(&raf_active);
         let join = thread::Builder::new()
             .name("jawn-web-page".to_string())
+            .stack_size(PAGE_THREAD_STACK_BYTES)
             .spawn(move || run_worker(config, thread_shared, thread_raster, thread_raf_active))
             .ok();
         PageWorker {

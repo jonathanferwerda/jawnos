@@ -1191,6 +1191,15 @@ mod jawnjs_core {
             .expect("page runs");
         assert!(report.ok(), "script failures: {:?}", report.failures);
 
+        // Job 00001165: prove the batched delegate path is the one taken for
+        // the ~1881 delegated handlers — one host call per click carrying
+        // every selector, not one closest() per handler.
+        runtime
+            .eval(
+                "globalThis.__dm_debug = { calls: 0, chars: 0 };\n                 var __dm_orig = globalThis.__jawn_jquery_delegate_matches;\n                 globalThis.__jawn_jquery_delegate_matches = function () {\n                   globalThis.__dm_debug.calls++;\n                   var sel = arguments[2];\n                   globalThis.__dm_debug.chars += typeof sel === 'string' ? sel.length : 0;\n                   return __dm_orig.apply(null, arguments);\n                 };",
+            )
+            .unwrap();
+
         let time = |page: &mut Page, runtime: &mut dyn JsRuntime, expr: &str| -> (u64, String) {
             let start = std::time::Instant::now();
             let out = page.eval_with_dom(runtime, expr).unwrap();
@@ -1208,6 +1217,29 @@ mod jawnjs_core {
         let (open2_us, _) = time(&mut page, &mut *runtime, "globalThis.__toggleClick()");
         let (escape_us, escape_state) = time(&mut page, &mut *runtime, "globalThis.__escapeKey()");
         assert!(escape_state.ends_with(":false"), "Escape closes the menu: {escape_state}");
+        // Job 00001165: the batched delegate path is the one the clicks take —
+        // one host call per click carrying every delegated selector (the
+        // three clicks; the direct keydown handler needs none).
+        let dm = runtime
+            .eval("globalThis.__dm_debug.calls + ':' + globalThis.__dm_debug.chars")
+            .unwrap();
+        let dm_text = match dm {
+            JsValue::String(text) => text,
+            other => format!("{other:?}"),
+        };
+        assert!(
+            dm_text.starts_with("3:"),
+            "one batched delegate call per click: {dm_text}"
+        );
+        let dm_chars: usize = dm_text
+            .split(':')
+            .nth(1)
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(0);
+        assert!(
+            dm_chars >= 3 * 18_000,
+            "every delegated selector rides in the batch: {dm_text}"
+        );
         eprintln!(
             "job 00001165 start-menu shaped dispatch: open_us={open_us} close_us={close_us} open2_us={open2_us} escape_us={escape_us}"
         );
@@ -1373,11 +1405,12 @@ mod jawnjs_core {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let thread_requests = std::sync::Arc::clone(&requests);
-        // 2 MB page-thread stack shape: the test thread's default stack is
-        // larger, so run the page on a bounded thread like PageWorker does.
+        // The page worker thread's stack budget (PAGE_THREAD_STACK_BYTES):
+        // the real Manager bundle needs a few MB of Rust stack in a debug
+        // build even though the JS call depth stays under 64 (job 00001165).
         let (executed, skipped, failures, probe) = std::thread::Builder::new()
             .name("manager-native-jquery".to_string())
-            .stack_size(2 * 1024 * 1024)
+            .stack_size(jawn_web::PAGE_THREAD_STACK_BYTES)
             .spawn(move || {
                 let mut page = Page::parse(&html);
                 page.network = Network::with_transport(ManagerFilesTransport {
@@ -1425,5 +1458,91 @@ mod jawnjs_core {
         assert_eq!(parts[4], "true", "an object literal is plain: {probe}");
         assert_eq!(parts[5], "false", "window is not a plain object: {probe}");
         assert_eq!(parts[6], "false", "a jQuery collection is not a plain object: {probe}");
+    }
+
+    #[test]
+    fn jawnjs_runs_native_jquery_global_ajax_events() {
+        // Job 00001165: the real Manager bundle registers
+        // $(document).ajaxSuccess(...) at load; the native core provides the
+        // six jQuery global ajax event shortcuts and triggers them around an
+        // $.ajax completion (the bundle failed with "ajaxSuccess is not a
+        // function" on the native core before this).
+        let html = r#"<html><body><div id="app"></div><script>
+  var log = [];
+  $(document).ajaxStart(function () { log.push('start'); });
+  $(document).ajaxSend(function (event, xhr, settings) { log.push('send:' + settings.url); });
+  $(document).ajaxSuccess(function (event, xhr, settings) { log.push('success:' + xhr.status + ':' + settings.url); });
+  $(document).ajaxError(function (event, xhr, settings) { log.push('error:' + xhr.status + ':' + settings.url); });
+  $(document).ajaxComplete(function (event, xhr, settings) { log.push('complete:' + xhr.status); });
+  $(document).ajaxStop(function () { log.push('stop'); });
+  function FakeXHR() { this.status = 0; this.statusText = ''; this.readyState = 0; this.responseText = ''; }
+  FakeXHR.prototype.open = function (method, url) { this.url = url; };
+  FakeXHR.prototype.setRequestHeader = function () {};
+  FakeXHR.prototype.getResponseHeader = function () { return null; };
+  FakeXHR.prototype.getAllResponseHeaders = function () { return ''; };
+  FakeXHR.prototype.abort = function () {};
+  FakeXHR.prototype.send = function () {
+    this.readyState = 4;
+    if (String(this.url).indexOf('/bad') >= 0) {
+      this.status = 500;
+      this.statusText = 'Server Error';
+      this.responseText = 'no';
+    } else {
+      this.status = 200;
+      this.statusText = 'OK';
+      this.responseText = '{"ok":true}';
+    }
+    if (typeof this.onload === 'function') this.onload.call(this, { type: 'load', target: this });
+  };
+  globalThis.XMLHttpRequest = FakeXHR;
+  $.ajax({ url: 'https://jawnos.test/a', dataType: 'json' });
+  $.ajax({ url: 'https://jawnos.test/bad' });
+  globalThis.__ajax_events = log.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__ajax_events").unwrap(),
+            JsValue::String(
+                "start|send:https://jawnos.test/a|success:200:https://jawnos.test/a|complete:200|stop|start|send:https://jawnos.test/bad|error:500:https://jawnos.test/bad|complete:500|stop"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn jawnjs_page_thread_stack_budget_holds_a_deep_js_recursion() {
+        // Job 00001165: the real Manager bundle needs a few MB of Rust stack
+        // for its load in a debug build even though the JS call depth stays
+        // under 64; PageWorker runs the page on PAGE_THREAD_STACK_BYTES, so a
+        // script that recurses near the runtime's 256-call budget completes
+        // on the host thread instead of overflowing a 2 MiB default stack.
+        let html = r#"<html><body><script>
+  function dive(n) { return n <= 0 ? 0 : 1 + dive(n - 1); }
+  globalThis.__deep = dive(240);
+</script></body></html>"#;
+        let (deep, failures) = std::thread::Builder::new()
+            .name("page-thread-stack-budget".to_string())
+            .stack_size(jawn_web::PAGE_THREAD_STACK_BYTES)
+            .spawn(move || {
+                let mut page = Page::parse(html);
+                let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+                let policy = PagePolicy::first_party();
+                let report = page
+                    .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+                    .expect("page runs");
+                let deep = runtime.eval("globalThis.__deep").unwrap();
+                (deep, report.failures.len())
+            })
+            .expect("spawn page thread")
+            .join()
+            .expect("page thread completes without a stack overflow");
+        assert_eq!(failures, 0, "the 240-deep recursion is not a script failure");
+        assert_eq!(deep, JsValue::Number(240.0));
     }
 }

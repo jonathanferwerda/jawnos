@@ -2941,6 +2941,16 @@ pub const JQUERY_SHIM_JS: &str = r#"
       })(eventNames[i]);
     }
   })();
+  // jQuery's global ajax event shortcuts (jQuery 3 sets each to this.on).
+  // The real Manager bundle registers $(document).ajaxSuccess(...) at load
+  // (job 00001165: without these the bundle failed with "ajaxSuccess is not
+  // a function" on the native core).
+  var ajaxEventShortcuts = ['ajaxStart', 'ajaxStop', 'ajaxComplete', 'ajaxError', 'ajaxSuccess', 'ajaxSend'];
+  for (var aj = 0; aj < ajaxEventShortcuts.length; aj++) {
+    (function (type) {
+      JQ.prototype[type] = function (fn) { return this.on(type, fn); };
+    })(ajaxEventShortcuts[aj]);
+  }
   JQ.prototype.hover = function (over, out) {
     this.on('mouseenter', over);
     if (typeof out === 'function') this.on('mouseleave', out);
@@ -3325,6 +3335,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
 
   var ajaxSettings = {};
   var ajaxPrefilters = [];
+  jQuery.active = 0;
   function mergeOptions(base, extra) {
     var out = {};
     var keys = Object.keys(base || {});
@@ -3394,6 +3405,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
     var jqXHR = createDeferred();
     var xhr = null;
     var completed = false;
+    var globalStarted = false;
     var headers = settings.headers && typeof settings.headers === 'object' ? settings.headers : {};
     jqXHR.status = 0;
     jqXHR.statusText = '';
@@ -3432,8 +3444,25 @@ pub const JQUERY_SHIM_JS: &str = r#"
         var callback = settings.statusCode[String(status)];
         if (typeof callback === 'function') callback.call(context, jqXHR, textStatus || '', statusText || '');
       }
+      if (globalStarted) {
+        try {
+          jQuery(document).trigger(ok ? 'ajaxSuccess' : 'ajaxError',
+            [jqXHR, settings, textStatus || (ok ? 'success' : 'error')]);
+        } catch (error) {}
+      }
       if (typeof settings.complete === 'function') {
         settings.complete.call(context, jqXHR, textStatus || (ok ? 'success' : 'error'));
+      }
+      if (globalStarted) {
+        globalStarted = false;
+        try {
+          jQuery(document).trigger('ajaxComplete', [jqXHR, settings]);
+          jQuery.active = (jQuery.active || 1) - 1;
+          if (!jQuery.active) {
+            jQuery.active = 0;
+            jQuery(document).trigger('ajaxStop');
+          }
+        } catch (error) {}
       }
     }
     jqXHR.abort = function (statusText) {
@@ -3520,6 +3549,14 @@ pub const JQUERY_SHIM_JS: &str = r#"
     xhr.onabort = function () {
       finish(false, 0, xhr.statusText || '', 'abort', null);
     };
+    if (settings.global !== false) {
+      try {
+        if (!jQuery.active) jQuery(document).trigger('ajaxStart');
+        jQuery.active = (jQuery.active || 0) + 1;
+        globalStarted = true;
+        jQuery(document).trigger('ajaxSend', [jqXHR, settings]);
+      } catch (error) {}
+    }
     try {
       xhr.send(body === null ? null : body);
     } catch (error) {

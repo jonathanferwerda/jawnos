@@ -7497,6 +7497,12 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 - **Timer preemption:** input can interrupt a long timer callback; one-shot timers are rearmed, and the JS shim retains callbacks only until non-interrupted completion.
 - **Verification:** `jawn-web-net` 163 passed, `jawn-web-shims` 20 passed, `a47_real_page` 15 passed. Live Manager `JAWN_WEB_TRACE=1` before/after measurements remain pending; see `docs/engine-a-compatibility.md`.
 
+### jawn-web native jQuery: the real Manager bundle loads (global ajax events) on a 32 MiB page-thread stack (2027-01-01, job 00001165 partial)
+
+- `engine/crates/jawn-web-host/src/jquery.rs` adds the six jQuery global ajax event shortcuts (`$(document).ajaxSuccess/ajaxComplete/ajaxError/ajaxSend/ajaxStart/ajaxStop`) and triggers `ajaxStart`/`ajaxSend`, `ajaxSuccess`/`ajaxError`, `ajaxComplete`/`ajaxStop` around `$.ajax` completion (the real Manager bundle registers `$(document).ajaxSuccess(...)` at load).
+- `PageWorker` (`engine/crates/jawn-web-host/src/page_worker.rs`, re-exported by `lib.rs`) spawns the `jawn-web-page` thread with `PAGE_THREAD_STACK_BYTES = 32 MiB` (virtual reservation only): the real Manager bundle's load overflowed the 2 MiB default thread stack in a debug build while the JS call depth stayed under 64, and the budget covers the runtime's 256-call depth in debug and release.
+- Tests in `engine/crates/jawn-web/tests/a48_native_jquery.rs`; the click dispatch split and the QA-box after-number live in `docs/engine-a-compatibility.md`.
+
 ### jawn-web native jQuery: the real Manager's jQuery UI runs without overflow, skip re-landed (2027-01-01, job 00001206)
 
 - `engine/crates/jawn-web-host/src/jquery.rs`: `isPlainObjectValue` uses jQuery's exact plain-object predicate, so `window` and class instances are not plain and jQuery UI's `widget.extend` no longer recurses through `window.window` to overflow the 2 MB page thread; `jQuery.easing`, `jQuery.speed` and easing-aware `.animate()` were added for jQuery UI's effects code.
