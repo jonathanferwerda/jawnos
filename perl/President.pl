@@ -533,6 +533,16 @@ sub manager_starter() {
 	# certificate cannot. The dock, main, alarm and teletype doors keep $certs
 	# for browsers.
 	my $device_certs = $peer_certs ne '' ? $peer_certs : $certs;
+	# Crypto profile S5 (docs/crypto-profile.md): every listener negotiates the
+	# explicit TLS group list, X25519MLKEM768 first and P-384 next, with the
+	# classical groups kept for older clients. The server-side default must be
+	# set here, before the server processes below fork, so the main, ws, peer,
+	# alarm and teletype doors all inherit it.
+	my $tls_groups_ok = eval {
+		require JawnOS::Platform::TLS;
+		JawnOS::Platform::TLS::apply_listener_groups();
+	};
+	$log->warn('TLS listener group list not applied: ' . ($@ || 'IO::Socket::SSL unavailable')) unless $tls_groups_ok;
 	my $time_count = 0;
 	my $now = &subs::rightNow();
 	write_file($duty_file, $now);

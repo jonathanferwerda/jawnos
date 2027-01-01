@@ -110,4 +110,30 @@ sub is_bootstrap_cert {
 	return 1;
 }
 
+# The explicit TLS listener group list (crypto profile S5, docs/crypto-profile.md).
+# X25519MLKEM768 first so a TLS 1.3 handshake is hybrid by default, P-384 next as
+# the interim prime curve, and the classical X25519 and P-256 kept behind them
+# for older clients. P-521 and the deprecated DH groups are deliberately not
+# offered.
+sub listener_group_list {
+	return 'X25519MLKEM768:P-384:X25519:P-256';
+}
+
+# Apply that list to every server-side TLS context this process opens. The
+# listener URLs carry only cert/key, so the list is set through IO::Socket::SSL's
+# server defaults: its SSL_ecdh_curve argument maps to OpenSSL's
+# SSL_CTX_set1_groups_list, which orders TLS 1.3 groups as well as the classical
+# curves. Call before the server processes fork so the main, ws, peer, alarm and
+# teletype listeners inherit it; outbound TLS clients are unaffected. Returns 1
+# when the list was applied.
+sub apply_listener_groups {
+	return 0 unless eval { require IO::Socket::SSL; 1 };
+	my $list = &listener_group_list();
+	my $ok = eval {
+		IO::Socket::SSL::set_server_defaults(SSL_ecdh_curve => $list);
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
 1;

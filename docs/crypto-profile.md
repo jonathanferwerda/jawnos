@@ -69,7 +69,7 @@ What JawnOS does own is its **cryptographic profile**:
 | House CA key and CA signature | ECDSA P-256 (`prime256v1`) | `scripts/house_ca.pl:148-155` | migrating-out (named) | P-384 (still accepted by the statement) | ML-DSA-65 / ML-DSA-87 (CNSA 2.0) |
 | Peer TLS leaf key | ECDSA P-256 | `scripts/house_ca.pl:272-273` | migrating-out (named) | P-384 | ML-DSA-65/87, dual-trust window |
 | Fresh-install placeholder cert | RSA-2048 | `lib/JawnOS/Platform/TLS.pm:64` | interim only | P-384 | ML-DSA-65 |
-| HTTPS listener key exchange | whatever OpenSSL 3.5.10 offers by default — no explicit group list in the repo; listener TLS is set by the Mojo listen URL `?cert=…&key=…` in `perl/President.pl:306-307`, `:516-517` | migrating-out (X25519 and P-256 are both classical ECDHE) | explicit group list, `X25519MLKEM768` first | `MLKEM768` + P-384 |
+| HTTPS listener key exchange | explicit group list `X25519MLKEM768:P-384:X25519:P-256` (`lib/JawnOS/Platform/TLS.pm` `listener_group_list`), applied to the server-side TLS defaults before the server processes fork (`perl/President.pl:536-545`); listener TLS is set by the Mojo listen URL `?cert=…&key=…` in `perl/President.pl:306-307`, `:516-517` | in place (S5, 2027-01-01): hybrid first, P-384 next, classical fallback | — | `MLKEM768` + P-384 |
 | Peer request signing | Ed25519 (`~/.peer.key`) | `lib/JawnOS/Domain/Crypt.pm:950-982`; verify `:1026-1135`; `lib/JawnOS/Domain/People.pm:197-214` | migrating-out (named) | hybrid Ed25519 + ML-DSA-65 | ML-DSA-65 / ML-DSA-87 |
 | Crest record signing | Ed25519 | `lib/JawnOS/Domain/Crypt.pm:1341-1381`; `lib/JawnOS/Domain/Crypto.pm:614-661` | migrating-out (named) | hybrid Ed25519 + ML-DSA-65 | ML-DSA-65 / ML-DSA-87 |
 | House-key wrap, Shamir share wrap | ephemeral X25519 (alg 1) or P-256 (alg 2) ECDH + SHA-256 derivation + AES-256-GCM | `lib/JawnOS/Domain/Tunnel.pm:604-691`; magic `perl/subroutines.pl:787`, registry `:808` | migrating-out (named) | alg 3 = X25519 + ML-KEM-768 hybrid write, keep reading 1 and 2 | alg 4 = ML-KEM-768 (ML-KEM-1024 for CNSA) |
@@ -197,6 +197,12 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    an announced operational step, never a silent flip.
 4. **TLS listener.** Set an explicit group list with `X25519MLKEM768` first and P-384 next (keeping
    legacy groups available for older clients), at the listener options in `perl/President.pl`.
+   **Landed (S5, 2027-01-01):** `JawnOS::Platform::TLS::listener_group_list` is
+   `X25519MLKEM768:P-384:X25519:P-256`, and `apply_listener_groups` sets it on IO::Socket::SSL's
+   server defaults (its `SSL_ecdh_curve` argument maps to OpenSSL's `SSL_CTX_set1_groups_list`,
+   which orders TLS 1.3 groups too) in `perl/President.pl:536-545`, before the server processes
+   fork, so the main, ws, peer, alarm and teletype listeners inherit it; outbound TLS clients are
+   unaffected.
 
 ---
 
@@ -208,7 +214,7 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
 | 2 | **House-key wrap alg 3** (X25519 + ML-KEM-768 hybrid) | New wraps and re-wrapped shares use alg 3; unwrap still accepts 1 and 2; test round-trips 1, 2 and 3; retiring 1 and 2 is a registry edit |
 | 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window; Crest records carry an algorithm tag |
 | 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** | CA and leaf issue P-384 first (cheap, still accepted); then a dual-trust window with ML-DSA leaves and a printed new fingerprint; placeholder cert (`TLS.pm:64`) moves off RSA-2048 to P-384 |
-| 5 | **TLS listener group list** | Explicit groups with `X25519MLKEM768` first, verified on the live listener (`openssl s_client`) |
+| 5 | **TLS listener group list** — landed 2027-01-01 (S5) | Explicit groups with `X25519MLKEM768` first, verified on the live listener (`openssl s_client`) |
 | 6 | **Second KEM family for the house-key wrap (HQC or Classic McEliece)** | A code-based KEM (HQC or Classic McEliece) hybridised with X25519/ML-KEM as a new alg id in the `JHKY1` blob, round-tripped by a test, so a lattice warning has a drop-in replacement instead of a redesign |
 | 7 | **Higher-margin root and record signing (ML-DSA-87 or SLH-DSA/XMSS)** | After S4: the house CA root and long-lived record signatures (Crest, recovery records) move to ML-DSA-87 or a hash-based root, while leaf and per-request signatures stay on ML-DSA-65 |
 | 8 | **Track only: passkeys, phone key, SSH** | Nothing to build until platform authenticators / Android Keystore / OpenSSH ship PQC; accept-list already permits adding ML-DSA |
@@ -231,8 +237,16 @@ Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
   slices use the `openssl` CLI the code already shells out to (`openssl genpkey -algorithm ED25519`,
   `openssl pkeyutl -sign`, `openssl req` in `scripts/house_ca.pl`) until a Perl binding appears.
 - `openssl list -tls-groups` prints the supported list; whether `X25519MLKEM768` is in the
-  **default** negotiated order must be confirmed with a read-only `openssl s_client` probe before the
-  doc or any test claims the hybrid group is already negotiated.
+  **default** negotiated order is confirmed by the read-only `openssl s_client` probe below.
+- **Live listener probe (2027-01-01, dev listener, read-only `openssl s_client`):**
+  `openssl s_client -connect 127.0.0.1:3000 -servername localhost` negotiated TLS 1.3 with
+  `Negotiated TLS1.3 group: X25519MLKEM768` and `Cipher is TLS_AES_256_GCM_SHA384` — OpenSSL
+  3.5.10's default already put `X25519MLKEM768` first. The S5 explicit list pins that order:
+  `X25519MLKEM768:P-384:X25519:P-256`. On a `Mojo::Server::Daemon` listener built with the same
+  `?cert=…&key=…` listener options and `JawnOS::Platform::TLS::apply_listener_groups()`, a
+  default client negotiated `X25519MLKEM768`, a `-groups P-384` client and a `-groups X25519`
+  client still connected, and a `-groups P-521` client was refused (handshake failure), so the
+  explicit list is in force rather than OpenSSL's default.
 
 ## Non-goals
 
@@ -243,10 +257,6 @@ Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
 
 ## Next / Open
 
-- Probe the live listener for its negotiated TLS 1.3 group (read-only `openssl s_client`), and record
-  the result here.
-- Find every place the listener's TLS context is built (`perl/President.pl:306-307`, `:516-517`) and
-  add the group list in one place.
 - Retirement dates live in the registry rows (`retire_after`); slice 2 edits `house_key_wrap`
   rows 1 and 2 to `legacy` when it makes alg 3 the writer.
 - The statement is USG guidance; re-check NIST's transition page (`csrc.nist.gov/projects/crypto-transitions`)
