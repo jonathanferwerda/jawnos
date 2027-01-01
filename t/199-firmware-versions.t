@@ -314,4 +314,23 @@ like(read_file("$root/lib/JawnOS/Domain/Loader.pm"), qr/\bfirmware_target_versio
 	is($jout, "1.0.0\n", 'and lands on the next major');
 }
 
+# --- the 0.2 line cut: the 0.1.<8000+> counter opens 0.2.1 once -----------
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $cwd = getcwd();
+	my $script = read_file($house_bump);
+	like($script, qr/\$major == 0 && \$minor == 1 && \$patch >= 8000/, 'the one-shot 0.2 cut is in version_bump.pl');
+	chdir $dir or die "cannot chdir to $dir: $!";
+	write_file("$dir/VERSION", "0.1.8631\n");
+	my ($crc, $cout) = run($house_bump);
+	is($crc, 0, 'the cut runs on the 0.1.<8000+> counter');
+	is($cout, "0.2.1\n", 'and lands the 0.2 line at 0.2.1');
+	is(read_file("$dir/VERSION"), "0.2.1\n", 'VERSION carries 0.2.1');
+	my ($nrc, $nout) = run($house_bump);
+	is($nrc, 0, 'the next landing runs');
+	is($nout, "0.2.2\n", 'and patch-bumps the 0.2 line');
+	chdir $cwd;
+	like(read_file("$root/docs/AGENTS-firmware.md"), qr/one-shot 0\.2 cut/, 'the firmware doc records the 0.2 cut');
+}
+
 done_testing();

@@ -9,7 +9,11 @@
 # The lander runs this without arguments on every landing, which is why the
 # patch counter is its job. A minor or major move is a deliberate one: make it,
 # then run `perl scripts/fw_bump.pl --sync` so every board follows the new
-# scheme (<major>.<minor>.0), and land.
+# scheme (<major>.<minor>.0), and land. The lander discards VERSION hunks from a
+# branch (the counter belongs to the trunk) and bumps the trunk's own VERSION,
+# so a cut that must survive landing is recorded in this script (the one-shot
+# 0.2 line cut below): the first landing of the 0.1.<8000+> counter lands
+# 0.2.1 and later landings patch-bump the 0.2 line.
 
 use strict;
 use warnings;
@@ -57,6 +61,13 @@ $v = '0.1.0' unless $v =~ /^\d+\.\d+\.\d+$/;
 my ($major, $minor, $patch) = split /\./, $v;
 if    ($level eq 'major') { $v = ($major + 1) . '.0.0' }
 elsif ($level eq 'minor') { $v = "$major." . ($minor + 1) . '.0' }
+elsif ($major == 0 && $minor == 1 && $patch >= 8000) {
+	# The 0.2 line cut (job 00001349): the lander drops branch VERSION hunks
+	# (the counter belongs to the lander), so the deliberate move off 0.1 is
+	# here: the first landing of the 0.1.<8000+> counter lands v0.2.1, and
+	# every later landing patch-bumps the 0.2 line (0.2.2, ...).
+	$v = '0.2.1';
+}
 else                      { $v = "$major.$minor." . ($patch + 1) }
 write_file($file, "$v\n");
 

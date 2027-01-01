@@ -25,8 +25,11 @@ unstaged build means an OTA sends the previous firmware.
   `--major`, patch by default; the lander runs it without arguments). A board on an older major.minor
   is moved to `<house major>.<house minor>.0` — at the next landing, or immediately with
   `perl scripts/fw_bump.pl --sync` — so 0.1.x → 0.2.x takes every board to 0.2.0 while the house's own
-  patch keeps running. A hand-made minor/major move lands on its own (the lander owns the patch
-  counter and discards `VERSION` hunks), which is why the sync belongs in that same change.
+  patch keeps running. The lander discards `VERSION` hunks from a branch and bumps the trunk's own
+  counter, so a deliberate cut is recorded in `scripts/version_bump.pl` itself (the one-shot 0.2 cut:
+  the first landing of the 0.1.<8000+> counter lands 0.2.1 and later landings patch-bump 0.2.x);
+  running `version_bump.pl --minor` and `fw_bump.pl --sync` by hand sets the local tree up, and the
+  landing then carries the cut.
 - **Staging warns** when an image's bytes changed but its version did not: the device would otherwise
   report the new image under the old number and read as up to date for ever.
 - **OTA needs a LittleFS partition.** `jp/alarmclock/platformio.ini` sets
