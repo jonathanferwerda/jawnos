@@ -2765,6 +2765,23 @@ budget gate is green (00001101 is still in flight): the suite
 (`t/139-firstboot-seed.t`) and `scripts/jawnos_deps.pl` still use the CLI and
 the CPAN SQLite modules are still installed.
 
+**Slice 10 cutover closeout (2026-12-31, jobs 00001111/00001105/00000957).**
+The cutover is complete on what ships: the default engine flip
+(`JawnOS::DB->engine_for`/`house_connection` prefer jawnql when a `run_ir`
+backend or `JAWNOS_JAWNQL_SOCKET` is configured and connects,
+`JAWNOS_DATABASE_ENGINE=sqlite` opt-out, SQLite fallback), the lazy SQLite
+handle (a jawnql connection opens `Mojo::SQLite` only when `sqlite()`/`dbh()`
+is asked), the Perl CI schema seed
+(`JawnOS::Database::Bootstrap::build_from_schema`, no `sqlite3` CLI), the live
+dual-read 10/10 typed-row match, the rollback drill (`data_intact`) and the green
+scorecard budgets (00001103 FTS search 0.05-0.11x, 00001101 retrieval latency
+0.189/0.036x, 00001100 import fixed). The SQLite runtime entries (CPAN modules in
+CI/Windows installer, `sqlite3` CLI) are kept by design as the documented
+rollback/test engine and maintenance VACUUM path - removing them breaks the Perl
+suite and the rollback drill - recorded in `docs/install.md` ("SQLite runtime
+dependencies kept by design (slice 10)") and pinned by
+`t/jawnql-runtime-deps.t`.
+
 - **Slice 2/3 WAL-LSN recycle fix (702 remainder, branch `agent/jawnql-wal`):**
   `jawnql-storage` open now floors the reopened WAL append counter at
   `max(scanned_lsn, superblock.checkpoint_lsn)`. After a checkpoint truncates the
