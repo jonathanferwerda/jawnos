@@ -129,11 +129,9 @@ my @PROBES = (
 	{ cat => 'filter', name => 'where_like',
 	  sql => q{SELECT setting FROM settings WHERE setting LIKE 'p%' ORDER BY setting, value, device, uuid} },
 	{ cat => 'filter', name => 'where_like_escape',
-	  sql => q{SELECT setting FROM settings WHERE setting LIKE 'pos\_%' ESCAPE '\' ORDER BY setting, value, device, uuid},
-	  gap => '00001283' },
+	  sql => q{SELECT setting FROM settings WHERE setting LIKE 'pos\_%' ESCAPE '\' ORDER BY setting, value, device, uuid} },
 	{ cat => 'filter', name => 'where_collate_nocase',
-	  sql => q{SELECT count(*) AS n FROM people WHERE name = 'TESTING' COLLATE NOCASE},
-	  gap => '00001283' },
+	  sql => q{SELECT count(*) AS n FROM people WHERE name = 'TESTING' COLLATE NOCASE} },
 	{ cat => 'filter', name => 'where_glob',
 	  sql => q{SELECT setting FROM settings WHERE setting GLOB 'p*' ORDER BY setting, value, device, uuid} },
 

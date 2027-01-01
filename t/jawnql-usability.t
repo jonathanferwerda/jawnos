@@ -36,7 +36,7 @@ like($src, qr/^my \@PROBES = \(/m, 'the probe matrix is declared');
 like($src, qr/--check\b.*fail/m, 'the --check accounting contract is documented');
 like($src, qr/sub store_write_results/, 'the store-path writes pass is pinned (bench --writes dml/group-commit)');
 like($src, qr/alarm \$timeout/, 'the bench write pass has a bounded timeout guard');
-like($src, qr/gap\s+=>\s+'00001283'/, 'a declared gap job is pinned (LIKE ESCAPE)');
+like($src, qr/gap\s+=>\s+'00001282'/, 'a declared gap job is pinned (LIMIT -1 OFFSET)');
 like($src, qr/allowed non-pass answers|declares the gap job/,
 	'the harness documents that every non-pass probe names its gap job');
 
