@@ -228,6 +228,18 @@ Exit: `perl scripts/tests_for.pl --staged --run` passes and `t/2347-jpn-userland
 Exit: QEMU boots from a seed image, mounts it read-only, opens the state partition and survives a
 simulated power cut without losing committed state.
 
+### Parallel slice — Virtio PCI capability parser (3d)
+
+**Estimate:** 1w
+
+**Status:** built 2027-01-01 — `kernel/crates/j-virtio-pci`: allocation-free parser over a 256-byte PCI config image: vendor 0x1AF4, PCI device id to virtio device type (modern 0x1040..0x107F and legacy ids), capability-list walk (status bit 4, pointer at 0x34, aligned/bounded, loop guard) and vendor-specific virtio capabilities (cfg_type, bar, offset, length, notify multiplier) into a bounded `CapList`; host tests `cargo test -p j-virtio-pci` and `t/2356-j-virtio-pci.t`. Feeds slice 3/4/5 virtio drivers.
+
+- **Device type:** modern device id 0x1040 + type and the legacy ids 0x1000.. map to the virtio type; other vendors are refused.
+- **Capabilities:** common config, notify, ISR, device and vendor caps parsed with bounds checks; a bad or unaligned capability pointer, a loop and an over-full cap list are refused.
+- **Tests:** `t/2356-j-virtio-pci.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-virtio-pci` passes and `t/2356-j-virtio-pci.t` passes.
+
 ### Parallel slice — Virtio split virtqueue (3c)
 
 **Estimate:** 1w

@@ -46,3 +46,7 @@ dependencies = [
 [[package]]
 name = "j-virtio"
 version = "0.1.0"
+
+[[package]]
+name = "j-virtio-pci"
+version = "0.1.0"
