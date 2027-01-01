@@ -3884,3 +3884,78 @@ round.
 **Table-valued json_each + multi-source FROM for house views (2027-01-01, job 00001172).** `jawnql-planner` `lower_select` now accepts comma-separated FROM entries (cross joins for plain tables) and lowers a `json_each(value[, path])` table-valued source into a new `Plan::JsonEach { input, value, path, alias }` lateral node correlated to the rows built so far; qualified column resolution registers the function source (`j.value`, ...). `jawnql-exec` adds the matching `Plan::JsonEach` node: for each input row it evaluates the JSON value expression and emits one row per array element/object member with SQLite's `key`, `value`, `type`, `atom`, `id`, `parent`, `fullkey` and `path` columns (values converted through `json_doc::doc_to_sql`; id is the element index and parent NULL; a malformed JSON value contributes no rows so a view's `WHERE ... json_valid(...)` guard behaves like SQLite's pushed-down predicate). The existing `compile_scan` view branch compiles the lowered view plan, so `CREATE VIEW steps_daily` registers through `apply_ddl` and `select count(*) from steps_daily` runs end to end. Verified on a read-only house copy (/tmp copy, aggregate rows only): `select count(*) from steps_daily` = 207 rows in both jawnql and SQLite with `TZ=America/Toronto` (SQLite 211 in UTC, the engine uses the house zone for `date(..., 'localtime')`). Tests: crate test `steps_daily_view_runs_json_each_cross_join_and_group_by`, planner test `comma_from_lowers_to_cross_join_and_json_each_lateral_source`, `t/jawnql-json-each.t`. Remainder: `steps_in_session` and `steps_per_session` still need derived-table subqueries in FROM, scalar subqueries in ON and view output-column aliases before they register; filed as a follow-up job.
 - **Final sampled benchmark verification and closeout (2027-01-01, job 00001146, Picard).** At v0.1.8538 (after 00001190, 00001196, 00001198, 00001199, 00001200, 00001201 and 00001238) the 54-statement round-2 fixture on a read-only house copy with the release bench (`--repeat 3 --writes 0`, aggregate numbers only) gives **54/54 ok, 48 exact SQLite 3.46.1 hash matches, 6 accepted order/ties/wall-clock differences, 0 diffs** (v0.1.8486: 41 matches / 12 diffs / 1 pending); the FTS fixture returns SQLite's 7 ranked rows (plain hash matches; bm25 scale/order stays on 00001245). Remaining perf gaps from the same run are filed as 00001245 (bm25 scores), 00001249 (COUNT DISTINCT 111–232 ms vs SQLite 0.07–0.93 ms) and 00001250 (steps_daily json_each view count 6.1 s vs 340 ms); the scorecard carries the full numbers. Also removed two stray git conflict-marker lines left in `docs/jawnql-scorecard.md` by earlier rebase resolutions.
 - **IN-list intersection and IN (subquery) seek (2027-01-01, job 00001279, Turing).** `jawnql-exec` `seek_subset` intersects every equality-family conjunct of an AND tree — `column = literal`/`outer`, `column IN (literal, ...)` OR trees (`collect_in_list_conjuncts`) and non-negated `column IN (uncorrelated subquery)` (`collect_in_subqueries`, rows from the per-execution `cached_subquery` cache feeding the same `equality_list_subset`) — so the tightest conjunct drives the scan, and `whole_scan_count` counts a pure IN-list seek subset directly (`is_pure_in_list`) instead of re-walking the OR tree per row. `NOT IN`/correlated subqueries stay on the scan; the full predicate is still evaluated per candidate (results unchanged, all hashes identical). Measured on a /tmp sqlite backup copy of the house DB (`--repeat 5 --writes 0`, release; before = v0.1.8594): `r4p_big_in_list` 63.33 → 2.52 ms, `in_subquery_apps` 28.10 → 0.088 ms, `in_subquery_settings` 15.72 → 1.42 ms, `r4_22_settings_two_in_lists` 0.82 → 0.21 ms. Numbers, SQLite comparison and the remaining majority-list evaluation cost are in `docs/jawnql-scorecard.md`; tests `in_list_conjuncts_intersect_and_subquery_in_seeks` and `in_list_count_uses_the_exact_seek_subset` (pinned by `t/jawnql-exec.t`, `cargo test -p jawnql-exec` 91 passed); the exact-count assumption (mixed-affinity and NULL literals) is pinned by the follow-up test `in_list_count_matches_scan_on_mixed_affinity_literals` (job 00001319, `cargo test -p jawnql-exec` 92 passed).
+
+### jawnql usability matrix (job 00001312, Turing) — 2027-01-01, first slice
+
+Owner direction (via Overlord): jawnql must be usable, so test every type of database call in JawnOS on jawnql and close or file every gap. `scripts/jawnql_usability.pl` is the call-type matrix harness (68 probes declared in the script): it builds a deterministic SQLite fixture (fixture values only, never the live house DB) with appointments/settings/people, a view, an index and an FTS5 table, runs each probe on SQLite for the typed golden (`typeof()` wrapper like `scripts/jawnql_differential.pl`), runs the same statement through `scripts/jawnql_dualread_adapter.pl` (jawnql `bench --rows` over a copy of the fixture), and classifies it `pass`, `pass_allowed` (documented SQL order allowance: `group_concat_order`), `pass_rows` (rows equal, only the adapter-derived column label differs), `gap`/`diff`/`error` (each names the gap job that owns it), `write_path` (DML/DDL/transaction statement the read-path bench adapter does not execute) or `unavailable` (no engine binary). `--check` fails on any failure without an owning gap job and on a declared gap that now passes; `t/jawnql-usability.t` pins the report schema and the `--check` rule. First run on trunk v0.1.8603 (`cargo build --release -p jawnql-cli`, engine `jawnql 0.1.8603`): **68 probes — 42 pass, 1 pass_allowed, 1 pass_rows, 16 gap, 2 diff, 2 error, 4 write_path**. Passing call types include SELECT lists/aliases/expressions, comparisons, IN lists, BETWEEN/NOT BETWEEN, IS [NOT] NULL, LIKE, GLOB, ORDER BY expressions/NULLs/ties, LIMIT/OFFSET, DISTINCT count, GROUP BY/HAVING, COUNT/SUM/AVG/MIN/MAX, compensated REAL sum, INNER/LEFT/CROSS joins and extra-ON hash joins, scalar/IN/EXISTS/correlated EXISTS and NOT EXISTS subqueries, UNION/EXCEPT/INTERSECT with ORDER BY, plain CTEs, json_object/json_each/json_valid over columns, date()/strftime() over columns, text functions, rowid, sqlite_master type counts, pragma_table_info and FTS5 MATCH. Gaps found and filed as children of 00001312 (besides the existing 00001282/83/84/86/88/92/93/94/96/97): **00001331** compound SELECT drops the outer LIMIT/OFFSET (`UNION ALL … LIMIT 6` 12 rows vs SQLite 6), **00001332** `pragma_index_list` omits UNIQUE-constraint autoindexes (1 row vs SQLite 2), **00001333** dual-read adapter cannot export typed rows (or the right column label) for `SELECT *`, `WITH … SELECT` and `SELECT DISTINCT` (`select_list_columns`), **00001334** a view with an aliased aggregate output column fails `EXEC_UNKNOWN_COLUMN: no such column: n`. Remainder for the epic (open on 00001312): write shapes through the store path (INSERT VALUES/multi-row/SELECT/DEFAULT VALUES, OR REPLACE/IGNORE, UPDATE/DELETE with RETURNING), transactions/MVCC/group commit/WAL recovery/checkpoint, catalog DDL/ALTER/DROP/FTS triggers/backfill/migrations, real JawnOS paths on a house copy (JawnOS::DB adapter, DBD::JawnQL, database_grabber, Minion queues, scripts) and backup/restore/doctor + sync/replication/retention.
+
+| category | probe | status | gap job | detail |
+| --- | --- | --- | --- | --- |
+| read | select_star_limit | gap | 00001333 | bench ok rows=2 digest emitted; adapter ROW_EXPORT_PENDING (cannot name `*` columns) |
+| read | select_list_aliases | pass |  |  |
+| read | select_expression | pass |  |  |
+| filter | where_eq | pass |  |  |
+| filter | where_in_list | pass |  |  |
+| filter | where_between | pass |  |  |
+| filter | where_not_between | pass |  |  |
+| filter | where_is_null | pass |  |  |
+| filter | where_is_not_null | pass |  |  |
+| filter | where_like | pass |  |  |
+| filter | where_like_escape | gap | 00001283 | PLAN_LOWER_UNSUPPORTED: LIKE ESCAPE |
+| filter | where_collate_nocase | gap | 00001283 | PLAN_LOWER_UNSUPPORTED: COLLATE NOCASE |
+| filter | where_glob | pass |  |  |
+| order | order_by_expression | pass |  |  |
+| order | order_by_nulls | pass |  |  |
+| order | order_by_ties | pass |  |  |
+| order | limit_offset | pass |  |  |
+| order | limit_minus_one_offset | gap | 00001282 | PLAN_LOWER_UNSUPPORTED: non-literal value in this plan position |
+| order | distinct | pass_rows | 00001333 | rows equal; adapter-derived column label `DISTINCT app` vs `app` |
+| order | distinct_count | pass |  |  |
+| aggregate | group_by_having | pass |  |  |
+| aggregate | aggregates_core | pass |  |  |
+| aggregate | sum_compensated_real | pass |  |  |
+| aggregate | group_concat_member_order | pass_allowed |  | rows equal under allowance group_concat_order (00001198 class) |
+| aggregate | scalar_two_arg_max_min | gap | 00001293 | PLAN_LOWER_UNSUPPORTED: aggregate max argument count |
+| join | join_inner | pass |  |  |
+| join | join_left | pass |  |  |
+| join | join_cross | pass |  |  |
+| join | join_extra_on_equality | pass |  |  |
+| subquery | subquery_scalar | pass |  |  |
+| subquery | subquery_in_uncorrelated | pass |  |  |
+| subquery | subquery_exists_uncorrelated | pass |  |  |
+| subquery | subquery_exists_correlated | pass |  |  |
+| subquery | subquery_not_exists_correlated | pass |  |  |
+| set | union_all | diff | 00001331 | sqlite 6 rows, jawnql 12 rows (outer LIMIT dropped) |
+| set | union_order | pass |  |  |
+| set | except | pass |  |  |
+| set | intersect | pass |  |  |
+| cte | cte_plain | gap | 00001333 | bench ok rows=2; adapter ROW_EXPORT_PENDING (WITH not parsed for columns) |
+| cte | cte_recursive | gap | 00001288 | PLAN_LOWER_UNSUPPORTED: recursive CTE |
+| view | view_select | gap | 00001334 | EXEC_UNKNOWN_COLUMN: no such column: n |
+| window | window_row_number | error | 00001286 | PARSE: expected `;`, found `(` |
+| window | window_count_over | error | 00001286 | PARSE: expected `;`, found `(` |
+| json | json_extract_literal | gap | 00001284 | PLAN_LOWER_UNSUPPORTED: non-literal expression in a SELECT without FROM |
+| json | json_object_column | pass |  |  |
+| json | json_each_table | pass |  |  |
+| json | json_valid_column | pass |  |  |
+| datetime | date_unixepoch_column | pass |  |  |
+| datetime | strftime_localtime_column | pass |  |  |
+| datetime | select_without_from_datetime | gap | 00001284 | PLAN_LOWER_UNSUPPORTED: non-literal expression in a SELECT without FROM |
+| text | text_functions | pass |  |  |
+| text | text_replace_coalesce | pass |  |  |
+| rowid | rowid_column | pass |  |  |
+| rowid | rowid_lookup | pass |  |  |
+| from | schema_qualified_from | gap | 00001297 | PLAN_LOWER_UNSUPPORTED: schema-qualified tables in FROM |
+| from | indexed_by | gap | 00001296 | PLAN_LOWER_UNSUPPORTED: INDEXED BY |
+| values | standalone_values | gap | 00001294 | UNSUPPORTED: statement starting with VALUES |
+| const | select_without_from_literals | gap | 00001284 | PLAN_LOWER_UNSUPPORTED: non-literal expression in a SELECT without FROM (2 + 3) |
+| catalog | sqlite_master_types | pass |  |  |
+| catalog | pragma_table_info | pass |  |  |
+| catalog | pragma_index_list | diff | 00001332 | sqlite 2 rows, jawnql 1 row (UNIQUE autoindex missing) |
+| fts | fts_match | pass |  |  |
+| write | insert_values | write_path |  | read-path boundary: EXEC_UNSUPPORTED_PLAN plan node insert is a write |
+| write | insert_or_replace | gap | 00001292 | PLAN_LOWER_UNSUPPORTED: INSERT conflict actions/RETURNING |
+| write | update_returning | gap | 00001292 | PARSE: expected `;`, found word `RETURNING` |
+| write | delete | write_path |  | read-path boundary: EXEC_UNSUPPORTED_PLAN plan node delete is a write |
+| write | transaction_begin | write_path |  | read-path boundary: lowering supports only SELECT/INSERT/UPDATE/DELETE/PRAGMA |
+| write | ddl_create_table | write_path |  | read-path boundary: lowering supports only SELECT/INSERT/UPDATE/DELETE/PRAGMA |

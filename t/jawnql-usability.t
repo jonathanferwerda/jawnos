@@ -1,0 +1,93 @@
+# tests-for: scripts/jawnql_usability.pl
+# covers:    jawnql usability matrix (job 00001312): the harness' probe matrix
+#            declaration, its --help/--json/--check contract, the --check
+#            accounting rule (every non-pass probe names its gap job, a
+#            declared gap that now passes is stale) and a live full run when a
+#            jawnql engine binary is available on this host.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use IPC::Open3 qw(open3);
+use JSON::PP ();
+use Symbol qw(gensym);
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+my $script = "$root/scripts/jawnql_usability.pl";
+
+sub slurp {
+	my ($path) = @_;
+	open my $fh, '<', $path or die "read $path: $!\n";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return defined $text ? $text : '';
+}
+
+ok(-f $script, 'the usability harness script exists');
+my $src = slurp($script);
+like($src, qr/schema\s+=>\s+'jawnql-usability\/1'/, 'the report schema is pinned');
+like($src, qr/^my \@PROBES = \(/m, 'the probe matrix is declared');
+like($src, qr/--check\b.*fail/m, 'the --check accounting contract is documented');
+like($src, qr/gap\s+=>\s+'00001283'/, 'a declared gap job is pinned (LIKE ESCAPE)');
+like($src, qr/allowed non-pass answers|declares the gap job/,
+	'the harness documents that every non-pass probe names its gap job');
+
+sub run_script {
+	my (@args) = @_;
+	my ($in, $out, $err);
+	$err = gensym;
+	my $pid = open3($in, $out, $err, $^X, $script, @args);
+	close $in if $in;
+	my $stdout = do { local $/; <$out> };
+	my $stderr = do { local $/; <$err> };
+	close $out if $out;
+	close $err if $err;
+	waitpid $pid, 0;
+	return ($? >> 8, $stdout // '', $stderr // '');
+}
+
+my ($code, $out, $err) = run_script('--help');
+is($code, 0, '--help exits 0');
+like($out, qr/--check/, '--help documents --check');
+like($out, qr/--only CATEGORY/, '--help documents --only');
+
+my @engines = grep { defined $_ && -f $_ && -x $_ } (
+	$ENV{'JAWNQL_BIN'},
+	"$root/engine/target/release/jawnql",
+	"$root/engine/target/debug/jawnql",
+	"$root/perl/jawnql/jawnql",
+);
+my %allowed = map { $_ => 1 } qw(
+	pass pass_allowed pass_rows gap error diff write_path unavailable golden_error
+);
+
+SKIP: {
+	skip 'no jawnql engine binary on this host', 9 unless @engines;
+	my $bin = $engines[0];
+	($code, $out, $err) = run_script('--jawnql-bin', $bin, '--json', '--check');
+	is($code, 0, 'full matrix --check exits 0 with the engine') or diag($err);
+	my $rep = eval { JSON::PP->new->decode($out) };
+	ok(ref $rep eq 'HASH', '--json prints a report document');
+	is($rep->{schema}, 'jawnql-usability/1', 'the report schema is jawnql-usability/1');
+	cmp_ok(scalar @{ $rep->{results} || [] }, '>=', 50, 'the full matrix ran at least 50 probes');
+	ok(scalar @{ $rep->{unaccounted} || [] } == 0, 'no unaccounted failure in the full matrix')
+		or diag(join('; ', @{ $rep->{unaccounted} || [] }));
+	ok(scalar @{ $rep->{stale_gaps} || [] } == 0, 'no stale gap job declaration in the full matrix')
+		or diag(join('; ', @{ $rep->{stale_gaps} || [] }));
+	my @bad = grep { !$allowed{ $_->{status} // '' } || !length($_->{name} // '') || !length($_->{sql} // '') }
+		@{ $rep->{results} || [] };
+	is(scalar @bad, 0, 'every probe result carries name, sql and a known status');
+	my @pass = grep { $_->{status} =~ /^pass/ } @{ $rep->{results} || [] };
+	cmp_ok(scalar @pass, '>=', 30, 'at least 30 read/catalog probes pass on the engine');
+	my @gaps = grep { $_->{status} eq 'gap' || $_->{status} eq 'diff' || $_->{status} eq 'error' } @{ $rep->{results} || [] };
+	my @missing_gap = grep { !defined $_->{gap} } @gaps;
+	ok(scalar @missing_gap == 0, 'every gap/diff/error probe names the gap job that owns it');
+}
+
+done_testing();
