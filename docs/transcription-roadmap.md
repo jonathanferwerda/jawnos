@@ -93,7 +93,7 @@ The runtime now:
   otherwise `base` (tiny fallback); an explicit non-English language code stays
   on multilingual base.
 
-The benchmark harness is `scripts/voice_bench.py` (`prepare`, `run`, `warm`).
+The benchmark harness is `scripts/voice_bench.py` (`prepare`, `run`, `warm`; engine kinds `whisper-cli`, `moonshine`, `tinyasr`).
 
 ### 2026-12-18 — the desktop listener streams words, not audio
 
@@ -138,6 +138,24 @@ its version/ABI gate remain in the tree for a future model, but no role offers i
 
 What remains is operational, not transcription accuracy: R6–R8 below.
 
+### 2027-01-01 — tinyasr measured against whisper on the house corpus (spike)
+
+tinyasr (`dkaraush/tinyasr`, Apache-2.0, Rust with a C API, INT4 Zipformer, 75 languages in 38 packs; English pack `en-ru-uk` 33.4 MB gzipped) was built from source (`cargo build --release --features c-api`, `libtinyasr.a` 29 MB) and driven by a small C runner (`~/jawnos-bench/tinyasr-run`) over the 169-clip house corpus (50 clean LibriSpeech, 59 house commands, 30 noisy, 30 at 8 kHz). `scripts/voice_bench.py` gained a `tinyasr` engine kind (`t/2028`). The whisper baseline is native whisper.cpp master CPU (`ggml-base.en-q5_1.bin`, 4 threads) on the same box (Xeon E3-1270 v6); the box carried heavy unrelated load (load average 5–20) during the runs, so wall times are inflated for both.
+
+| engine (4 threads) | clean | commands | noisy | 8 kHz | median wall s, one-shot |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tinyasr `en-ru-uk`, beam 4 | 6.4% | 4.1% | 8.8% | 5.6% | 0.44–0.57 (includes 0.33 s load) |
+| whisper.cpp native `base.en-q5_1` CPU | 5.2% | 7.0% | 9.0% | 5.8% | 3.56–4.34 |
+
+- Warm tinyasr (model loaded once) median wall 0.16–0.44 s (CPU 0.21–0.62 s; 1 thread 0.10–0.56 s). Load ~0.33 s; RSS ~57–67 MB; 1 and 4 threads gave identical text.
+- 122 s concatenated file: tinyasr 10.6 s wall (0.087 RTF, 13.4 CPU-s, 67 MB RSS, 327 words, monotonic word times 0.36–121.6 s, 30-cue WebVTT assembled) and 7.2% WER; whisper-cli took 223.5 s (0.55× realtime, 300 MB RSS) and dropped ~72 words (27.7% WER) without `--vad` — the subtitle path can pass `--vad`, so treat that long-form number as default-settings.
+- Streaming session (20 ms pushes, realtime pacing): final 0.7–0.9 s after the last audio, first eou 4.0 s at a pause, ~1× realtime CPU (5.7 CPU-s for 6.26 s). File mode on the same clip is 0.25 s (25× realtime): use file mode for endpointed clips and reserve sessions for live partials.
+- `tinylid` (4 MiB, exact=1) on 30 real clips: 29/30 `en`; the miss was a low-confidence `my` at p=0.34 (English p median 0.95, min 0.62). Auto language needs candidates, thresholds and a fallback per `INTEGRATION.md`.
+- Context biasing (`tinyasr_file_set_context`) with a list of house terms was neutral on the 59 commands (4.1% with and without).
+- All 16 house languages are covered by tinyasr packs (`en-ru-uk`, `fr-de`, `en-es-it-pt`, `hi-mr-ur`, `zh`, `ja`, `ko`, `ar`, `gu-bn-pa-si-or-as`, `id-ms`, `tr-az`; ~360 MB for all 11, 33 MB for English) vs 60 MB `base.en-q5_1` + 148 MB multilingual base.
+
+Decision unchanged for now: whisper stays the engine and no role offers tinyasr. The candidate's follow-up slices are jobs 00001328 (engine seam `local:tinyasr`, installer, language map), 00001326 (subtitles), 00001327 (streaming partials) and 00001325 (Android JNI). Before any role offers it, re-run the corpus on the laptop (Vulkan + quiet) so the runtime comparison is not skewed by this box's load.
+
 ## Where it stands
 
 | Landed | What it did |
@@ -159,6 +177,9 @@ What remains is operational, not transcription accuracy: R6–R8 below.
   the engine binary and its version/ABI gate stay for a future model, but no role offers it.
   Moonshine v1/v2 was measured on 2026-12-18 and did not displace it (commands 6.4–12.5% WER
   against whisper-small 3.7%), and the other fifteen languages stay on whisper by design.
+  tinyasr was measured on 2027-01-01 (Status): the open candidate, faster and smaller, with
+  better command/noisy/8 kHz WER but worse clean English than base.en-q5_1 on this box; its
+  integration slices 00001328/00001326/00001327 have not landed and no role offers it yet.
 - **OEM is a live-microphone service only.** It can never take a file: the watch, deck and IVR
   roles must name a file engine.
 - **8 kHz live stream; 16 kHz file only when WiFi carries it.** The MTU was measured on

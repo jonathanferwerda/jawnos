@@ -21,7 +21,11 @@ The config is a JSON object::
        "threads": 4},
       {"label": "moonshine-tiny", "kind": "moonshine",
        "dir": "/path/sherpa-onnx-moonshine-tiny-en-int8",
-       "bin": "/path/sherpa-onnx-offline", "threads": 4}
+       "bin": "/path/sherpa-onnx-offline", "threads": 4},
+      {"label": "tinyasr", "kind": "tinyasr",
+       "bin": "/path/tinyasr-run", "model": "/path/en-ru-uk.tzf",
+       "vad": "/path/silero_vad.onnx", "para": "/path/tinypar.tpar",
+       "lang": "en", "threads": 4}
     ]}
 
 A warm engine (``kind: whisper-server``) is started on its ``port`` unless
@@ -176,6 +180,32 @@ def transcript_moonshine(stdout):
     return ""
 
 
+def transcript_tinyasr(stdout):
+    # tinyasr-run prints one JSON object: pieces is a list of word arrays.
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            continue
+        parts = []
+        for piece in doc.get("pieces", []):
+            for word in piece:
+                text = word.get("text", "")
+                # A word with join=true attaches to the previous one (punctuation,
+                # paragraph breaks); every other word takes a leading space.
+                if word.get("join"):
+                    parts.append(text)
+                else:
+                    if parts:
+                        parts.append(" ")
+                    parts.append(text)
+        return "".join(parts).strip()
+    return ""
+
+
 def run_engine(engine, row):
     start = time.perf_counter()
     if engine["kind"] == "whisper-cli":
@@ -185,6 +215,21 @@ def run_engine(engine, row):
             argv += ["-t", str(engine["threads"])]
         proc = run(argv)
         text = transcript_whisper(proc.stdout)
+        err = proc.stderr.strip()
+    elif engine["kind"] == "tinyasr":
+        argv = [engine["bin"], "--model", engine["model"], "--vad", engine["vad"],
+                "--lang", engine.get("lang", "en")]
+        if engine.get("para"):
+            argv += ["--para", engine["para"]]
+        if engine.get("threads"):
+            argv += ["--threads", str(engine["threads"])]
+        if engine.get("beam"):
+            argv += ["--beam", str(engine["beam"])]
+        if engine.get("context"):
+            argv += ["--context", engine["context"]]
+        argv += ["--file", row["wav"]]
+        proc = run(argv)
+        text = transcript_tinyasr(proc.stdout)
         err = proc.stderr.strip()
     elif engine["kind"] in ("moonshine", "moonshine-v2"):
         d = engine["dir"]
