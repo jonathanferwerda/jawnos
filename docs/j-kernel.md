@@ -188,6 +188,19 @@ Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-state` passes
 Exit: QEMU boots from a seed image, mounts it read-only, opens the state partition and survives a
 simulated power cut without losing committed state.
 
+### Parallel slice — PCI config-space enumerator (3a)
+
+**Estimate:** 1w
+
+**Status:** built 2026-12-31 — `kernel/crates/j-pci`: `PortIo` seam, 0xCF8/0xCFC config address/read, `probe` (skips vendor 0xFFFF), multi-function scan and BAR decode (I/O, MMIO32, MMIO64, size probing); host tests `cargo test -p j-pci` and `t/2349-j-pci-enum.t`. Feeds slice 3's HAL enumeration.
+
+- **Seam:** `PortIo` supplies 32-bit port reads/writes; the kernel plugs in x86 `in`/`out`, host tests a mock config space.
+- **Probe:** config address encoding, vendor/device/class/header decode, absent functions skipped (vendor 0xFFFF), multi-function header bit honoured.
+- **BARs:** I/O, 32-bit MMIO and 64-bit MMIO bases plus region-size probing (write all ones, read mask, restore).
+- **Tests:** `t/2349-j-pci-enum.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-pci` passes and `t/2349-j-pci-enum.t` passes.
+
 ### Slice 3 — HAL and the user-space driver framework
 
 **Estimate:** 6w

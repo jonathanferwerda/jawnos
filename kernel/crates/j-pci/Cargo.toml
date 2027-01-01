@@ -1,0 +1,10 @@
+[package]
+name = "j-pci"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J PCI config-space enumerator: PortIo seam, device probe and BAR decode"
+
+[lib]
+name = "j_pci"
+crate-type = ["rlib"]
