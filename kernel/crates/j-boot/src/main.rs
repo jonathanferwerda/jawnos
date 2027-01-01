@@ -14,6 +14,11 @@ use core::ptr;
 const EFI_SYSTEM_TABLE_BOOT_SERVICES: usize = 0x60;
 const BOOT_SERVICES_GET_MEMORY_MAP: usize = 0x38;
 const BOOT_SERVICES_EXIT_BOOT_SERVICES: usize = 0xE8;
+const BOOT_SERVICES_LOCATE_PROTOCOL: usize = 0x140;
+/// `EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID` = 9042a9de-23dc-4a38-96fb-7aded080516a.
+const GOP_GUID: [u8; 16] = [
+	0xde, 0xa9, 0x42, 0x90, 0xdc, 0x23, 0x38, 0x4a, 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a,
+];
 const EFI_CONVENTIONAL_MEMORY: u32 = 7;
 const MIN_REGION_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_REGION_BYTES: u64 = 256 * 1024 * 1024;
@@ -33,6 +38,7 @@ struct MemoryDescriptor {
 type GetMemoryMap =
 	unsafe extern "efiapi" fn(*mut usize, *mut u8, *mut usize, *mut usize, *mut u32) -> usize;
 type ExitBootServices = unsafe extern "efiapi" fn(usize, usize) -> usize;
+type LocateProtocol = unsafe extern "efiapi" fn(*const u8, *mut u8, *mut *mut u8) -> usize;
 
 static mut MMAP_BUFFER: [u8; MMAP_CAPACITY] = [0; MMAP_CAPACITY];
 
@@ -74,10 +80,43 @@ unsafe fn find_region(buf: *const u8, size: usize, desc_size: usize) -> Option<(
 	Some((aligned, len))
 }
 
-/// UEFI entry: read the memory map, exit boot services and boot J.
+/// Read the active GOP mode (framebuffer base, size, geometry, pixel format)
+/// before ExitBootServices. Returns None when the firmware has no graphics
+/// output protocol or reports an unusable mode.
+unsafe fn gop_framebuffer(boot_services: *const u8) -> Option<j_core::display::BootFramebuffer> {
+	let locate: LocateProtocol =
+		core::mem::transmute(read_fn(boot_services, BOOT_SERVICES_LOCATE_PROTOCOL));
+	let mut gop: *mut u8 = ptr::null_mut();
+	let status = locate(GOP_GUID.as_ptr(), ptr::null_mut(), &mut gop);
+	if status != 0 || gop.is_null() {
+		return None;
+	}
+	let mode = ptr::read(gop.add(0x18) as *const *const u8);
+	if mode.is_null() {
+		return None;
+	}
+	let info = ptr::read(mode.add(0x08) as *const *const u8);
+	if info.is_null() {
+		return None;
+	}
+	let base = ptr::read(mode.add(0x18) as *const u64);
+	let size = ptr::read(mode.add(0x20) as *const u64);
+	let width = ptr::read(info.add(0x04) as *const u32);
+	let height = ptr::read(info.add(0x08) as *const u32);
+	let pixel_format = ptr::read(info.add(0x0C) as *const u32);
+	let stride = ptr::read(info.add(0x20) as *const u32);
+	if base == 0 || width == 0 || height == 0 || stride == 0 || base >= FOUR_GIB {
+		return None;
+	}
+	Some(j_core::display::BootFramebuffer { base, size, width, height, stride, pixel_format })
+}
+
+/// UEFI entry: read the memory map and the framebuffer, exit boot services
+/// and boot J.
 #[no_mangle]
 pub extern "efiapi" fn efi_main(image: usize, system_table: usize) -> usize {
 	let mut region: Option<(u64, u64)> = None;
+	let mut framebuffer: Option<j_core::display::BootFramebuffer> = None;
 	unsafe {
 		let boot_services = ptr::read(
 			(system_table as *const u8).add(EFI_SYSTEM_TABLE_BOOT_SERVICES) as *const *const u8,
@@ -100,11 +139,13 @@ pub extern "efiapi" fn efi_main(image: usize, system_table: usize) -> usize {
 				continue;
 			}
 			let parsed = find_region(buffer, size, desc_size);
+			let fb = gop_framebuffer(boot_services);
 			if exit_boot(image, map_key) == 0 {
 				region = parsed;
+				framebuffer = fb;
 				break;
 			}
 		}
 	}
-	j_core::boot_with_region(region)
+	j_core::boot_with_framebuffer(region, framebuffer)
 }

@@ -27,6 +27,7 @@
 
 pub mod arch;
 pub mod cpu;
+pub mod display;
 pub mod driver_service;
 pub mod drivers;
 pub mod elf;
@@ -60,7 +61,18 @@ pub fn boot_main() -> ! {
 /// length). Prints the slice-0 banner and ticks, initialises the frame
 /// allocator and kernel identity map, runs the slice-1 self-tests and idles.
 pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
+	boot_with_framebuffer(region, None)
+}
+
+/// Boot J with the physical-memory region and the firmware framebuffer the
+/// UEFI loader found (Slice 5). A boot without a framebuffer behaves exactly
+/// like `boot_with_region`.
+pub fn boot_with_framebuffer(
+	region: Option<(u64, u64)>,
+	framebuffer: Option<display::BootFramebuffer>,
+) -> ! {
 	serial::init();
+	display::set_boot_framebuffer(framebuffer);
 	let _ = writeln!(serial::Console, "J: boot");
 	let _ = writeln!(serial::Console, "J: build {}", handoff_boot::BUILD_TAG);
 	let mut last = tick::now();
@@ -94,6 +106,7 @@ pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 	virtio_blk::boot_if_present();
 	drivers::boot_if_present();
 	net_service::boot_if_present();
+	display::boot_if_present();
 	let _ = writeln!(serial::Console, "J: ready");
 	idle_forever()
 }

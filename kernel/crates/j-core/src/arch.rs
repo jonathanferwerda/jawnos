@@ -212,14 +212,33 @@ pub fn trampoline_addr() -> u64 {
 	j_thread_trampoline as *const () as u64
 }
 
-/// Rust side of the exception stubs: print the vector and halt forever.
+/// Rust side of the exception stubs: print the vector, fault address and
+/// instruction pointer, then halt forever.
 #[no_mangle]
 pub extern "C" fn j_exception_handler(vector: u64, frame: u64) -> ! {
 	use core::fmt::Write;
+	let fault: u64;
+	unsafe {
+		core::arch::asm!("mov {}, cr2", out(reg) fault);
+	}
+	// Exceptions that push an error code start the frame with it (vector 14 is
+	// #PF); the rest start with RIP.
+	let has_error = matches!(vector, 8 | 10 | 11 | 12 | 13 | 14 | 17 | 21 | 29 | 30);
+	let (error, rip) = unsafe {
+		if has_error {
+			(
+				*(frame as *const u64),
+				*((frame + 8) as *const u64),
+			)
+		}
+		else {
+			(0u64, *(frame as *const u64))
+		}
+	};
 	let _ = writeln!(
 		crate::serial::Console,
-		"J: exception {} at rsp {:#x}",
-		vector, frame
+		"J: exception {} at rsp {:#x} rip {:#x} cr2 {:#x} err {:#x}",
+		vector, frame, rip, fault, error
 	);
 	loop {
 		j_hal::x86::hlt();

@@ -72,6 +72,15 @@ pub const SYS_NET_SOCKET: u64 = 11;
 pub const SYS_NET_RECV: u64 = 12;
 /// Net service: transmit one UDP reply built from a user buffer.
 pub const SYS_NET_SEND: u64 = 13;
+/// Display mechanism: write the surface facts (width, height, stride, format,
+/// fb_va) to the caller's data page (`rdi` user out pointer, `rsi` caps).
+pub const SYS_DISPLAY_INFO: u64 = 14;
+/// Display mechanism: flip the caller's damage rectangles to the scanout
+/// (`rdi` rects pointer, `rsi` count, `rdx` caps).
+pub const SYS_DISPLAY_FLIP: u64 = 15;
+/// Input mechanism: pop one event into the caller's data page (`rdi` user out
+/// pointer, `rsi` caps).
+pub const SYS_INPUT_READ: u64 = 16;
 
 /// Negative syscall results (returned in RAX as a two's-complement u64).
 pub const E_INVALID_CAPABILITY: i64 = -2;
@@ -670,6 +679,28 @@ pub fn thread_for(pid: u32) -> Option<usize> {
 	user_proc(pid).map(|p| p.thread)
 }
 
+/// Map `pages` 4 KiB pages from physical `phys` at user VA `va` in `pid`'s
+/// address space (user read/write, non-executable). The display mechanism
+/// maps the compositor's back buffer with this.
+pub fn map_user_pages(pid: u32, va: u64, phys: u64, pages: usize) -> Result<(), &'static str> {
+	if va & (FRAME_SIZE - 1) != 0 || phys & (FRAME_SIZE - 1) != 0 {
+		return Err("unaligned user mapping");
+	}
+	if pages == 0 {
+		return Err("empty user mapping");
+	}
+	let p = user_proc(pid).ok_or("no such user process")?;
+	let frames = frame::global();
+	let mut space = AddressSpace::from_root(p.root);
+	for i in 0..pages {
+		let offset = (i as u64) * FRAME_SIZE;
+		space
+			.map_page(frames, va + offset, phys + offset, PTE_USER | PTE_WRITE | PTE_NX)
+			.map_err(|_| "map user page")?;
+	}
+	Ok(())
+}
+
 fn user_root(pid: usize) -> Option<u64> {
 	if pid == 0 || pid >= MAX_USER_PROCS {
 		return None;
@@ -947,6 +978,27 @@ pub fn syscall_dispatch(frame: *mut u64) -> *mut u64 {
 		}
 		SYS_NET_SEND => {
 			let ret = crate::net_service::sys_send(pid as usize, a0, a1, a3);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_DISPLAY_INFO => {
+			let ret = crate::display::sys_display_info(pid as usize, a0, a1);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_DISPLAY_FLIP => {
+			let ret = crate::display::sys_display_flip(pid as usize, a0, a1, a2);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_INPUT_READ => {
+			let ret = crate::display::sys_input_read(pid as usize, a0, a1);
 			unsafe {
 				frame_set(frame, 14, ret as u64);
 			}

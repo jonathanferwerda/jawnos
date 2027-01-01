@@ -263,6 +263,63 @@ pub fn build_kernel_identity() -> u64 {
 	}
 }
 
+/// Kernel virtual window for MMIO placed above the identity-mapped 4 GiB:
+/// PDPT slot 256 (VA 0x0000_0040_0000_0000) inside PML4 slot 0, which every
+/// address space shares, so syscall context sees the mapping too.
+pub const KERNEL_MMIO_VA: u64 = 0x0000_0040_0000_0000;
+const KERNEL_MMIO_PDPT_INDEX: usize = 256;
+const KERNEL_MMIO_MAX_PAGES: usize = 512 * 16;
+static mut KERNEL_MMIO_PD: PageTable = PageTable([0; 512]);
+static mut KERNEL_MMIO_PTS: [PageTable; 16] = [PageTable([0; 512]); 16];
+static mut KERNEL_MMIO_CURSOR: u64 = 0;
+
+/// Map a page-aligned physical MMIO window (`phys`, `len` bytes, rounded up
+/// to 4 KiB pages) at the next free kernel virtual window and return its
+/// virtual base. The pages are mapped uncached (PCD|PWT) in the shared slot-0
+/// PDPT table so the mapping is visible from every user address space too.
+pub fn map_kernel_mmio(phys: u64, len: u64) -> Result<u64, MapError> {
+	if len == 0 || phys & !PAGE_MASK != 0 || phys < 0x1_0000_0000 {
+		return Err(MapError::BadAddress);
+	}
+	let pages = ((len + PAGE_SIZE - 1) / PAGE_SIZE) as usize;
+	if pages == 0 || pages > KERNEL_MMIO_MAX_PAGES {
+		return Err(MapError::BadAddress);
+	}
+	unsafe {
+		let pd = ptr::addr_of_mut!(KERNEL_MMIO_PD) as u64;
+		let pts = ptr::addr_of_mut!(KERNEL_MMIO_PTS) as u64;
+		let pdpt = ptr::addr_of_mut!(KERNEL_PDPT) as u64;
+		if KERNEL_MMIO_CURSOR == 0 {
+			KERNEL_MMIO_CURSOR = KERNEL_MMIO_VA;
+		}
+		// The VA cursor starts at the window base; page index is derived from
+		// the cursor offset. Install the PD once.
+		let base_offset = KERNEL_MMIO_CURSOR - KERNEL_MMIO_VA;
+		let first_page = (base_offset / PAGE_SIZE) as usize;
+		if first_page + pages > KERNEL_MMIO_MAX_PAGES {
+			return Err(MapError::OutOfMemory);
+		}
+		write_entry(pdpt, KERNEL_MMIO_PDPT_INDEX, pd | PTE_PRESENT | PTE_WRITE);
+		let pd_stride = core::mem::size_of::<PageTable>() as u64;
+		for i in 0..pages {
+			let index = first_page + i;
+			let pt_index = index / 512;
+			let pt = pts + (pt_index as u64) * pd_stride;
+			if index % 512 == 0 {
+				write_entry(pd, pt_index, pt | PTE_PRESENT | PTE_WRITE);
+			}
+			write_entry(
+				pt,
+				index % 512,
+				(phys + (i as u64) * PAGE_SIZE) | PTE_PRESENT | PTE_WRITE | PTE_PCD | PTE_PWT,
+			);
+		}
+		let va = KERNEL_MMIO_CURSOR;
+		KERNEL_MMIO_CURSOR += (pages as u64) * PAGE_SIZE;
+		Ok(va)
+	}
+}
+
 /// Build the identity map and load it into CR3.
 pub fn install_kernel_identity() -> u64 {
 	let root = build_kernel_identity();

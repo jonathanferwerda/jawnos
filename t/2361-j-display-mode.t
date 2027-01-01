@@ -70,7 +70,7 @@ SKIP: {
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p j-display 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-display passes') or diag($out);
-	like($out, qr/test result: ok\. 9 passed; 0 failed/, 'the j-display tests ran');
+	like($out, qr/test result: ok\. 14 passed; 0 failed/, 'the j-display tests ran');
 	like($out, qr/good_1080p_preferred_mode_parses/, 'the EDID 1080p parse is covered');
 	like($out, qr/damage_coalesces_overlapping_and_adjacent_rects/, 'and damage coalescing');
 }

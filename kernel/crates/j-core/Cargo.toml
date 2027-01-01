@@ -24,3 +24,5 @@ j-net = { path = "../j-net" }
 j-socket = { path = "../j-socket" }
 j-route = { path = "../j-route" }
 j-virtio-net = { path = "../j-virtio-net" }
+j-display = { path = "../j-display" }
+j-input = { path = "../j-input" }

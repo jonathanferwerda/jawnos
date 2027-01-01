@@ -16,6 +16,9 @@
 #               in the j-drivers HAL and wait for "J: drivers done ok"
 #   --net       slice-4 network service: one legacy virtio-net-pci device on a
 #               user-mode NIC and wait for "J: net ring3 ok"
+#   --display   slice-5 display/input/compositor proof: a virtio-keyboard-pci
+#               and the firmware framebuffer; drives QMP sceenshots and an
+#               injected key and waits for "J: display done ok"
 #   --build     build only
 # Exit 0 when the requested boot contract holds.
 use strict;
@@ -26,6 +29,7 @@ use File::Copy qw(copy);
 use File::Path qw(make_path);
 use File::Temp qw(tempdir);
 use IO::Select;
+use IO::Socket::UNIX;
 use IPC::Open3 qw(open3);
 use Symbol qw(gensym);
 
@@ -40,7 +44,7 @@ my $blk_file = '';
 
 sub usage {
 	my ($code) = @_;
-	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--blk-image [FILE]] [--handoff FILE [--expect ready|refused|aborted]] [--drivers] [--net] [--timeout SECONDS]\n";
+	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--blk-image [FILE]] [--handoff FILE [--expect ready|refused|aborted]] [--drivers] [--net] [--display] [--timeout SECONDS]\n";
 	exit $code;
 }
 
@@ -256,6 +260,7 @@ while (my $arg = shift @ARGV) {
 	}
 	elsif ($arg eq '--drivers') { $mode = 'drivers'; }
 	elsif ($arg eq '--net') { $mode = 'net'; }
+	elsif ($arg eq '--display') { $mode = 'display'; }
 	elsif ($arg eq '--handoff') {
 		$mode = 'handoff';
 		$handoff_file = shift @ARGV;
@@ -379,7 +384,244 @@ if ($mode eq 'net') {
 		'-device', 'virtio-net-pci,netdev=jn0,disable-modern=on';
 }
 
-my $output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode, \@extra);
+if ($mode eq 'display') {
+	push @extra, '-fw_cfg', 'name=opt/j/fast,string=1';
+}
+
+# Parse a binary PPM (P6, maxval 255) into width, height and RGB bytes.
+sub read_ppm {
+	my ($path) = @_;
+	open my $fh, '<:raw', $path or return undef;
+	local $/;
+	my $data = <$fh>;
+	close $fh;
+	return undef unless defined $data;
+	$data =~ /\AP6\s+(?:#[^\n]*\n\s*)*(\d+)\s+(\d+)\s+(\d+)\s/s or return undef;
+	my ($w, $h, $max) = ($1, $2, $3);
+	my $offset = $+[0];
+	return undef unless $max == 255 && $w > 0 && $h > 0;
+	my $need = $w * $h * 3;
+	return undef if length($data) < $offset + $need;
+	return { w => $w, h => $h, data => substr($data, $offset, $need) };
+}
+
+sub ppm_pixel {
+	my ($img, $x, $y) = @_;
+	my $i = ($y * $img->{'w'} + $x) * 3;
+	return [ unpack('C3', substr($img->{'data'}, $i, 3)) ];
+}
+
+# The display proof: boot with a virtio-keyboard, take a screendump once the
+# compositor presents its frame, inject a key through QMP, take a second
+# screendump and check both frames.
+sub boot_qemu_display {
+	my ($qemu, $ovmf, $efi, $limit, $extra) = @_;
+	my $tmp = tempdir(CLEANUP => 1);
+	my $drive = boot_drive($tmp, $efi);
+	my $sock_path = "$tmp/qmp.sock";
+	my $err = gensym;
+	my $pid = open3(my $in, my $out, $err,
+		$qemu, '-m', '256M', '-smp', '2', '-bios', $ovmf, '-drive', $drive,
+		@{ $extra || [] },
+		'-device', 'virtio-keyboard-pci,id=jkey',
+		'-display', 'none', '-serial', 'stdio', '-monitor', 'none',
+		'-qmp', "unix:$sock_path,server=on,wait=off",
+		'-no-reboot', '-no-shutdown');
+	close $in;
+	$out->blocking(0);
+	$err->blocking(0);
+	my $sock;
+	my $deadline = time() + $limit;
+	while (time() < $deadline && !$sock) {
+		$sock = IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => $sock_path);
+		select(undef, undef, undef, 0.05) unless $sock;
+	}
+	my $buffer = '';
+	my $qmp_in = '';
+	my @qmp_lines;
+	my $step = $sock ? 'greet' : 'done';
+	my $selector = IO::Select->new($out, $err);
+	$selector->add($sock) if $sock;
+	my $frame1 = "$tmp/frame1.ppm";
+	my $frame2 = "$tmp/frame2.ppm";
+	my $notes = [];
+	while ($selector->count && time() < $deadline) {
+		for my $fh ($selector->can_read(0.1)) {
+			my $chunk;
+			my $read = sysread($fh, $chunk, 8192);
+			if (!defined $read || $read <= 0) { $selector->remove($fh); next; }
+			if ($sock && $fh == $sock) { $qmp_in .= $chunk; }
+			else { $chunk =~ s/\r//g; $buffer .= $chunk; }
+		}
+		while ($qmp_in =~ s/^(.*?)\n//) {
+			my $line = $1;
+			push @qmp_lines, $line if length $line;
+		}
+		if ($step eq 'greet' && @qmp_lines) {
+			my $line = shift @qmp_lines;
+			if ($line =~ /"QMP"/) {
+				print $sock qq({"execute":"qmp_capabilities"}\n);
+				$step = 'caps';
+			}
+		}
+		elsif ($step eq 'caps' && @qmp_lines) {
+			my $line = shift @qmp_lines;
+			$step = 'boot' if $line =~ /"return"/;
+		}
+		elsif ($step eq 'boot' && $buffer =~ /^J: display ready/m) {
+			print $sock qq({"execute":"screendump","arguments":{"filename":"$frame1"}}\n);
+			$step = 'dump1';
+		}
+		elsif ($step eq 'dump1' && @qmp_lines) {
+			my $line = shift @qmp_lines;
+			if ($line =~ /"error"/) { push @$notes, "screendump 1 error: $line"; $step = 'done'; }
+			elsif ($line =~ /"return"/) {
+				# Inject the key through the QEMU input layer; it reaches the active
+				# keyboard handler (the virtio keyboard the J kernel reads).
+				print $sock qq({"execute":"input-send-event","arguments":{"events":[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"a"}}},{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"a"}}}]}}\n);
+				$step = 'inject';
+			}
+		}
+		elsif ($step eq 'inject' || $step eq 'injected') {
+			if ($step eq 'inject' && @qmp_lines) {
+				my $line = shift @qmp_lines;
+				if ($line =~ /"error"/) { push @$notes, "input-send-event error: $line"; }
+				$step = 'injected' if $line =~ /"(?:return|error)"/;
+			}
+			if ($step eq 'injected' && $buffer =~ /^J: display done ok/m) {
+				print $sock qq({"execute":"screendump","arguments":{"filename":"$frame2"}}\n);
+				$step = 'dump2';
+			}
+		}
+		elsif ($step eq 'dump2' && @qmp_lines) {
+			my $line = shift @qmp_lines;
+			if ($line =~ /"error"/) { push @$notes, "screendump 2 error: $line"; }
+			$step = 'done' if $line =~ /"(?:return|error)"/;
+		}
+		last if $step eq 'done';
+		last if $buffer =~ /^J: display FAIL/m;
+	}
+	kill 'TERM', $pid if $pid > 0;
+	waitpid($pid, 0);
+	$buffer =~ s/\r//g;
+	$buffer =~ s/\e\[[0-9;?]*[A-Za-z]//g;
+	# The tempdir guard is returned so the screendumps survive until the
+	# caller has checked them.
+	return ($buffer, $frame1, $frame2, $notes, $tmp);
+}
+
+# Check both screendumps: two windows presented, the injected key redrew only
+# the focused window's damage rectangle and the rest of the frame held.
+sub verify_display_frames {
+	my ($frame1, $frame2) = @_;
+	my @why;
+	my $one = read_ppm($frame1);
+	my $two = read_ppm($frame2);
+	if (!$one) { return (0, ["frame 1 screendump missing or unreadable"]); }
+	if (!$two) { return (0, ["frame 2 screendump missing or unreadable"]); }
+	my ($w, $h) = ($one->{'w'}, $one->{'h'});
+	if ($two->{'w'} != $w || $two->{'h'} != $h) {
+		return (0, ["screendumps differ in size"]);
+	}
+	my ($ax, $ay, $aw, $ah) = (int($w / 16), int($h / 12), int($w * 3 / 8), int($h / 3));
+	my ($bx, $by, $bw, $bh) = (int($w * 9 / 16), int($h * 5 / 12), int($w * 5 / 16), int($h / 3));
+	my $desktop = [0x20, 0x24, 0x28];
+	my $border = [0x10, 0x14, 0x18];
+	my $title = [0x3A, 0x6E, 0xA5];
+	my $title_focus = [0xE0, 0xA0, 0x30];
+	my $window = [0xD8, 0xD2, 0xC4];
+	my $keyed = [0xC8, 0x4A, 0x3C];
+	my %probe = (
+		'desktop' => [ 2, int($h / 2) ],
+		'A border' => [ $ax, $ay ],
+		'A title focused' => [ $ax + int($aw / 2), $ay + 4 ],
+		'A body' => [ $ax + int($aw / 2), $ay + int($ah / 2) ],
+		'B title' => [ $bx + int($bw / 2), $by + 4 ],
+		'B body' => [ $bx + int($bw / 2), $by + int($bh / 2) ],
+	);
+	my %want1 = (
+		'desktop' => $desktop,
+		'A border' => $border,
+		'A title focused' => $title_focus,
+		'A body' => $window,
+		'B title' => $title,
+		'B body' => $window,
+	);
+	for my $name (sort keys %probe) {
+		my ($x, $y) = @{ $probe{$name} };
+		my $got = ppm_pixel($one, $x, $y);
+		my $want = $want1{$name};
+		if ($got->[0] != $want->[0] || $got->[1] != $want->[1] || $got->[2] != $want->[2]) {
+			push @why, sprintf('frame 1 %s at %d,%d is %02x%02x%02x want %02x%02x%02x',
+				$name, $x, $y, @$got, @$want);
+		}
+	}
+	# Frame 2: the focused window redrew on damage with the keyed body colour;
+	# the second window, the desktop and the first window's title held.
+	my %want2 = (
+		'desktop' => $desktop,
+		'A title focused' => $title_focus,
+		'A body' => $keyed,
+		'B title' => $title,
+		'B body' => $window,
+	);
+	for my $name (sort keys %want2) {
+		my ($x, $y) = @{ $probe{$name} };
+		my $got = ppm_pixel($two, $x, $y);
+		my $want = $want2{$name};
+		if ($got->[0] != $want->[0] || $got->[1] != $want->[1] || $got->[2] != $want->[2]) {
+			push @why, sprintf('frame 2 %s at %d,%d is %02x%02x%02x want %02x%02x%02x',
+				$name, $x, $y, @$got, @$want);
+		}
+	}
+	# The two frames must actually differ (the redraw happened) and only inside
+	# the focused window's rectangle changed.
+	my $changed = 0;
+	my $changed_outside = 0;
+	for my $y (0 .. $h - 1) {
+		for my $x (0 .. $w - 1) {
+			my $i = ($y * $w + $x) * 3;
+			my $a = substr($one->{'data'}, $i, 3);
+			my $b = substr($two->{'data'}, $i, 3);
+			next if $a eq $b;
+			$changed += 1;
+			my $inside_a = $x >= $ax && $x < $ax + $aw && $y >= $ay && $y < $ay + $ah;
+			$changed_outside += 1 unless $inside_a;
+		}
+	}
+	if ($changed == 0) { push @why, 'the injected key did not change any pixel'; }
+	if ($changed_outside > 0) {
+		push @why, "$changed_outside pixels changed outside the focused window's damage";
+	}
+	return (@why ? (0, \@why) : (1, [ sprintf('%d pixels redrew inside the focused window damage', $changed) ]));
+}
+
+my $output;
+if ($mode eq 'display') {
+	$timeout = 120 if $timeout == 10;
+	my ($frames, $frame1, $frame2, $notes, $guard);
+	($output, $frame1, $frame2, $notes, $guard) = boot_qemu_display($qemu, $ovmf, $efi, $timeout, \@extra);
+	print $output;
+	print "\n" if length($output) && $output !~ /\n\z/;
+	print "j_kernel: $_\n" for @$notes;
+	my $log_ok = ($output =~ /^J: display done ok$/m
+		&& $output =~ /^J: display ready flips=\d+$/m
+		&& $output =~ /^J: display key scancode=0x[0-9a-f]{2} char=\S$/m
+		&& $output !~ /^J: display FAIL/m) ? 1 : 0;
+	my ($frames_ok, $why) = verify_display_frames($frame1, $frame2);
+	if ($log_ok && $frames_ok) {
+		print "j_kernel: display/input/compositor proof ok ($why->[0])\n";
+		exit 0;
+	}
+	print STDERR "j_kernel: display/input/compositor proof failed (log_ok=" . ($log_ok ? 1 : 0)
+		. ", frames_ok=" . ($frames_ok ? 1 : 0) . ")\n";
+	print STDERR "  $_\n" for @$why;
+	for my $needle (qr/^J: display done ok$/m, qr/^J: display ready flips=\d+$/m, qr/^J: display key scancode=0x[0-9a-f]{2} char=\S$/m) {
+		print STDERR "  serial pattern $needle missing\n" unless $output =~ $needle;
+	}
+	exit 1;
+}
+$output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode, \@extra);
 print $output;
 print "\n" if length($output) && $output !~ /\n\z/;
 if ($mode eq 'drivers') {
