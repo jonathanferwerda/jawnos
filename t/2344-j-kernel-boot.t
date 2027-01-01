@@ -34,6 +34,8 @@ $core_deps //= '';
 my @core_dep_lines = grep { /\S/ } split /\n/, $core_deps;
 is_deeply(\@core_dep_lines, [
 	'j-hal = { path = "../j-hal" }',
+	'j-handoff = { path = "../j-handoff" }',
+	'j-reload = { path = "../j-reload" }',
 	'j-block = { path = "../j-block" }',
 	'j-fs = { path = "../j-fs" }',
 	'j-state = { path = "../j-state" }',

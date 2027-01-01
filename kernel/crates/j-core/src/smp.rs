@@ -54,6 +54,11 @@ struct CpuStack([u8; AP_STACK_SIZE]);
 static mut AP_STACKS: [CpuStack; MAX_CPUS] = [CpuStack([0; AP_STACK_SIZE]), CpuStack([0; AP_STACK_SIZE])];
 
 static ONLINE: [AtomicBool; MAX_CPUS] = [AtomicBool::new(false), AtomicBool::new(false)];
+static AP_JUMP_ARMED: AtomicBool = AtomicBool::new(false);
+static AP_JUMP_TOOK: AtomicBool = AtomicBool::new(false);
+static AP_JUMP_ENTRY: AtomicU64 = AtomicU64::new(0);
+static AP_JUMP_ARG: AtomicU64 = AtomicU64::new(0);
+static AP_JUMP_STACK: AtomicU64 = AtomicU64::new(0);
 static APIC_IDS: [AtomicU32; MAX_CPUS] = [AtomicU32::new(0xFFFF_FFFF), AtomicU32::new(0xFFFF_FFFF)];
 static USER_TICKS: [AtomicU64; MAX_CPUS] = [AtomicU64::new(0), AtomicU64::new(0)];
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -224,6 +229,47 @@ pub fn lapic_eoi() {
 	unsafe {
 		lapic_write(LAPIC_EOI, 0);
 	}
+}
+
+/// Mask the local-APIC timer on the calling (AP) CPU: called just before the
+/// timer ISR leaves this kernel for a warm-handoff entry (hot reload H2).
+pub fn silence_ap_interrupts() {
+	unsafe {
+		lapic_write(LAPIC_LVT_TIMER, 0x0001_0000);
+	}
+}
+
+/// Arm the application processor's next timer tick to leave kernel A and jump
+/// to `entry` with the win64 first argument `arg` on `stack_top` (hot reload
+/// H2 warm handoff). The BSP keeps running as the watchdog.
+pub fn arm_ap_jump(entry: u64, arg: u64, stack_top: u64) {
+	AP_JUMP_ENTRY.store(entry, Ordering::Relaxed);
+	AP_JUMP_ARG.store(arg, Ordering::Relaxed);
+	AP_JUMP_STACK.store(stack_top, Ordering::Relaxed);
+	AP_JUMP_ARMED.store(true, Ordering::Release);
+}
+
+/// Take the armed AP jump once; returns `(entry, arg, stack_top)` or None.
+pub fn take_ap_jump() -> Option<(u64, u64, u64)> {
+	if AP_JUMP_ARMED
+		.compare_exchange(true, false, Ordering::AcqRel, Ordering::Relaxed)
+		.is_ok()
+	{
+		AP_JUMP_TOOK.store(true, Ordering::Release);
+		Some((
+			AP_JUMP_ENTRY.load(Ordering::Relaxed),
+			AP_JUMP_ARG.load(Ordering::Relaxed),
+			AP_JUMP_STACK.load(Ordering::Relaxed),
+		))
+	}
+	else {
+		None
+	}
+}
+
+/// True once an armed AP jump has been taken.
+pub fn ap_jump_took() -> bool {
+	AP_JUMP_TOOK.load(Ordering::Acquire)
 }
 
 /// CPU index of the calling CPU (0 = BSP, 1 = AP).

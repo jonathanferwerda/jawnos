@@ -193,6 +193,11 @@ impl FrameAllocator {
 		}
 		None
 	}
+
+	/// The tracked physical region `(base, length)`.
+	pub fn region(&self) -> (u64, u64) {
+		(self.base, self.frames as u64 * FRAME_SIZE)
+	}
 }
 
 impl Default for FrameAllocator {

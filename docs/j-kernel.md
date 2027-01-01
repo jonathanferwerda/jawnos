@@ -230,7 +230,7 @@ update slot format is shared by userland and the kernel: `kernel/crates/j-reload
 Slices:
 
 - **H1 Build, verify and stage a J update image** — ready now, no slice 1 dependency; built (see below).
-- **H2 Warm handoff to the new kernel** — kexec-lite; depends on slice 1 and storage.
+- **H2 Warm handoff to the new kernel** — kexec-lite; depends on slice 1 and storage; built (see below).
 - **H2a Handoff block format** — child of H2; built (see below).
 - **H3 Live core swap with state transfer, ABI check and rollback** — depends on H2.
 - **H4 Services reconnect and the one-command reload trigger** — depends on H2/H3.
@@ -256,6 +256,20 @@ Exit: `perl scripts/j_kernel_reload.pl --stage` builds the J kernel image, stage
 **Status:** built 2026-12-31 — `kernel/crates/j-handoff` (no_std, no dependencies, allocation-free): the handoff block is a fixed 128-byte header followed by `memmap_count` fixed 32-byte memory-map entries. The header carries the `JHANDOF1` magic, format version 1, a 32-bit state-layout ABI version, the 64-bit build id, the entry count and whole-block length, the state-partition block-device descriptor (`StateDescriptor`: A/B slot, block count, journal id), console kind/baud, build flags, a 32-byte build tag and an FNV-1a 32 header checksum over bytes 0..124. `encode`/`decode`/`entry` work over caller-owned buffers with bounds checks; entries carry base, non-zero length and kind and must not overflow u64 or cross the 52-bit `MAX_PHYS_ADDR`; at most 64 entries. `check_compatibility`/`is_compatible` refuse a mismatched state-layout ABI (`JHANDOFF_ABI_MISMATCH`) or build id (`JHANDOFF_BUILD_ID_MISMATCH`). The bounded `HandoffError` covers buffer too small, bad magic/version/length/checksum/slot/console/build tag/kind, too many entries, overflow and entry out of bounds. Tests: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-handoff` (6 host tests: round trip, buffer too small, entry bounds/overflow, bad magic/version/checksum/length, build-id/ABI mismatch, bad slot/console/tag/kind) and `t/2357-j-handoff-block.t`.
 
 Exit: `cargo test -p j-handoff --offline` passes and `t/2357-j-handoff-block.t` passes.
+
+<a id="hot-reload-h2"></a>
+### Hot reload H2 — Warm handoff to the new kernel (kexec-lite)
+
+**Estimate:** 2w
+
+**Status:** built 2027-01-01 — kernel A (`kernel/crates/j-core/src/handoff_boot.rs`) reads a staged A/B slot image from QEMU fw_cfg (`opt/j/update`, at most 8 MiB) into reserved frames and validates it with `j-reload` (`verify_slot_image`: descriptor, size, `MZ` magic, checksum, build id); a valid image must also carry the position-independent warm record (`JWARM01\0` + fixed 32-byte header + entry code) that every j-core build embeds, and the handoff block built for it (`j-handoff` with the staged build id, usable-memory and kernel memory-map entries, the state-partition descriptor sized from `opt/j/state`, COM1 at 38400 and the `warm-handoff` build tag) passes `j_handoff::check_compatibility`. A quiesces interrupts and the scheduler, brings CPU 1 online (`smp::start_aps`) and arms its timer ISR to leave kernel A for the copied warm entry (`smp::arm_ap_jump`, `arch::j_ap_jump`) while the BSP watches the ready cell with a TSC watchdog; the entry reattaches COM1, validates the handoff block itself (magic `JHANDOF1`, format version, length, FNV-1a header checksum, COM1 console and non-zero state blocks), prints `J: warm boot build <16 hex>` from the block's build id and `J: warm ready`, stamps `READY_MAGIC` and parks the AP while kernel A reports `J: handoff ok`. Failure paths keep kernel A running: a corrupt or oversized slot is refused by `j-reload` (`J: handoff refused JRELOAD_*`), a valid image with no warm record or bad flags is refused (`JWARM_MISSING`/`JWARM_BAD_FLAGS`), a missing AP is refused (`JWARM_NO_AP`), and a warm entry that never stamps ready is aborted by the watchdog (`J: handoff aborted no ready marker`); the warm record's diagnostic `WARM_FLAG_STALL` bit exercises that path. The kernel prints `J: build <tag>` from the `J_BUILD_TAG` build tag (default `dev`) so a staged kernel build has its own build id. `scripts/j_kernel.pl --handoff FILE [--expect ready|refused|aborted]` boots QEMU with the slot on fw_cfg (path validated) and checks the expected outcome; the boot path skips the selftests when an update is staged and prints `J: ready` after the handoff outcome. Does not yet preserve live threads or services (H3/H4). Tests: `t/2351-j-kernel-warm-handoff.t` (static contract plus four QEMU runs: staged kernel B's build-id banner and ready marker, corrupt slot refused with A continuing, image without a warm record refused, stalled entry aborted with A continuing); the `handoff` selftest record checks the warm record scan, `j-reload` slot pack/verify/corruption refusal and the handoff block encode/decode/compatibility/checksum under `--selftest`.
+
+- **Handoff block:** memory map, state-partition descriptor, build id, COM1 console and build tag (`j-handoff`).
+- **Warm entry:** `JWARM01` record with a position-independent 64-bit entry that validates the block, prints its banner and stamps ready.
+- **Failure paths:** slot validation refusal, missing warm record, stalled entry (watchdog) — A keeps running.
+- **Tests:** `t/2351-j-kernel-warm-handoff.t` runs staged kernel B, refusal and abort cases in QEMU.
+
+Exit: qemu boots kernel A, hands off to staged kernel B, and B prints its build id and ready marker; a bad image is refused and A continues; tests pass.
 
 ## Cross-device processes and the Crew
 

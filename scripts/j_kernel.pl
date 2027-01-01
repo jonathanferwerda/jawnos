@@ -7,6 +7,9 @@
 #               fw_cfg (opt/j/seed, opt/j/state) and wait for "J: storage done"
 #   --blk-image slice-2 storage: build a JSTATE1 state image on a legacy
 #               virtio-blk-pci disk and wait for "J: virtio-blk done ok"
+#   --handoff FILE [--expect ready|refused|aborted]  H2 warm handoff: boot J
+#               with a staged slot image on fw_cfg (opt/j/update) and require
+#               kernel B's warm ready, a refusal, or the watchdog abort.
 #   --build     build only
 # Exit 0 when the requested boot contract holds.
 use strict;
@@ -25,10 +28,12 @@ my $manifest = "$root/kernel/Cargo.toml";
 my $target = 'x86_64-unknown-uefi';
 my $mode = 'smoke';
 my $timeout = 10;
+my $expect = 'ready';
+my $handoff_file = '';
 
 sub usage {
 	my ($code) = @_;
-	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--timeout SECONDS]\n";
+	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--handoff FILE [--expect ready|refused|aborted]] [--timeout SECONDS]\n";
 	exit $code;
 }
 
@@ -186,7 +191,7 @@ sub boot_qemu {
 		for my $fh ($selector->can_read(0.2)) {
 			my $chunk;
 			my $read = sysread($fh, $chunk, 8192);
-			if (defined $read && $read > 0) { $buffer .= $chunk; }
+			if (defined $read && $read > 0) { $chunk =~ s/\r//g; $buffer .= $chunk; }
 			else { $selector->remove($fh); }
 		}
 		if (($mode // 'smoke') eq 'selftest') {
@@ -197,6 +202,9 @@ sub boot_qemu {
 		}
 		elsif (($mode // 'smoke') eq 'blkimage') {
 			last if $buffer =~ /J: virtio-blk done ok/ || $buffer =~ /J: virtio-blk FAIL/;
+		}
+		elsif (($mode // 'smoke') eq 'handoff') {
+			last if $buffer =~ /^J: ready$/m;
 		}
 		else {
 			last if $buffer =~ /J: boot/ && $buffer =~ /J: tick\s+1\b/;
@@ -209,12 +217,33 @@ sub boot_qemu {
 	return $buffer;
 }
 
+# Validate the staged slot image path for --handoff: a readable regular file
+# whose path is a strict allowlist (no control/whitespace/comma/shell
+# characters, no '..' traversal). Returns the absolute path.
+sub handoff_path {
+	my ($path) = @_;
+	die "j_kernel: --handoff needs a slot image path\n" unless length $path;
+	die "j_kernel: --handoff path is not allowed\n"
+		if length $path > 512 || $path !~ /\A[A-Za-z0-9._\/-]+\z/ || $path =~ /(?:^|\/)\.\.(?:\/|$)/;
+	die "j_kernel: --handoff file not found: $path\n" unless -f $path && -r _;
+	return abs_path($path);
+}
+
 while (my $arg = shift @ARGV) {
 	if ($arg eq '--build') { $mode = 'build'; }
 	elsif ($arg eq '--run' || $arg eq '--smoke') { $mode = 'smoke'; }
 	elsif ($arg eq '--selftest') { $mode = 'selftest'; }
 	elsif ($arg eq '--seed-image') { $mode = 'seedimage'; }
 	elsif ($arg eq '--blk-image') { $mode = 'blkimage'; }
+	elsif ($arg eq '--handoff') {
+		$mode = 'handoff';
+		$handoff_file = shift @ARGV;
+		$handoff_file = '' unless defined $handoff_file;
+	}
+	elsif ($arg eq '--expect') {
+		$expect = shift @ARGV;
+		$expect = '' unless defined $expect;
+	}
 	elsif ($arg eq '--timeout') {
 		my $value = shift @ARGV;
 		$timeout = (defined $value && $value =~ /\A\d+\z/) ? int($value) : 10;
@@ -279,6 +308,12 @@ if ($mode eq 'seedimage') {
 		'-fw_cfg', "name=opt/j/seed,file=$image_dir/seed.img",
 		'-fw_cfg', "name=opt/j/state,file=$image_dir/state.img";
 }
+if ($mode eq 'handoff') {
+	die "j_kernel: --expect must be ready, refused or aborted\n"
+		unless $expect =~ /\A(?:ready|refused|aborted)\z/;
+	my $slot = handoff_path($handoff_file);
+	push @extra, '-fw_cfg', "name=opt/j/update,file=$slot";
+}
 
 if ($mode eq 'blkimage') {
 	$image_dir = tempdir(CLEANUP => 1);
@@ -313,6 +348,26 @@ if ($mode eq 'seedimage') {
 		exit 0;
 	}
 	print STDERR "j_kernel: seed-image storage boot failed\n";
+	exit 1;
+}
+if ($mode eq 'handoff') {
+	my $ready = $output =~ /^J: ready$/m ? 1 : 0;
+	my %ok = (
+		ready => ($output =~ /^J: warm ready$/m
+			&& $output =~ /^J: warm boot build [0-9a-f]{16}$/m
+			&& $output =~ /^J: handoff ok$/m
+			&& $output !~ /^J: handoff (?:refused|aborted)/m) ? 1 : 0,
+		refused => ($output =~ /^J: handoff refused \S+$/m
+			&& $output !~ /^J: warm /m) ? 1 : 0,
+		aborted => ($output =~ /^J: handoff aborted/m
+			&& $output =~ /^J: warm stalled$/m
+			&& $output !~ /^J: warm ready$/m) ? 1 : 0,
+	);
+	if ($ready && $ok{$expect}) {
+		print "j_kernel: handoff $expect ok\n";
+		exit 0;
+	}
+	print STDERR "j_kernel: handoff $expect failed (ready=" . ($ready ? 'yes' : 'no') . ")\n";
 	exit 1;
 }
 if ($mode eq 'selftest') {

@@ -20,7 +20,9 @@ dependencies = [
  "j-block",
  "j-fs",
  "j-hal",
+ "j-handoff",
  "j-pci",
+ "j-reload",
  "j-state",
  "j-virtio-blk",
 ]

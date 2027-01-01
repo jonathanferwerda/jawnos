@@ -14,6 +14,7 @@
 //! - `arch` — GDT/IDT/PIC/PIT and the timer/trampoline stubs;
 //! - `ipc` — capability endpoints with no ambient authority;
 //! - `elf` — the ELF64 image loader;
+//! - `handoff_boot` — warm handoff to a staged kernel image (hot reload H2);
 //! - `ring3` — ring-3 user mode: our GDT/TSS, user address spaces and the
 //!   `int 0x80` syscall path;
 //! - `smp` — SMP after UP: the local APIC, the AP INIT/SIPI trampoline and
@@ -25,6 +26,7 @@ pub mod arch;
 pub mod cpu;
 pub mod elf;
 pub mod frame;
+pub mod handoff_boot;
 pub mod ipc;
 pub mod paging;
 pub mod panics;
@@ -52,6 +54,7 @@ pub fn boot_main() -> ! {
 pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 	serial::init();
 	let _ = writeln!(serial::Console, "J: boot");
+	let _ = writeln!(serial::Console, "J: build {}", handoff_boot::BUILD_TAG);
 	let mut last = tick::now();
 	let mut count: u32 = 0;
 	while count < tick::TICK_REPORT {
@@ -69,9 +72,14 @@ pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 	}
 	let _kernel_root = paging::install_kernel_identity();
 	ring3::init();
+	if handoff_boot::boot_if_present() {
+		let _ = writeln!(serial::Console, "J: ready");
+		idle_forever();
+	}
 	selftest::run_all();
 	storage::boot_if_present();
 	virtio_blk::boot_if_present();
+	let _ = writeln!(serial::Console, "J: ready");
 	idle_forever()
 }
 

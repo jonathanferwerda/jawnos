@@ -67,6 +67,7 @@ extern "C" {
 	fn j_isr_timer();
 	fn j_syscall_entry();
 	fn j_thread_trampoline();
+	fn j_ap_jump(entry: u64, arg: u64, stack_top: u64) -> !;
 	static j_isr_exc_table: [u64; 32];
 }
 
@@ -175,6 +176,13 @@ j_syscall_entry:
     pop rax
     iretq
 
+.global j_ap_jump
+j_ap_jump:
+    mov rax, rcx
+    mov rsp, r8
+    mov rcx, rdx
+    jmp rax
+
 .irp v, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
 .global j_isr_exc_\v
 j_isr_exc_\v:
@@ -229,6 +237,14 @@ pub extern "C" fn j_timer_interrupt(frame: *mut u64) -> *mut u64 {
 	}
 	crate::smp::lapic_eoi();
 	let cpu = crate::smp::this_cpu();
+	if cpu != 0 {
+		if let Some((entry, arg, stack_top)) = crate::smp::take_ap_jump() {
+			crate::smp::silence_ap_interrupts();
+			unsafe {
+				j_ap_jump(entry, arg, stack_top)
+			}
+		}
+	}
 	crate::sched::lock();
 	let prev = crate::sched::sched().current_on(cpu);
 	let resumed = crate::sched::on_timer_tick_cpu(cpu, frame);
@@ -296,29 +312,43 @@ pub fn load_idt() {
 	}
 }
 
+/// Build the IDT table for the live code selector (no loading, no PIC/PIT).
+unsafe fn build_idt() {
+	let cs = x86::current_cs();
+	let idt = ptr::addr_of_mut!(IDT) as *mut IdtEntry;
+	for i in 0..256 {
+		ptr::write(idt.add(i), IdtEntry::ZERO);
+	}
+	let exc = ptr::addr_of!(j_isr_exc_table) as *const u64;
+	for v in 0..32 {
+		ptr::write(idt.add(v), IdtEntry::new(*exc.add(v), cs, 0x8E));
+	}
+	ptr::write(
+		idt.add(TIMER_VECTOR as usize),
+		IdtEntry::new(j_isr_timer as *const () as u64, cs, 0x8E),
+	);
+	// int 0x80 is a DPL 3 interrupt gate so ring-3 code can trap into J.
+	ptr::write(
+		idt.add(crate::ring3::SYSCALL_VECTOR as usize),
+		IdtEntry::new(j_syscall_entry as *const () as u64, cs, 0xEE),
+	);
+}
+
+/// Build and load the IDT without touching the PIC, the PIT or the interrupt
+/// flag. Used by the warm-handoff path before it brings the AP online.
+pub fn prepare_idt() {
+	unsafe {
+		build_idt();
+		load_idt();
+	}
+}
+
 /// Install the IDT (using the live code selector), remap the PIC, start the
 /// PIT at `PIT_HZ` and enable interrupts on the BSP. Call after the scheduler
 /// has its main thread.
 pub fn init_interrupts() {
 	unsafe {
-		let cs = x86::current_cs();
-		let idt = ptr::addr_of_mut!(IDT) as *mut IdtEntry;
-		for i in 0..256 {
-			ptr::write(idt.add(i), IdtEntry::ZERO);
-		}
-		let exc = ptr::addr_of!(j_isr_exc_table) as *const u64;
-		for v in 0..32 {
-			ptr::write(idt.add(v), IdtEntry::new(*exc.add(v), cs, 0x8E));
-		}
-		ptr::write(
-			idt.add(TIMER_VECTOR as usize),
-			IdtEntry::new(j_isr_timer as *const () as u64, cs, 0x8E),
-		);
-		// int 0x80 is a DPL 3 interrupt gate so ring-3 code can trap into J.
-		ptr::write(
-			idt.add(crate::ring3::SYSCALL_VECTOR as usize),
-			IdtEntry::new(j_syscall_entry as *const () as u64, cs, 0xEE),
-		);
+		build_idt();
 		load_idt();
 
 		remap_pic();

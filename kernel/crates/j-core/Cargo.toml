@@ -11,6 +11,8 @@ crate-type = ["rlib"]
 
 [dependencies]
 j-hal = { path = "../j-hal" }
+j-handoff = { path = "../j-handoff" }
+j-reload = { path = "../j-reload" }
 j-block = { path = "../j-block" }
 j-fs = { path = "../j-fs" }
 j-state = { path = "../j-state" }
