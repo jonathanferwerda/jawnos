@@ -95,6 +95,8 @@ pub const CODE_VA: u64 = USER_BASE + 0x40_0000;
 pub const DATA_VA: u64 = USER_BASE + 0x40_1000;
 /// One writable, non-executable user stack page.
 pub const STACK_VA: u64 = USER_BASE + 0x40_3000;
+/// Highest user virtual address (exclusive): the end of PML4 slot 1.
+pub const USER_LIMIT: u64 = USER_BASE + 0x0000_0080_0000_0000;
 
 /// Processes the user table can describe.
 const MAX_USER_PROCS: usize = 4;
@@ -546,6 +548,83 @@ pub fn spawn_user(
 		active: true,
 		root: space.root(),
 		code_phys,
+		data_phys,
+		kstack_top,
+		thread,
+	};
+	Ok(thread)
+}
+
+fn elf_error(error: crate::elf::ElfError) -> &'static str {
+	match error {
+		crate::elf::ElfError::TooSmall => "elf too small",
+		crate::elf::ElfError::BadFormat => "elf bad format",
+		crate::elf::ElfError::BadHeader => "elf bad header",
+		crate::elf::ElfError::BadSegment => "elf bad segment",
+		crate::elf::ElfError::MapFailed => "elf map failed",
+	}
+}
+
+/// Load an ELF64 ET_EXEC image into a fresh user address space and start it in
+/// ring 3 at the image's entry point. Every PT_LOAD segment and the entry must
+/// lie inside the user window (`USER_BASE`..`USER_LIMIT`) and clear of the
+/// data and stack pages; a data page at `DATA_VA` and a stack at `STACK_VA`
+/// (both user RW, NX) are then mapped as for `spawn_user`, and `rdi/rsi/rdx`
+/// carry the args.
+pub fn spawn_elf(
+	pid: u32,
+	priority: u8,
+	image: &[u8],
+	arg0: u64,
+	arg1: u64,
+	arg2: u64,
+) -> Result<usize, &'static str> {
+	if pid == 0 || pid as usize >= MAX_USER_PROCS {
+		return Err("bad user pid");
+	}
+	init();
+	let slot = pid as usize;
+	if inner().procs[slot].active {
+		return Err("user process slot in use");
+	}
+	let kroot = kernel_root();
+	if kroot == 0 {
+		return Err("no kernel paging root");
+	}
+	let frames = frame::global();
+	let mut space = AddressSpace::new(frames).map_err(|_| "address space")?;
+	space.share_kernel_half(kroot);
+	let loaded = crate::elf::load_elf_in(frames, &mut space, image, true, USER_BASE, USER_LIMIT)
+		.map_err(elf_error)?;
+	let overlaps_data = DATA_VA < loaded.end && DATA_VA + FRAME_SIZE > loaded.start;
+	let overlaps_stack = STACK_VA < loaded.end && STACK_VA + FRAME_SIZE > loaded.start;
+	if overlaps_data || overlaps_stack {
+		return Err("elf overlaps the user data or stack page");
+	}
+	let data_phys = frames.alloc_zeroed().ok_or("data frame")?;
+	space
+		.map_page(frames, DATA_VA, data_phys, PTE_USER | PTE_WRITE | PTE_NX)
+		.map_err(|_| "map data")?;
+	let stack_phys = frames.alloc_zeroed().ok_or("stack frame")?;
+	space
+		.map_page(frames, STACK_VA, stack_phys, PTE_USER | PTE_WRITE | PTE_NX)
+		.map_err(|_| "map stack")?;
+	let stack_base = &inner().stacks[slot].0 as *const u8 as u64;
+	let kstack_top = (stack_base + USER_STACK_SIZE as u64) & !0xF;
+	let user_rsp = STACK_VA + FRAME_SIZE - 16;
+	let frame = build_user_frame(kstack_top, loaded.entry, user_rsp, arg0, arg1, arg2);
+	let thread = sched::sched()
+		.spawn_simulated(user_never_runs, priority::clamp(priority), pid)
+		.ok_or("scheduler slots full")?;
+	{
+		let s = sched::sched();
+		s.threads[thread].saved_rsp = frame;
+		s.threads[thread].process = pid;
+	}
+	inner().procs[slot] = UserProc {
+		active: true,
+		root: space.root(),
+		code_phys: loaded.start,
 		data_phys,
 		kstack_top,
 		thread,

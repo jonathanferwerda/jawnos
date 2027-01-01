@@ -108,12 +108,16 @@ my $elf = read_file("$root/kernel/crates/j-core/src/elf.rs");
 like($elf, qr/const PT_LOAD: u32 = 1;/, 'the ELF loader maps PT_LOAD segments');
 like($elf, qr/pub fn load_elf\(/, 'load_elf maps an ET_EXEC image');
 like($elf, qr/PTE_NX/, 'and applies NX from the program flags');
+like($elf, qr/pub fn load_elf_in\(/, 'and refuses a segment or entry outside a virtual window before mapping');
 
 my $ring3 = read_file("$root/kernel/crates/j-core/src/ring3.rs");
 like($ring3, qr/pub const USER_CS: u16 = 0x1B;/, 'ring 3 has its own user code selector');
 like($ring3, qr/pub const USER_DS: u16 = 0x23;/, 'and user data selector');
 like($ring3, qr/pub const TSS_SEL: u16 = 0x28;/, 'and a 64-bit TSS');
 like($ring3, qr/pub fn spawn_user\(/, 'user processes map isolated address spaces and a ring-3 thread');
+like($ring3, qr/pub fn spawn_elf\(/, 'ELF64 user images are loaded and started at their entry point in ring 3');
+like($ring3, qr/pub const USER_LIMIT: u64 = USER_BASE \+ 0x0000_0080_0000_0000;/, 'the user VA window has an upper limit');
+like($ring3, qr/load_elf_in\(frames, &mut space, image, true, USER_BASE, USER_LIMIT\)/, 'spawn_elf loads the image inside the user window only');
 like($ring3, qr/pub fn syscall_dispatch\(/, 'the int 0x80 syscall dispatcher exists');
 like($ring3, qr/pub const SYS_RECV: u64 = 3;/, 'with send/send_cap/recv syscalls');
 like($ring3, qr/pub const SYS_SCHED_SET_PRIORITY: u64 = 6;/, 'and Slice 9 j_sched_set_priority as syscall 6');
@@ -147,6 +151,9 @@ like($selftest, qr/fn test_preempt\(/, 'including a real timer-preemption test')
 like($selftest, qr/fn test_ipc\(/, 'and a capability IPC test');
 like($selftest, qr/fn test_elf\(/, 'and an ELF loader test');
 like($selftest, qr/fn test_ring3\(/, 'and a ring-3 user-program syscall test');
+like($selftest, qr/fn test_ring3_elf\(/, 'and an ELF64-loaded ring-3 user-program test');
+like($selftest, qr/report\.record\("ring3_elf", test_ring3_elf\(\)\)/, 'whose ring3_elf record is wired into run_all');
+like($selftest, qr/fn build_user_elf\(/, 'with a builder that wraps program code in an ET_EXEC image');
 like($selftest, qr/fn test_smp\(/, 'and an SMP bring-up test');
 like($selftest, qr/report\.record\("smp", test_smp\(\)\)/, 'whose record is wired into run_all');
 like($selftest, qr/report\.record\("priority", priority::selftest_policy\(\)\)/, 'the priority policy selftest is delegated to priority.rs');
@@ -155,7 +162,7 @@ like($selftest, qr/report\.record\("sched_policy", sched::selftest_policy\(\)\)/
 my $doc = read_file("$root/docs/j-kernel.md");
 like($doc, qr/## 6\. Priority-based CPU load and user-touch classes/, 'the priority design is in the roadmap doc');
 like($doc, qr/### Slice 9 — Priority-based CPU load and user-touch classes/, 'which seeds Slice 9 for the userland mapping');
-like($doc, qr/Slice 1.*in progress/s, 'and records Slice 1 in progress');
+like($doc, qr/Slice 1 — Memory, scheduler and capability IPC.*\*\*Status:\*\* built 2027-01-01/s, 'and records Slice 1 built');
 my $roadmap = read_file("$root/docs/roadmap.md");
 like($roadmap, qr/slices 0.{0,4}1 mechanisms built/, 'the roadmap status row names the built slice 1 mechanisms');
 
@@ -202,7 +209,7 @@ $why ||= 'qemu-system-x86_64 is not available' unless length $qemu;
 $why ||= 'no OVMF firmware found' unless length $ovmf;
 
 SKIP: {
-	skip $why, 12 if length $why;
+	skip $why, 13 if length $why;
 	my $target_dir = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target_dir;
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
@@ -217,6 +224,7 @@ SKIP: {
 	like($out, qr/^J: selftest elf ok$/m, 'ELF64 loader self-test passes');
 	like($out, qr/^J: selftest preempt ok$/m, 'real timer preemption and touch lease self-test passes');
 	like($out, qr/^J: selftest ring3 ok$/m, 'ring-3 user programs, syscalls and timer preemption self-test passes');
+	like($out, qr/^J: selftest ring3_elf ok$/m, 'ELF64-loaded ring-3 user programs self-test passes');
 	like($out, qr/^J: selftest smp ok$/m, 'SMP bring-up and per-CPU timer preemption self-test passes');
 	unlike($out, qr/^J: selftest \S+ FAIL/m, 'no selftest failed');
 	like($out, qr/^J: selftest done/m, 'and the run reports completion');

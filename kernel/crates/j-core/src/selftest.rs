@@ -67,6 +67,7 @@ pub fn run_all() {
 	report.record("elf", test_elf());
 	report.record("preempt", test_preempt());
 	report.record("ring3", test_ring3());
+	report.record("ring3_elf", test_ring3_elf());
 	report.record("handoff", crate::handoff_boot::selftest());
 	report.record("services", crate::services::selftest());
 	report.record("smp", test_smp());
@@ -757,6 +758,114 @@ fn check_ring3(thread_a: usize, thread_b: usize) -> Result<(), &'static str> {
 		return Err("no timer context switch in ring 3");
 	}
 	Ok(())
+}
+
+// --- ring-3 user programs loaded from ELF64 images --------------------------
+
+/// Wrap `code` in an ELF64 ET_EXEC image with one RX PT_LOAD at `vaddr`
+/// (entry = `vaddr`) using the laid-out `build_test_elf` header shape.
+fn build_user_elf(buf: &mut [u8], code: &[u8], vaddr: u64) -> Option<usize> {
+	let code_off = 0xC0usize;
+	let len = code_off + code.len();
+	if code.is_empty() || len > buf.len() {
+		return None;
+	}
+	for b in buf[..len].iter_mut() {
+		*b = 0;
+	}
+	buf[0] = 0x7F;
+	buf[1] = b'E';
+	buf[2] = b'L';
+	buf[3] = b'F';
+	buf[4] = 2; // ELFCLASS64
+	buf[5] = 1; // little endian
+	buf[6] = 1; // version
+	put_u16(buf, 16, 2); // ET_EXEC
+	put_u16(buf, 18, 62); // EM_X86_64
+	put_u64(buf, 24, vaddr); // entry
+	put_u64(buf, 32, 64); // e_phoff
+	put_u16(buf, 52, 64); // e_ehsize
+	put_u16(buf, 54, 56); // e_phentsize
+	put_u16(buf, 56, 1); // e_phnum
+	// One RX PT_LOAD: the program code at vaddr, one page in memory.
+	put_u32(buf, 64, 1);
+	put_u32(buf, 68, 1 | 4); // PF_X | PF_R
+	put_u64(buf, 72, code_off as u64);
+	put_u64(buf, 80, vaddr);
+	put_u64(buf, 96, code.len() as u64);
+	put_u64(buf, 104, 4096);
+	put_u64(buf, 112, 0x1000);
+	buf[code_off..code_off + code.len()].copy_from_slice(code);
+	Some(len)
+}
+
+/// Two ELF64 user program images are loaded through the ELF loader into
+/// isolated address spaces, started in ring 3 and exchange a capability-hosted
+/// message and reply under timer preemption (the same contract as `ring3`).
+fn test_ring3_elf() -> Result<(), &'static str> {
+	crate::ring3::init();
+	if !j_hal::x86::interrupts_enabled() {
+		return Err("interrupts are not running");
+	}
+	sched::sched().init_main(priority::PRIO_HOUSE);
+	crate::ring3::reset_processes();
+	*crate::ring3::ipc() = Ipc::new();
+	let (ep1, a_ep1) = crate::ring3::ipc()
+		.create_endpoint(1)
+		.map_err(|_| "create ep1")?;
+	let _ = ep1;
+	let (_ep3, a_ep3) = crate::ring3::ipc()
+		.create_endpoint(1)
+		.map_err(|_| "create ep3")?;
+	let b_recv = crate::ring3::ipc()
+		.grant(1, a_ep1, 2, RIGHT_RECV)
+		.map_err(|_| "grant b recv")?;
+	let vaddr = crate::ring3::CODE_VA;
+	let mut image_a = [0u8; 0x200];
+	let mut image_b = [0u8; 0x200];
+	let len_a = build_user_elf(&mut image_a, crate::ring3::user_program_a(), vaddr)
+		.ok_or("build elf A")?;
+	let len_b = build_user_elf(&mut image_b, crate::ring3::user_program_b(), vaddr)
+		.ok_or("build elf B")?;
+	let thread_a = crate::ring3::spawn_elf(
+		1,
+		priority::PRIO_HOUSE,
+		&image_a[..len_a],
+		a_ep1 as u64,
+		a_ep3 as u64,
+		crate::ring3::DATA_VA,
+	)?;
+	let thread_b = crate::ring3::spawn_elf(
+		2,
+		priority::PRIO_HOUSE,
+		&image_b[..len_b],
+		b_recv as u64,
+		crate::ring3::DATA_VA,
+		0,
+	)?;
+	// An image linked in the kernel half is refused before anything is mapped.
+	let mut bad = [0u8; 0x200];
+	let bad_len = build_user_elf(&mut bad, crate::ring3::user_program_spin(), 0x40_0000)
+		.ok_or("build bad elf")?;
+	if crate::ring3::spawn_elf(3, priority::PRIO_HOUSE, &bad[..bad_len], 0, 0, 0).is_ok() {
+		return Err("kernel-half ELF image accepted");
+	}
+	// Both programs spin in ring 3 after the exchange; only the timer can
+	// preempt one so the other makes progress.
+	sched::sleep_until(sched::now_tick() + 120);
+	unsafe {
+		j_hal::x86::cli();
+	}
+	let outcome = check_ring3(thread_a, thread_b);
+	{
+		let s = sched::sched();
+		s.threads[thread_a].state = ThreadState::Done;
+		s.threads[thread_b].state = ThreadState::Done;
+	}
+	unsafe {
+		j_hal::x86::sti();
+	}
+	outcome
 }
 
 // --- SMP bring-up and per-CPU timer preemption -------------------------------

@@ -109,6 +109,49 @@ fn check_header(image: &[u8]) -> Result<(u64, u64, usize, usize), ElfError> {
 	Ok((entry, phoff, phentsize, phnum))
 }
 
+/// Load `image` into `space` using frames from `alloc` and refusing any
+/// PT_LOAD segment or entry point outside the virtual window `lo..hi` before
+/// anything is mapped. Used by ring-3 `spawn_elf` so an image can never touch
+/// the shared kernel half or a reserved page.
+pub fn load_elf_in(
+	alloc: &mut FrameAllocator,
+	space: &mut AddressSpace,
+	image: &[u8],
+	user: bool,
+	lo: u64,
+	hi: u64,
+) -> Result<LoadedElf, ElfError> {
+	let (entry, phoff, phentsize, phnum) = check_header(image)?;
+	if entry < lo || entry >= hi {
+		return Err(ElfError::BadSegment);
+	}
+	let mut saw_load = false;
+	for index in 0..phnum {
+		let base = phoff as usize + index * phentsize;
+		let p_type = u32_at(image, base).ok_or(ElfError::BadHeader)?;
+		if p_type != PT_LOAD {
+			continue;
+		}
+		saw_load = true;
+		let p_vaddr = u64_at(image, base + 16).ok_or(ElfError::BadHeader)?;
+		let p_filesz = u64_at(image, base + 32).ok_or(ElfError::BadHeader)?;
+		let p_memsz = u64_at(image, base + 40).ok_or(ElfError::BadHeader)?;
+		if p_memsz < p_filesz || p_memsz == 0 {
+			return Err(ElfError::BadSegment);
+		}
+		let mem_end = p_vaddr.checked_add(p_memsz).ok_or(ElfError::BadSegment)?;
+		let seg_start = page_down(p_vaddr);
+		let seg_end = page_up(mem_end).ok_or(ElfError::BadSegment)?;
+		if seg_start < lo || seg_end > hi {
+			return Err(ElfError::BadSegment);
+		}
+	}
+	if !saw_load {
+		return Err(ElfError::BadSegment);
+	}
+	load_elf(alloc, space, image, user)
+}
+
 /// Load `image` into `space` using frames from `alloc`. When `user` is true
 /// the mapped pages carry PTE_USER; otherwise they are supervisor-only.
 pub fn load_elf(

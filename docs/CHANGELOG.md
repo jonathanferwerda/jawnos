@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8609 - feat(j-kernel): slice 1 remainder closed - ELF64 ring-3 user programs
 - v0.1.8608 - crypto-profile S2: house-key wrap alg 3, the X25519 + ML-KEM-768 hybrid
 - v0.1.8607 - jawn-web: native jQuery runs the real Manager's jQuery UI without overflow and re-lands the vendored-jquery skip (job 00001206)
 - v0.1.8606 - voice_bench: add the tinyasr engine kind and record the bench
