@@ -63,11 +63,14 @@ Read this when a change is visible in the WebUI.
   unchanged, and drops the duplicate `input` auto-grow binding (the shared
   `textarea, .text-editor` handler grows the field; `ideClaimMessageAutoGrow` keeps the
   overflow-safe math). The modal is a small chat: a left rail lists conversations behind a
-  Conversations dropdown (All conversations, All, Individual, Team, Team leader), the right
-  three quarters shows the chosen conversation oldest first, a narrow window folds the list
-  behind the `☰` toggle, and a message notification press (`data-notice-conversation` /
-  `conversation=` on `/manager?app=ide`) opens the modal on that conversation
-  (`ideClaimMessageNotice`). Pinned by `t/2248-person-messages.t`.
+  Conversations dropdown (All conversations, All, Individual, Team, Team leader), then Send to
+  with only the relevant Agent or Team list (neither for All agents) and Priority, then New
+  message and the list; the right three quarters shows the chosen conversation oldest first and
+  the Message box, a narrow window folds the list behind the `☰` toggle, and a message
+  notification press (`data-notice-conversation` / `conversation=` on `/manager?app=ide`) opens
+  the modal on that conversation (`ideClaimMessageNotice`). The card is bounded to its overlay
+  (`max-width:100%; max-height:100%`, the Ferwerda charm modal rule) so a zoomed IDE never cuts
+  it off. Pinned by `t/2248-person-messages.t`.
 - Log in with a ticket URL: `https://127.0.0.1:3000/box_office/<uuid>?s=<token>`. The live token is in
   `.shots/ticket.txt` (gitignored, a real credential).
 - It mints the `president` session cookie and redirects to

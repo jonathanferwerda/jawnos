@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8561 - feat(ide): chat panel sends from the left rail and every modal fits the web UI
 - v0.1.8560 - ferwerda charm: the armed delete rule (helper, gate rule, docs, tests)
 - v0.1.8559 - v0.1.xxxx - J slice 3 (partial): host-testable HAL driver framework (j-drivers)
 - v0.1.8558 - jawnql: mixed wildcard result columns (select rowid as _rowid, *)

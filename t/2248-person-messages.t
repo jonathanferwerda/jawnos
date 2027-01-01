@@ -181,7 +181,7 @@ my $ide = slurp("$root/templates/ide.html.ep");
 like($ide, qr/ide_claim_message_log_list/, 'the modal carries the chat log list');
 like($ide, qr/No messages from agents yet\./, 'the chat log has an empty state');
 like($ide, qr/ide_claim_message_badge/, 'the badge is styled');
-like($ide, qr/#ide_claim_message \.ide_claim_message_card \{[^}]*max-height:calc\(100dvh - 32px\)[^}]*overflow:hidden/s, 'the message card is viewport-bounded and keeps its bottom inside the card');
+like($ide, qr/#ide_claim_message \.ide_claim_message_card \{[^}]*max-width:100%; max-height:100%;[^}]*overflow:hidden/s, 'the message card is bounded to its overlay (a zoomed IDE keeps its top and bottom)');
 like($ide, qr/#ide_claim_message \.ide_claim_message_log_list \{[^}]*min-height:0[^}]*overflow-y:auto/s, 'the chat log scrolls inside the bounded card');
 like($ide, qr/#ide_claims \.claim_team\.is_open \.claim_team_detail[^}]*max-height:calc\(100dvh - 32px\)[^}]*overflow:auto/s, 'the Teams modal is viewport-bounded and scrollable');
 my $js = slurp("$root/public/js/manager/ide_agent.js");
@@ -219,6 +219,12 @@ like($help, qr/'New message'/, 'the help controls name the New message button');
 my $docs = slurp("$root/docs/agent-teams.md");
 like($docs, qr/person-state\.json/, 'the agent-teams doc names the person state file');
 like($docs, qr/intelligence_person_message_tick/, 'the agent-teams doc names the notification tick');
+
+like($ide, qr/Ferwerda charm rule: a modal never exceeds the web UI/, 'the modal bound is written as a Ferwerda charm rule');
+like($ide, qr/<aside class="ide_claim_message_rail">.*?ide_claim_message_kind.*?name="priority".*?ide_claim_message_conv_list/s, 'the Send to, relevant agent/team list and Priority sit in the left rail above the conversation list');
+like($ide, qr/form="ide_claim_message_form"/, 'the left-rail pickers submit with the message form');
+like($ide, qr/#ide_claim_report \.ide_claim_report_card \{[^}]*max-height:100%/s, 'the report card is bounded to its overlay too');
+like($ide, qr/#ide_claim_detail \.claim_job_detail_inner \{[^}]*height:min\(800px, 100%\);[^}]*max-height:100%/s, 'the job detail card is bounded to its overlay too');
 
 # ---- conversation tokens for the chat panel ---------------------------------
 is(subs::intelligence_person_message_conversation({ from => 'agent-a', to => 'me' }, {}, { 'agent-a' => 'Alice' })->{'token'}, 'msg-agent-agent-a', 'an individual agent message has its own conversation token');

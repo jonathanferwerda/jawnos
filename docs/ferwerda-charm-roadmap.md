@@ -304,6 +304,16 @@ Goal: close the five gaps left after Slice 6.
       `oracle_baselines.pl` pages shape, and blocks new findings against the
       expiring baseline.
 
+## Modal bound (owner rule, 2027-01-01)
+
+A modal never exceeds the WebUI: the overlay is the padded box it lives in (the
+viewport, or a zoomed/transformed window), so its card fits 100% of that box
+(`max-width:100%; max-height:100%`) and the content scrolls inside. A zoomed IDE
+used to cut the Message modal's top and bottom off because the card sized itself
+to `100vh`, which is the unzoomed viewport rather than the overlay's box. The
+rule is written into `templates/ide.html.ep` above the IDE overlays (Message,
+Report, job detail) and pinned by `t/2248-person-messages.t`.
+
 As built 2026-12-27: `oracle_probe.rs` emits `help` and `palette` facts so
 jawn-web matches Chromium and Qt WebEngine on the `charm` parity fixture
 (`t/2156` now runs jawn-web there too); `Oracle::judge` adds `low_contrast`

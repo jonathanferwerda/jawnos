@@ -3855,14 +3855,13 @@ function ideClaimMessagePickerFromConversation(box) {
 	var token = String(box.attr('data-conversation') || '');
 	var convs = box.data('ide_claim_convs') || {};
 	var c = token && token !== 'none' ? convs[token] : null;
-	var form = box.find('form.ide_claim_message_form');
-	if (!c || !form.length) { return; }
+	if (!c) { return; }
 	var kind = c.kind === 'agent' ? 'agent' : c.kind === 'team' ? 'team' : c.kind === 'leader' ? 'leader' : 'all';
-	form.find('input[name="target"]').each(function () {
+	box.find('input[name="target"]').each(function () {
 		$(this).prop('checked', ($(this).val() || '') === kind);
 	});
-	if (kind === 'agent' && c.agent) { form.find('select[name="agent"]').val(c.agent); }
-	if ((kind === 'team' || kind === 'leader') && c.team) { form.find('select[name="team"]').val(c.team); }
+	if (kind === 'agent' && c.agent) { box.find('select[name="agent"]').val(c.agent); }
+	if ((kind === 'team' || kind === 'leader') && c.team) { box.find('select[name="team"]').val(c.team); }
 	ideClaimMessageSync(box);
 }
 function ideClaimMessageLogPaint(box, data) {
@@ -4172,15 +4171,15 @@ function ideClaimMessageNotice(conversation) {
 function ideClaimMessageSubmit(form) {
 	form = $(form);
 	var box = form.closest('#ide_claim_message');
-	var target = form.find('input[name="target"]:checked').val() || 'all';
-	var text = String(form.find('textarea[name="text"]').val() || '').replace(/^\s+|\s+$/g, '');
+	var target = box.find('input[name="target"]:checked').val() || 'all';
+	var text = String(box.find('textarea[name="text"]').val() || '').replace(/^\s+|\s+$/g, '');
 	if (!text) {
 		ideClaimMessageStatus(box, ideAgentT('A message is required.'), true);
-		form.find('textarea[name="text"]').trigger('focus');
+		box.find('textarea[name="text"]').trigger('focus');
 		return;
 	}
-	var agent = target === 'agent' ? (form.find('select[name="agent"]').val() || '') : '';
-	var team = (target === 'team' || target === 'leader') ? (form.find('select[name="team"]').val() || '') : '';
+	var agent = target === 'agent' ? (box.find('select[name="agent"]').val() || '') : '';
+	var team = (target === 'team' || target === 'leader') ? (box.find('select[name="team"]').val() || '') : '';
 	if (target === 'agent' && !agent) {
 		ideClaimMessageStatus(box, ideAgentT('Choose an agent to message.'), true);
 		return;
@@ -4193,7 +4192,7 @@ function ideClaimMessageSubmit(form) {
 		target: target,
 		agent: agent,
 		team: team,
-		priority: form.find('select[name="priority"]').val() || 'normal',
+		priority: box.find('select[name="priority"]').val() || 'normal',
 		text: text
 	};
 	var btn = form.find('.ide_claim_message_submit');
@@ -4212,10 +4211,10 @@ function ideClaimMessageSubmit(form) {
 				return;
 			}
 			var win = form.closest('.wind');
-			form.find('textarea[name="text"]').val('');
-			ideClaimMessageAutoGrow(form.find('textarea[name="text"]'));
+			box.find('textarea[name="text"]').val('');
+			ideClaimMessageAutoGrow(box.find('textarea[name="text"]'));
 			ideClaimMessageMarkSent(box, btn);
-			form.find('select[name="priority"]').val('normal');
+			box.find('select[name="priority"]').val('normal');
 			ideClaimAgentNote(ideAgentT('Sent the message to ') + (r.count || 0) + ' ' + ideAgentT('target(s)'));
 			// Stay on the conversation the message just went to.
 			var sentConv = '';
@@ -4269,7 +4268,7 @@ $(document).on('click', '#ide_claim_message .ide_claim_message_conv_new', functi
 	var box = $(this).closest('#ide_claim_message');
 	box.attr('data-conversation', 'none');
 	box.find('.ide_claim_message_filter_select').val('everything');
-	box.find('form.ide_claim_message_form input[name="target"][value="all"]').prop('checked', true);
+	box.find('input[name="target"][value="all"]').prop('checked', true);
 	ideClaimMessageSync(box);
 	ideClaimMessageLogPaint(box, {
 		messages: box.data('ide_claim_messages') || [],
