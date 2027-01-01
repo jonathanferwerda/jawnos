@@ -178,6 +178,21 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     fast service lookup plus compiled plan; permissions/confirm/surface gates and the closed
     primitive allow-list remain enforced. Perl `CapabilityLang`/`JawncodeVm`/`jawncode_index`
     remain the golden reference and thin compatibility clients until parity.
+25. **Pooled virtual filesystem (VFS) over jawnql chunks (job 00001082).** File and media bytes live in
+    jawnql's encrypted content-addressed chunk store (slice 8) behind a VFS metadata namespace, not
+    in per-machine folders: one house-wide namespace rooted at `/` (canonical) with a
+    `/machines/<name>/...` local view and `/local/...` local-only paths; `vfs_node(path_id, parent,
+    name, kind, mode, owner, mtime_ms, size, content_hash, revision, tombstone, local_only,
+    pinned_until)` and `vfs_chunk_ref(node, seq, offset, length, chunk_id)` reference the existing
+    `jawnql-chunk` chunker/store (keyed chunk ids, envelope keys, dedupe, compression threshold).
+    The hub owns namespace and chunk placement; leaves keep recent/pinned files plus a durable
+    outbox and fetch cold chunks on demand (FUSE read-through or materialize-on-read); `archive_dir`
+    machines are capacity providers, not a second copy scheme. Content hash + revision/CAS conflict
+    policy with explicit conflict copies; offline recording is a local pinned node committed when
+    connectivity returns; per-file/dir House identity and per-device wrapped keys with shun
+    enforcement; chunk target 1 MiB (256 KiB min / 4 MiB max), streaming range reads, device-class
+    cache budgets (phone recording floor min 10% free, 20 GiB). Migration imports existing
+    per-machine trees by content hash with local mirrors kept; FUSE/passthrough is phase 3.
 
 ## Architecture
 
@@ -1037,6 +1052,100 @@ PATH --query TEXT [--surface S] [--app A] [--limit N] [--json]` (exit 2 on a bad
 `ops_cli` end-to-end test and `t/jawnql-service.t`.
 
 **Slice 13 native program compiler (2026-12-30, job 00000723, partial increment).** `jawnql-jawncode` now compiles `(program …)` forms too, mirroring `CapabilityLang.pm` `_cap_lang_compile_program`: `ProgramDef` (name, steps, effect, fingerprint, source, structured `when`/`every`) with `ProgramStep` calls carrying the target capability, sorted literal/`$result` args (only from an earlier top-level `let`), effect/group and fingerprint, plus `fallback`/`optional`/`retry` wrappers (branches plain calls only; `let_inside_wrapper`/`nested_wrapper`/`bad_retry_count`/`fallback_needs_two`/`unknown_result`/`missing_arg`/`unknown_arg`/`unknown_capability`/`no_steps`/`bad_program_name`/`unknown_program_step`/`duplicate_program` refused, and a program may call a capability declared later in the same source because capabilities compile first). The program effect is the least upper bound of the steps (`read` < `effect` < `write` < `compute`) and the fingerprint flag propagates from compute / `compute` / `run_command` capabilities. `compile_source(text)` returns both capabilities and programs; `compile_programs(text)` returns just programs and `ProgramDef::to_canonical()` renders the shared canonical spelling. Golden parity is pinned by `t/fixtures/jawnql-jawncode-programs.{jawncode,canonical}` (an `evening` program exercising `let`/`optional`/`fallback`/`retry`/`when`/`every` and a `morning` compute/fingerprint program) rendered by `t/jawnql-jawncode.t` from the Perl IR and by the crate test `program_fixture_matches_shared_canonical`, with refusal/effect/fingerprint tests in the crate; crate tests 29 passed, `t/jawnql-jawncode.t` 141 assertions. The closed VM runs compiled programs too: `Vm::run_program(program, caps, ctx)` checks the program's structured `when` against `VmContext`, runs each call through the same `CapabilityHost` + closed `AllowList` gate, binds top-level `let` results into later `$result` arguments, and applies `fallback`/`optional`/`retry`; `program_vm_runs_steps_with_bind_fallback_optional_and_retry` pins the call order, the bound `$result` argument and the off-condition nil. Remaining for the program path: lowering `ProgramStep` and read capabilities into query IR in the service and executing them there (fallback/optional/retry), plus the Guide/voice one-call call-site bridge.
+
+### Pooled virtual filesystem (decision 25, job 00001082)
+
+The House's files and media today live in per-machine folders plus an `archive_dir` move
+(`Domain/File.pm::archive_file_path`, `Domain/Archive.pm` send/resume/delete jobs). A phone fills
+its storage and cold pictures/videos sit on whichever machine holds them. The pooled VFS moves the
+bytes behind jawnql and keeps a house-wide namespace in front of them, reusing the slice-8 chunk
+layer (`engine/crates/jawnql-chunk`: CDC chunker, keyed chunk ids + `ChunkStore` dedupe, envelope
+keys, `BoundedCache`, `PlacementPolicy`, `assign_role`/`select_hub`, `maintenance_decision`).
+
+**Settled decisions**
+
+- **Namespace.** One house-wide namespace rooted at `/` (the canonical view, `path_id` keyed). A
+  machine-local view shows `/machines/<name>/...` for machine-only paths and `/` for pooled paths;
+  `/local/...` (alias of the machine's own root) holds local-only paths that are never pooled:
+  build artifacts, caches, `~/.president`, live SQLite WAL files, device-only recordings before
+  commit, and anything under `@house_local_settings`/`$gb::forbidden`. Device-local paths stay
+  plain filesystem paths and are never assigned a `vfs_node`.
+- **Metadata schema (jawnql native, synced).** `vfs_node(path_id BLOB primary key, parent, name,
+  kind file|dir|symlink, mode, owner, mtime_ms, size, content_hash, revision HLC, tombstone,
+  local_only, pinned_until)` and `vfs_chunk_ref(node, seq, offset, length, chunk_id)`; a
+  directory's children are a path-parent index. `content_hash` is the plaintext SHA-256 (per-file
+  identity and migration key); `revision` is the row HLC so namespace operations replay through
+  the existing change feed. The chunk store is unchanged: chunk ids are `jawnql-chunk::chunk_id`
+  (keyed xxHash64 pair), payloads are encrypted in the slice-8 `ChunkStore` with per-collection
+  DEKs wrapped to authorised devices (`EnvelopeWrap`), dedupe is reference-counted, and
+  compression follows the >=12.5% `Auto`/`Raw` policy. `vfs_chunk_ref` is the manifest; a blob's
+  manifest is `ORDER BY seq`.
+- **Placement and eviction.** The hub (dynamic selection decision 7/11: reachable server first,
+  then least-disconnecting mains machine; the `archive_dir` row advertises capacity) is the
+  authority for the namespace and chunk placement; members cache the working set; a leaf keeps
+  recent (default 30-day window) and pinned nodes plus its outbox and fetches deeper chunks on
+  demand. Chunks are placed on machines advertising an `archive_dir`/free space; `archive_dir`
+  holders become capacity providers instead of a separate ad-hoc copy. Eviction runs from the leaf
+  side first: cold, unpinned, `content_hash`-duplicated, non-recent chunks go; metadata and the
+  path stay. A recording reservation (device-class free-space floor, phone default min 10% or
+  20 GiB) evicts cold chunks until the reservation is met before a camera/video start; the
+  recording is pinned while active and enters the recent window after commit.
+- **Read-through cache and projection.** Phase 3 adds a FUSE/passthrough mount (Linux FUSE,
+  Windows ProjFS/Cloud Files, Android DocumentsProvider) that resolves `vfs_node` -> manifest ->
+  local cached chunks, fetches missing chunks on read (streaming range reads in chunk-size blocks),
+  and on write stages a new content hash and commits a `vfs_node` revision plus chunks on close;
+  materialize-on-read + commit-on-write is the phase-1 fallback for tools with no FUSE.
+- **POSIX fidelity.** File read/write, truncate, rename (atomic within a directory via `path_id`
+  reparent + revision), unlink/tombstone, mkdir, stat, readdir, open/close/flush, advisory flock
+  and mmap of a materialized file are guaranteed. Hardlinks are refused with EXDEV/ENOTSUP in
+  phase 3 (a `vfs_node` is one path; a hardlink alias is a follow-up); symlinks are stored as a
+  node kind with the target string and only resolved inside the namespace; case is preserved and
+  case-sensitive in the namespace (a case-insensitive mount view refuses colliding names); the
+  executable bit and mtime are carried in `mode`/`mtime_ms`; xattrs are not stored in phase 1-3 and
+  return ENOTSUP (a namespaced xattr table is a follow-up).
+- **Conflict policy.** Content is CAS: a commit carries `parent_revision` and `content_hash`; a
+  commit whose `parent_revision` is stale but whose `content_hash` equals the current node's hash
+  is a no-op; a stale revision with a different hash creates an explicit conflict copy named
+  `<name> (conflict <machine> <mtime>)` and leaves both nodes, reporting the conflict. Never a
+  silent last-write-wins on content. Metadata-only changes (chmod/mtime/rename) replay LWW per HLC
+  like other synced rows.
+- **Offline/leaf.** The phone records into a local outbox/pinned folder (`local_only` +
+  `pending_commit`), keeps recent/pinned/recently-played chunk caches, and syncs chunks when on
+  mains/Wi-Fi (deferred maintenance/compaction on idle-mains/charging, decision 17). With hub and
+  archive unreachable the outbox and pinned/recent files stay readable; deeper reads return a
+  clear offline error and remain queued.
+- **Access control.** Every `vfs_node` carries the House owner/mode and its app/collection marks;
+  keys stay per-device wrapped (`EnvelopeWrap`) and per-collection; a shunned device (decision 21)
+  loses its chunk/envelope access and its outbox commits are refused until cleared. The existing
+  private/sealed visibility rules apply to namespace listing and retrieval.
+- **Performance.** Chunk target 1 MiB (min 256 KiB, max 4 MiB; average from the CDC gear-hash
+  boundary), so a 4 GiB video is ~4,096 chunks and a range read touches one or two chunks;
+  streaming reads prefetch the next 4 chunks. Cache budgets by device class: phone min(10% of
+  storage, 20 GiB) with the 10% recording floor; member 20% or 50 GiB; hub/archive keep all
+  chunks until pressure. Metadata list/search is a path-index scan (parent + name, mtime order)
+  plus the existing FTS/vector retrieval seam; listing a cold directory reads metadata only and
+  never fetches chunks. Hot media avoids re-download through the bounded LRU cache keyed by chunk
+  id (recent+pinned pinned into the cache).
+- **Migration.** Import existing per-machine photos/videos/archive trees by content hash: a scanner
+  walks `archive_dir` locations and the file location settings, chunks each file with the same
+  chunker, stores chunks (dedupe with existing chunks), and creates `vfs_node`s under
+  `/archive/<location>/...` or the existing path view. Local mirrors (the current folders) stay as
+  caches until phase-3 projection, so a VFS outage never stops the House; `archive_dir` holders opt
+  in per machine. `Domain/Archive.pm`'s transfer jobs become chunk puts through the hub and
+  `Domain/File.pm::archive_file_path` becomes a VFS resolve; `Domain/Backup.pm` reads its snapshot
+  list through the same namespace.
+
+**Phases.** Phase 1 (design + prototype): this note, the native `vfs_node`/`vfs_chunk_ref` schema
+and a chunk-store prototype against a small media/archive tree with read-through cache and
+eviction, measuring storage saved (dedupe + compression) and the phone-space guarantee. Phase 2:
+pooled placement and sync integration (slice 8/10 primitives), `archive_dir` providers and the
+phone leaf/pinning/outbox policy. Phase 3: FUSE/projection adapter and one app path (photo/video
+gallery) on VFS, then Backup/IDE files. Post-cutover to the jawnql default engine.
+
+**Open questions left for phase-1 measurement.** FUSE vs materialize-on-read cost on the phone and
+laptop; chunk size sweep (256 KiB/1 MiB/4 MiB) on real video; whether xattr/hardlink needs a shape
+before phase 3; per-collection compression enablement after measuring real media; Windows
+ProjFS/Android DocumentsProvider packaging.
 
 ### SQLite comparison scorecard
 
@@ -2034,6 +2143,14 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   the roster/service slice; this child does not edit `Sync.pm`, the
   service or Rust crates. Tests: `t/jawnql-hybrid-roles.t` (29 assertions)
   plus the claimed House2/Tunnel/Loader gate.
+  **Pooled virtual filesystem design (2026-12-31, job 00001082, Elara).** Design/plan increment
+  only: decision 25 and the "Pooled virtual filesystem (decision 25, job 00001082)" section in this
+  doc, with the `docs/AGENTS-facts.md` summary paragraph, settle the namespace, metadata schema
+  (`vfs_node`/`vfs_chunk_ref`), slice-8 chunk-store reuse, pooled placement and leaf eviction,
+  read-through FUSE/projection, cold media conservation, conflict policy, offline/leaf, access
+  control, performance budgets and migration, and name the three phases (prototype -> placement/sync
+  -> FUSE/projection). `lib/JawnOS/Domain/Archive.pm`, `Domain/File.pm` and `Domain/Backup.pm` are
+  unchanged; the prototype and schema land in phase 1. Pinned by `t/jawnql-vfs.t`.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);
