@@ -76,7 +76,9 @@ Read this when a change is visible in the WebUI.
   Charm zoom reflow rule keeps the conversation rows `flex:0 0 auto` so a zoomed thread pill
   never shrinks its words out the bottom; `scripts/charm_gate.pl` blocks new pixel `line-height`
   values and fixed-height text controls, and `docs/ferwerda-charm-roadmap.md` states it (pinned
-  by `t/2371-zoom-reflow-charm.t`). Pinned by `t/2248-person-messages.t`.
+  by `t/2371-zoom-reflow-charm.t`). The IDE overlays inset to `--taskbar_top_h` /
+  `--taskbar_bottom_h` so the taskbar stays uncovered (Ferwerda charm taskbar rule, stated in
+  `docs/ferwerda-charm-roadmap.md`). Pinned by `t/2248-person-messages.t`.
 - Log in with a ticket URL: `https://127.0.0.1:3000/box_office/<uuid>?s=<token>`. The live token is in
   `.shots/ticket.txt` (gitignored, a real credential).
 - It mints the `president` session cookie and redirects to

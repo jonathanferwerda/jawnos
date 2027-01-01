@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8591 - docs(web): AGENTS-web names the taskbar-clear inset rule for the IDE modals
 - v0.1.8590 - jawnql: first-class byte-text Value::RawText for non-UTF-8 TEXT (job 00001272)
 - v0.1.8589 - fix(ide): modals stay clear of the taskbar (Ferwerda charm rule)
 - v0.1.8588 - feat(j-kernel): hot reload H4 - privileged services reconnect, one-command --apply trigger and Process Monitor kernel status
