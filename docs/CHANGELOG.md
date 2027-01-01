@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8443 - A11 seam: capability/degradation report from the real jawn-web build + rollback verification (job 00000315 partial)
 - v0.1.8442 - VFS phase-2 review fixes: outbox error retention, conflict leaf state, hub revision tracking, outbox limit, conflict collision (job 00001147)
 - jawnql slice 8b: service write IR (insert/update/delete) + live ColdEnablement for power_bucket
 - v0.1.8440 - jawn-web Music-open timers: slow the paused display tick and native geometry poll; centre-sample visible windows

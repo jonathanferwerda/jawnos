@@ -1316,6 +1316,7 @@ def probe_facts(host=None, requested="auto"):
     record = engine.probe_jawn_web(host=host)
     status = engine.js_runtime_status(
         record.get("jsBackends") or ["none"], requested)
+    caps = engine.declared_capabilities("jawn-web", record)
     return {
         "engine": "jawn-web",
         "host": record.get("path") or "",
@@ -1323,7 +1324,8 @@ def probe_facts(host=None, requested="auto"):
         "jsBackends": record.get("jsBackends") or ["none"],
         "runtime": status,
         "features": record.get("features") or [],
-        "capabilities": engine.declared_capabilities("jawn-web", record),
+        "capabilities": caps,
+        "degradation": engine.degradation_report(caps),
         "wayland": bool(os.environ.get("WAYLAND_DISPLAY")),
     }
 

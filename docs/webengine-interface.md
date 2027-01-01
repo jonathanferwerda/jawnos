@@ -347,6 +347,23 @@ and `threads` floor only where the staged host reports them (the RTC/capture
 floor stays false). `jawn_web_shell.probe_facts` reports the feature rows.
 Tests: `desktop/tests/test_jawn_web_runtime.py`, `t/2201-jawn-web-rebaseline.t`.
 
+**jawn-web capability/degradation report and rollback checks (2026-12-31, job 00000315):**
+`engine.degradation_report(caps)` turns the capability record into the
+section 4 rows (`display_capture` -> `hide_screen_source`, `bridge` ->
+`browser_mode`, `rtc` -> `refuse_calls_and_screening`, `service_workers`
+always `degraded: false`/`action: none`, missing `downloads`/`webauthn`/
+`profiles` -> `hide_<feature>_affordance`), and `jawn_web_shell.probe_facts`
+reports it under `degradation` from the real staged host record (a missing
+host lowers the host-affordance floor so bridge degrades to browser mode).
+`rollback_default(settings, "auto")` now resolves to `legacy_default_engine()`
+(never back to the flipped jawn-web), `flip_default` refuses a `NOT_READY`
+engine, and `engine_for_launch` falls back to the legacy chain for a
+`NOT_READY` saved or requested engine as well as an unavailable one. Tests:
+`desktop/tests/test_jawn_web_runtime.py` (`test_degradation_report_follows_section4_rules`,
+`test_probe_facts_reports_capabilities_and_degradation_from_the_host`,
+`test_rollback_path_not_ready_gate_and_legacy_fallback`) and
+`t/2213-jawn-web-a11-default-flip.t`.
+
 **WebSocket page sockets and host override (2026-12-28):** the adapter rewrites
 every page socket URL global (`ws_url`, `mail_ws_url`, `paperboy_url`), not only
 the Manager's `ws_url`, through `/__jawn_ws/` — a Mailbox or paperboy socket

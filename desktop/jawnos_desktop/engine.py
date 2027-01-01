@@ -247,6 +247,8 @@ def flip_default(settings, engine_name=FLIPPED_DEFAULT, available_only=False):
     name = normalize(engine_name)
     if name not in ENGINES or name == "auto":
         raise ValueError("unknown engine %r" % engine_name)
+    if not_ready(name):
+        raise ValueError("%s is %s" % (name, NOT_READY_MESSAGE))
     if available_only:
         ok, reason = available(name)
         if not ok:
@@ -257,10 +259,14 @@ def flip_default(settings, engine_name=FLIPPED_DEFAULT, available_only=False):
 
 
 def rollback_default(settings, previous="qt"):
-    """Undo the flip: save the legacy engine (qt by default) in the settings."""
+    """Undo the flip: save the legacy engine (qt by default) in the settings.
+
+    Rolling back to ``auto`` resolves to the legacy chain, never through
+    ``default_engine()`` back to the flipped jawn-web engine.
+    """
     name = normalize(previous or "qt")
-    if name in ("auto", ""):
-        name = default_engine()
+    if name == "auto":
+        name = legacy_default_engine()
     if name not in LEGACY_DEFAULT_CHAIN:
         raise ValueError("unknown rollback engine %r" % previous)
     out = dict(settings or {})
@@ -276,10 +282,12 @@ def engine_for_launch(settings, requested=""):
     """
     name = normalize(requested) if requested else "auto"
     if name != "auto":
-        return name
+        return legacy_default_engine() if not_ready(name) else name
     saved = normalize((settings or {}).get("engine"))
     if saved != "auto":
-        return saved if available(saved)[0] else legacy_default_engine()
+        if not_ready(saved) or not available(saved)[0]:
+            return legacy_default_engine()
+        return saved
     return default_engine()
 
 
@@ -480,6 +488,11 @@ def declared_capabilities(name, host_record=None):
         if host_record:
             # The staged host's own report raises the floor where the binary
             # says the feature is compiled in; an absent field stays False.
+            if not bool(host_record.get("host")):
+                # No staged host answered: drop the host-affordance floor too
+                # so the degradation report takes browser mode honestly.
+                for key in ("bridge", "downloads", "webauthn", "profiles"):
+                    floor[key] = False
             features = {row.get("feature"): row.get("available")
                         for row in (host_record.get("features") or [])}
             floor["console"] = bool(features.get("console", False))
@@ -496,6 +509,63 @@ def declared_capabilities(name, host_record=None):
         "serviceWorkers": True,
         "virtualScreen": False,
     }
+
+
+def degradation_report(caps):
+    """The section 4 degradation rules applied to a capability record.
+
+    Each row is ``{"feature", "capability", "degraded", "action", "reason"}``
+    (``service_workers`` also carries ``available``). A rule degrades only
+    when its capability is false; ``service_workers`` missing is reported as
+    not degraded because registration is already guarded and the app works
+    without the worker. Every row names the surface change from
+    ``docs/webengine-interface.md`` section 4, so the capability report a
+    real jawn-web build answers is also the degradation report.
+    """
+    record = dict(caps or {})
+
+    def flag(name):
+        return bool(record.get(name))
+
+    rows = []
+    for feature, key, action, reason in (
+        ("display_capture", "displayCapture", "hide_screen_source",
+         "no getDisplayMedia; jgSourceKinds omits the Screen source"),
+        ("bridge", "bridge", "browser_mode",
+         "no host bridge; the view loads as an ordinary page"),
+        ("rtc", "rtc", "refuse_calls_and_screening",
+         "no RTCPeerConnection; call and screening controls are refused "
+         "(the house offers the Qt sidecar)"),
+    ):
+        present = flag(key)
+        rows.append({
+            "feature": feature,
+            "capability": key,
+            "degraded": not present,
+            "action": "none" if present else action,
+            "reason": "" if present else reason,
+        })
+    workers = flag("serviceWorkers")
+    rows.append({
+        "feature": "service_workers",
+        "capability": "serviceWorkers",
+        "available": workers,
+        "degraded": False,
+        "action": "none",
+        "reason": "" if workers else (
+            "guarded registration; the app works without the worker"),
+    })
+    for feature in ("downloads", "webauthn", "profiles"):
+        present = flag(feature)
+        rows.append({
+            "feature": feature,
+            "capability": feature,
+            "degraded": not present,
+            "action": "none" if present else "hide_%s_affordance" % feature,
+            "reason": "" if present else (
+                "missing %s disables that host affordance only" % feature),
+        })
+    return rows
 
 
 # Asked of a loaded page for the probed answer; sets

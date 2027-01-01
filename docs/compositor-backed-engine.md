@@ -6964,6 +6964,12 @@ reset by a class change); full `cargo test -p jawn-web --lib` 862 passed.
   host loop on table/laptop/phone and the coordinator page retirement
   (job 00000124).
 
+### A11 seam capability/degradation report and rollback verification (2026-12-31 23:00 EST, job 00000315)
+
+- **Degradation report driven by the staged build:** `engine.degradation_report(caps)` turns a capability record into the `docs/webengine-interface.md` §4 rows (`{feature, capability, degraded, action, reason}`): no `displayCapture` -> `hide_screen_source`, no `bridge` -> `browser_mode`, no `rtc` -> `refuse_calls_and_screening`, `serviceWorkers` false stays `degraded: false` with `action: none` (guarded registration), and missing `downloads`/`webauthn`/`profiles` -> `hide_<feature>_affordance`. `jawn_web_shell.probe_facts` now returns the report under `degradation`, computed from the real `jawn-web --capabilities` host record through `declared_capabilities("jawn-web", record)`; a missing host drops the host-affordance floor (bridge/downloads/webauthn/profiles false) so its report reads browser mode honestly.
+- **Rollback path:** `rollback_default(settings, "auto")` resolves to `legacy_default_engine()` (qt then webkit) instead of `default_engine()`, which could resolve back to the flipped jawn-web; `flip_default` refuses a `NOT_READY` engine with ValueError; `engine_for_launch` falls back to `legacy_default_engine()` when a saved or explicit engine is in `NOT_READY` as well as when unavailable. Config rollback remains saving `engine = qt`/`webkit` (or `--engine qt`).
+- **Tests:** `desktop/tests/test_jawn_web_runtime.py` adds `test_degradation_report_follows_section4_rules`, `test_probe_facts_reports_capabilities_and_degradation_from_the_host` and `test_rollback_path_not_ready_gate_and_legacy_fallback` (19 tests OK); `t/2213-jawn-web-a11-default-flip.t` pins the symbols and cases. No per-machine measured rows or v1 cutover decision in this slice (owner/hardware gated).
+
 ### A8.2 Android multiprocess content process landed 2026-12-27 (job 00000321)
 
 `engine/crates/jawn-web-android/src/content_process.rs` adds `AndroidContentHost`:

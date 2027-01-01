@@ -22,9 +22,21 @@ my $compat_doc = read_file("$root/docs/engine-a-compatibility.md");
 for my $needle (
     'NOT_READY = ()', 'LEGACY_DEFAULT_CHAIN', 'FLIPPED_DEFAULT',
     'def default_engine', 'def flip_default', 'def rollback_default',
-    'def engine_for_launch', 'def legacy_fallback_order'
+    'def engine_for_launch', 'def legacy_fallback_order',
+    'def degradation_report', 'refuse_calls_and_screening',
+    'hide_screen_source', 'browser_mode'
 ) {
     like($engine_py, qr/\Q$needle\E/, "engine.py has $needle");
+}
+my $shell = read_file("$root/desktop/jawnos_desktop/jawn_web_shell.py");
+like($shell, qr/"degradation": engine\.degradation_report\(caps\)/,
+    'probe_facts reports the degradation rows from the real host record');
+for my $case (
+    'def test_degradation_report_follows_section4_rules',
+    'def test_probe_facts_reports_capabilities_and_degradation_from_the_host',
+    'def test_rollback_path_not_ready_gate_and_legacy_fallback'
+) {
+    like($test, qr/\Q$case\E/, "the runtime test covers $case");
 }
 like($launcher, qr/_engines\.default_engine\(\)/,
     'the launcher resolves the legacy default through engine.py');
@@ -34,6 +46,8 @@ like($test, qr/def test_default_flip_to_jawn_web_and_rollback/,
     'the runtime test covers the flip and rollback');
 like($engine_doc, qr/A11\.3 default flip/, 'the engine design doc records the flip');
 like($compat_doc, qr/A11\.3 default flip/, 'the compatibility doc records the flip');
+like($engine_doc, qr/A11 seam capability\/degradation report and rollback verification/,
+    'the engine design doc records the degradation report and rollback checks');
 
 my $python = (-x '/usr/bin/python3') ? '/usr/bin/python3' : 'python3';
 SKIP: {

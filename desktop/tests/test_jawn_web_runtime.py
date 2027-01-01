@@ -242,6 +242,111 @@ class JawnWebDesktopEngineEntryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             engine.rollback_default({}, "jawn-web")
 
+    def test_degradation_report_follows_section4_rules(self):
+        full = {
+            "rtc": True, "getUserMedia": True, "displayCapture": True,
+            "bridge": True, "serviceWorkers": True, "downloads": True,
+            "webauthn": True, "profiles": True,
+        }
+        rows = {row["feature"]: row for row in engine.degradation_report(full)}
+        for feature in ("display_capture", "bridge", "rtc",
+                        "service_workers", "downloads", "webauthn",
+                        "profiles"):
+            self.assertFalse(rows[feature]["degraded"], feature)
+            self.assertEqual(rows[feature]["action"], "none", feature)
+
+        floor = engine.declared_capabilities("jawn-web")
+        rows = {row["feature"]: row for row in engine.degradation_report(floor)}
+        self.assertEqual(rows["display_capture"]["action"],
+                         "hide_screen_source")
+        self.assertEqual(rows["rtc"]["action"],
+                         "refuse_calls_and_screening")
+        self.assertFalse(rows["bridge"]["degraded"])
+        self.assertFalse(rows["service_workers"]["degraded"])
+        self.assertFalse(rows["service_workers"]["available"])
+        self.assertEqual(rows["downloads"]["action"], "none")
+        self.assertFalse(rows["webauthn"]["degraded"])
+        self.assertFalse(rows["profiles"]["degraded"])
+
+        degraded = engine.degradation_report({
+            "rtc": True, "displayCapture": True, "bridge": False,
+            "serviceWorkers": False, "downloads": False,
+            "webauthn": False, "profiles": False,
+        })
+        rows = {row["feature"]: row for row in degraded}
+        self.assertEqual(rows["bridge"]["action"], "browser_mode")
+        self.assertTrue(rows["downloads"]["degraded"])
+        self.assertEqual(rows["webauthn"]["action"],
+                         "hide_webauthn_affordance")
+        self.assertEqual(rows["profiles"]["action"],
+                         "hide_profiles_affordance")
+
+    def test_probe_facts_reports_capabilities_and_degradation_from_the_host(self):
+        from jawnos_desktop import jawn_web_shell
+        tmp = tempfile.mkdtemp()
+        try:
+            host = os.path.join(tmp, "jawn-web")
+            with open(host, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\nprintf '%s\\n' "
+                         "'{\"jsBackends\":[\"none\",\"jawnjs\"],"
+                         "\"auto\":\"jawnjs\",\"console\":true,"
+                         "\"capabilities\":[\"threads\"]}'\n")
+            os.chmod(host, 0o755)
+            facts = jawn_web_shell.probe_facts(host, "auto")
+            self.assertTrue(facts["available"])
+            self.assertEqual(facts["runtime"]["selected"], "jawnjs")
+            self.assertTrue(facts["capabilities"]["console"])
+            self.assertTrue(facts["capabilities"]["threads"])
+            features = {row["feature"]: row for row in facts["features"]}
+            self.assertTrue(features["threads"]["available"])
+            rows = {row["feature"]: row for row in facts["degradation"]}
+            self.assertEqual(rows["display_capture"]["action"],
+                             "hide_screen_source")
+            self.assertEqual(rows["rtc"]["action"],
+                             "refuse_calls_and_screening")
+            self.assertFalse(rows["bridge"]["degraded"])
+
+            missing = jawn_web_shell.probe_facts(
+                os.path.join(tmp, "absent"), "auto")
+            self.assertFalse(missing["available"])
+            mrows = {row["feature"]: row for row in missing["degradation"]}
+            self.assertTrue(mrows["bridge"]["degraded"])
+            self.assertEqual(mrows["bridge"]["action"], "browser_mode")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_rollback_path_not_ready_gate_and_legacy_fallback(self):
+        flipped = engine.flip_default({})
+        self.assertEqual(flipped["engine"], "jawn-web")
+        self.assertIn(engine.rollback_default(flipped, "auto")["engine"],
+                      engine.LEGACY_DEFAULT_CHAIN)
+        self.assertEqual(engine.rollback_default(flipped, "webkit")["engine"],
+                         "webkit")
+        with mock.patch.object(engine, "NOT_READY", ("jawn-web",)):
+            self.assertTrue(engine.not_ready("jawn-web"))
+            self.assertEqual(engine.revert_engine("jawn-web", "qt"), "qt")
+            self.assertEqual(engine.revert_engine("jawn-web", "webkit"),
+                             "webkit")
+            with self.assertRaises(ValueError):
+                engine.flip_default({}, "jawn-web")
+            with self.assertRaises(ValueError):
+                engine.flip_default({}, "jawn-web", available_only=True)
+            self.assertEqual(engine.engine_for_launch(flipped),
+                             engine.legacy_default_engine())
+            self.assertEqual(engine.engine_for_launch({}, "jawn-web"),
+                             engine.legacy_default_engine())
+        old = os.environ.get("JAWNOS_JAWN_WEB")
+        try:
+            os.environ["JAWNOS_JAWN_WEB"] = os.path.join(
+                tempfile.gettempdir(), "absent-jawn-web-host")
+            self.assertEqual(engine.engine_for_launch(flipped),
+                             engine.legacy_default_engine())
+        finally:
+            if old is None:
+                os.environ.pop("JAWNOS_JAWN_WEB", None)
+            else:
+                os.environ["JAWNOS_JAWN_WEB"] = old
+
     def test_launcher_accepts_jawn_web_and_auto_stays_qt_or_webkit(self):
         launcher = os.path.join(
             os.path.dirname(__file__), "..", "jawnos-desktop")
