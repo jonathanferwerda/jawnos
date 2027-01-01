@@ -2215,6 +2215,8 @@ Phase 2 umbrella 00001083 (post-cutover): 8b/11/13 as above; open members on the
 
 **Status update (2027-01-01, job 00001120):** the slice table and Verdict above are the 2026-12-31 audit and stay as history. All slices under root 00000698 are now complete: 0, 0b, 0d, 1, 2, 3, 4, 5, 6, 6b, 7, 8, 9, 10, 12 and 13 are done (slice 5 on 00001103 search budget + 00001109 verification, gap 00001112 tracked; slice 9 on 00001098 + 00001104, direct SQLite 143 -> 36; slice 10 on the default flip 00001105, lazy SQLite handle + Perl schema seed 00001111, cutover closed v0.1.8412 with the SQLite modules/CLI kept by design as the rollback/test engine and maintenance VACUUM; slice 13 on 00001099 + 00001102). Phase 2 is complete on 13, 11 (00001116 verification + 00001101 search fix; follow-up 00001119 tracked) and 00001082 (pooled VFS design, v0.1.8415; implementation phases follow) and open only on 00000714 (8b cold columnar live enablement), 00001112 (slice 5 SQL FTS surface), 00001119 (leaf retrieval memory budget) and 00001004 (Eastman Standard Time backlog); 00001113 landed v0.1.8414 (packed retrieval_index import, 38 MB db). Root acceptance is met on what ships: live dual-read 10/10 typed-row match, rollback drill `data_intact`, the default engine prefers jawnql when a `run_ir` backend or `JAWNOS_JAWNQL_SOCKET` is configured and connects, and the scorecard budgets 00001103 (FTS search 0.05-0.11x), 00001101 (retrieval latency 0.189/0.036x) and 00001100 (durable import) are green.
 
+**Phase 2 umbrella closeout (2027-01-01, job 00001083):** supersedes the phase-2 open list in the 2027-01-01 status update above: members 00000714 (8b cold columnar live: `power_bucket` + `window_events`), 00000716 (slice 11 native retrieval: hybrid body, import, lazy load, latency/memory rows), 00000723 (slice 13 native jawncode: golden parity, service wiring, one-call lookup 412 µs) and 00001082 (pooled VFS design + phases 1-3: VfsClient seam, FUSE session ring + live laptop measurement, synced xattrs, Backup/IDE app paths) are all done and verified on origin/working; the sole open member 00001004 (Eastman Standard Time calendar) stays a deferred backlog idea ("not to build yet"). Root 00000698 is done (cutover v0.1.8412) and the SQLite runtime entries stay by design as the rollback/test engine (docs/install.md "SQLite runtime dependencies kept by design (slice 10)", t/jawnql-runtime-deps.t). The umbrella job 00001083 is completed.
+
 ## Risks and guards
 
 - **SQLite semantics drift** (dynamic typing/affinity, `CAST`, `LIKE`/`GLOB`, NULL ordering,
@@ -2711,6 +2713,31 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   seams, `t/jawnql-vfs-migration-seams.t`); default `cargo test -p jawnql-chunk` 41 passed
   (dependency-free) and `--features fuse` 45 passed. No gap jobs filed; job 00001183 and
   parent 00001170 are completed.
+  **jawnql phase 2 umbrella closeout (2027-01-01, job 00001083, Worf).**
+  Every substantive member of the phase-2 umbrella is verified landed and closed on
+  origin/working: 00000714 slice 8b cold columnar (00000884 measurement, live enablement
+  00001136 PowerLog typed writer, 00001140 service write IR + `ColdEnablement::live`,
+  00001164 `window_events` live — docs/jawnql-scorecard.md rows "Live enablement increment
+  (2026-12-31, job 00000714)", "PowerLog typed-writer hook (job 00001136)", "jawnql-service
+  write IR + live ColdEnablement increment (job 00001140)", "window_events live enablement
+  (2027-01-01, job 00001164)"); 00000716 slice 11 native Guide/voice retrieval (00001030
+  hybrid retrieval body + socket bridge, 00001035 import, 00001096 latency/memory row,
+  00001100/00001101 fixes, 00001113 packed import, 00001119 leaf budget, 00001133 lazy
+  load, 00001116 verification — scorecard "Slice 11" rows and docs/memory-index.md);
+  00000723 slice 13 native jawncode (00000786 golden parity, 00000834 lookup cache,
+  00000993 service wiring, 00001028/00001037/00001041/00001085 call sites and wire ops,
+  00001099 closeout + 412 µs/lookup row, 00001102 leaf/hub split — scorecard "Slice 13"
+  rows, docs/jawncode.md); 00001082 pooled VFS design + phases 1-3 (00001132/00001134/
+  00001137/00001141 measurements, 00001139/00001142/00001144 designs, 00001143
+  verification, 00001148/00001149/00001151/00001170/00001183 implementations — the
+  phase-3 closeout is the slice-log entry above). Member 00001004 (Eastman Standard Time
+  calendar) stays open as the sole deferred backlog member — its job body says "not to
+  build yet", so it is not built and remains a backlog idea on the board. Root 00000698 is
+  done (cutover v0.1.8412); its SQLite runtime entries are kept by design as the
+  documented rollback/test engine and maintenance VACUUM path (docs/install.md "SQLite
+  runtime dependencies kept by design (slice 10)", pinned by t/jawnql-runtime-deps.t,
+  docs/jawnql.md "Slice 10 cutover closeout"), so the umbrella's Done clause holds in the
+  recorded cutover sense. Umbrella job 00001083 is completed with this closeout.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);

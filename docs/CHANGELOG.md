@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8542 - jawnql: phase 2 umbrella closeout — cold columnar, retrieval, jawncode and pooled VFS members verified
 - v0.1.8541 - feat(j-kernel): J parallel slice 5b - input event queue, keymap and pointer state (j-input)
 - v0.1.8540 - fix(j-kernel): harden j_kernel_vm.pl input validation and list-form exec
 - v0.1.8539 - v0.1.xxxx - J slice 2: QEMU boots from external seed/state images via fw_cfg (slice exit met)

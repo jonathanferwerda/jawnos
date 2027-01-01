@@ -339,4 +339,10 @@ like($doc, qr/Pooled virtual filesystem phase 3 closeout \(2027-01-01, job 00001
 like($facts, qr/Phase 3 closeout \(job 00001183\)/, 'the facts summary carries the closeout');
 like($roadmap, qr/VFS phase 3 closed 2027-01-01/, 'the roadmap records the VFS phase 3 closeout');
 
+# --- phase 2 umbrella closeout (job 00001083) -----------------------------------------
+like($doc, qr/jawnql phase 2 umbrella closeout \(2027-01-01, job 00001083, Worf\)/, 'the phase 2 umbrella closeout slice-log note is recorded');
+like($doc, qr/Phase 2 umbrella closeout \(2027-01-01, job 00001083\)/, 'the phase 2 umbrella status closeout is recorded');
+like($facts, qr/Phase 2 umbrella closeout \(job 00001083\)/, 'the facts summary carries the phase 2 closeout');
+like($roadmap, qr/phase 2 umbrella 00001083 closed 2027-01-01/, 'the roadmap records the phase 2 closeout');
+
 done_testing;
