@@ -1,6 +1,6 @@
 # J — the JawnOS kernel, the HAL and the boundary above it
 
-**Status:** planned — hypothetical design note, 2026-12-31; **slices 0–1 mechanisms built** (`kernel/`, `scripts/j_kernel.pl`, `t/2344-j-kernel-boot.t`, `t/2345-j-kernel-slice1.t`; slice 1's ring-3 user-program integration remains); **not this season**.
+**Status:** planned — hypothetical design note, 2026-12-31; **slices 0–1 mechanisms built** (`kernel/`, `scripts/j_kernel.pl`, `t/2344-j-kernel-boot.t`, `t/2345-j-kernel-slice1.t`; slice 1's ring-3 user-program integration remains); **not this season**. Cross-device process outsourcing and the Crew answer recorded 2027-01-01 (see **Cross-device processes and the Crew**); the remote-envelope slice is proposed, not seeded.
 **Name:** J — we know J means kernel. Crates and paths use the `j-*` prefix so J stays a display name, not a bare identifier.
 **Single home:** the kernel-mechanism/device-HAL boundary, the OS storage split (seed filesystem +
 JawnQL state store) and media routing below the apps.
@@ -224,6 +224,53 @@ Exit: `perl scripts/j_kernel_reload.pl --stage` builds the J kernel image, stage
 
 Exit: `cargo test -p j-handoff --offline` passes and `t/2357-j-handoff-block.t` passes.
 
+## Cross-device processes and the Crew
+
+<a id="cross-device"></a>
+
+J stays one kernel per device. The question raised on 2027-01-01 — could two machines
+share a kernel and outsource a process to another device in the house over the network —
+is answered with a **remote capability**, not a shared image and not live process
+migration. Each device keeps its own J kernel and its own scheduler; what crosses the
+network is a capability call to an endpoint on another device, discovered and placed by
+the Crew (`perl/crew.pl`).
+
+| Question | Decision |
+| --- | --- |
+| Shared kernel image / transparent single system image | **No.** Every device runs its own J kernel (a multikernel); address spaces, devices and scheduler stay local. |
+| Live process migration (moving a running address space, thread state, device handles, capability graph and clocks) | **Out of scope.** It is a multi-year research problem and conflicts with "kernel owns mechanism only". |
+| Kernel-level outsourcing | A **peer endpoint capability**: an ordinary J capability whose transport is the network instead of the local IPC endpoint. It is attenuated to the operations it names and authorised by the peer kernel's own capability check; no ambient authority and nothing named by a path or a command. |
+| Discovery, identity and placement | The **Crew** is the control plane: adverts say which peer can run the kind (cores, load, GPU/media, local models), the signed peer route bootstraps identity, and the fixed job-kind registry is the policy whitelist (a remote process kind is a registry entry, not a program). |
+| Data path | The request and response ride the J kernel/network capability endpoint; the Crew does not carry one HTTP job per call. |
+| First work | Coarse-grained services only — media encode/transcode, audio DSP, whisper/LLM inference, agent/batch/build workers, say.render. A far call is a service boundary, not a thread: 10–100 ms+ latency and partition failure are normal. Fine-grained syscalls or cross-device shared memory are not outsourced; they would wreck the Touch/Visible latency targets. |
+| Isolation and privacy | A remote worker holds only the capabilities delegated to it (no local device grants); a capture stays under the privacy filter and permissions; the kernel never inspects payloads. |
+| Limits | No shared address space or zero-copy without RDMA; partitions turn far processes into failing calls; the phone (SM-S721W) and ESP32/LoRa stay out; a remote endpoint is a service boundary. |
+
+Prerequisites: slice 1 (capability IPC and processes) and slice 4 (virtio-net plus a minimal
+stack behind a capability-gated socket/IPC endpoint). Once slice 4 lands, the mechanism is
+the host-testable `j-remote` envelope crate below.
+
+Slices:
+
+- **X1 Remote endpoint capability and Crew job envelope** — host-testable, no slice 1 dependency; proposed (job 00001221), pending the owner's choice of whether to seed it now.
+
+### Parallel slice — Remote endpoint capability and Crew job envelope (X1)
+
+**Estimate:** 1w
+
+**Status:** proposed — not built; job 00001221. A `kernel/crates/j-remote` no_std,
+allocation-free envelope crate carrying the kind id from a small fixed registry, the job
+id, an attenuated capability token/scope and a deadline; a signed-transport seam reusing
+the Crew peer signatorial identity; host tests for round trip, refusal of unknown kind,
+oversize, mismatched job id and an expired deadline, and an attenuated capability that
+cannot name more than it was granted. Slice 4 integrates the crate when networking lands.
+
+- **Envelope:** fixed header (magic/version, kind id, job id, capability token/scope, deadline, payload length) followed by the bounded payload; encode/decode over caller-owned buffers.
+- **Refusals:** unknown kind, oversize, bad magic/version, mismatched job id, expired deadline, capability scope wider than granted.
+- **Tests:** `t/2359-j-remote-envelope.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-remote` passes and `t/2359-j-remote-envelope.t` passes.
+
 ### Slice 0 — Boot skeleton in QEMU
 
 **Estimate:** 2w
@@ -388,6 +435,21 @@ DMA buffers, and is isolated from other devices; tests pass.
 
 Exit: the kernel boots to a user-space JawnOS service that listens on a network endpoint and
 answers a capability-scoped request; the suite passes.
+
+### Parallel slice — Minimal IPv4/UDP packet codec (4a)
+
+**Estimate:** 1w
+
+**Status:** proposed — job 00001219; ready now, no slice 1 dependency. A `kernel/crates/j-net`
+no_std, no-dependency, allocation-free Ethernet/IPv4/UDP packet codec over caller buffers:
+parse and build the headers, verify and compute the IPv4 and UDP checksums, refuse bad IHL,
+fragments, truncation and malformed UDP lengths. Slice 4 integrates the codec into the
+virtio-net driver service and minimal stack behind the capability-gated socket/IPC endpoint.
+
+- **Codec:** Ethernet (ethertype 0x0800), IPv4 (version/IHL, total length, protocol, src/dst, fragment refusal, header checksum) and UDP (ports, length, pseudo-header checksum) parse/build over caller buffers; bounded error enum; no allocation.
+- **Tests:** `t/2358-j-net-ipv4-udp.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-net` passes and `t/2358-j-net-ipv4-udp.t` passes.
 
 ### Slice 5 — Display, input and the compositor port
 
