@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-ffi/src/lib.rs engine/crates/jawnql-ffi/Cargo.toml engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs engine/crates/jawnql-service/src/jawncode_wire.rs engine/crates/jawnql-service/src/retrieval.rs engine/crates/jawnql-service/src/retrieval_wire.rs
+# tests-for: engine/crates/jawnql-service/ engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/peer.rs engine/crates/jawnql-ffi/src/lib.rs engine/crates/jawnql-ffi/Cargo.toml engine/crates/jawnql-service/src/jawncode.rs engine/crates/jawnql-service/src/jawncode_ir.rs engine/crates/jawnql-service/src/jawncode_wire.rs engine/crates/jawnql-service/src/retrieval.rs engine/crates/jawnql-service/src/retrieval_wire.rs engine/crates/jawnql-service/examples/retrieval_bench.rs
 # covers:    jawnql slice 6 part 1 (job 768, child of 706): length-prefixed
 #            binary framing with incremental decoding, per-process session
 #            tokens stored as hashes only, the ServiceHandler embedded-mode
@@ -319,6 +319,17 @@ like($ir_query, qr/fn unsupported_plan_nodes_and_bad_json_are_refused/, 'a crate
 like($embedded, qr/fn ir_query_executes_plans_over_memory_and_durable_rows/, 'a test drives IrQuery through both embedded handlers');
 like($embedded, qr/pub fn ir_rows\(/, 'both embedded handlers expose row scans');
 like($lib, qr/pub mod ir_query/, 'the ir_query module is wired');
+my $retrieval_bench = slurp("$root/engine/crates/jawnql-service/examples/retrieval_bench.rs");
+like($retrieval_bench, qr/use jawnql_service::retrieval::\{RetrievalSearchRequest, RetrievalStore\}/, 'the retrieval bench example loads the native service store');
+like($retrieval_bench, qr/VmHWM/, 'the retrieval bench records process peak RSS');
+like($retrieval_bench, qr/retrieval search/, 'the retrieval bench carries the representative queries');
+like($retrieval_bench, qr/percentile\(&samples, 0\.95\)/, 'the retrieval bench reports p50/p95');
+my $scorecard_budgets = slurp("$root/t/fixtures/jawnql-scorecard-budgets.json");
+like($scorecard_budgets, qr/"retrieval": \{/, 'the scorecard budgets fixture carries the retrieval measurement section');
+like($scorecard_budgets, qr/"latency_cell": "not added: full-corpus native search regresses/, 'the retrieval latency budget cell records the honest non-parity note');
+like($scorecard_budgets, qr/"memory_desktop": "pass: 221\.2 MB VmHWM <= 256 MB"/, 'the retrieval desktop memory cell records the measurement');
+like($scorecard_budgets, qr/"memory_leaf": "not met: 221\.2 MB > 96 MB"/, 'the retrieval leaf memory cell records the measurement');
+like($scorecard_budgets, qr/TXN_BATCH_TOO_LARGE at row 12/, 'the retrieval durable import limit is recorded');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

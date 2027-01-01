@@ -845,6 +845,27 @@ jawnql-service hybrid BM25 + quantized retrieval latency/memory cell and the
 code/semantic hybrid timings stay pending with the service retrieval body.
 No gate regression; job 00000716 stays open.
 
+**Slice 11 native retrieval latency/memory measurement (2026-12-31, job 00001096).**
+Added the additive `engine/crates/jawnql-service/examples/retrieval_bench.rs`
+benchmark (10 representative queries across memory/code/semantic, first pass
+discarded, p50/p95 plus process VmHWM/VmRSS) and measured the native store on
+the derived-index fixture (64,618 rows: memory 237 + code 63,953 + semantic 428,
+30.4 MB JSONL) and its memory+semantic subset (665 rows). Full corpus: load
+2,828.9 ms, 221.2 MB peak RSS, p50 265.6 ms / p95 5,365.8 ms (memory filter
+383.6 / 6,183.8 ms, code 295.7 / 4,095.2 ms, semantic 117.2 / 2,701.8 ms);
+subset 12.9 ms, 4.7 MB, p50 0.009 ms / p95 0.076 ms. End-to-end over a real
+`jawnqld` (`Opcode::Retrieval`, 10 memory rows): daemon 4.3 MB, p50 0.046 ms /
+p95 0.084 ms. The durable import stops at 12 rows (`TXN_BATCH_TOO_LARGE`, page
+8,148 bytes) because each `retrieval_index` Put rewrites the whole manifest;
+the full-corpus search excerpting every candidate and post-filtering by index
+puts p50/p95 above the recorded SQLite memory baseline (30.7 / 268.6 ms), so no
+latency budget cell is added and two follow-up jobs cover the import manifest
+and search hot path. The retrieval latency/memory scorecard row is recorded in
+`docs/jawnql-scorecard.md` and `t/fixtures/jawnql-scorecard-budgets.json`
+(`retrieval`); memory is 221.2 MB (under desktop 256 MB, over leaf 96 MB). This
+records the slice 11 scorecard item; the parent 00000716 keeps the standalone
+index DB migration/change-feed items open.
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the

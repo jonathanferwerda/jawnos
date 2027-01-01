@@ -43,6 +43,57 @@
       "leaf": 16
     }
   },
+  "retrieval": {
+    "measured_on": "2026-12-31",
+    "job": "00001096",
+    "method": "cargo run --release -p jawnql-service --example retrieval_bench -- PATH.jsonl 10 3; 10 representative queries x 3 passes (first discarded, 20 scored); text-only (no query vector)",
+    "corpus": {
+      "source": "scripts/jawnql_import_retrieval.pl --root ~/jawnos --write (derived local memory/code/semantic indexes)",
+      "rows": { "memory": 237, "code": 63953, "semantic": 428, "total": 64618 },
+      "jsonl_bytes": 30457302
+    },
+    "in_process_full_corpus": {
+      "docs": 64618,
+      "load_ms": 2828.9,
+      "vmhwm_mb": 221.2,
+      "vmrss_mb": 221.2,
+      "overall": { "scored": 20, "errors": 0, "hits": 172, "p50_ms": 265.634, "p95_ms": 5365.809 },
+      "memory_filter": { "p50_ms": 383.557, "p95_ms": 6183.821 },
+      "code_filter": { "p50_ms": 295.696, "p95_ms": 4095.206 },
+      "semantic_filter": { "p50_ms": 117.201, "p95_ms": 2701.782 }
+    },
+    "in_process_memory_semantic_subset": {
+      "docs": 665,
+      "load_ms": 12.9,
+      "vmhwm_mb": 4.7,
+      "p50_ms": 0.009,
+      "p95_ms": 0.076
+    },
+    "daemon_e2e_opcode_retrieval": {
+      "docs": 10,
+      "daemon_rss_mb": 4.3,
+      "daemon_hwm_mb": 4.3,
+      "scored": 20,
+      "errors": 0,
+      "hits": 4,
+      "p50_ms": 0.046,
+      "p95_ms": 0.084,
+      "durable_import_limit": "TXN_BATCH_TOO_LARGE at row 12 (7,611 bytes of row JSONL; transaction needs 8,462 bytes, page holds 8,148)"
+    },
+    "sqlite_baseline": {
+      "memory_local_p50_ms": 30.7,
+      "memory_local_p95_ms": 268.6,
+      "memory_retrieve_p50_ms": 32.9,
+      "memory_retrieve_p95_ms": 152.3,
+      "code_local": "pending",
+      "semantic_local": "pending"
+    },
+    "budget": {
+      "latency_cell": "not added: full-corpus native search regresses vs the recorded SQLite memory baseline (p50 265.6 ms / p95 5,365.8 ms vs 30.7 / 268.6 ms)",
+      "memory_desktop": "pass: 221.2 MB VmHWM <= 256 MB",
+      "memory_leaf": "not met: 221.2 MB > 96 MB"
+    }
+  },
   "baseline_sqlite": {
     "measured_on": "2026-12-29",
     "sqlite_version": "3.46.1",

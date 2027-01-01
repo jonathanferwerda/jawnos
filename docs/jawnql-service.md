@@ -297,6 +297,14 @@ These bodies are after the auth prefix.
   the hit items, which the seam builder normalises and `memory_index_retrieve`
   re-reads live; pinned end to end against a fake jawnqld socket in
   `t/2295-jawnql-retrieval-seam.t`.
+  The retrieval latency/memory measurement (job 00001096) uses the additive
+  `engine/crates/jawnql-service/examples/retrieval_bench.rs` runner over the
+  imported derived corpus; the durable import currently stops after ~12 rows
+  because each `retrieval_index` `Commit` `Put` rewrites the entire
+  `retrieval_index_meta` manifest in one transaction (`TXN_BATCH_TOO_LARGE`
+  when the manifest exceeds the 8,148-byte page), and a full-corpus search
+  excerpts every candidate before the post-ranked `index` filter (follow-ups
+  filed from job 00001096).
 - **IrQuery (`IrQuery` opcode):** `[u16 version=1][u32 plan_len][plan]`
   canonical-JSON logical IR plan (the `DBD::JawnQL::Backend::run_ir` shape).
   The service decodes scan/filter/project/order/limit/aggregate plans into
