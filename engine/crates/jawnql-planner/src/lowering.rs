@@ -629,8 +629,8 @@ fn lower_expr_ctx(
             op,
             negated,
         } => {
-            if escape.is_some() {
-                return Err(unsupported("LIKE ESCAPE"));
+            if escape.is_some() && !matches!(op, jawnql_sql_parser::LikeOp::Like) {
+                return Err(unsupported("ESCAPE on a non-LIKE operator"));
             }
             let op = match op {
                 jawnql_sql_parser::LikeOp::Like => BinOp::Like,
@@ -663,6 +663,28 @@ fn lower_expr_ctx(
                     });
                 }
             };
+            if let Some(escape_expr) = escape {
+                // SQLite: `x LIKE p ESCAPE e` is the `like(p, x, e)` function
+                // (job 00001283); the escape char quotes the next pattern char
+                // literally and a NULL escape yields NULL.
+                let comparison = Expr::Function {
+                    name: "like".to_string(),
+                    args: vec![
+                        lower_expr_ctx(pattern, sources, joined)?,
+                        lower_expr_ctx(expr, sources, joined)?,
+                        lower_expr_ctx(escape_expr, sources, joined)?,
+                    ],
+                    distinct: false,
+                };
+                return if *negated {
+                    Ok(Expr::Unary {
+                        op: UnOp::Not,
+                        expr: Box::new(comparison),
+                    })
+                } else {
+                    Ok(comparison)
+                };
+            }
             let comparison = Expr::Binary {
                 op,
                 left: Box::new(lower_expr_ctx(expr, sources, joined)?),
@@ -862,9 +884,17 @@ fn lower_expr_ctx(
                 // BINARY is SQLite's default comparison and the executor
                 // compares bytewise, so the clause is a no-op on the typed IR.
                 Ok(inner)
+            } else if collation.eq_ignore_ascii_case("NOCASE") {
+                // NOCASE (job 00001283) is carried to the executor, which folds
+                // text ASCII case-insensitively for the enclosing comparison or
+                // ORDER BY key.
+                Ok(Expr::Collate {
+                    expr: Box::new(inner),
+                    collation: "NOCASE".to_string(),
+                })
             } else {
                 Err(unsupported(format!(
-                    "COLLATE {collation} (only BINARY matches executor comparison)"
+                    "COLLATE {collation} (only BINARY and NOCASE match executor comparison)"
                 )))
             }
         }
@@ -1023,6 +1053,7 @@ fn contains_aggregate(expr: &Expr) -> bool {
             otherwise,
         } => contains_aggregate(when) || contains_aggregate(then) || contains_aggregate(otherwise),
         Expr::Cast { expr, .. } => contains_aggregate(expr),
+        Expr::Collate { expr, .. } => contains_aggregate(expr),
         Expr::Function { args, .. } => args.iter().any(contains_aggregate),
         Expr::PathExtract { doc, .. } => contains_aggregate(doc),
         Expr::InSubquery { expr, .. } => contains_aggregate(expr),
@@ -1054,6 +1085,7 @@ fn collect_aggregates(expr: &Expr, out: &mut Vec<Expr>) {
             collect_aggregates(otherwise, out);
         }
         Expr::Cast { expr, .. } => collect_aggregates(expr, out),
+        Expr::Collate { expr, .. } => collect_aggregates(expr, out),
         Expr::Function { args, .. } => {
             for arg in args {
                 collect_aggregates(arg, out);
@@ -1994,8 +2026,34 @@ mod tests {
             };
             assert_eq!(columns, vec![Expr::Column("a".to_string())]);
         }
+        // COLLATE NOCASE is carried to the executor (job 00001283).
+        if let Ok(statement) = parse_statement("select count(*) from people where name = 'testing' collate nocase") {
+            let plan = lower_statement(&statement).unwrap();
+            let debug = format!("{plan:?}");
+            assert!(debug.contains("Collate"), "{debug}");
+            assert!(debug.contains("NOCASE"), "{debug}");
+        }
+        // LIKE ... ESCAPE lowers to SQLite's like(pattern, string, escape).
+        if let Ok(statement) = parse_statement(
+            "select setting from settings where setting like 'workspace\\_desk\\_%' escape '\\'",
+        ) {
+            let plan = lower_statement(&statement).unwrap();
+            let Plan::Project { input, .. } = plan else {
+                panic!("expected Project, got {plan:?}");
+            };
+            let Plan::Filter { predicate, .. } = *input else {
+                panic!("expected Filter, got {input:?}");
+            };
+            match predicate {
+                Expr::Function { name, args, .. } => {
+                    assert_eq!(name, "like");
+                    assert_eq!(args.len(), 3, "like(pattern, string, escape)");
+                }
+                other => panic!("expected the like() function, got {other:?}"),
+            }
+        }
         let cases = [
-            ("select a collate nocase from items", "COLLATE NOCASE"),
+            ("select a collate rtrim from items", "COLLATE RTRIM"),
             ("select (a, b) from items", "row value expression"),
             (
                 "select a from items where (a, b) < (1, 2)",

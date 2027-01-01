@@ -516,3 +516,44 @@ SELECT o.id AS id, o.k AS k FROM probe_outer o WHERE NOT EXISTS (SELECT 1 FROM p
 -- @case correlated_in_subquery
 -- @feature select,subquery,in_list
 SELECT o.id AS id, o.k AS k FROM probe_outer o WHERE o.k IN (SELECT i.k FROM probe_inner i WHERE i.n > o.v) ORDER BY o.id;
+
+-- ---- round-4: LIKE ESCAPE and COLLATE NOCASE (job 00001283) ----------------
+--
+-- Shapes the round-4 sweep found refused at lowering. The oracle pins
+-- SQLite 3.46.1's exact answers: an escape char quotes the next pattern char
+-- (and a trailing escape char never matches), a NULL escape yields NULL, and
+-- NOCASE folds ASCII letters only while the column's TEXT affinity still
+-- applies before the collation.
+
+-- @case like_escape_query
+-- @feature like,like_escape
+SELECT 'a%c' LIKE 'a!%c' ESCAPE '!' AS escaped_percent,
+       'abc' LIKE 'a!%c' ESCAPE '!' AS escaped_percent_miss,
+       'a_c' LIKE 'a!_c' ESCAPE '!' AS escaped_underscore,
+       'a!c' LIKE 'a!!c' ESCAPE '!' AS escaped_escape,
+       'abc' LIKE 'abc!' ESCAPE '!' AS trailing_escape,
+       'abc' NOT LIKE 'a!%c' ESCAPE '!' AS negated_miss,
+       'a%c' LIKE 'a%c' AS plain_percent,
+       'a%c' LIKE 'a!%c' ESCAPE NULL AS null_escape;
+
+-- @case collate_nocase_query
+-- @feature select
+SELECT 'ABC' = 'abc' COLLATE NOCASE AS eq_nocase,
+       'abc' COLLATE NOCASE = 'ABC' AS eq_nocase_left,
+       'ab' < 'AB' COLLATE NOCASE AS lt_nocase,
+       'abc' = 'abc' COLLATE NOCASE AS plain_eq,
+       'ABC' = 'abc' AS binary_eq;
+
+-- @case collate_nocase_order_query
+-- @feature select,order_by
+SELECT name FROM (SELECT 'b' AS name UNION ALL SELECT 'A' AS name UNION ALL SELECT 'a' AS name) t ORDER BY name COLLATE NOCASE, name;
+
+CREATE TABLE probe_collate (id INTEGER PRIMARY KEY, s TEXT);
+-- @feature insert
+INSERT INTO probe_collate (id, s) VALUES (1, '5'), (2, '5X'), (3, 'abc');
+
+-- @case collate_nocase_affinity_query
+-- @feature select,cast
+SELECT sum(CASE WHEN s COLLATE NOCASE = 5 THEN 1 ELSE 0 END) AS affinity_match,
+       sum(CASE WHEN s COLLATE NOCASE = '5x' THEN 1 ELSE 0 END) AS nocase_match
+FROM probe_collate;

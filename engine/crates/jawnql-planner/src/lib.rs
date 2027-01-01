@@ -146,6 +146,13 @@ pub enum Expr {
         expr: Box<Expr>,
         type_name: String,
     },
+    /// `expr COLLATE name` (job 00001283). BINARY stays implicit; NOCASE is
+    /// kept so the executor folds text ASCII case-insensitively for the
+    /// comparison or ORDER BY key that wraps it.
+    Collate {
+        expr: Box<Expr>,
+        collation: String,
+    },
     Function {
         name: String,
         args: Vec<Expr>,

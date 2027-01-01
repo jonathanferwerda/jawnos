@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8613 - jawnql: LIKE ... ESCAPE and COLLATE NOCASE lower and execute
 - v0.1.8612 - fix(j-kernel): VM runner syncs services/ so j-core net_service asm builds
 - v0.1.8611 - t/2344: boot hands control through boot_with_framebuffer
 - j-kernel slice 5: display/input mechanisms, ring-3 compositor service and QEMU display proof

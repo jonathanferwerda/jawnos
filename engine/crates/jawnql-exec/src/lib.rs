@@ -372,6 +372,10 @@ pub enum Expr {
     BitNot(Box<Expr>),
     /// `CAST(expr AS type)`.
     Cast(Box<Expr>, String),
+    /// `expr COLLATE NOCASE` (job 00001283): evaluates to the value folded for
+    /// SQLite's NOCASE collation (ASCII letters lowered, other storage classes
+    /// unchanged). A comparison that wraps it folds both operands.
+    Nocase(Box<Expr>),
     /// A bound parameter (`?N` positional or `:name`/`@name`/`$name`).
     Param(String),
     /// Uncorrelated `EXISTS (SELECT ...)`.
@@ -807,6 +811,7 @@ fn expr_uses_outer(expr: &Expr) -> bool {
         Expr::IsNull(inner) | Expr::Not(inner) | Expr::BitNot(inner) | Expr::Cast(inner, _) => {
             expr_uses_outer(inner)
         }
+        Expr::Nocase(inner) => expr_uses_outer(inner),
         Expr::Exists(plan) | Expr::ScalarSubquery(plan) => plan_uses_outer(plan),
         Expr::InSubquery { expr, plan, .. } => expr_uses_outer(expr) || plan_uses_outer(plan),
         Expr::RowInSubquery { exprs, plan, .. } => {
@@ -1109,6 +1114,10 @@ pub(crate) fn eval_expr_ctx<V: TableView + ?Sized>(
             let value = eval_expr_ctx(inner, row, tables, bindings, outer)?;
             cast_value(&value, type_name).map_err(ExecError::Function)
         }
+        Expr::Nocase(inner) => {
+            let value = eval_expr_ctx(inner, row, tables, bindings, outer)?;
+            Ok(jawnql_functions::nocase_fold(&value))
+        }
         Expr::Case {
             when,
             then,
@@ -1203,6 +1212,13 @@ pub(crate) fn eval_expr_ctx<V: TableView + ?Sized>(
                         return Ok(Value::Null);
                     }
                     let affinity_of = |expr: &Expr| -> Option<Affinity> {
+                        // `col COLLATE NOCASE` keeps the column's affinity
+                        // (SQLite applies affinity before the collation, job
+                        // 00001283).
+                        let expr = match expr {
+                            Expr::Nocase(inner) => inner.as_ref(),
+                            other => other,
+                        };
                         let Expr::Column(idx) = expr else {
                             return None;
                         };
@@ -1241,6 +1257,20 @@ pub(crate) fn eval_expr_ctx<V: TableView + ?Sized>(
                         None
                     };
                     let ordering = compare_affine(&lv, &rv, affinity_of(left), affinity_of(right));
+                    // COLLATE NOCASE on either operand (job 00001283) folds
+                    // both sides' ASCII letters before the compare, as SQLite's
+                    // NOCASE collation does; one side alone evaluates folded.
+                    let nocase = matches!(left.as_ref(), Expr::Nocase(_))
+                        || matches!(right.as_ref(), Expr::Nocase(_));
+                    let ordering = if nocase {
+                        let (lf, rf) = (
+                            jawnql_functions::nocase_fold(&lv),
+                            jawnql_functions::nocase_fold(&rv),
+                        );
+                        compare_affine(&lf, &rf, affinity_of(left), affinity_of(right))
+                    } else {
+                        ordering
+                    };
                     let truth = match op {
                         BinOp::Eq => ordering == Ordering::Equal,
                         BinOp::Ne => ordering != Ordering::Equal,

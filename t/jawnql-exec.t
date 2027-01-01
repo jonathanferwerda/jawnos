@@ -145,6 +145,13 @@ like($lib, qr/scan_predicate_affinity_survives_extra_loaded_tables/, 'scan-predi
 like($lib, qr/fn fast_compare\(/, 'scan predicate comparisons use SQLite comparison semantics');
 like($lib, qr/EXEC_SUBSELECT_COLUMNS/, 'sub-select column-count stable code is carried');
 like($lib, qr/fn group_key_value_hash\(/, 'the streaming group index hashes canonical key values without join_key strings');
+like($lib, qr/Expr::Nocase\(/, 'the COLLATE NOCASE expression node is carried');
+like(slurp("$crate/src/planner.rs"), qr/PlanExpr::Collate/, 'COLLATE compiles to the NOCASE node');
+like(slurp("$crate/src/planner.rs"), qr/fn like_escape_and_collate_nocase_execute_like_sqlite/, 'the LIKE ESCAPE and COLLATE NOCASE crate test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/name: "like"\.to_string\(\)/, 'LIKE ... ESCAPE lowers to the like(pattern, string, escape) call');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/Expr::Collate \{/, 'COLLATE NOCASE lowers to the collate IR node');
+like(slurp("$crate/../jawnql-functions/src/lib.rs"), qr/pub fn nocase_fold/, 'the NOCASE folding helper is public');
+like(slurp("$crate/../jawnql-functions/src/lib.rs"), qr/MAX_LIKE_PATTERN_BYTES/, 'the LIKE pattern length cap is pinned');
 like($lib, qr/streaming_group_keys_unify_numeric_and_null_keys/, 'the streaming hash-bucket group equality test is pinned');
 like($lib, qr/fn case_folded_compare\(/, 'the lower()/upper() scan predicate fast arm is pinned');
 like($lib, qr/fn cast_column_compare\(/, 'the CAST column scan predicate fast arm is pinned');

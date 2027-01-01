@@ -1000,6 +1000,7 @@ fn expr_uses_rowid(expr: &PlanExpr) -> bool {
         PlanExpr::Exists { plan } => plan_uses_rowid(plan),
         PlanExpr::ScalarSubquery(plan) => plan_uses_rowid(plan),
         PlanExpr::Literal(_) | PlanExpr::Wildcard | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
+        PlanExpr::Collate { expr, .. } => expr_uses_rowid(expr),
     }
 }
 
@@ -1660,6 +1661,16 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
             Box::new(compile_expr_in(expr, scope, ctx)?),
             type_name.clone(),
         )),
+        PlanExpr::Collate { expr, collation } => {
+            let inner = compile_expr_in(expr, scope, ctx)?;
+            if collation.eq_ignore_ascii_case("NOCASE") {
+                Ok(Expr::Nocase(Box::new(inner)))
+            } else {
+                Err(ExecError::UnsupportedPlan(format!(
+                    "COLLATE {collation} (only BINARY and NOCASE are executable)"
+                )))
+            }
+        }
         PlanExpr::Function {
             name,
             args,
@@ -1878,6 +1889,7 @@ fn contains_plan_aggregate(expr: &PlanExpr) -> bool {
                 || contains_plan_aggregate(otherwise)
         }
         PlanExpr::Cast { expr, .. } => contains_plan_aggregate(expr),
+        PlanExpr::Collate { expr, .. } => contains_plan_aggregate(expr),
         PlanExpr::Function { args, .. } => args.iter().any(contains_plan_aggregate),
         PlanExpr::Literal(_) | PlanExpr::Column(_) | PlanExpr::Wildcard | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
         PlanExpr::Exists { plan } | PlanExpr::ScalarSubquery(plan) => plan_contains_aggregate(plan),
@@ -2983,6 +2995,158 @@ mod tests {
         .unwrap();
         let rows = run_sql("select count(*) from steps_daily", &catalog, &[appointments]);
         assert_eq!(rows, vec![vec![Value::Int(2)]]);
+    }
+
+    #[test]
+    fn like_escape_and_collate_nocase_execute_like_sqlite() {
+        // job 00001283: the Misc.pm LIKE ... ESCAPE statement and the
+        // `collate nocase` people lookup the round-4 sweep found refused.
+        let mut catalog = Catalog::new();
+        ddl(
+            &mut catalog,
+            "CREATE TABLE settings (app TEXT, device TEXT, setting TEXT, value TEXT)",
+        );
+        ddl(
+            &mut catalog,
+            "CREATE TABLE people (id INTEGER, name TEXT)",
+        );
+        let settings = Table::new(
+            "settings",
+            &["app", "device", "setting", "value"],
+            vec![
+                vec![t("misc"), t("all"), t("workspace_desk_gap"), t("75")],
+                vec![t("misc"), t("all"), t("workspace_desk_height"), t("900")],
+                vec![t("misc"), t("all"), t("workspace_desk_width"), t("1440")],
+                vec![t("misc"), t("all"), t("workspace_desk"), t("bare")],
+                vec![
+                    t("misc"),
+                    t("all"),
+                    t("workspace_desk_width"),
+                    Value::Null,
+                ],
+                vec![t("misc"), t("all"), t("other"), t("z")],
+            ],
+        )
+        .unwrap();
+        // ESCAPE '\\' makes `\\_` a literal underscore: three rows carry the
+        // workspace_desk_ prefix with a non-null value; the bare
+        // workspace_desk and the NULL-valued row do not match.
+        let rows = run_sql(
+            r"select setting, value from settings where app = 'misc' and device = 'all' and setting like 'workspace\_desk\_%' escape '\' and value is not null order by setting",
+            &catalog,
+            &[settings.clone()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("workspace_desk_gap"), t("75")],
+                vec![t("workspace_desk_height"), t("900")],
+                vec![t("workspace_desk_width"), t("1440")],
+            ]
+        );
+        // Without ESCAPE the underscores are wildcards and more rows match.
+        let rows = run_sql(
+            "select count(*) from settings where setting like 'workspace_desk_%' and value is not null",
+            &catalog,
+            &[settings.clone()],
+        );
+        assert_eq!(rows, vec![vec![Value::Int(3)]]);
+
+        // SQLite: a NULL escape yields NULL (no row matches) and a
+        // multi-character escape is an error.
+        let rows = run_sql(
+            r"select count(*) from settings where setting like 'workspace\_desk\_%' escape null",
+            &catalog,
+            &[settings.clone()],
+        );
+        assert_eq!(rows, vec![vec![Value::Int(0)]]);
+        let statement = jawnql_sql_parser::parse_statement(
+            "select setting from settings where setting like 'a' escape 'ab'",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let compiled = compile_plan(&plan, &catalog).unwrap();
+        let error = execute(&compiled.plan, &[settings]).unwrap_err();
+        assert!(
+            format!("{error:?}").contains("ESCAPE expression must be a single character"),
+            "{error:?}"
+        );
+
+        let people = Table::new(
+            "people",
+            &["id", "name"],
+            vec![
+                vec![Value::Int(1), t("Testing")],
+                vec![Value::Int(2), t("testing")],
+                vec![Value::Int(3), t("TestingX")],
+                vec![Value::Int(4), t("\u{c9}")],
+            ],
+        )
+        .unwrap();
+        // NOCASE folds ASCII letters only: Testing and testing match, the
+        // non-ASCII letter does not.
+        let rows = run_sql(
+            "select count(*) from people where name = 'testing' collate nocase",
+            &catalog,
+            &[people.clone()],
+        );
+        assert_eq!(rows, vec![vec![Value::Int(2)]]);
+        let rows = run_sql(
+            "select count(*) from people where name = 'testing'",
+            &catalog,
+            &[people.clone()],
+        );
+        assert_eq!(rows, vec![vec![Value::Int(1)]]);
+        let rows = run_sql(
+            "select name from people order by name collate nocase, name",
+            &catalog,
+            &[people],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("Testing")],
+                vec![t("testing")],
+                vec![t("TestingX")],
+                vec![t("\u{c9}")],
+            ]
+        );
+
+        // `col COLLATE NOCASE` keeps the column's TEXT affinity: SQLite
+        // applies affinity before the collation, so the numeric literal 5 is
+        // compared as the text '5'.
+        ddl(
+            &mut catalog,
+            "CREATE TABLE nums (id INTEGER, s TEXT)",
+        );
+        let mut nums = Table::new(
+            "nums",
+            &["id", "s"],
+            vec![
+                vec![Value::Int(1), t("5")],
+                vec![Value::Int(2), t("5X")],
+                vec![Value::Int(3), t("abc")],
+            ],
+        )
+        .unwrap();
+        nums.set_column_affinities(vec![
+            jawnql_functions::Affinity::Integer,
+            jawnql_functions::Affinity::Text,
+        ]);
+        let rows = run_sql(
+            "select count(*) from nums where s collate nocase = 5",
+            &catalog,
+            &[nums.clone()],
+        );
+        assert_eq!(rows, vec![vec![Value::Int(1)]]);
+        let rows = run_sql("select count(*) from nums where s = 5", &catalog, &[nums.clone()]);
+        assert_eq!(rows, vec![vec![Value::Int(1)]]);
+        let rows = run_sql(
+            "select count(*) from nums where s collate nocase = '5x'",
+            &catalog,
+            &[nums],
+        );
+        assert_eq!(rows, vec![vec![Value::Int(1)]]);
     }
 
     #[test]

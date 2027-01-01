@@ -246,6 +246,25 @@ pub fn apply_affinity(affinity: Affinity, value: &Value) -> Value {
     }
 }
 
+/// Fold a value for `COLLATE NOCASE`: SQLite's NOCASE collation folds the
+/// ASCII letters A-Z only, so TEXT is ASCII-lowercased and every other storage
+/// class is unchanged. A comparison or ORDER BY key that is COLLATE NOCASE
+/// folds both operands and compares the folded values (exercised by job
+/// 00001283: `name = 'testing' collate nocase`).
+pub fn nocase_fold(value: &Value) -> Value {
+    match value {
+        Value::Text(text) => Value::Text(
+            text.chars()
+                .map(|c| c.to_ascii_lowercase())
+                .collect(),
+        ),
+        Value::RawText(bytes) => Value::RawText(
+            bytes.iter().map(|b| b.to_ascii_lowercase()).collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 /// Compare two values under SQLite's comparison affinity rules: an operand
 /// with INTEGER/REAL/NUMERIC affinity gives the other (TEXT/BLOB/no affinity)
 /// operand numeric affinity; a TEXT-affinity operand gives a no-affinity
@@ -471,65 +490,90 @@ pub fn cast_value(value: &Value, type_name: &str) -> Result<Value, FuncError> {
     }
 }
 
-/// ASCII case-insensitive LIKE matcher (`%` any run, `_` one char).
-/// `escape` (when Some) quotes the next pattern char literally.
-pub fn like_match(pattern: &str, text: &str, escape: Option<char>) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let text: Vec<char> = text.chars().collect();
-    like_from(&pattern, 0, &text, 0, escape)
-}
+/// SQLite's LIMIT for a LIKE/GLOB pattern: a longer pattern is refused with
+/// "LIKE or GLOB pattern too complex" instead of being matched (job 00001283).
+pub const MAX_LIKE_PATTERN_BYTES: usize = 50000;
 
-fn like_from(
-    pattern: &[char],
-    mut p: usize,
-    text: &[char],
-    mut t: usize,
-    escape: Option<char>,
-) -> bool {
-    while p < pattern.len() {
-        let pc = pattern[p];
-        if Some(pc) == escape && p + 1 < pattern.len() {
-            let literal = pattern[p + 1];
-            if t >= text.len() || !ascii_eq(literal, text[t]) {
-                return false;
+/// ASCII case-insensitive LIKE matcher (`%` any run, `_` one char).
+/// `escape` (when Some) quotes the next pattern char literally. The match runs
+/// as an O(pattern * text) dynamic program over the pattern's tokens rather
+/// than a backtracking recursion, so a pattern full of `%` cannot blow the
+/// stack or take exponential time (job 00001283). A trailing escape character
+/// (with no following pattern char) matches nothing, as in SQLite.
+pub fn like_match(pattern: &str, text: &str, escape: Option<char>) -> bool {
+    enum Tok {
+        Lit(char),
+        Any,
+        Run,
+    }
+    let pat: Vec<char> = pattern.chars().collect();
+    let txt: Vec<char> = text.chars().collect();
+    let mut toks: Vec<Tok> = Vec::with_capacity(pat.len());
+    let mut i = 0usize;
+    while i < pat.len() {
+        let pc = pat[i];
+        if Some(pc) == escape {
+            match pat.get(i + 1) {
+                Some(&next) => {
+                    toks.push(Tok::Lit(next));
+                    i += 2;
+                }
+                // SQLite: an escape character with nothing to escape never
+                // matches any text.
+                None => return false,
             }
-            p += 2;
-            t += 1;
-            continue;
-        }
-        match pc {
-            '%' => {
-                // Collapse runs of %.
-                while p < pattern.len() && pattern[p] == '%' {
-                    p += 1;
-                }
-                if p == pattern.len() {
-                    return true;
-                }
-                for skip in t..=text.len() {
-                    if like_from(pattern, p, text, skip, escape) {
-                        return true;
-                    }
-                }
-                return false;
+        } else if pc == '%' {
+            // Collapse runs of %.
+            if !matches!(toks.last(), Some(Tok::Run)) {
+                toks.push(Tok::Run);
             }
-            '_' => {
-                if t >= text.len() {
-                    return false;
-                }
-                p += 1;
-                t += 1;
-            }
-            _ => {
-                if t >= text.len() || !ascii_eq(pc, text[t]) {
-                    return false;
-                }
-                p += 1;
-                t += 1;
-            }
+            i += 1;
+        } else if pc == '_' {
+            toks.push(Tok::Any);
+            i += 1;
+        } else {
+            toks.push(Tok::Lit(pc));
+            i += 1;
         }
     }
-    t == text.len()
+    let n = txt.len();
+    // reachable[t] = the tokens so far consume exactly the first t chars.
+    let mut cur = vec![false; n + 1];
+    cur[0] = true;
+    let mut next = vec![false; n + 1];
+    for tok in &toks {
+        next.iter_mut().for_each(|v| *v = false);
+        match tok {
+            Tok::Lit(c) => {
+                for t in 0..n {
+                    if cur[t] && ascii_eq(*c, txt[t]) {
+                        next[t + 1] = true;
+                    }
+                }
+            }
+            Tok::Any => {
+                for t in 0..n {
+                    if cur[t] {
+                        next[t + 1] = true;
+                    }
+                }
+            }
+            Tok::Run => {
+                // % consumes any run, including the empty one.
+                let mut seen = false;
+                for t in 0..=n {
+                    if cur[t] {
+                        seen = true;
+                    }
+                    if seen {
+                        next[t] = true;
+                    }
+                }
+            }
+        }
+        std::mem::swap(&mut cur, &mut next);
+    }
+    cur[n]
 }
 
 fn ascii_eq(a: char, b: char) -> bool {
@@ -1703,13 +1747,34 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
             if args[0].is_null() || args[1].is_null() {
                 return Ok(Value::Null);
             }
+            // SQLite: `x LIKE p ESCAPE e` is `like(p, x, e)`. A NULL escape
+            // yields NULL and any escape that is not exactly one character is
+            // an error ("ESCAPE expression must be a single character"); a
+            // number is converted to its text first (`escape 1` is `'1'`).
             let escape = match args.get(2) {
-                Some(Value::Text(text)) => text.chars().next(),
-                Some(_) => None,
                 None => None,
+                Some(Value::Null) => return Ok(Value::Null),
+                Some(arg) => {
+                    let text = arg.to_text();
+                    let mut chars = text.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(ch), None) => Some(ch),
+                        _ => {
+                            return Err(FuncError::TypeMismatch(
+                                "ESCAPE expression must be a single character".to_string(),
+                            ))
+                        }
+                    }
+                }
             };
+            let pattern = args[0].to_text();
+            if pattern.len() > MAX_LIKE_PATTERN_BYTES {
+                return Err(FuncError::TypeMismatch(
+                    "LIKE or GLOB pattern too complex".to_string(),
+                ));
+            }
             Ok(Value::Int(u8::from(like_match(
-                &args[0].to_text(),
+                &pattern,
                 &args[1].to_text(),
                 escape,
             )) as i64))
@@ -1719,8 +1784,14 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
             if any_null(args) {
                 return Ok(Value::Null);
             }
+            let pattern = args[0].to_text();
+            if pattern.len() > MAX_LIKE_PATTERN_BYTES {
+                return Err(FuncError::TypeMismatch(
+                    "LIKE or GLOB pattern too complex".to_string(),
+                ));
+            }
             Ok(Value::Int(u8::from(glob_match(
-                &args[0].to_text(),
+                &pattern,
                 &args[1].to_text(),
             )) as i64))
         }
@@ -2528,6 +2599,66 @@ mod tests {
         );
         assert_eq!(eval_scalar("sign", &[Value::Int(-9)]).unwrap(), Value::Int(-1));
         assert_eq!(eval_scalar("sign", &[Value::Int(0)]).unwrap(), Value::Int(0));
+    }
+
+    #[test]
+    fn like_escape_matches_sqlite() {
+        // job 00001283: SQLite's 3-argument like(pattern, string, escape).
+        let like = |pat: &str, txt: &str, esc: Option<Value>| {
+            let mut args = vec![t(pat), t(txt)];
+            if let Some(e) = esc {
+                args.push(e);
+            }
+            eval_scalar("like", &args)
+        };
+        // Without an escape marker `%` stays a wildcard.
+        assert_eq!(like("a%c", "a%c", Some(t("!"))).unwrap(), Value::Int(1));
+        assert_eq!(like("a!%c", "a%c", Some(t("!"))).unwrap(), Value::Int(1));
+        assert_eq!(like("a!%c", "abc", Some(t("!"))).unwrap(), Value::Int(0));
+        assert_eq!(like("a!!c", "a!c", Some(t("!"))).unwrap(), Value::Int(1));
+        // A trailing escape char matches nothing (SQLite).
+        assert!(!like_match("abc!", "abc!", Some('!')));
+        assert!(!like_match("a!", "a", Some('!')));
+        // A NULL escape yields NULL; a multi-character escape is an error.
+        assert_eq!(like("a%", "abc", Some(Value::Null)).unwrap(), Value::Null);
+        let err = like("a", "a", Some(t("ab"))).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("ESCAPE expression must be a single character"),
+            "{err:?}"
+        );
+        // A number escape is its text (`escape 1` is `'1'`), so `a1%` quotes the `%`.
+        assert_eq!(
+            like("a1%", "a%", Some(Value::Int(1))).unwrap(),
+            Value::Int(1)
+        );
+        // The pattern length cap is SQLite's 50000 bytes.
+        let long = format!("{}%", "a".repeat(50000));
+        let err = like(&long, "abc", None).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("LIKE or GLOB pattern too complex"),
+            "{err:?}"
+        );
+        // Exactly 50000 bytes is accepted (the cap is strict); the text is
+        // short so the linear matcher stays cheap in the test.
+        let at_cap = format!("{}%", "a".repeat(49999));
+        assert_eq!(like(&at_cap, &"a".repeat(10), None).unwrap(), Value::Int(0));
+        // Many wildcards and many % runs match in linear time without deep
+        // recursion (the backtracking matcher was exponential here).
+        let pattern = format!("{}b", "a%".repeat(40));
+        assert!(!like_match(&pattern, &"a".repeat(40), None));
+        assert!(like_match(&"%".repeat(20000), "b", None));
+        assert!(like_match(&format!("{}%b", "a%".repeat(40)), &format!("{}b", "a".repeat(40)), None));
+    }
+
+    #[test]
+    fn nocase_fold_lowers_ascii_letters_only() {
+        assert_eq!(nocase_fold(&t("Testing")), t("testing"));
+        assert_eq!(nocase_fold(&t("\u{c9}")), t("\u{c9}"));
+        assert_eq!(nocase_fold(&Value::Int(5)), Value::Int(5));
+        assert_eq!(
+            nocase_fold(&Value::RawText(b"A\xffB".to_vec())),
+            Value::RawText(b"a\xffb".to_vec())
+        );
     }
 
     #[test]

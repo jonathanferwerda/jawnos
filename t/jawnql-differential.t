@@ -65,7 +65,7 @@ is(ref $g, 'HASH', 'the computed golden is a JSON object') or diag("$@");
 
 is($g->{'schema_statements_ok'}, 195, 'the real schema loads all 195 statements (six FTS triggers removed; the parts table adds three)');
 is(scalar(keys %{ $g->{'schema_probes'} }), 12, 'all 12 schema probes ran');
-is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 63, 'all 63 dialect cases ran');
+is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 67, 'all 67 dialect cases ran');
 is(scalar(keys %{ $g->{'dialect'}{'errors'} }), 5, 'all 5 error-parity cases failed as expected');
 like($g->{'sqlite_version'}, qr/^\d+\.\d+/, 'the SQLite version is recorded');
 
@@ -227,6 +227,30 @@ like($g->{'sqlite_version'}, qr/^\d+\.\d+/, 'the SQLite version is recorded');
 	my $ci = $cases->{'correlated_in_subquery'};
 	is($ci->{'row_count'}, 1, 'correlated IN matches one outer row');
 	is_deeply($ci->{'rows'}[0][1], ['text', 'a'], 'and names the correlated key');
+
+	# round-4 LIKE ESCAPE and COLLATE NOCASE (job 00001283)
+	my $le = $cases->{'like_escape_query'};
+	my %lev;
+	for my $i (0 .. $#{ $le->{'columns'} }) {
+		$lev{ $le->{'columns'}[$i] } = $le->{'rows'}[0][$i];
+	}
+	is_deeply($lev{'escaped_percent'}, ['integer', '1'], 'ESCAPE makes % literal in the pattern');
+	is_deeply($lev{'escaped_percent_miss'}, ['integer', '0'], 'and a literal % does not match other text');
+	is_deeply($lev{'trailing_escape'}, ['integer', '0'], 'a trailing escape char never matches (SQLite)');
+	is_deeply($lev{'negated_miss'}, ['integer', '1'], 'NOT LIKE ... ESCAPE negates the comparison');
+	is_deeply($lev{'null_escape'}, ['null', undef], 'a NULL escape yields NULL');
+
+	my $nc = $cases->{'collate_nocase_query'};
+	is_deeply(
+		[ map { $_->[1] } @{ $nc->{'rows'}[0] } ],
+		['1', '1', '0', '1', '0'],
+		'NOCASE folds ASCII letters and leaves BINARY case-sensitive',
+	);
+	my $no = $cases->{'collate_nocase_order_query'};
+	is_deeply([ map { $_->[0][1] } @{ $no->{'rows'} } ], ['A', 'a', 'b'], 'ORDER BY COLLATE NOCASE sorts case-insensitively');
+	my $na = $cases->{'collate_nocase_affinity_query'};
+	is_deeply($na->{'rows'}[0][0], ['integer', '1'], 'a numeric literal keeps the column TEXT affinity before NOCASE');
+	is_deeply($na->{'rows'}[0][1], ['integer', '1'], 'and NOCASE matches the folded text');
 }
 
 # coverage maps corpus features to fixture statements
@@ -256,12 +280,12 @@ my $tmp = tempdir(CLEANUP => 1);
 	is($r->{'schema'}, 'jawnql-differential-report/1', 'report schema');
 	is($r->{'engine'}, 'sqlite', 'report engine is sqlite');
 	is($r->{'status'}, 'pass', 'the SQLite baseline matches the golden');
-	is($r->{'total'}, 68, '68 dialect checks');
-	is($r->{'passed'}, 68, 'all passed');
+	is($r->{'total'}, 72, '72 dialect checks');
+	is($r->{'passed'}, 72, 'all passed');
 	is($r->{'failed'}, 0, 'none failed');
 	is($r->{'schema_matches'}, JSON::PP::true, 'schema matches the golden');
 	is($r->{'schema_probes_passed'}, 12, 'twelve schema probes passed');
-	is(scalar(keys %{ $r->{'cases'} || {} }), 68, 'every case has a verdict');
+	is(scalar(keys %{ $r->{'cases'} || {} }), 72, 'every case has a verdict');
 
 	my ($src, $sout, $serr) = run_differential('--report');
 	is($src, 0, '--report without a path prints the report');
