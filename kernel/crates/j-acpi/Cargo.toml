@@ -1,0 +1,10 @@
+[package]
+name = "j-acpi"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J ACPI tables: allocation-free RSDP find/validate, RSDT/XSDT entry walk and MADT (APIC) parser with bounded lists"
+
+[lib]
+name = "j_acpi"
+crate-type = ["rlib"]

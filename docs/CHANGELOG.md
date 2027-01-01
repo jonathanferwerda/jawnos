@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8567 - j-acpi: ACPI RSDP/RSDT/MADT parser crate (parallel slice 8a)
 - v0.1.8566 - ferwerda charm armed delete: W2 face, gaze and voice forget
 - v0.1.8565 - jawnql(bench): keep non-UTF-8 TEXT byte-exact so values and hashes match SQLite (job 00001256)
 - v0.1.8564 - jawnql(exec): resolve merge conflict between wildcard and bare-column planner tests (job 00001255)

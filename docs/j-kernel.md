@@ -546,6 +546,20 @@ Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-display` pass
 
 Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-input` passes and `t/2364-j-input-event.t` passes: event order/overflow, keymap/modifiers, pointer clamp and capability separation are covered.
 
+### Parallel slice — ACPI RSDP/RSDT/MADT parser (8a)
+
+**Estimate:** 1w
+
+**Status:** built 2027-01-01 — `kernel/crates/j-acpi` (no_std, no dependencies, allocation-free) over caller buffers: `find_rsdp` scans a 16-byte aligned region for the RSDP signature and validates the 20-byte checksum (revision 0 RSDT address) plus, for revision 2, the 36-byte extended checksum and XSDT address; `parse_sdt_table` walks an RSDT (4-byte entries) or XSDT (8-byte entries) into a bounded `SdtList` (`MAX_TABLES` 32) of signature/length/physical-address entries and `read_sdt_header` fills an entry's signature and length from its own table buffer; `parse_madt` parses the MADT (ACPI "APIC") table into a bounded `Madt`: local APIC entries (ACPI id, APIC id, enabled/online-capable flags, `MAX_LOCAL_APICS` 64), I/O APIC entries (`MAX_IO_APICS` 16), interrupt source overrides (`MAX_ISOS` 32), the local APIC address and the PCAT compatibility flag, skipping unknown entry types by their length. Every declared length is checked before stepping and a malformed table answers an `AcpiError` (`BadChecksum`, `BadSignature`, `TooSmall`, `Truncated`, `BadLength`, `TooManyEntries`, `NotFound`, `UnsupportedRevision`) instead of panicking. Host tests `cargo test --offline --manifest-path kernel/Cargo.toml -p j-acpi` (9 tests: RSDP v0/v2 find+checksum, bad RSDP checksum/signature/size, RSDT and XSDT walks, malformed SDT tables, SDT entry header read, MADT BSP+AP with I/O APIC and ISO, unknown entry skip, malformed MADT entries, bounded local APIC list) and `t/2366-j-acpi-madt.t`. Slice 8 uses it for ACPI timers/NVMe/USB and the SMP follow-up replaces its BSP+1 assumption with the MADT APIC ids.
+
+- **RSDP:** find by signature and validate the 20-byte checksum; revision 2 adds the 36-byte extended checksum and XSDT address.
+- **RSDT/XSDT:** bounded list of entry signature, length and address; entry length validated before stepping.
+- **MADT:** local APIC entries (ACPI id, APIC id, enabled/online-capable), I/O APIC entries, interrupt source overrides, local APIC address and PCAT flag; unknown entry types skipped by length.
+- **Errors:** bounded `AcpiError` enum; no panic on malformed tables.
+- **Tests:** `t/2366-j-acpi-madt.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-acpi` passes and `t/2366-j-acpi-madt.t` passes: RSDP find/checksum, RSDT/XSDT walk, MADT local/IO APIC + ISO parse and malformed-table refusals are covered.
+
 ### Parallel slice — Media DMA-ring and buffer-descriptor crate (6a)
 
 **Estimate:** 1w
