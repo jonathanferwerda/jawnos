@@ -1,6 +1,6 @@
 # J — the JawnOS kernel, the HAL and the boundary above it
 
-**Status:** planned — hypothetical design note, 2026-12-31; **slices 0–1 mechanisms built** (`kernel/`, `scripts/j_kernel.pl`, `t/2344-j-kernel-boot.t`, `t/2345-j-kernel-slice1.t`; slice 1's ring-3 user-program integration remains); **not this season**. Cross-device process outsourcing and the Crew answer recorded 2027-01-01 (see **Cross-device processes and the Crew**); the remote-envelope slice is proposed, not seeded.
+**Status:** planned — hypothetical design note, 2026-12-31; **slices 0–1 mechanisms built** (`kernel/`, `scripts/j_kernel.pl`, `t/2344-j-kernel-boot.t`, `t/2345-j-kernel-slice1.t`; slice 1's ring-3 user-program integration remains); **not this season**. Cross-device process outsourcing and the Crew answer recorded 2027-01-01 (see **Cross-device processes and the Crew**); the remote-envelope slice (X1) is built (`kernel/crates/j-remote`).
 **Name:** J — we know J means kernel. Crates and paths use the `j-*` prefix so J stays a display name, not a bare identifier.
 **Single home:** the kernel-mechanism/device-HAL boundary, the OS storage split (seed filesystem +
 JawnQL state store) and media routing below the apps.
@@ -252,21 +252,16 @@ the host-testable `j-remote` envelope crate below.
 
 Slices:
 
-- **X1 Remote endpoint capability and Crew job envelope** — host-testable, no slice 1 dependency; proposed (job 00001221), pending the owner's choice of whether to seed it now.
+- **X1 Remote endpoint capability and Crew job envelope** — host-testable, no slice 1 dependency; built (see below; job 00001221).
 
 ### Parallel slice — Remote endpoint capability and Crew job envelope (X1)
 
 **Estimate:** 1w
 
-**Status:** proposed — not built; job 00001221. A `kernel/crates/j-remote` no_std,
-allocation-free envelope crate carrying the kind id from a small fixed registry, the job
-id, an attenuated capability token/scope and a deadline; a signed-transport seam reusing
-the Crew peer signatorial identity; host tests for round trip, refusal of unknown kind,
-oversize, mismatched job id and an expired deadline, and an attenuated capability that
-cannot name more than it was granted. Slice 4 integrates the crate when networking lands.
+**Status:** built 2027-01-01 — `kernel/crates/j-remote` (no_std, no dependencies, allocation-free): `JREMOTE1` fixed 96-byte header (format version 1, Crew job kind id from a fixed registry of 11 kinds including `ProcessHost`, attenuated capability token + operation mask `OP_INVOKE`/`OP_STATUS`/`OP_CANCEL`, payload length, 64-bit deadline, 48-byte job id, origin peer, flags, FNV-1a 32 header checksum, reserved) followed by a bounded payload (max 1024 bytes); `encode`/`decode`/`encoded_len`/`checksum32`/`check_deadline`/`attenuate`/`check_capability`/`accept_frame` over caller buffers with bounds checks and a bounded `RemoteError`; the `TransportAuth` trait is the signed-transport seam (peer trusted + signature over the frame) so the real network service reuses the Crew peer signatorial identity without the kernel depending on the Crew; `accept_frame` refuses an untrusted peer, bad signature, expired deadline, capability wider than granted and a mismatched job id. Host tests `cargo test -p j-remote` (7 tests) and `t/2359-j-remote-envelope.t`. Slice 4 integrates the crate when networking lands.
 
-- **Envelope:** fixed header (magic/version, kind id, job id, capability token/scope, deadline, payload length) followed by the bounded payload; encode/decode over caller-owned buffers.
-- **Refusals:** unknown kind, oversize, bad magic/version, mismatched job id, expired deadline, capability scope wider than granted.
+- **Envelope:** fixed header (magic `JREMOTE1`/version, kind id, job id, capability token/scope, deadline, payload length) followed by the bounded payload; encode/decode over caller-owned buffers.
+- **Refusals:** unknown kind, oversize, bad magic/version/checksum, bad job id, bad flags, mismatched job id, expired deadline, untrusted peer, bad signature, capability scope wider than granted.
 - **Tests:** `t/2359-j-remote-envelope.t` claims the crate and runs the host tests.
 
 Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-remote` passes and `t/2359-j-remote-envelope.t` passes.

@@ -48,6 +48,10 @@ name = "j-reload"
 version = "0.1.0"
 
 [[package]]
+name = "j-remote"
+version = "0.1.0"
+
+[[package]]
 name = "j-state"
 version = "0.1.0"
 dependencies = [

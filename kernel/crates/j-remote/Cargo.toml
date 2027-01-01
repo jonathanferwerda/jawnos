@@ -1,0 +1,10 @@
+[package]
+name = "j-remote"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J remote endpoint capability and Crew job envelope (X1): attenuated capability, job id, deadline, bounded payload"
+
+[lib]
+name = "j_remote"
+crate-type = ["rlib"]
