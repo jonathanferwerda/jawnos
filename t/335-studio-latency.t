@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm templates/studio/markup.html.ep public/js/manager/studio.js public/js/manager/studio/06_controls.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Routes/ lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm templates/studio/markup.html.ep public/js/manager/studio.js public/js/manager/studio/06_controls.js perl/help/topics_apps.pl
 # covers:    Studio's latency backend picker: the route runs the staged engine for one validated
 #            backend and relays its JSON, while the browser path stays in the page.
 

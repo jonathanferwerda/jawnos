@@ -1,4 +1,4 @@
-# tests-for: public/js/chunks/console_router.js public/js/manager/websocket/01_message_handler.js public/js/manager/websocket.js perl/Websocket.pl lib/JawnOS/Manager/Part31.pm lib/JawnOS/Domain/Render.pm t/lib/console_router_matrix.js public/js/manager/windows/01_storage.js scripts/open_app.pl
+# tests-for: lib/ perl/ public/js/chunks/console_router.js public/js/manager/websocket/01_message_handler.js public/js/manager/websocket.js perl/Websocket.pl lib/JawnOS/Manager/Part31.pm lib/JawnOS/Domain/Render.pm t/lib/console_router_matrix.js public/js/manager/windows/01_storage.js scripts/open_app.pl
 # covers:    The console channel routes named commands and never evals a frame.
 
 use strict;

@@ -1,4 +1,4 @@
-# tests-for: public/js/chunks/padlock.js public/js/universal.js
+# tests-for: public/js/chunks/padlock.js public/js/universal.js public/js/universal/
 # tests-for: public/js/universal/03_unlock_requests_media_locks.js public/js/universal/06_biometric_unlock.js
 # tests-for: templates/layouts/locked.html.ep templates/locked_screen/script.html.ep
 # tests-for: lib/JawnOS/Manager/Core1_tables_hooks.pm public/js/manager/manager.js

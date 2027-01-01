@@ -1,4 +1,4 @@
-# tests-for: templates/apps/search.html.ep public/js/manager/search.js perl/help/topics_features.pl
+# tests-for: perl/language/ templates/apps/search.html.ep public/js/manager/search.js perl/help/topics_features.pl
 # covers:    the Search window's Media tab: what you have watched and played,
 #            its plays / watched / last / usual month and time, and playing a
 #            result in Music rather than opening it as an app.

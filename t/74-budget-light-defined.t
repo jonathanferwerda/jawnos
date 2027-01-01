@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: public/js/manager/budget_light.js lib/JawnOS/Manager/Core1_tables_hooks.pm
+# tests-for: public/js/ public/js/manager/budget_light.js lib/JawnOS/Manager/Core1_tables_hooks.pm
 #
 # The appointment view's budget light is opened by budgetLight(). An appointment
 # view renders .budget_light and .budget_current_information without the Budget

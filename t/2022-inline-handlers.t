@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/handlers.js lib/JawnOS/Manager/Core1_tables_hooks.pm templates/ public/js/store.js public/js/manager/windows.js public/js/manager/keyboard/03_editor_switcher.js public/js/manager/office/03_docx.js public/js/manager/thejawn_companion.js public/js/manager/page_agent.js public/js/manager/help/05_labels.js lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Clock.pm lib/JawnOS/Manager/Part22.pm
+# tests-for: public/js/manager/handlers.js lib/JawnOS/Manager/Core1_tables_hooks.pm templates/ public/js/ lib/ perl/ public/js/store.js public/js/manager/windows.js public/js/manager/keyboard/03_editor_switcher.js public/js/manager/office/03_docx.js public/js/manager/thejawn_companion.js public/js/manager/page_agent.js public/js/manager/help/05_labels.js lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Clock.pm lib/JawnOS/Manager/Part22.pm
 # covers:    no template, JS string or Perl helper carries an inline on*= handler; the one core module binds them
 
 use strict;

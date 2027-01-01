@@ -126,4 +126,10 @@ note(scalar(@stale) . ' debt entr(y/ies) now have a test - prune %owed: ' . join
 my @gone = sort grep { !-e "$root/$_" } keys %owed;
 is_deeply(\@gone, [], 'every debt entry is still a file') or diag("@gone");
 
+# Every test claims the directories it scans (--check-dir-claims): a new file in a
+# scanned tree runs the scan at landing only when the header names that tree.
+my $dir_claims = `$^X $root/scripts/tests_for.pl --check-dir-claims --root '$root' 2>&1`;
+my $dir_rc = $? >> 8;
+is($dir_rc, 0, 'every test claims the directories it scans') or diag($dir_claims);
+
 done_testing();

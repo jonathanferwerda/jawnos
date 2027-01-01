@@ -87,7 +87,7 @@ for my $c (@CRATES) {
 # this file and t/jawnql-build-artifacts.t do not count). A new crate
 # without a wrapper fails here instead of shipping untested.
 my @t_texts;
-for my $t_file ( sort glob("$root/t/*.t") ) {
+for my $t_file ( sort glob("$root/t/*.t") ) { # dir-claim: ok reads every test to lint the catalog, does not claim them
 	next if $t_file =~ m{/(?:jawnql-workspace|jawnql-build-artifacts)\.t$};
 	push @t_texts, file_text($t_file);
 }

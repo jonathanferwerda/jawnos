@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Platform/Runner.pm lib/JawnOS/Platform/Runner/Unix.pm lib/JawnOS/Platform/Server.pm lib/JawnOS/Platform/Job.pm perl/jobs.pl perl/utility_jobs.pl perl/subprocessor_worker.pl
+# tests-for: perl/ lib/ lib/JawnOS/Platform/Runner.pm lib/JawnOS/Platform/Runner/Unix.pm lib/JawnOS/Platform/Server.pm lib/JawnOS/Platform/Job.pm perl/jobs.pl perl/utility_jobs.pl perl/subprocessor_worker.pl
 # covers:    the runner seam picks the platform backend, every backend starts a
 #            child and reports its output and exit, a write reaches the child,
 #            and nothing outside the Unix backend names ReadWriteFork.

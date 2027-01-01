@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/StudioAI.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm
+# tests-for: lib/JawnOS/Routes/ lib/JawnOS/Domain/StudioAI.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm
 # covers:    Studio AI control surface: the model-facing control schema, whole-batch
 #            validation, command planning and undo planning, plus Loader registration.
 #            The live engine apply + HTTP routes landed with job 00000576; proposed/

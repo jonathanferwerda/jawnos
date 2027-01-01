@@ -1,4 +1,4 @@
-# tests-for: perl/language.pl perl/language/*.pl
+# tests-for: public/js/ perl/language.pl perl/language/*.pl
 # tests-for: public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/taskbar_edit.js public/js/manager/power.js public/js/manager/keyboard.js
 # tests-for: public/js/manager/manager/10_appointment_edit.js templates/apps/controller.html.ep lib/JawnOS/Domain/WeatherAutomation.pm
 # tests-for: public/js/manager/editor.js public/js/manager/notes/02_categories.js

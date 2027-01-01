@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Audio/Engine.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm
+# tests-for: lib/JawnOS/Routes/ lib/JawnOS/Audio/Engine.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm
 # covers:    the engine's line protocol client (one JSON object per line, a
 #            timeout that is reported rather than hung, a missing engine that is
 #            an answer), Studio's take route (start/status/stop, a server-

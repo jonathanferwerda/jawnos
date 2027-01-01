@@ -83,7 +83,7 @@ my %known = map { $_ => 1 } qw(
 
 my $root = abs_path("$FindBin::Bin/..");
 my @files;
-File::Find::find({
+File::Find::find({ # dir-claim: ok reads the whole tree for device_call, not a per-directory claim
 	no_chdir => 1,
 	wanted   => sub {
 		my $path = $File::Find::name;

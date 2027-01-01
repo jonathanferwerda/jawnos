@@ -879,6 +879,12 @@ checkout and the master — the authority:
   except a test that also claims an engine source (`engine/...`) or an engine build script
   (`scripts/build_engine.pl`, `scripts/build_video.pl`, `scripts/build_web.pl`): a docs edit must
   not trigger an audio, video or web/UI cargo rebuild (the engine source path still selects it).
+  A test that scans a directory (`glob("$root/<dir>/*.pm")` or a `File::Find` walk of
+  `"$root/<dir>"`) claims that tree in its `tests-for:` header — `<dir>/` or an ancestor for a
+  recursive walk, a matching glob or directory prefix for a glob scan — so a new file in the
+  tree runs the scan at landing; `perl scripts/tests_for.pl --check-dir-claims` reports
+  unclaimed scans (run by `t/99-untested.t`), and `# dir-claim: ok <why>` on the scan line
+  exempts a scan that is not a claim.
   The release promotion always runs its release tier over the delta, so the working gate is a scoped
   integration gate and never the only gate on a release. The worktrees themselves are left to
   `worktree_gc`; a landed branch is recognized by the subject a rebase preserves.

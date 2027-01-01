@@ -15,6 +15,8 @@
 #                                                --nice, --quiet)
 #   perl scripts/tests_for.pl --all             every test
 #   perl scripts/tests_for.pl --list-for PATH   tests that claim PATH
+#   perl scripts/tests_for.pl --check-dir-claims [--root DIR]
+#                                               every directory a test scans is claimed
 #   perl scripts/tests_for.pl --json            machine-readable
 #   perl scripts/tests_for.pl --strict          exit 2 instead of running everything
 #
@@ -27,6 +29,14 @@
 # spells the path out (a source-grep test usually does). Globs: `*` within one
 # path segment, `**` across segments, `?` one character, a trailing `/` means
 # everything under that directory.
+#
+# A test that scans a directory (`glob("$root/<dir>/*.pm")` or a File::Find
+# walk of "$root/<dir>") claims that tree in its `tests-for:` header, so a new
+# file in it runs the scan at landing: `<dir>/` (or an ancestor) for a
+# recursive File::Find walk, and a matching glob like `<dir>/*.pm` for a glob
+# scan. A scan that is genuinely not a claim (it reads a dir another test owns)
+# carries `# dir-claim: ok <why>` on the scan line. `--check-dir-claims` reports
+# every unclaimed scan and is run by t/99-untested.t.
 #
 # A markdown file still selects the header tests that pin its content, except
 # tests whose header also claims an engine source or engine build script: a
@@ -72,6 +82,7 @@ my $root = abs_path("$FindBin::Bin/..");
 
 my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag, $nightly, $gate, $release, $no_gate);
 my ($jobs, $serial, $slots, $no_pool, $nice, $quiet, $max_ratio);
+my ($check_dir_claims, $opt_root);
 GetOptions(
 	'staged'     => \$staged,
 	'range=s'    => \$range,
@@ -80,6 +91,8 @@ GetOptions(
 	'json'       => \$json,
 	'strict'     => \$strict,
 	'list-for=s' => \$list_for,
+	'check-dir-claims' => \$check_dir_claims,
+	'root=s'     => \$opt_root,
 	'files'      => \$files_flag,
 	'jobs=s'     => \$jobs,
 	'serial'     => \$serial,
@@ -173,7 +186,38 @@ sub read_headers {
 		close $fh;
 	}
 }
+if (defined $opt_root && length $opt_root) {
+	die "tests_for: --root is only for --check-dir-claims\n" unless $check_dir_claims;
+	$root = abs_path($opt_root);
+	die "tests_for: --root directory does not exist\n" unless defined $root && length $root && -d $root;
+}
 read_headers();
+
+if ($check_dir_claims) {
+	my @off = dir_claim_offenders($root, \%globs);
+	if ($json) {
+		my @rows;
+		for my $o (@off) {
+			my %esc = map { $_ => do { my $v = $o->{$_}; $v =~ s/(["\\])/\\$1/g; $v } }
+				qw(test kind dir pattern claim);
+			push @rows, sprintf('{"test":"%s","line":%d,"kind":"%s","dir":"%s","pattern":"%s","claim":"%s"}',
+				$esc{'test'}, $o->{'line'}, $esc{'kind'}, $esc{'dir'}, $esc{'pattern'}, $esc{'claim'});
+		}
+		print '{"ok":', (@off ? 'false' : 'true'), ',"offenders":[', join(',', @rows), "]}\n";
+	}
+	elsif (!@off) {
+		print "dir_claims: every scanned directory is claimed by its test's tests-for header\n";
+	}
+	else {
+		print 'dir_claims: ' . scalar(@off) . " unclaimed directory scan(s):\n";
+		for my $o (@off) {
+			print "  $o->{'test'}:$o->{'line'}  $o->{'kind'} $o->{'dir'}",
+				(length($o->{'pattern'}) ? "/$o->{'pattern'}" : ''), "\n";
+			print "    add `$o->{'dir'}/` to its tests-for header (or `# dir-claim: ok <why>` on the scan line)\n";
+		}
+	}
+	exit(@off ? 1 : 0);
+}
 
 sub glob_to_re {
 	my $glob = shift;
@@ -850,6 +894,108 @@ if ($run) {
 }
 exit 0;
 
+sub dir_claim_offenders {
+	my ($root, $headers) = @_;
+	my @off;
+	for my $file (sort glob("$root/t/*.t")) {
+		(my $rel = $file) =~ s{^\Q$root\E/+}{};
+		open(my $fh, '<', $file) or next;
+		my @lines = <$fh>;
+		close $fh;
+		my $skip_to = -1;
+		for my $i (0 .. $#lines) {
+			next if $i <= $skip_to;
+			my $line = $lines[$i];
+			my $ln = $i + 1;
+			next if $line =~ /^\s*#/;
+			next if $line =~ /#\s*dir-claim:\s*ok\b/i;
+			# File::Find walk: find its literal "$root/<dir>" targets (the call can span lines)
+			if ($line !~ /->\s*find\s*\(/ && $line =~ /(?:\bFile::Find::)?\bfind\s*\(\s*(?:sub\b|\{|$)/) {
+				my $last = $i + 60 > $#lines ? $#lines : $i + 60;
+				my $targets = 0;
+				for my $j ($i .. $last) {
+					last if $j > $i && $lines[$j] =~ /^\s*sub\s/;
+					my $l = $lines[$j];
+					next if $l =~ /(?:read_file|file_text|open\s*\(|abs_path)/;
+					my @t;
+					if ($l =~ /catdir\(\s*\$root\b([^)]*)\)/) {
+						my @parts = $1 =~ /['"]([^'"]+)['"]/g;
+						push @t, join('/', @parts) if @parts;
+					}
+					else {
+						while ($l =~ /["']\$root(?:\/([^"']*))?["']\s*(?=[,)\s]|$)/g) { push @t, $1 // ''; }
+						while ($l =~ /(?<![\\"'}\w])\$root\b\s*(?=[,)]|$)/g) { push @t, ''; }
+					}
+					for my $dir (@t) {
+						(my $d = $dir) =~ s{/+$}{};
+						next if $d =~ /[\$*?\[]/;
+						$targets++;
+						push @off, dir_claim_row($rel, $headers, $ln, 'find', $d, '')
+							unless dir_scan_covered($headers->{$rel} || [], 'find', $d, '');
+					}
+					if ($targets && $l =~ /\)\s*;/) { $skip_to = $j; last; }
+				}
+				next;
+			}
+			while ($line =~ m{glob\(\s*["']\$root/([^"']+)["']}g) {
+				my $pat = $1;
+				next if $pat =~ /\$/;
+				my ($dir, $rest) = split_scan_pattern($pat);
+				next unless defined $dir && length $dir && defined $rest && $rest =~ /[*?\[]/;
+				push @off, dir_claim_row($rel, $headers, $ln, 'glob', $dir, $rest)
+					unless dir_scan_covered($headers->{$rel} || [], 'glob', $dir, $rest);
+			}
+		}
+	}
+	return @off;
+}
+
+sub dir_claim_row {
+	my ($rel, $headers, $ln, $kind, $dir, $pat) = @_;
+	return {
+		test => $rel, line => $ln, kind => $kind, dir => $dir, pattern => $pat,
+		claim => join(' ', @{ $headers->{$rel} || [] }),
+	};
+}
+
+# Split "<dir>/<pattern>" at the first segment carrying a glob character.
+sub split_scan_pattern {
+	my ($pat) = @_;
+	my @parts = split m{/}, $pat, -1;
+	my @dir;
+	while (@parts && $parts[0] !~ /[*?\[]/) { push @dir, shift @parts; }
+	return (undef, undef) unless @dir && @parts;
+	return (join('/', @dir), join('/', @parts));
+}
+
+sub dir_scan_covered {
+	my ($headers, $kind, $dir, $pat) = @_;
+	return 0 if $kind eq 'find' && !length $dir;  # whole-tree scan needs an inline escape
+	for my $g (@$headers) {
+		(my $gg = $g) =~ s{^\./}{};
+		if ($gg =~ m{/$}) {
+			(my $base = $gg) =~ s{/$}{};
+			return 1 if $dir eq $base || index($dir, "$base/") == 0;
+			next;
+		}
+		if ($kind eq 'find') {
+			# A recursive walk needs a directory claim, except a literal file target.
+			return 1 if $dir =~ /\.[A-Za-z0-9]+$/ && $dir =~ glob_to_re($gg);
+			next;
+		}
+		my $sample;
+		if ($pat =~ m{/$}) {
+			$sample = "$dir/x/";
+		}
+		else {
+			(my $name = $pat) =~ s/[*?]/x/g;
+			$sample = "$dir/$name";
+		}
+		return 1 if $sample =~ glob_to_re($gg);
+	}
+	return 0;
+}
+
 sub usage {
 	print <<'USAGE';
 Usage: perl scripts/tests_for.pl [options] [path...]
@@ -867,6 +1013,10 @@ Usage: perl scripts/tests_for.pl [options] [path...]
   --quiet          only print the runner's failures (forwarded with --run)
   --nightly        include `# suite: nightly` tests (the working gate excludes them)
   --list-for PATH  print the tests that claim PATH
+  --check-dir-claims  report every directory scan a test makes without
+                   claiming that directory in its tests-for header (exit 1 on
+                   an unclaimed scan; `# dir-claim: ok <why>` exempts a line)
+  --root DIR       with --check-dir-claims, check another checkout
   --json           one machine-readable line (also ratio, effectively_full)
   --max-ratio F    if the selection exceeds F (0..1) of every test, run them all;
                    default 1.0 is off

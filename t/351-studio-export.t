@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/studio/12_export.js public/js/manager/studio/14_audio_file.js public/js/manager/studio/16_bounce.js public/js/manager/studio/17_tools.js lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm templates/studio/markup.html.ep t/351-studio-export.t
+# tests-for: lib/JawnOS/Routes/ public/js/manager/studio/12_export.js public/js/manager/studio/14_audio_file.js public/js/manager/studio/16_bounce.js public/js/manager/studio/17_tools.js lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm templates/studio/markup.html.ep t/351-studio-export.t
 # covers:    Studio's mix exporter: the Configure controls, the route row and
 #            its action, the three formats and the bit-rate clamp, the
 #            whole-song render through every output chain into the master rack
@@ -57,6 +57,7 @@ like(
 	'POST /manager/studio/export is registered with its action'
 );
 
+require "$root/lib/JawnOS/Domain/Loader.pm";
 require "$root/lib/JawnOS/Controller/manager_misc9.pm";
 ok(Manager->can('action_44032'), 'the controller defines action_44032');
 ok(Manager->can('studio_export_command'), 'the encoder command has its own helper');
