@@ -141,6 +141,7 @@ function designApplyLoaded(loaded) {
 	designRenderLayers();
 	designRenderUnderlay();
 	designDrawSketch();
+	if (typeof designSketchSync === 'function') { designSketchSync(); }
 }
 
 function designSyncBar() {
@@ -230,6 +231,7 @@ function designNew() {
 	designRenderLayers();
 	designRenderUnderlay();
 	designDrawSketch();
+	if (typeof designSketchSync === 'function') { designSketchSync(); }
 	designStatus(designT('New design.'));
 }
 
@@ -387,15 +389,18 @@ function designDrawSketch() {
 		ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(canvas.width, y + 0.5); ctx.stroke();
 	}
 	var sketch = designSketchLayer();
-	ctx.strokeStyle = '#1b4f9c';
-	ctx.lineWidth = 2;
-	$.each(sketch.geometry || [], function (i, item) {
-		if (!item || item.type !== 'line' || !item.from || !item.to) { return; }
-		ctx.beginPath();
-		ctx.moveTo(item.from.x, item.from.y);
-		ctx.lineTo(item.to.x, item.to.y);
-		ctx.stroke();
-	});
+	if (typeof designSketchDraw === 'function') { designSketchDraw(ctx); }
+	else {
+		ctx.strokeStyle = '#1b4f9c';
+		ctx.lineWidth = 2;
+		$.each(sketch.geometry || [], function (i, item) {
+			if (!item || item.type !== 'line' || !item.from || !item.to) { return; }
+			ctx.beginPath();
+			ctx.moveTo(item.from.x, item.from.y);
+			ctx.lineTo(item.to.x, item.to.y);
+			ctx.stroke();
+		});
+	}
 	ctx.restore();
 }
 
@@ -409,6 +414,7 @@ function designInit() {
 	designRenderLayers();
 	designRenderUnderlay();
 	designDrawSketch();
+	if (typeof designSketchInit === 'function') { designSketchInit(); }
 	designPackFetch();
 	designRenderPacks();
 	if (designDoc().pack) { designPackLoad(designDoc().pack); }
@@ -455,6 +461,7 @@ $(document).on('click', '.design_view', function () { designSetView($(this).attr
 $(document).on('change', '#design_units', function () {
 	designSetUnit($(this).val() || 'cm');
 	$('#design_status_units').text(designUnit());
+	if (typeof designSketchDimensionsRefresh === 'function') { designSketchDimensionsRefresh(); }
 });
 $(document).on('change', '#design_pack', function () {
 	designDoc().pack = ($(this).val() || '').toLowerCase();

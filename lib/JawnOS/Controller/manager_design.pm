@@ -169,4 +169,46 @@ sub action_44894 {
 	$c->render(json => $out);
 }
 
+# POST /manager/design/sketch
+# The 2D sketch and constraint solver dispatcher (slice 2): the request is a
+# JSON object (param 'request', or individual params) with op => tools |
+# normalise | solve | add | constrain | snap | dimensions | delete | move |
+# trim | extend, plus the sketch layer and the op's own fields; the solver and
+# the model live in lib/JawnOS/Domain/Design/Sketch.pm.
+sub action_44895 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op tool unit x y radius grid dx dy id other other_id)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	$req->{'other'} = $req->{'other_id'} if !defined $req->{'other'} && defined $req->{'other_id'};
+	my $sketch = $c->param('sketch');
+	if (defined $sketch && !ref $sketch && length $sketch) {
+		my $decoded = eval { decode_json $sketch };
+		$req->{'sketch'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $sketch eq 'HASH') { $req->{'sketch'} = $sketch; }
+	my $constraint = $c->param('constraint');
+	if (defined $constraint && !ref $constraint && length $constraint) {
+		my $decoded = eval { decode_json $constraint };
+		$req->{'constraint'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $constraint eq 'HASH') { $req->{'constraint'} = $constraint; }
+	for my $k (qw(from to centre points edge)) {
+		next if defined $req->{$k};
+		my $v = $c->param($k);
+		$req->{$k} = $v if defined $v;
+	}
+	my $out = eval { &subs::design_sketch_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'sketch_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;

@@ -36,6 +36,37 @@
 				</div>
 			</section>
 			<section class="design_group" data-open="yes">
+				<button class="design_group_head" group="sketch"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Sketch') %></button>
+				<div class="design_group_body">
+					<button class="button design_sketch_tool hover selected" tool="select" hint="Select and move"><%= &subs::ui('Select') %></button>
+					<button class="button design_sketch_tool hover" tool="line" hint="Draw a line"><%= &subs::ui('Line') %></button>
+					<button class="button design_sketch_tool hover" tool="rectangle" hint="Draw a rectangle"><%= &subs::ui('Rectangle') %></button>
+					<button class="button design_sketch_tool hover" tool="circle" hint="Draw a circle"><%= &subs::ui('Circle') %></button>
+					<button class="button design_sketch_tool hover" tool="arc" hint="Draw an arc"><%= &subs::ui('Arc') %></button>
+					<button class="button design_sketch_tool hover" tool="polyline" hint="Draw a polyline"><%= &subs::ui('Polyline') %></button>
+					<button class="button design_sketch_tool hover" tool="point" hint="Draw a point"><%= &subs::ui('Point') %></button>
+					<div class="design_sketch_constraints">
+						<button class="button design_constraint hover" kind="horizontal" hint="Make a line horizontal"><%= &subs::ui('Horizontal') %></button>
+						<button class="button design_constraint hover" kind="vertical" hint="Make a line vertical"><%= &subs::ui('Vertical') %></button>
+						<button class="button design_constraint hover" kind="coincident" hint="Join two points"><%= &subs::ui('Coincident') %></button>
+						<button class="button design_constraint hover" kind="parallel" hint="Make two lines parallel"><%= &subs::ui('Parallel') %></button>
+						<button class="button design_constraint hover" kind="perpendicular" hint="Make two lines perpendicular"><%= &subs::ui('Perpendicular') %></button>
+						<button class="button design_constraint hover" kind="equal" hint="Make two items equal"><%= &subs::ui('Equal') %></button>
+						<button class="button design_constraint hover" kind="distance" hint="Set a distance"><%= &subs::ui('Distance') %></button>
+						<button class="button design_constraint hover" kind="radius" hint="Set a radius"><%= &subs::ui('Radius') %></button>
+						<button class="button design_constraint hover" kind="angle" hint="Set an angle"><%= &subs::ui('Angle') %></button>
+					</div>
+					<div class="design_sketch_actions">
+						<button class="button design_sketch_trim hover" hint="Trim or extend a line"><%= &subs::ui('Trim') %></button>
+						<button class="button design_sketch_delete hover" hint="Delete the selected item"><%= &subs::ui('Delete') %></button>
+						<button class="button design_sketch_undo hover" hint="Undo the sketch change"><%= &subs::ui('Undo') %></button>
+						<button class="button design_sketch_redo hover" hint="Redo the sketch change"><%= &subs::ui('Redo') %></button>
+						<button class="button design_sketch_solve hover" hint="Solve the sketch"><%= &subs::ui('Solve') %></button>
+					</div>
+					<div class="design_hint_line" id="design_sketch_status" hint="Sketch status"></div>
+				</div>
+			</section>
+			<section class="design_group" data-open="yes">
 				<button class="design_group_head" group="layers"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Layers') %></button>
 				<div class="design_group_body">
 					<button class="button design_layer_add hover" hint="Add a layer">+</button>

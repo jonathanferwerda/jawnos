@@ -4,6 +4,8 @@
                     record, the views, the pack registry and the handoff back
                     to Marker. three.js and the heavy views load only when a
                     view is opened.
+     01_sketch.js - the 2D sketch editor: tools, snap, constraints, undo/redo
+                    and dimensions shown in the design unit.
      04_analysis.js - the analysis, rules and variants panel
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */

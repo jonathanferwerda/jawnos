@@ -202,6 +202,12 @@ and reopens the design document beside it, and "Open as drawing" returns to Mark
 
 **Estimate:** 5d
 
+**Status:** built — `lib/JawnOS/Domain/Design/Sketch.pm` (entities, deterministic LM
+constraint solver with conflict/over-constrained refusal, snap, dimensions, trim/extend,
+delete/move) and `public/js/manager/design/01_sketch.js` (tools, constraints, selection,
+undo/redo, dimensions); `POST /manager/design/sketch` (action_44895). Tests:
+`t/2336-design-sketch.t`.
+
 - **Tools:** line, rectangle, circle, arc, polyline, point; grid/snap (grid, endpoint, mid,
   intersection), origin and named-parameter dimensions shown in the design's unit.
 - **Constraints:** horizontal, vertical, coincident, parallel, perpendicular, equal, distance,
@@ -254,7 +260,7 @@ OBJ and GLB export from the same document deterministically.
 
 **Estimate:** 5d
 
-**Status:** 5a built — 5b panel pending. `lib/JawnOS/Domain/Design/Analysis.pm` is the kernel: quantities and units (kernel dimensions with SI factors, and the house unit names/aliases from `$gb::measures` and the Measures app through `Manager::measures_all`), named parameters with expressions (a formula cannot mix dimensions), the analysis registry with the nine general primitives and declared inputs/outputs/assumptions, derived records that are read-only and marked stale on an input change, the advisory rule runner (seven rules), variants (clone, set an input, compare as a delta table, keep or discard), the engineering summary sheet and its packet attachment, and one `POST /manager/design/kernel` dispatcher (`subs::design_kernel_handle`). Golden numbers live in `t/2329-design-analysis.t`. **5b** is the thin analysis panel `public/js/manager/design/04_analysis.js` (no JS formula mirror).
+**Status:** 5a kernel built in `lib/JawnOS/Domain/Design/Analysis.pm`: quantities and units (SI factors, house unit names), named parameters with expressions, the analysis registry with the nine general primitives and declared inputs/outputs/assumptions, derived records that are read-only and marked stale on an input change, the advisory rule runner (seven rules), variants (clone, set an input, compare as a delta, keep or discard), the engineering summary sheet and its packet attachment, and `POST /manager/design/kernel` (`subs::design_kernel_handle`). 5b is the analysis panel `public/js/manager/design/04_analysis.js` (landed, no JS formula mirror). Golden numbers live in `t/2329-design-analysis.t`; the sketch edits of slice 2 mark derived analyses stale.
 - **Quantities/units:** a kernel quantity type (dimension + unit) with SI storage and the
   design's unit dropdown table; a formula cannot mix dimensions.
 - **Parameters and derived values:** named parameters with expressions; derived outputs carry
