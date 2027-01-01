@@ -1175,6 +1175,10 @@ sub agent_team_address_parse {
 	return { kind => 'leader', raw => $addr } if $addr eq 'leader';
 	if ($addr =~ m{^team:([^/]+?)(?:/(.+))?$}) {
 		my ($id, $member) = ($1, $2);
+		# team:<id>/all is that team's whole roster, never every agent in the house
+		if (defined $member && length $member && lc($member) eq 'all') {
+			return { kind => 'team', team => $id, raw => $addr };
+		}
 		if (defined $member && length $member) {
 			return { kind => 'member', team => $id, agent => $member, raw => $addr };
 		}
@@ -1244,6 +1248,10 @@ sub agent_team_recipients {
 					my $resolved = _team_resolve_token($common, $roster, $lead);
 					@agents = (defined $resolved && length $resolved ? $resolved : $lead);
 				}
+			}
+			elsif (defined $a && lc($a) eq 'all') {
+				# team:<id>/all is the whole roster of that team, never everyone
+				@agents = keys %{ $roster->{'members'} || {} };
 			}
 			else {
 				my $resolved = _team_resolve_token($common, $roster, $a);
@@ -1392,9 +1400,14 @@ sub agent_team_send {
 		# roster, so silently sending would queue a message with no recipient or
 		# an assignment with worker null: fail fast so the sender re-adds the
 		# agent or addresses another member.
-		if (!@recipients && ($parsed->{'kind'} // '') eq 'member' && $type eq 'assign') {
+		if (!@recipients && ($parsed->{'kind'} // '') eq 'member') {
 			my $who = $parsed->{'agent'} // '';
-			return (undef, "team $owner_id: $who is not a member (it may have returned to the peasantry); re-add it or address another member");
+			return (undef, "team $owner_id: $who is not a member (it may have returned to the peasantry); re-add it or address another member")
+				if $type eq 'assign';
+			return (undef, "team $owner_id: $who is not a member; address a member of the roster or team:$owner_id/all");
+		}
+		if (!@recipients && ($parsed->{'kind'} // '') eq 'team' && !keys %{ ($roster && $roster->{'members'}) || {} }) {
+			return (undef, "team $owner_id has no members to address");
 		}
 		my $mdir = agent_team_messages_dir($common);
 		my $mid = agent_team_next_numeric_id($mdir);

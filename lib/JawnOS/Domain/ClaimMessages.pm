@@ -14,7 +14,9 @@ package subs;
 #   high       appended once to a targeted recipient's next tool result
 #   emergency  appended once to every agent except the sender, whatever `to` says
 # A note's recipient match is its `to` (agent id) or the `to_agents` resolved
-# when it was sent; an emergency ignores both. Delivered ids are kept per agent
+# when it was sent; an emergency ignores both unless `to` names a team or an
+# agent (a team-addressed emergency note reaches only that team's roster).
+# Delivered ids are kept per agent
 # in <git-common-dir>/agent-claims/delivered/<sha1(agent)>.json.
 use strict;
 use warnings;
@@ -148,7 +150,21 @@ sub claim_message_matches_agent {
 	return 0 unless ref $m eq 'HASH' && defined $agent && length $agent;
 	my $p = &claim_message_priority($m);
 	if ($p eq 'emergency') {
-		return (defined $m->{'from'} && &claim_message_agent_match($m->{'from'}, $agent)) ? 0 : 1;
+		# Feedback 00000010: an emergency note that carries a team or agent
+		# address is addressed, not a broadcast: only the agents that address
+		# resolves to (to_agents) beside the ordinary `to` match below reach it,
+		# so another team's inbox and loiter never see it. A plain to:"all" (or
+		# an unaddressed) emergency still fans out to every agent but the sender.
+		my $eto = defined $m->{'to'} && !ref $m->{'to'} ? "$m->{'to'}" : '';
+		my $addressed = 0;
+		for my $t (split /,/, $eto) {
+			$t =~ s/^\s+|\s+$//g;
+			next unless length $t;
+			$addressed = 1 unless lc($t) eq 'all';
+		}
+		if (!$addressed) {
+			return (defined $m->{'from'} && &claim_message_agent_match($m->{'from'}, $agent)) ? 0 : 1;
+		}
 	}
 	return 1 if defined $m->{'to'} && &claim_message_agent_match($m->{'to'}, $agent);
 	if (defined $m->{'to'} && !ref $m->{'to'}) {

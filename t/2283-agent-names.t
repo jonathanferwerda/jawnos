@@ -219,7 +219,8 @@ ok($m4 && !$me4, 'a direct agent id still sends') or diag($me4 // '');
 is_deeply($m4->{to_agents}, ['someone-else'], 'an unknown token is kept as a direct address');
 
 my ($m5, $me5) = subs::agent_team_send($common, 'alpha', 'mcp:zed/aaaa', 'team:alpha/nobody', 'nobody');
-is_deeply($m5->{to_agents}, [], 'an unknown team member name sends to nobody');
+ok(!$m5 && defined $me5 && $me5 =~ /not a member/, 'an unknown team member name is refused instead of sending to nobody')
+	or diag($me5 // 'no message and no error');
 
 my ($lc1, $lce1) = subs::agent_team_create($common, id => 'beta', leader => 'mcp:zed/nmain', name => 'Elmer');
 ok($lc1 && !$lce1, 'a team created with a name for its leader succeeds') or diag($lce1 // '');
