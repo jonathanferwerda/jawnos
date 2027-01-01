@@ -648,6 +648,15 @@ sub power_log_attach_latency {
 	return \@out;
 }
 
+sub _power_log_house_db {
+	my $db = eval {
+		my ($conn) = &database_grabber();
+		return $conn if ref $conn && $conn->can('engine');
+		return undef;
+	};
+	return $db;
+}
+
 sub power_log_upsert_bucket {
 	my ($b) = @_;
 	return 0 unless ref $b eq 'HASH' && defined $b->{'device'} && defined $b->{'tier'} && defined $b->{'bucket_start'};
@@ -656,6 +665,35 @@ sub power_log_upsert_bucket {
 	$b->{'ost'} = $now unless defined $b->{'ost'} && length($b->{'ost'} // '');
 	$b->{'uuid'} = &power_log_bucket_uuid($b->{'device'}, $b->{'tier'}, $b->{'bucket_start'})
 		unless defined $b->{'uuid'} && length($b->{'uuid'} // '');
+	my $db = &_power_log_house_db();
+	if ($db && $db->can('engine') && $db->engine ne 'sqlite') {
+		# Default jawnql engine: write the typed row (native integers/reals, not
+		# VARCHAR text) through JawnOS::DB/jawnqld, updating an existing bucket
+		# for the same uuid instead of replacing the row. The SQLite rollback
+		# handle takes over when the jawnql write is refused.
+		my $typed = &power_log_typed_bucket($b);
+		my $ok = eval {
+			my $res = $db->query('select uuid from power_bucket where uuid = ? limit 1', $b->{'uuid'});
+			my $rows = $res ? $res->hashes : [];
+			if ($rows && eval { @{$rows} }) {
+				$db->update('power_bucket', $typed, { uuid => $b->{'uuid'} });
+			}
+			else {
+				$db->insert('power_bucket', $typed);
+			}
+			1;
+		};
+		return 1 if $ok;
+		my $sqlite = eval { $db->db };
+		if ($sqlite) {
+			my @vals = map { $b->{$_} } @POWER_LOG_BUCKET_COLS;
+			my $sql = 'insert or replace into power_bucket (' . join(', ', @POWER_LOG_BUCKET_COLS) . ') values ('
+				. join(', ', ('?') x scalar(@POWER_LOG_BUCKET_COLS)) . ')';
+			my $res = eval { $sqlite->query($sql, @vals) };
+			return $res ? 1 : 0;
+		}
+		return 0;
+	}
 	my @vals = map { $b->{$_} } @POWER_LOG_BUCKET_COLS;
 	my $sql = 'insert or replace into power_bucket (' . join(', ', @POWER_LOG_BUCKET_COLS) . ') values ('
 		. join(', ', ('?') x scalar(@POWER_LOG_BUCKET_COLS)) . ')';

@@ -120,6 +120,14 @@ ost VARCHAR(25)
 
 Index: `(device, tier, cast(bucket_start as integer))`.
 
+`power_log_upsert_bucket` writes a bucket through the house adapter: on the
+default jawnql engine it sends the typed row from `subs::power_log_typed_bucket`
+(epoch-ms/duration-ms/integer -> integers, real -> reals, JSON text preserved)
+as a typed `insert` plan (new `uuid`) or typed `update` plan (existing `uuid`)
+through `JawnOS::DB`/`jawnqld`; the SQLite `insert or replace` path and the lazy
+SQLite rollback handle are kept for the SQLite engine and when the jawnql write
+is refused.
+
 ### `webui_latency` (local raw latency)
 
 ```

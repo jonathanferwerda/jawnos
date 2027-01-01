@@ -1,9 +1,10 @@
 #!/usr/bin/env perl
-# tests-for: lib/JawnOS/Domain/PowerLog.pm lib/JawnOS/Domain/Loader.pm t/fixtures/jawnql-power-bucket-scorecard.json scripts/jawnql_bench.pl scripts/jawnql_scorecard.pl docs/jawnql-scorecard.md docs/jawnql.md
+# tests-for: lib/JawnOS/Domain/PowerLog.pm lib/JawnOS/DB.pm lib/JawnOS/Domain/Loader.pm t/fixtures/jawnql-power-bucket-scorecard.json scripts/jawnql_bench.pl scripts/jawnql_scorecard.pl docs/jawnql-scorecard.md docs/jawnql.md
 # covers:    PowerLog's adapter-facing typed power_bucket rows and a synthetic
-#            cold-profile/scorecard fixture for job 00000714. The fixture uses
-#            temporary databases and a doc copy; live registry enablement stays
-#            with JawnOS::DB/jawnqld under 00000957/00000954.
+#            cold-profile/scorecard fixture for job 00000714; the typed
+#            power_bucket writer path through JawnOS::DB (insert/update on the
+#            jawnql engine, SQLite fallback) for job 00001136. The fixture uses
+#            temporary databases and a doc copy.
 
 use strict;
 use warnings;
@@ -59,7 +60,90 @@ is($typed->{'latency_n'}, 2, 'latency_n becomes an integer');
 is($typed->{'plan_seconds'}, '{"balanced":900}', 'JSON text is preserved');
 is($typed->{'device'}, 'SIG_TEST', 'text columns are preserved');
 
+# --- PowerLog writer through JawnOS::DB: on the default jawnql engine the
+# bucket is written as a typed row (insert for a new uuid, update for an
+# existing one); a refused jawnql write falls back to the SQLite handle.
+require "$root/lib/JawnOS/DB.pm";
 my $work = tempdir('jawnql-power-cold-fixture-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+my @plans;
+my $jawnql_rows = [];
+my $jawnql_refuse = 0;
+my $jawnql = JawnOS::DB->new(
+	engine => 'jawnql',
+	backend => sub {
+		my ($plan) = @_;
+		push @plans, $plan;
+		my $kind = $plan->{'plan'} || '';
+		return { columns => ['uuid'], rows => [ @{$jawnql_rows} ], rows_affected => 0, last_insert_id => 0 }
+			if $kind eq 'scan' || $kind eq 'filter' || $kind eq 'limit' || $kind eq 'project' || $kind eq 'order';
+		die "SVC_UNSUPPORTED: jawnql write refused\n" if $jawnql_refuse;
+		return { columns => [], rows => [], rows_affected => 1, last_insert_id => 0 };
+	},
+);
+no warnings 'redefine';
+my $grab_db;
+*subs::database_grabber = sub { return ($grab_db, undef, undef) };
+*subs::rightNow = sub { return 1_799_972_100_000 };
+use warnings;
+$grab_db = $jawnql;
+my $live_bucket = {
+	device => 'SIG_LIVE', kind => 'machine', version => '0.1.9999', tier => '15m',
+	bucket_start => '1799971200000', bucket_end => '1799972100000', samples => '3',
+	battery_avg => '49.5', latency_ms => '12', latency_n => '2', plan_seconds => '{"balanced":900}',
+};
+@plans = ();
+ok(subs::power_log_upsert_bucket($live_bucket), 'upsert writes through the jawnql engine');
+my ($insert_plan) = grep { ($_->{'plan'} || '') eq 'insert' } @plans;
+ok($insert_plan, 'a new bucket sends a typed insert plan to the jawnql backend');
+my %insert_row;
+if ($insert_plan) {
+	my @cols = @{ $insert_plan->{'columns'} || [] };
+	my @vals = @{ ($insert_plan->{'rows'} || [])->[0] || [] };
+	%insert_row = map { $cols[$_] => $vals[$_] } 0 .. $#cols;
+}
+is($insert_row{'bucket_start'}, 1_799_971_200_000, 'jawnql insert carries a typed epoch-ms bucket_start');
+is($insert_row{'samples'}, 3, 'jawnql insert carries a typed integer samples');
+is($insert_row{'battery_avg'}, 49.5, 'jawnql insert carries a typed real battery_avg');
+is($insert_row{'plan_seconds'}, '{"balanced":900}', 'jawnql insert preserves JSON text');
+is($insert_row{'device'}, 'SIG_LIVE', 'jawnql insert preserves text columns');
+@plans = ();
+$jawnql_rows = [ ['existing-uuid'] ];
+ok(subs::power_log_upsert_bucket($live_bucket), 'upsert updates an existing jawnql bucket');
+my ($update_plan) = grep { ($_->{'plan'} || '') eq 'update' } @plans;
+ok($update_plan, 'an existing uuid sends a typed update plan');
+my %assign = map { $_->[0] => $_->[1] } @{ ($update_plan || {})->{'assignments'} || [] };
+is($assign{'samples'}, 3, 'jawnql update assignments carry typed values');
+is($assign{'battery_avg'}, 49.5, 'jawnql update assignments carry typed reals');
+$jawnql_rows = [];
+my $fallback_path = "$work/power_bucket_fallback.db";
+{
+	my $fh = DBI->connect("dbi:SQLite:dbname=$fallback_path", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$fh->do('CREATE TABLE power_bucket (' . join(', ', map { "$_ TEXT" } @subs::POWER_LOG_BUCKET_COLS) . ')');
+	$fh->disconnect;
+}
+my $fallback = JawnOS::DB->new(
+	engine => 'jawnql', dbfile => $fallback_path,
+	backend => sub {
+		my ($plan) = @_;
+		push @plans, $plan;
+		my $kind = $plan->{'plan'} || '';
+		return { columns => ['uuid'], rows => [], rows_affected => 0, last_insert_id => 0 }
+			if $kind eq 'scan' || $kind eq 'filter' || $kind eq 'limit' || $kind eq 'project' || $kind eq 'order';
+		die "SVC_UNSUPPORTED: jawnql write refused\n";
+	},
+);
+$grab_db = $fallback;
+@plans = ();
+ok(subs::power_log_upsert_bucket($live_bucket), 'a refused jawnql write falls back to the SQLite handle');
+my $chk = DBI->connect("dbi:SQLite:dbname=$fallback_path", '', '',
+	{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+my $fallback_row = $chk->selectrow_hashref('SELECT * FROM power_bucket WHERE device = ?', undef, 'SIG_LIVE');
+ok($fallback_row, 'the fallback SQLite handle stored the bucket row');
+is($fallback_row ? $fallback_row->{'samples'} : undef, 3, 'the fallback row keeps the bucket samples');
+$chk->disconnect;
+$grab_db = undef;
+
 my $db_path = "$work/power_bucket.db";
 my $dbh = DBI->connect("dbi:SQLite:dbname=$db_path", '', '',
 	{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
