@@ -763,6 +763,64 @@ ok(!subs::jawncode_service_lookup_get(), 'the service bridge is cleared');
 		'guide_capability_lookup calls the wired one-call lookup');
 }
 
+# --- Capability index leaf/hub split (decision 24) --------------------------
+# A leaf answers only capabilities whose row `updated` is inside the recent
+# window, withholds the older rows (counted in `withheld`) and asks its hub
+# coderef for a deep lookup; a hub serves the full index.
+{
+	my $now = 1_800_000_000_000;
+	my $old = $now - 90 * 86400 * 1000;
+	my $fresh = $now - 1000;
+	my @rows = (
+		{ name => 'old_cap', updated => $old, score => 50 },
+		{ name => 'recent_cap', updated => $fresh, score => 30 },
+	);
+	local *subs::jawncode_index_search = sub {
+		return [ map { { %$_ } } @rows ];
+	};
+	local *subs::jawncode_index_get = sub {
+		my ($name) = @_;
+		my ($row) = grep { $_->{name} eq $name } @rows;
+		return { %$row, compiled => { kind => 'capability' },
+			source => "(define-capability ($name))" };
+	};
+	my @hub_calls;
+	my $hub = sub {
+		my ($method, $q, %o) = @_;
+		push @hub_calls, [ $method, $q ];
+		return { row => { name => 'hub_cap', updated => 0, score => 99 },
+			plan => { kind => 'capability' }, source => '(define-capability (hub_cap))', score => 99 };
+	};
+	my $leaf = subs::jawncode_index_lookup_best('anything',
+		{ role => 'leaf', recent_ms => 30 * 86400 * 1000, now => $now, hub => $hub, no_service => 1 });
+	is(ref $leaf eq 'HASH' ? $leaf->{name} : undef, 'hub_cap',
+		'the leaf asks the hub for a deep lookup when older local rows are withheld');
+	is($leaf->{withheld}, 1, 'the older local row is withheld and counted');
+	is($leaf->{hub_asked}, 1, 'the leaf reports that it asked the hub');
+	is_deeply(\@hub_calls, [ [ 'deep', 'anything' ] ], 'the hub receives the deep lookup call');
+	my $local_only = subs::jawncode_index_lookup_best('anything',
+		{ role => 'leaf', recent_ms => 30 * 86400 * 1000, now => $now, no_service => 1 });
+	is(ref $local_only eq 'HASH' ? $local_only->{name} : undef, 'recent_cap',
+		'a leaf answers the best recent capability');
+	is($local_only->{withheld}, 1, 'and counts the withheld older row');
+	is($local_only->{hub_asked}, 0, 'without a hub no deep lookup is asked');
+	my $hub_role = subs::jawncode_index_lookup_best('anything',
+		{ role => 'hub', recent_ms => 1, now => $now, no_service => 1 });
+	is(ref $hub_role eq 'HASH' ? $hub_role->{name} : undef, 'old_cap',
+		'a hub serves the full index including older rows');
+	is($hub_role->{withheld}, 0, 'a hub withholds nothing');
+	my $deep = subs::jawncode_index_lookup_best('anything', {
+		role => 'hub', deep => 1, now => $now, hub => $hub,
+		service_lookup => sub {
+			return { row => { name => 'svc_cap', updated => $fresh, score => 10 },
+				plan => { kind => 'capability' }, score => 10 };
+		},
+	});
+	is(ref $deep eq 'HASH' ? $deep->{name} : undef, 'hub_cap',
+		'a deep lookup merges the hub best hit by score');
+	is($deep->{hub_asked}, 1, 'deep asks the hub even on a hub role');
+}
+
 # --- Jawncode socket bridge (slice 13) --------------------------------------
 # Opcode::Jawncode over a fake jawnqld Unix socket: the bridge installs from
 # the configured socket, lookup_best crosses the wire, and a missing socket,

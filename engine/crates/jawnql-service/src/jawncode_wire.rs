@@ -40,6 +40,11 @@ use crate::{ServiceError, TOKEN_LEN};
 /// Opaque op byte for the one-call Guide/voice capability lookup.
 pub const JAWNCODE_LOOKUP: u8 = 1;
 
+/// Opaque op byte for the leaf-scoped one-call lookup: the same lookup plus
+/// the capability names the leaf keeps recent; the reply adds withheld and
+/// hub_asked.
+pub const JAWNCODE_LOOKUP_LEAF: u8 = 4;
+
 /// Version tag carried first in every `Opcode::Jawncode` request body.
 pub const JAWNCODE_WIRE_VERSION: u8 = 1;
 
@@ -263,6 +268,142 @@ pub fn decode_jawncode_reply(body: &[u8]) -> Result<Option<JawncodeLookupReply>,
         }
         other => Err(bad(format!("unknown jawncode reply flag {other}"))),
     }
+}
+
+/// The decoded leaf-scoped lookup request: a normal lookup plus the capability
+/// names the leaf keeps in its recent set.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JawncodeLeafRequest {
+    /// The underlying one-call lookup.
+    pub lookup: JawncodeLookupRequest,
+    /// Capability names the leaf holds recent.
+    pub recent: Vec<String>,
+}
+
+impl JawncodeLeafRequest {
+    /// A leaf lookup for `query` with an empty recent set.
+    pub fn new(query: impl Into<String>) -> Self {
+        JawncodeLeafRequest {
+            lookup: JawncodeLookupRequest::new(query),
+            recent: Vec::new(),
+        }
+    }
+}
+
+/// The decoded leaf-scoped lookup reply: the recent hit (if any), how many
+/// scored candidates were withheld from the leaf, and whether the leaf should
+/// ask its hub for a deep lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JawncodeLeafReply {
+    /// The recent winning hit, when one answered.
+    pub lookup: Option<JawncodeLookupReply>,
+    /// Scored candidates outside the leaf's recent set.
+    pub withheld: u32,
+    /// Whether the leaf should ask its hub.
+    pub hub_asked: bool,
+}
+
+/// Encode a leaf lookup request: the leaf's recent names, then the normal
+/// lookup body.
+pub fn encode_jawncode_leaf_request(request: &JawncodeLeafRequest) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(JAWNCODE_WIRE_VERSION);
+    out.push(JAWNCODE_LOOKUP_LEAF);
+    let count = u32::try_from(request.recent.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&count.to_le_bytes());
+    for name in request.recent.iter().take(count as usize) {
+        put_str(&mut out, name);
+    }
+    out.extend_from_slice(&encode_jawncode_lookup(&request.lookup));
+    out
+}
+
+/// Decode a leaf lookup request: the recent names are read first, then the
+/// embedded lookup body (which rejects trailing garbage).
+pub fn decode_jawncode_leaf_request(body: &[u8]) -> Result<JawncodeLeafRequest, ServiceError> {
+    let version = body.first().copied().ok_or_else(|| bad("empty jawncode body"))?;
+    if version != JAWNCODE_WIRE_VERSION {
+        return Err(ServiceError::Unsupported(format!(
+            "jawncode body version {version} is not supported"
+        )));
+    }
+    if body.get(1).copied() != Some(JAWNCODE_LOOKUP_LEAF) {
+        return Err(bad("not a jawncode leaf lookup"));
+    }
+    let mut at = 2usize;
+    let count_bytes = body
+        .get(at..at + 4)
+        .ok_or_else(|| bad("short jawncode leaf recent count"))?;
+    at += 4;
+    let count = u32::from_le_bytes(count_bytes.try_into().expect("4 bytes")) as usize;
+    if count > 4096 {
+        return Err(bad("jawncode leaf recent set is too large"));
+    }
+    let mut recent = Vec::with_capacity(count);
+    for _ in 0..count {
+        recent.push(get_str(body, &mut at, "leaf recent name")?);
+    }
+    let lookup = decode_jawncode_lookup(&body[at..])?;
+    Ok(JawncodeLeafRequest { lookup, recent })
+}
+
+/// Encode a leaf lookup reply: found/hub flags, withheld count, then the normal
+/// reply fields when found.
+pub fn encode_jawncode_leaf_reply(reply: &JawncodeLeafReply) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(if reply.lookup.is_some() { 1 } else { 0 });
+    out.push(if reply.hub_asked { 1 } else { 0 });
+    out.extend_from_slice(&reply.withheld.to_le_bytes());
+    if let Some(hit) = &reply.lookup {
+        put_str(&mut out, &hit.name);
+        out.extend_from_slice(&hit.score.to_le_bytes());
+        put_str(&mut out, &hit.canonical);
+        put_str(&mut out, &hit.ir);
+    }
+    out
+}
+
+/// Decode a leaf lookup reply; truncated or trailing-garbage bodies are refused.
+pub fn decode_jawncode_leaf_reply(body: &[u8]) -> Result<JawncodeLeafReply, ServiceError> {
+    let found = body.first().copied().ok_or_else(|| bad("empty jawncode leaf reply"))?;
+    if found > 1 {
+        return Err(bad(format!("unknown jawncode leaf reply flag {found}")));
+    }
+    let hub = body.get(1).copied().ok_or_else(|| bad("short jawncode leaf reply"))?;
+    if hub > 1 {
+        return Err(bad(format!("bad jawncode leaf hub flag {hub}")));
+    }
+    let withheld_bytes = body
+        .get(2..6)
+        .ok_or_else(|| bad("short jawncode leaf reply withheld"))?;
+    let withheld = u32::from_le_bytes(withheld_bytes.try_into().expect("4 bytes"));
+    let mut at = 6usize;
+    let lookup = if found == 1 {
+        let name = get_str(body, &mut at, "reply name")?;
+        let score_bytes = body
+            .get(at..at + 8)
+            .ok_or_else(|| bad("short jawncode reply score"))?;
+        at += 8;
+        let score = i64::from_le_bytes(score_bytes.try_into().expect("8 bytes"));
+        let canonical = get_str(body, &mut at, "reply canonical")?;
+        let ir = get_str(body, &mut at, "reply ir")?;
+        Some(JawncodeLookupReply {
+            name,
+            score,
+            canonical,
+            ir,
+        })
+    } else {
+        None
+    };
+    if at != body.len() {
+        return Err(bad("jawncode leaf reply has trailing bytes"));
+    }
+    Ok(JawncodeLeafReply {
+        lookup,
+        withheld,
+        hub_asked: hub == 1,
+    })
 }
 
 /// Opaque op byte: execute a lowered read-capability plan over the native
@@ -754,6 +895,8 @@ pub fn decode_jawncode_program_reply(
 pub enum JawncodeRequestBody {
     /// The one-call best-capability lookup.
     Lookup(JawncodeLookupRequest),
+    /// The leaf-scoped one-call lookup (recent set, withheld, hub).
+    LookupLeaf(JawncodeLeafRequest),
     /// Execute the lowered read-capability plan.
     Read(JawncodeReadRequest),
     /// Compile and run program source.
@@ -764,6 +907,9 @@ pub enum JawncodeRequestBody {
 pub fn decode_jawncode_request(body: &[u8]) -> Result<JawncodeRequestBody, ServiceError> {
     match body.get(1).copied() {
         Some(JAWNCODE_LOOKUP) => decode_jawncode_lookup(body).map(JawncodeRequestBody::Lookup),
+        Some(JAWNCODE_LOOKUP_LEAF) => {
+            decode_jawncode_leaf_request(body).map(JawncodeRequestBody::LookupLeaf)
+        }
         Some(JAWNCODE_READ) => decode_jawncode_read(body).map(JawncodeRequestBody::Read),
         Some(JAWNCODE_PROGRAM) => decode_jawncode_program(body).map(JawncodeRequestBody::Program),
         Some(other) => Err(bad(format!("unknown jawncode op {other}"))),

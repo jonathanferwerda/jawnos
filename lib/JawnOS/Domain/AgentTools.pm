@@ -3277,10 +3277,24 @@ sub jawncode_index_terms {
 	return \@terms;
 }
 
+# The leaf/hub recent window default for capability lookups (decision 5: a
+# leaf keeps about a month back). Used when role => 'leaf' and recent_ms is
+# omitted.
+our $JAWNCODE_LEAF_RECENT_MS = 30 * 86400 * 1000;
+
 # The Guide/voice one-call lookup: the best capability for $query (on
 # $opts->{surface}/$opts->{app}) plus its compiled plan in one call,
-# mirroring JawncodeIndex::lookup_best. Prefers the service bridge; the
-# local search + get pair is the fallback (marked service => 0).
+# mirroring JawncodeIndex::lookup_best. Prefers the service bridge; the local
+# search + get pair is the fallback (marked service => 0).
+#
+# Leaf/hub split (docs/jawnql.md decision 24, mirroring retrieval_search): a
+# leaf (`role => 'leaf'`) only answers capabilities whose row `updated` is
+# inside the recent window (`recent_ms`, default $JAWNCODE_LEAF_RECENT_MS;
+# `now` defaults to time*1000). Older local rows are withheld and counted in
+# `withheld`; the leaf then asks its `hub` coderef as ('deep', $query, %opts)
+# when `deep`, rows were withheld, or no local hit answered. The hub serves
+# the full capability index and deep lookups; its best hit merges with the
+# local hit by score and the result reports `withheld` and `hub_asked`.
 sub jawncode_index_lookup_best {
 	my ($query, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -3289,6 +3303,49 @@ sub jawncode_index_lookup_best {
 	my $app = (defined $opts->{'app'} && !ref $opts->{'app'} && length $opts->{'app'})
 		? "$opts->{'app'}" : '';
 	my $text = defined $query && !ref $query ? "$query" : '';
+	# Resolve the leaf/hub role: role/device_class ('leaf'|'hub'; mobile/phone
+	# mean leaf). No role means the whole local index answers.
+	my $role = ref $opts eq 'HASH' ? (defined $opts->{'role'} ? $opts->{'role'} : ($opts->{'device_class'} // '')) : '';
+	$role = '' if ref $role;
+	$role = lc "$role";
+	$role = 'leaf' if $role =~ /^(?:leaf|mobile|phone)$/;
+	$role = 'hub' if $role =~ /^(?:hub|server|computer)$/;
+	$role = '' unless $role eq 'leaf' || $role eq 'hub';
+	my $now = (defined $opts->{'now'} && !ref $opts->{'now'} && "$opts->{'now'}" =~ /^\d+$/)
+		? 0 + $opts->{'now'} : int(time() * 1000);
+	my $recent_ms = (defined $opts->{'recent_ms'} && !ref $opts->{'recent_ms'} && "$opts->{'recent_ms'}" =~ /^\d+$/)
+		? 0 + $opts->{'recent_ms'} : undef;
+	$recent_ms = $JAWNCODE_LEAF_RECENT_MS if !defined $recent_ms && $role eq 'leaf';
+	$recent_ms = undef if $role eq 'hub';
+	my $cutoff = defined $recent_ms ? $now - $recent_ms : undef;
+	my $updated_ms = sub {
+		my ($row) = @_;
+		return undef unless ref $row eq 'HASH';
+		my $u = $row->{'updated'};
+		return undef if !defined $u || ref $u;
+		$u =~ s/^\s+|\s+$//g;
+		return undef unless $u =~ /^\d+$/;
+		return length($u) >= 12 ? 0 + $u : 0 + $u * 1000;
+	};
+	my $is_recent = sub {
+		my ($row) = @_;
+		return 1 unless defined $cutoff;
+		my $u = $updated_ms->($row);
+		return 1 unless defined $u;
+		return $u >= $cutoff ? 1 : 0;
+	};
+	my $hub_hits = sub {
+		my ($answer) = @_;
+		my @raw = ref $answer eq 'ARRAY' ? @$answer : ref $answer eq 'HASH' ? ($answer) : ();
+		my @out;
+		for my $hit (@raw) {
+			my $norm = ref $hit eq 'HASH' ? &_jawncode_service_hit_row($hit) : undef;
+			push @out, $norm if ref $norm eq 'HASH';
+		}
+		return \@out;
+	};
+	my $hub = ref $opts->{'hub'} eq 'CODE' ? $opts->{'hub'} : undef;
+	my ($local, $withheld, $hub_asked) = (undef, 0, 0);
 	my $service = ref $opts->{'service_lookup'} eq 'CODE'
 		? $opts->{'service_lookup'} : &jawncode_service_lookup_get();
 	if (ref $service eq 'CODE' && !$opts->{'no_service'}) {
@@ -3296,35 +3353,73 @@ sub jawncode_index_lookup_best {
 		my $norm = $hit ? &_jawncode_service_hit_row($hit) : undef;
 		if (ref $norm eq 'HASH') {
 			my $row = $norm->{'row'};
-			return {
-				name     => $row->{'name'},
-				row      => $row,
-				full     => undef,
-				compiled => $norm->{'plan'},
-				source   => $norm->{'source'},
-				score    => $norm->{'score'},
-				service  => 1,
-			};
+			my $snap = &jawncode_index_snapshot();
+			my $srow = ref $snap->{'by_name'} eq 'HASH' ? $snap->{'by_name'}{$row->{'name'}} : undef;
+			my $check = ref $srow eq 'HASH' ? $srow : $row;
+			if (&$is_recent($check)) {
+				$local = {
+					name     => $row->{'name'},
+					row      => $row,
+					full     => undef,
+					compiled => $norm->{'plan'},
+					source   => $norm->{'source'},
+					score    => $norm->{'score'},
+					service  => 1,
+				};
+			}
+			else { $withheld++ }
 		}
 	}
-	my $rows = &jawncode_index_search(&jawncode_index_terms($text), {
-		(length $surface ? (surface => $surface) : ()),
-		(length $app ? (app => $app) : ()),
-		limit => 1,
-		no_service => 1,
-	});
-	return undef unless ref $rows eq 'ARRAY' && @$rows;
-	my $row = $rows->[0];
-	my $full = &jawncode_index_get($row->{'name'});
-	return {
-		name     => $row->{'name'},
-		row      => $row,
-		full     => $full,
-		compiled => ref $full eq 'HASH' ? $full->{'compiled'} : undef,
-		source   => ref $full eq 'HASH' ? $full->{'source'} : undef,
-		score    => $row->{'score'},
-		service  => 0,
-	};
+	if (!$local) {
+		my $rows = &jawncode_index_search(&jawncode_index_terms($text), {
+			(length $surface ? (surface => $surface) : ()),
+			(length $app ? (app => $app) : ()),
+			limit => (defined $cutoff ? 50 : 1),
+			no_service => 1,
+		});
+		$rows = [] unless ref $rows eq 'ARRAY';
+		for my $row (@$rows) {
+			unless (&$is_recent($row)) { $withheld++; next }
+			my $full = &jawncode_index_get($row->{'name'});
+			$local = {
+				name     => $row->{'name'},
+				row      => $row,
+				full     => $full,
+				compiled => ref $full eq 'HASH' ? $full->{'compiled'} : undef,
+				source   => ref $full eq 'HASH' ? $full->{'source'} : undef,
+				score    => $row->{'score'},
+				service  => 0,
+			};
+			last;
+		}
+	}
+	if ($hub && ($opts->{'deep'} || $withheld > 0 || !$local)) {
+		$hub_asked = 1;
+		my $answer = eval { $hub->('deep', $text, %$opts) };
+		my $hits = $hub_hits->($answer);
+		my ($best) = sort { ($b->{'score'} // 0) <=> ($a->{'score'} // 0) } @$hits;
+		if (ref $best eq 'HASH') {
+			my $row = $best->{'row'};
+			my $score = $best->{'score'} // $row->{'score'} // 0;
+			if (!$local || $score > ($local->{'score'} // 0)) {
+				$local = {
+					name     => $row->{'name'},
+					row      => $row,
+					full     => undef,
+					compiled => $best->{'plan'},
+					source   => $best->{'source'},
+					score    => $score,
+					service  => 0,
+					hub      => 1,
+				};
+			}
+		}
+	}
+	return undef unless ref $local eq 'HASH';
+	$local->{'withheld'} = $withheld;
+	$local->{'hub_asked'} = $hub_asked ? 1 : 0;
+	$local->{'role'} = $role if length $role;
+	return $local;
 }
 
 # Search the snapshot. Terms are lowercase words; a surface and an app narrow the

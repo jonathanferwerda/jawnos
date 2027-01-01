@@ -12,7 +12,7 @@
 //! present=0 with a zero length). A `Put`/`Delete` reply is the assigned
 //! commit id, which [`ServiceCore`](crate::ServiceCore) frames itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
@@ -370,6 +370,29 @@ fn jawncode_body(
                 request.vector.as_deref(),
             );
             Ok(crate::jawncode_wire::encode_jawncode_reply(hit.as_ref()))
+        }
+        JawncodeRequestBody::LookupLeaf(request) => {
+            let recent: BTreeSet<String> = request.recent.iter().cloned().collect();
+            let outcome = index.lookup_best_leaf(
+                fts,
+                &request.lookup.query,
+                request.lookup.surface.as_deref(),
+                request.lookup.app.as_deref(),
+                request.lookup.vector.as_deref(),
+                &recent,
+            );
+            let lookup = outcome.hit.map(|hit| crate::jawncode_wire::JawncodeLookupReply {
+                name: hit.row.name.clone(),
+                score: hit.score,
+                canonical: hit.plan.to_canonical(),
+                ir: hit.row.ir.clone(),
+            });
+            let reply = crate::jawncode_wire::JawncodeLeafReply {
+                lookup,
+                withheld: outcome.withheld as u32,
+                hub_asked: outcome.ask_hub,
+            };
+            Ok(crate::jawncode_wire::encode_jawncode_leaf_reply(&reply))
         }
         JawncodeRequestBody::Read(request) => {
             let rows = crate::jawncode_ir::read_capability_rows_native(
@@ -1629,6 +1652,72 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(denied.opcode, Opcode::Error);
+    }
+
+    #[test]
+    fn jawncode_leaf_lookup_withholds_outside_recent_set_and_asks_hub() {
+        const LEAF_SOURCE: &str = r#"
+(define-capability (mailbox_count_threads)
+  (words "count threads in a folder")
+  (desc "count threads in a folder")
+  (effect :read)
+  (group :comms)
+  (route "/manager/mailbox/count")
+  (method "get")
+  (surfaces :voice :guide)
+  (returns "the count, spoken")
+  (does (app "mailbox" "count_threads" (folder $folder)))
+  (slots (folder string "which folder" required "which folder"))
+)
+"#;
+        let mut core = ServiceCore::new(MemoryHandler::new(), 17);
+        assert_eq!(
+            core.handler_mut().jawncode_add_source(LEAF_SOURCE).unwrap(),
+            1
+        );
+        let (session, token) = hello(&mut core);
+        let mut empty =
+            crate::jawncode_wire::JawncodeLeafRequest::new("how many threads in my inbox");
+        empty.lookup.surface = Some("voice".into());
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                2,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::jawncode_wire::encode_jawncode_leaf_request(&empty),
+                ),
+            ))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        let reply = crate::jawncode_wire::decode_jawncode_leaf_reply(&reply.payload).unwrap();
+        assert!(reply.hub_asked);
+        assert!(reply.withheld >= 1);
+        assert!(reply.lookup.is_none());
+        let mut held =
+            crate::jawncode_wire::JawncodeLeafRequest::new("how many threads in my inbox");
+        held.lookup.surface = Some("voice".into());
+        held.recent = vec!["mailbox_count_threads".to_string()];
+        let reply = core
+            .handle(&Frame::new(
+                Opcode::Jawncode,
+                3,
+                authenticated_body(
+                    session,
+                    &token,
+                    &crate::jawncode_wire::encode_jawncode_leaf_request(&held),
+                ),
+            ))
+            .unwrap();
+        assert_eq!(reply.opcode, Opcode::Result);
+        let reply = crate::jawncode_wire::decode_jawncode_leaf_reply(&reply.payload).unwrap();
+        assert!(!reply.hub_asked);
+        assert_eq!(reply.withheld, 0);
+        assert_eq!(
+            reply.lookup.expect("a recent hit").name,
+            "mailbox_count_threads"
+        );
     }
 
     #[test]

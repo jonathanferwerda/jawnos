@@ -123,6 +123,14 @@ like($wire, qr/fn malformed_lookup_bodies_are_refused/, 'a crate test pins malfo
 like($transport, qr/pub fn jawncode_lookup/, 'the transport client exposes the one-call lookup');
 like($peer, qr/fn jawncode\(&mut self, payload: &\[u8\]\)/, 'PeerHandler forwards the jawncode body');
 like($embedded, qr/fn jawncode_opcode_serves_the_one_call_lookup_through_the_core/, 'a test drives Jawncode=15 through ServiceCore');
+like($jawncode, qr/pub struct JawncodeLeafLookup/, 'the leaf-scoped lookup outcome is public');
+like($jawncode, qr/pub fn lookup_best_leaf\(/, 'the service serves the leaf-scoped lookup');
+like($wire, qr/pub const JAWNCODE_LOOKUP_LEAF: u8 = 4;/, 'the jawncode leaf lookup wire op is defined');
+like($wire, qr/pub fn encode_jawncode_leaf_request\(/, 'the jawncode leaf request codec is public');
+like($wire, qr/pub fn decode_jawncode_leaf_request\(/, 'the jawncode leaf request decoder is public');
+like($wire, qr/pub fn encode_jawncode_leaf_reply\(/, 'the jawncode leaf reply codec is public');
+like($wire, qr/pub fn decode_jawncode_leaf_reply\(/, 'the jawncode leaf reply decoder is public');
+like($embedded, qr/fn jawncode_leaf_lookup_withholds_outside_recent_set_and_asks_hub/, 'a test pins the leaf withheld/hub reply');
 like($embedded, qr/fn jawncode_commit_puts_and_deletes_drive_the_memory_handler_index/, 'a test pins the memory handler change-feed Put/Delete');
 like($embedded, qr/fn durable_jawncode_index_persists_change_feed_rows_and_serves_lookup_after_reopen/, 'a test pins the durable jawncode registry across reopen');
 like($ops, qr/fn dispatch_jawncode/, 'the jawncode ops subcommand is exposed');

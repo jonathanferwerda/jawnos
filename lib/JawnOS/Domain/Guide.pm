@@ -2437,6 +2437,12 @@ sub guide_capability_lookup {
 	return ref $hit eq 'HASH' ? $hit : undef;
 }
 
+# Leaf/hub split for the capability index (docs/jawnql.md decision 24): callers
+# pass role => 'leaf' (or device_class => 'mobile'/'leaf') with recent_ms and a
+# hub coderef to jawncode_index_lookup_best through guide_capability_lookup's
+# opts; a leaf answers only recent rows (withheld reported on the hit) and asks
+# the hub for deep lookups, while role => 'hub' serves the full index.
+
 # The Guide/voice read-plan call site (slice 13): Opcode::Jawncode op 2 over
 # the configured socket, falling back to the local snapshot's read rows.
 sub guide_capability_read {

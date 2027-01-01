@@ -5,7 +5,7 @@
 //! the storage and change-feed wiring) and the Guide/voice one-call
 //! best-capability-plus-plan lookup.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jawnql_jawncode::{
     parse_program, CapValue, CapabilityIndexRow, CapabilityRegistry, Condition, FtsFields,
@@ -42,6 +42,19 @@ impl JawncodeIndexDocument {
             source_hash: row.source_hash.clone(),
         }
     }
+}
+
+/// The leaf-scoped one-call lookup outcome: the best capability the leaf's
+/// recent set holds, how many scored candidates outside that set were
+/// withheld, and whether the leaf should ask its hub for a deep lookup.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JawncodeLeafLookup {
+    /// The best capability inside the leaf's recent set (none when withheld-only).
+    pub hit: Option<RegistryHit>,
+    /// Scored candidates outside the recent set (withheld from a leaf).
+    pub withheld: usize,
+    /// Whether a leaf should ask its hub: rows were withheld or nothing recent matched.
+    pub ask_hub: bool,
 }
 
 /// The service-boundary capability index over a compiled `CapabilityRegistry`,
@@ -293,6 +306,65 @@ impl JawncodeIndex {
             return Some(row_hit);
         }
         None
+    }
+
+    /// The leaf-scoped one-call lookup (docs/jawnql.md decision 24, mirroring
+    /// `retrieval_search`): a leaf keeps only the recent capability names in
+    /// `recent`; scored candidates outside that set are withheld and counted,
+    /// and `ask_hub` tells the leaf to ask its hub for a deep lookup (the hub
+    /// serves the full index through `lookup_best_native`).
+    #[cfg(feature = "service")]
+    pub fn lookup_best_leaf(
+        &self,
+        fts: &JawncodeFtsIndex,
+        query: &str,
+        surface: Option<&str>,
+        app: Option<&str>,
+        vector: Option<&[f32]>,
+        recent: &BTreeSet<String>,
+    ) -> JawncodeLeafLookup {
+        let mut retrieval = jawnql_fts::RetrievalQuery::new(
+            &jawnql_fts::jawncode_fts::folded_or_query(query),
+        );
+        retrieval.app = app.map(str::to_string);
+        retrieval.vector = vector.map(|values| values.to_vec());
+        retrieval.limit = usize::MAX / 4;
+        let hits = match fts.search(&retrieval) {
+            Ok(hits) => hits,
+            Err(_) => {
+                return JawncodeLeafLookup {
+                    hit: None,
+                    withheld: 0,
+                    ask_hub: false,
+                }
+            }
+        };
+        let mut best: Option<RegistryHit> = None;
+        let mut withheld = 0usize;
+        for hit in hits {
+            let Some(mut row_hit) = self.registry.hit(&hit.uuid) else {
+                continue;
+            };
+            if let Some(surface) = surface {
+                if !row_hit.row.surfaces.iter().any(|name| name == surface) {
+                    continue;
+                }
+            }
+            row_hit.score = (hit.score * 100.0).round() as i64;
+            if recent.contains(&row_hit.row.name) {
+                if best.is_none() {
+                    best = Some(row_hit);
+                }
+            } else {
+                withheld += 1;
+            }
+        }
+        let ask_hub = best.is_none() || withheld > 0;
+        JawncodeLeafLookup {
+            hit: best,
+            withheld,
+            ask_hub,
+        }
     }
 }
 
