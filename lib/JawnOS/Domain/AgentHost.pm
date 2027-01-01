@@ -215,15 +215,36 @@ sub agent_host_forward {
 	my $form = ref $params eq 'HASH' ? { %{$params} } : {};
 	$form->{'signatorial'} = $me if length $me;
 	my $res;
+	my $died = '';
 	if ($method_name eq 'post') {
 		$res = eval { $bound->()->post($base, form => $form)->result };
+		$died = $@ || '';
 	}
 	else {
 		my $url = Mojo::URL->new($base);
 		$url->query($form);
 		$res = eval { $bound->()->get($url)->result };
+		$died = $@ || '';
 	}
-	return { error => 'the peer did not answer' } unless $res;
+	if (!$res) {
+		# The eval swallowed why the transport died (a connect or inactivity
+		# timeout, a refused or reset connection), so every failure read as
+		# the bare "the peer did not answer" a person could not act on (job
+		# 00001341). Keep the raw cause for the log and name the plain reason
+		# in the error line the caller renders.
+		$died =~ s/\s+/ /g;
+		$died =~ s/^\s+|\s+$//g;
+		my $why = '';
+		if ($died =~ /connect.?timeout|connect.*timed out/i) { $why = 'could not connect in time' }
+		elsif ($died =~ /inactivity.?timeout|timed out/i) { $why = 'went quiet before it answered' }
+		elsif ($died =~ /refused/i) { $why = 'refused the connection' }
+		elsif ($died =~ /reset|closed|broken pipe|EOF/i) { $why = 'closed the connection' }
+		elsif (length $died) { $why = substr($died, 0, 120) }
+		return {
+			error => 'the peer did not answer' . (length $why ? " ($why)" : ''),
+			cause => $died,
+		};
+	}
 	my $code = $res->code // 0;
 	my $raw = defined $res->body ? $res->body : '';
 	my $body = length $raw ? eval { decode_json($raw) } : undef;

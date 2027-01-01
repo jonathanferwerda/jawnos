@@ -591,13 +591,23 @@ sub _claims_team_forward {
 	# default inactivity timeout, which rendered as a spurious 400
 	# ("the claim board host did not answer") on peer machines (laptop,
 	# 2026-12-31, job 00001000). Wait for the host instead.
-	my $reply = eval { &subs::agent_host_forward($host, 'post', '/manager/agent/host/claims', \%form, { inactivity_timeout => 60, request_timeout => 120 }) };
+	# connect_timeout too: Mojo::UserAgent's 10s connect default outlived the
+	# inactivity/request raises and still 400ed at ~10s on a saturated board
+	# host (QA box v0.1.8599, job 00001341).
+	my $reply = eval { &subs::agent_host_forward($host, 'post', '/manager/agent/host/claims', \%form, { connect_timeout => 30, inactivity_timeout => 60, request_timeout => 120 }) };
 	my $ans;
 	if (ref $reply eq 'HASH' && exists $reply->{'ok'}) {
 		$ans = $reply;
 	}
 	elsif (ref $reply eq 'HASH' && length($reply->{'error'} // '')) {
 		$ans = { ok => 0, error => $reply->{'error'} };
+		my $cause = $reply->{'cause'} // '';
+		$cause =~ s/\s+/ /g;
+		$cause =~ s/^\s+|\s+$//g;
+		$cause = substr($cause, 0, 160) if length($cause) > 160;
+		eval {
+			$c->app->log->warn('claims relay ' . $op . ' to ' . $host . ' failed: ' . $reply->{'error'} . (length $cause ? ' [' . $cause . ']' : ''));
+		};
 	}
 	else {
 		$ans = { ok => 0, error => 'the claim board host did not answer' };

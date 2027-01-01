@@ -211,7 +211,8 @@ like($js, qr/e\.isComposing \|\| \(e\.originalEvent && e\.originalEvent\.isCompo
 like($js, qr/e\.preventDefault\(\);\s*ideClaimMessageSubmit\(\$\(this\)\.closest\('form\.ide_claim_message_form'\)\);/, 'Enter sends through the existing message send handler');
 like($js, qr/e\.preventDefault\(\);\s*ideClaimMessageReplySubmit\(\$\(this\)\.closest\('form\.ide_claim_message_reply_form'\)\);/, 'Enter sends an inline reply through the existing reply send handler');
 like($js, qr/if \(btn\.prop\('disabled'\)\) \{ return; \}/, 'the send handler refuses a second send while one is in flight');
-like($ctrl, qr/agent_host_forward\(\$host, 'post', '\/manager\/agent\/host\/claims', \\%form, \{ inactivity_timeout => 60/, 'the claims relay waits out a congested board host instead of 400ing at the 10s default');
+like($ctrl, qr/agent_host_forward\(\$host, 'post', '\/manager\/agent\/host\/claims', \\%form, \{ connect_timeout => 30, inactivity_timeout => 60, request_timeout => 120 \}\)/, 'the claims relay bounds connect, inactivity and request time so a busy board host does not 400 at the 10s default');
+like($ctrl, qr/claims relay ' . \$op . ' to ' . \$host . ' failed/, 'a failed claims relay logs the op, host and transport cause');
 like($js, qr/ideClaimMessageLoadBusy/, 'the messages panel poll does not overlap itself when the host is slow');
 like($js, qr/var THEJAWN_CLAIM_MESSAGE_POLL_MS = 15000;/, 'the message modal poll is a 15s fallback beside the push');
 like($js, qr/function ideClaimMessagePushed\b/, 'an agent message push refreshes an open message modal');

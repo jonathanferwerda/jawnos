@@ -544,6 +544,12 @@ sub action_41221 {
 	if (my $action = $team_ops{$op}) {
 		my $code = Manager->can($action);
 		if ($code) {
+			# Name the relayed board write and who sent it, so a later "did the
+			# host get it?" question is answered from the host's own log (job
+			# 00001341).
+			eval {
+				$c->app->log->info('agent host claims op=' . $op . ' from=' . (defined $signatorial && length $signatorial ? $signatorial : 'unknown'));
+			};
 			$code->($c);
 			return;
 		}
