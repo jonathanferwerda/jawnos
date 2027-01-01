@@ -930,6 +930,14 @@ pub(crate) fn eval_expr_ctx(
                         let Expr::Column(idx) = expr else {
                             return None;
                         };
+                        // Only a row matching the concatenated base-table layout
+                        // carries the base columns; aggregate output/computed rows
+                        // (GROUP BY/HAVING, projected rows) must not borrow a base
+                        // column's affinity by position.
+                        let total_width: usize = tables.iter().map(|t| t.columns.len()).sum();
+                        if row.len() != total_width {
+                            return None;
+                        }
                         let mut offset = 0usize;
                         for table in tables {
                             let width = table.columns.len();
@@ -1285,6 +1293,12 @@ fn eval_scan_predicate(
                 }
             }
             let affinity_at = |idx: usize| -> Option<Affinity> {
+                // Base-table affinity applies only when the row has the base
+                // layout (see the comparison path in eval_expr_ctx).
+                let total_width: usize = tables.iter().map(|t| t.columns.len()).sum();
+                if row.len() != total_width {
+                    return None;
+                }
                 let mut offset = 0usize;
                 for table in tables {
                     let width = table.columns.len();
@@ -1795,9 +1809,16 @@ fn execute_inner(
                 return Ok((out, table.columns.len()));
             }
             let (rows, width) = execute_inner(input, tables, bindings, outer)?;
+            // HAVING filters over an aggregate output layout: its columns are
+            // computed values, not base-table columns, so base column affinity
+            // must not be applied by position.
+            let eval_tables: &[Table] = match input.as_ref() {
+                Plan::AggregateRows { .. } => &[],
+                _ => tables,
+            };
             let mut out = Vec::new();
             for row in rows {
-                if eval_expr_ctx(predicate, &row, tables, bindings, outer)?.truthy() == Some(true) {
+                if eval_expr_ctx(predicate, &row, eval_tables, bindings, outer)?.truthy() == Some(true) {
                     out.push(row);
                 }
             }

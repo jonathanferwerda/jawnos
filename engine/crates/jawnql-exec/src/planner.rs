@@ -2368,6 +2368,46 @@ mod tests {
     }
 
     #[test]
+    fn having_aggregate_comparison_does_not_borrow_base_column_affinity() {
+        let events = Table::new(
+            "events",
+            &["app", "timestamp"],
+            vec![
+                vec![t("a"), t("10")],
+                vec![t("a"), t("20")],
+                vec![t("b"), t("30")],
+            ],
+        )
+        .unwrap()
+        .with_column_types(&["TEXT", "VARCHAR(25)"]);
+        let mut cat = catalog();
+        cat.create_table(PlanTableDef {
+            name: "events".to_string(),
+            columns: vec![
+                PlanColumnDef {
+                    name: "app".to_string(),
+                    ty: "TEXT".to_string(),
+                    nullable: true,
+                },
+                PlanColumnDef {
+                    name: "timestamp".to_string(),
+                    ty: "VARCHAR(25)".to_string(),
+                    nullable: true,
+                },
+            ],
+        })
+        .unwrap();
+        let statement = jawnql_sql_parser::parse_statement(
+            "select app, count(*) as c from events where cast(timestamp as integer) >= 0 group by app having c >= 2 order by app",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let compiled = compile_plan(&plan, &cat).unwrap();
+        let rows = execute(&compiled.plan, &[events]).unwrap();
+        assert_eq!(rows, vec![vec![t("a"), Value::Int(2)]]);
+    }
+
+    #[test]
     fn constant_select_cte_and_union_all() {
         let rows = run("select 1 as a union all select 2", &[]);
         assert_eq!(rows, vec![vec![Value::Int(1)], vec![Value::Int(2)]]);
