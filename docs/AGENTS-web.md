@@ -72,8 +72,11 @@ Read this when a change is visible in the WebUI.
   (`max-width:100%; max-height:100%`, the Ferwerda charm modal rule) so a zoomed IDE never cuts
   it off. The Message button sits in the IDE toolbar in Claims mode (the Files icons' slot;
   the sidebar, New file and Save icons are Files mode only), and a conversation notice opens the
-  IDE app window (`appWindowOpener`, not the appointment wrapper) before the modal. Pinned by
-  `t/2248-person-messages.t`.
+  IDE app window (`appWindowOpener`, not the appointment wrapper) before the modal. The Ferwerda
+  Charm zoom reflow rule keeps the conversation rows `flex:0 0 auto` so a zoomed thread pill
+  never shrinks its words out the bottom; `scripts/charm_gate.pl` blocks new pixel `line-height`
+  values and fixed-height text controls, and `docs/ferwerda-charm-roadmap.md` states it (pinned
+  by `t/2371-zoom-reflow-charm.t`). Pinned by `t/2248-person-messages.t`.
 - Log in with a ticket URL: `https://127.0.0.1:3000/box_office/<uuid>?s=<token>`. The live token is in
   `.shots/ticket.txt` (gitignored, a real credential).
 - It mints the `president` session cookie and redirects to

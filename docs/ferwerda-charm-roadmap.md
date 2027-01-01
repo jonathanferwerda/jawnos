@@ -43,6 +43,21 @@ standard:
   dialog stays for questions that need an answer (a rename, a password, a real
   choice); a delete is two beats of the same button, the same on the phone, the
   desktop and a browser.
+- **zoomed text stays in its box** — `zoom-line-height-unitless` and
+  `zoom-fixed-height-text`: text that scales with a zoomed or theme-text-scaled
+  window (Display -> Zoom, Ctrl+Shift+plus/minus, Accessibility -> Text size)
+  reflows inside its container instead of hanging out of a pill, button or row.
+  Never pin a line box with a pixel `line-height` (use a unitless 1.2-1.4 or
+  `normal`), never pin a text-bearing control with a pixel `height` (use
+  `min-height` + `padding`, or `height:auto`), and a scrolling flex column keeps
+  each row `flex:0 0 auto` so the row cannot shrink below its words. A scrolling
+  box uses `max-height` + `overflow:auto`; long text wraps with
+  `overflow-wrap:anywhere` and flex children carry `min-width:0`. Truncation is
+  allowed only with `text-overflow:ellipsis` plus a `title`/`hint` (or
+  `aria-label`) carrying the full words. The owner's IDE Message modal thread
+  pills were the reported breach: the conversation rows shrank in the scrolling
+  flex column and their text hung out the bottom at zoom; fixed in
+  `templates/ide.html.ep` and pinned by `t/2371-zoom-reflow-charm.t`.
 
 ## Slice 1 — Charter and board seed
 
@@ -313,6 +328,21 @@ used to cut the Message modal's top and bottom off because the card sized itself
 to `100vh`, which is the unzoomed viewport rather than the overlay's box. The
 rule is written into `templates/ide.html.ep` above the IDE overlays (Message,
 Report, job detail) and pinned by `t/2248-person-messages.t`.
+
+## Zoom reflow (owner rule, 2027-01-01)
+
+Zoomed text stays in its box. When the window is zoomed (Display -> Zoom, the
+per-window Ctrl+Shift+plus/minus, or Accessibility -> Text size) words scale with
+it: the container grows with them or scrolls, never cuts them off or drops them
+below its border. The gate blocks new pixel `line-height` values
+(`zoom-line-height-unitless`) and new pixel `height` values on text-bearing
+controls (`zoom-fixed-height-text`), and judges changed `.css` files as well as
+`.ep`, `.js` and `.pl` sources. The fix pattern is reflow, don't clip: unitless
+`line-height`, `min-height` + `padding` instead of `height`, `flex:0 0 auto` on
+rows inside a scrolling flex column, `max-height` + `overflow:auto` on scrolling
+boxes, `min-width:0` + `overflow-wrap:anywhere` on flex text children, and
+ellipsis only with a `title`/`hint` carrying the full text. Legacy violations
+stay in `qa/ui/charm_baseline.json` with an expiry like every other charm rule.
 
 As built 2026-12-27: `oracle_probe.rs` emits `help` and `palette` facts so
 jawn-web matches Chromium and Qt WebEngine on the `charm` parity fixture

@@ -19,6 +19,12 @@
 #                           Charm armed delete turns red on the first press and the
 #                           second press confirms (jawnosArmDelete in
 #                           public/js/manager/dialog.js; .jawnos_armed in manager.css)
+#   zoom-line-height-unitless a text line box must not be pinned with a pixel
+#                           line-height: zoomed (or theme-text-scaled) text spills
+#                           out of its container; use a unitless line-height or normal
+#   zoom-fixed-height-text  a text-bearing control must not pin a pixel height:
+#                           use min-height + padding, and let scrolling flex rows
+#                           keep flex:0 0 auto so zoomed text stays inside the pill
 # Sarcasm, humor and the rest of the Slice 4 voice corpus stay advisory in
 # scripts/voice_charm_eval.pl - they are not a blocking regex.
 #
@@ -115,6 +121,18 @@ my @PROMOTED_RULES = (
 		re => qr/(?:jawnosConfirm|(?<![\w\$])confirm)\s*\(\s*(?:[A-Za-z_\$][\w\$]*T\s*\(\s*)?['"](?:delete|remove|discard|purge|erase|forget|clear\s+all|wipe|throw\s+[^'"]{0,30}?\baway)\b/i,
 		detail => 'a delete button asks in a dialog instead of arming red on the first press and confirming on the second',
 		fix => 'use jawnosArmDelete(button, do_delete) from public/js/manager/dialog.js: the first press turns the button red and arms it, the second press deletes',
+	},
+	{
+		rule => 'zoom-line-height-unitless',
+		re => qr/(?:^|[;{\s])line-height\s*:\s*-?\d*\.?\d+px\b/i,
+		detail => 'a pixel line-height pins the line box so zoomed or theme-text-scaled words spill out of their container',
+		fix => 'use a unitless line-height (1.2-1.4) or normal so the line box grows with the text; keep row height on min-height + padding',
+	},
+	{
+		rule => 'zoom-fixed-height-text',
+		re => qr/(?:^|[;{\s])height\s*:\s*\d+(?:\.\d+)?px\s*;(?=[^\n{}]*font-size\s*:\s*(?:1[2-9]|[2-9]\d)(?:\.\d+)?px)[^\n{}]*font-size\s*:/i,
+		detail => 'a fixed pixel height on a text-bearing control clips or lets zoomed text hang out of its box',
+		fix => 'use min-height + padding or height:auto; a scrolling flex column keeps each row flex:0 0 auto; a scrolling box uses max-height + overflow:auto',
 	},
 );
 
@@ -305,7 +323,7 @@ exit 1;
 sub is_charm_source {
 	my ($path) = @_;
 	return 0 unless defined $path && length $path;
-	return 0 unless $path =~ /\.(?:pm|pl|js|mjs|cjs|ep)$/;
+	return 0 unless $path =~ /\.(?:pm|pl|js|mjs|cjs|ep|css)$/;
 	return 0 if $path =~ m{^t/} || $path =~ m{^docs/} || $path =~ m{^qa/};
 	return 0 if $path =~ m{^scripts/(?:charm_gate|voice_charm_eval|charm_baseline)\.pl$};
 	return 0 if $path =~ m{/vendor/} || $path =~ /\.min\.js$/;
