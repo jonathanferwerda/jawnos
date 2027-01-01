@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8630 - feat(j-dns): house DNS wire codec crate (job 00001324)
 - v0.1.8629 - feat(vpn): Tunnel relay VPN channel kind with UDP hole punching and relay fallback
 - v0.1.8628 - docs_gate: accepted reasons for the board VERSION files in the 0.2 version bump (inventory references only)
 - version: bump the house version to the 0.2 line (0.2.0; lands v0.2.1)

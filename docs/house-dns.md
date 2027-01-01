@@ -1,7 +1,9 @@
 # House DNS — the MagicDNS replacement, in Rust
 
 **Status:** design note, 2027-01-01, owner-approved research; work packages live on the job board under
-umbrella job **00001313** (`vpn-engine`, team `vpn`). No implementation landed yet.
+umbrella job **00001313** (`vpn-engine`, team `vpn`). Owner decisions recorded in section 8 (dedicated
+house zone `house.internal`, public names fail cleanly in a blackout, no DNS for guests). Slice 1
+(`j-dns` wire codec, job 00001324) is built: `kernel/crates/j-dns`.
 **Single home:** the house name service — the wire codec, the zone built from the roster, the resolver
 service, and how peers and the phone get their names.
 **Read with:** `docs/home-vpn-engine.md` (the VPN engine that carries it), `docs/j-kernel.md` (kernel

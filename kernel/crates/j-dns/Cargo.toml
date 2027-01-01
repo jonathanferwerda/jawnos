@@ -1,0 +1,10 @@
+[package]
+name = "j-dns"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J house DNS wire codec: no_std, no-dependency, allocation-free header, question, QNAME compression (backward-only) and A/AAAA/PTR/SRV/TXT/OPT records over caller buffers"
+
+[lib]
+name = "j_dns"
+crate-type = ["rlib"]

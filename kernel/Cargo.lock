@@ -53,6 +53,10 @@ name = "j-display"
 version = "0.1.0"
 
 [[package]]
+name = "j-dns"
+version = "0.1.0"
+
+[[package]]
 name = "j-drivers"
 version = "0.1.0"
 dependencies = [

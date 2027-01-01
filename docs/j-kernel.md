@@ -759,3 +759,13 @@ grants (bounded IPv4 prefixes plus the exit-node grant, longest-prefix lookup) a
 `HandshakeSuite` traits, and the header bytes are the AAD so the algorithm id in the header cannot be
 flipped to force a downgrade. The kernel L3 VPN slice (00001317) pins to the parallel crates 4a–4d and
 slice 4; key agreement stays in a service.
+
+## House DNS codec (j-dns)
+
+`kernel/crates/j-dns` (job 00001324, `docs/house-dns.md`) is the house DNS wire codec beside the networking
+parallel crates: no_std, no-dependency and allocation-free over caller buffers — the 12-byte message header,
+the question section, QNAME parsing/building with compression pointers (backward-only, jump-capped, label
+<= 63 bytes, wire name <= 255 bytes), and the A/AAAA/PTR/SRV/TXT/OPT records with EDNS0 payload size and the
+DO bit, every malformed input answering a bounded `DnsError`. The dedicated house zone (`house.internal`) is
+pinned as `HOUSE_ZONE`. The resolver service (job 00001323) runs over it in a user-space service; the kernel
+delivers port 53 to it through a capability-gated `j-socket` endpoint once slice 4 lands.
