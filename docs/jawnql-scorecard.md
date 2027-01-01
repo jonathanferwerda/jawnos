@@ -545,3 +545,15 @@ verdict above covers correctness/differential evidence for tonight's
 increments, not fresh speed/power/storage measurements.
 
 **Slice 9 lib direct DBI/Mojo::SQLite gap (job 00001104) — 2026-12-31.** The Coding `sql` tool (`lib/JawnOS/Manager/Part29.pm`) now opens the live house database read-only through `JawnOS::DB->new(dbfile => $db)->dbh` with `PRAGMA query_only = ON` and the 2 s busy timeout instead of a direct `DBI->connect`, and 106 lib files drop the unused `use Mojo::SQLite;` type import (70 `Controller/*`, 35 `Manager/Part*` including Part29, `Manager.pm`; `Manager/Part05.pm` keeps it until the pre-existing `t/440-completed-stop-row.t` trunk failure is fixed). `docs/jawnql-sites.md` regenerated from `scripts/jawnql_sites.pl`: lib direct SQLite files 130 -> 24 (DBI 16 -> 15, Mojo::SQLite 117 -> 11), total direct files 143 -> 37; the remaining lib sites are documented intentional keeps (adapter/driver, separate index DBs, pure-core read-only fallbacks, DBD::SQLite backup/replay shims). No speed/power/storage benchmark cell changes; the inventory and adapter pin tests (`t/jawnql-s9-sesh-check.t`, `t/jawnql-sites.t`, `t/1197-coding-tools.t`, `t/54-manager-split.t`) pass with no gate regression.
+
+
+**Pooled VFS chunk-size sweep (job 00001137) — 2026-12-31.** `engine/crates/jawnql-chunk/examples/chunk_size_sweep.rs` (release build, this host) chunked a deterministic 24 MiB media-shaped blob (60% incompressible pseudorandom frames, 40% repeated headers/zero padding/ramps) stored twice as an identical duplicate file (48 MiB input) at the VFS design's candidate profiles plus the crate default:
+
+| profile | chunks (2 files) | unique | mean / median / p95 KiB | store MB/s | stored KiB | saved (Auto) | saved (dedupe only) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| default (~4 KiB avg) | 6,448 | 3,224 | 7.6 / 3.9 / 30.7 | 366.3 | 15,221 | 69.0% | 50.0% |
+| 256 KiB target | 120 | 60 | 409.6 / 357.8 / 1,024.0 | 438.3 | 15,336 | 68.8% | 50.0% |
+| 1 MiB target | 24 | 12 | 2,048.0 / 2,348.6 / 3,144.9 | 728.2 | 15,307 | 68.9% | 50.0% |
+| 4 MiB target | 6 | 3 | 8,192.0 / 4,317.7 / 16,384.0 | 788.4 | 15,309 | 68.9% | 50.0% |
+
+Storage saved is flat across profiles (~69% Auto with the >=12.5% threshold; 50% dedupe alone on the identical duplicate) while chunk/manifest count falls ~5x per target step and throughput rises. Recommended VFS chunk profile: **1 MiB target (min 256 KiB, mask `0xFFFFF`, max 4 MiB)** — 728 MB/s vs 438 MB/s for 256 KiB with 5x fewer manifest entries; the 4 MiB target's 16 MiB max quadruples range-read/prefetch amplification for +8% throughput, so it stays an archive/hub option. Pinned by `engine/crates/jawnql-chunk/tests/chunk_size_sweep.rs` and `t/jawnql-chunk-size-sweep.t`; chunking/storage measurement only, no latency budget cell change, no gate regression.

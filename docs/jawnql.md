@@ -1189,9 +1189,35 @@ Envelope/encryption overhead and FUSE read-through (phase 3) are out of this mea
 chunk-size sweep is job 00001137.
 
 **Open questions left for phase-1 measurement.** FUSE vs materialize-on-read cost on the phone and
-laptop; chunk size sweep (256 KiB/1 MiB/4 MiB) on real video; whether xattr/hardlink needs a shape
-before phase 3; per-collection compression enablement after measuring real media; Windows
-ProjFS/Android DocumentsProvider packaging.
+laptop; chunk size sweep (256 KiB/1 MiB/4 MiB) on real video (resolved below: 1 MiB target);
+whether xattr/hardlink needs a shape before phase 3; per-collection compression enablement after
+measuring real media; Windows ProjFS/Android DocumentsProvider packaging.
+
+**Chunk-size sweep (decision 25 open question resolved, job 00001137, 2026-12-31).**
+`engine/crates/jawnql-chunk/examples/chunk_size_sweep.rs` runs the content-defined chunker at the
+design's candidate profiles (256 KiB / 1 MiB / 4 MiB targets: min = target/4, mask = target-1,
+max = target*4) plus the crate default (1 KiB min / ~4 KiB avg / 64 KiB max) over a deterministic
+24 MiB media-shaped blob (60% incompressible pseudorandom frames, 40% repeated headers/zero
+padding/ramps) stored twice as an identical duplicate file (48 MiB input). Measured (release
+build, this host):
+
+| profile | chunks (2 files) | unique | mean / median / p95 KiB | store MB/s | stored KiB | saved (Auto) | saved (dedupe only) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| default (~4 KiB avg) | 6,448 | 3,224 | 7.6 / 3.9 / 30.7 | 366.3 | 15,221 | 69.0% | 50.0% |
+| 256 KiB target | 120 | 60 | 409.6 / 357.8 / 1,024.0 | 438.3 | 15,336 | 68.8% | 50.0% |
+| 1 MiB target | 24 | 12 | 2,048.0 / 2,348.6 / 3,144.9 | 728.2 | 15,307 | 68.9% | 50.0% |
+| 4 MiB target | 6 | 3 | 8,192.0 / 4,317.7 / 16,384.0 | 788.4 | 15,309 | 68.9% | 50.0% |
+
+Storage saved is effectively flat across profiles (~69% with the >=12.5% Auto threshold; 50%
+dedupe alone on the identical file), while larger targets cut chunk/manifest count (~5x per step)
+and raise chunking throughput. **Recommendation: the design's 1 MiB target (min 256 KiB, mask
+`0xFFFFF`, max 4 MiB)** — 438 -> 728 MB/s over the 256 KiB candidate with 5x fewer manifest
+entries, while the 4 MiB target's worst-case 16 MiB chunk quadruples range-read/prefetch
+amplification (16 MiB vs 4 MiB) for only +8% throughput, so it stays an archive/hub option rather
+than the default. The crate's `default_profile` stays the small-chunk unit-test profile; the VFS
+chunker uses the 1 MiB profile. Media-shaped data is used rather than private house media; a
+real-video spot-check remains a phase-3 acceptance item. Pinned by
+`engine/crates/jawnql-chunk/tests/chunk_size_sweep.rs` and `t/jawnql-chunk-size-sweep.t`.
 
 ### SQLite comparison scorecard
 
