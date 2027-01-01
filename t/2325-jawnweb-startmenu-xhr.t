@@ -55,7 +55,10 @@ like($lazy, qr/var stub = function \(\) \{/, 'lazy.js installs app-entry stubs a
 # recent key.
 my ($listify) = $src =~ /(^function startMenuListify\(\) \{.*?^\})/ms;
 my ($sort) = $src =~ /(^function startMenuSort\(main\) \{.*?^\})/ms;
-like($listify, qr/startMenuRowTemplate\.clone\(\)/, 'listify clones one cached row template per icon');
+like($listify, qr/template_el\.cloneNode\(true\)/, 'listify clones one cached row template per icon natively');
+like($listify, qr/main_el\.querySelectorAll\('img'\)/, 'listify walks the icons natively');
+like($listify, qr/open_el\.insertBefore\(img_el, open_el\.firstChild\)/, 'listify prepends the icon into the row natively');
+like($listify, qr/clear_el\.setAttribute\('aria-label'/, 'listify writes the clear label natively');
 unlike($listify, qr/\$\('<div class="start_menu_item"><\/div>'\)/, 'listify no longer parses a fresh row HTML string per icon');
 unlike($listify, qr/\$\('<button type="button" class="start_menu_item_open/, 'listify no longer parses per-icon button HTML');
 like($listify, qr/data-start-menu-label/, 'listify precomputes the row label attribute');
@@ -82,6 +85,21 @@ like($favpaint, qr/document\.querySelectorAll\('\.start_menu_all_group \.start_m
 unlike($favpaint, qr/\$\('\.start_menu_all_group \.start_menu_item'\)\.each/, 'no jQuery each over the rows remains');
 like($favpaint, qr/if \(star\.textContent !== text\) \{ star\.textContent = text; \}/, 'the star text is compared and written natively');
 like($favpaint, qr/star\.setAttribute\('aria-pressed', pressed\)/, 'the star attributes are written natively only when changed');
+
+# job 00001135 remainder: the view's favourite/recent copies and display sweeps
+my ($view) = $src =~ /(^function startMenuView\(\) \{.*?^\})/ms;
+my ($copyrow) = $src =~ /(^function startMenuCopyRow\(found, key, group_el, with_recent_clear\) \{.*?^\})/ms;
+my ($dispset) = $src =~ /(^function startMenuDisplaySet\(el, shown\) \{.*?^\})/ms;
+ok(defined $view && defined $copyrow && defined $dispset, 'the view copy and display helpers are defined');
+like($copyrow, qr/found\.cloneNode\(true\)/, 'favourite/recent copies clone the row natively');
+like($copyrow, qr/removeChild\(drops\[j\]\)/, 'the copy drops its controls with native removeChild');
+like($copyrow, qr/img\.setAttribute\('data-start-menu-target', key\)/, 'the copy sets the target key natively');
+unlike($view, qr/\$\.each\(startMenuFavourites\(\),/, 'favourites copies no longer use jQuery each');
+unlike($view, qr/\$\.each\(startMenuRecent\(\),/, 'recent copies no longer use jQuery each');
+like($view, qr/startMenuCopyRow\(found, key, favourite_group_el, false\)/, 'favourite copies call the native helper');
+like($view, qr/startMenuCopyRow\(found, key, recent_group_el, true\)/, 'recent copies call the native helper');
+like($view, qr/startMenuDisplaySet\(all_clears\[aci\], false\)/, 'the 59 recent-clear buttons are hidden natively only when changed');
+like($dispset, qr/if \(shown === !hidden\) \{ return; \}/, 'a display write is skipped when the state already matches');
 
 my $node = (grep { -x $_ } map { "$_/node" } split /:/, ($ENV{PATH} || ''))[0];
 SKIP: {

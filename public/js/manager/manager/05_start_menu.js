@@ -473,7 +473,12 @@ function startMenuListify() {
 	var main = $('.start_menu_main_display');
 	if (main.length == 0) { return; }
 	startMenuHidePrivate(main);
-	main.find('br').remove();
+	var main_el = main[0] || null;
+	if (main_el && main_el.querySelectorAll) {
+		var brs = main_el.querySelectorAll('br');
+		for (var bi = 0; bi < brs.length; bi++) { if (brs[bi].parentNode) { brs[bi].parentNode.removeChild(brs[bi]); } }
+	}
+	else { main.find('br').remove(); }
 	var forget_label = ($('#start_menu').attr('data-forget-label') || '').trim() || 'Forget';
 	var group = main.find('.start_menu_all_group');
 	if (!group.length) { group = main; }
@@ -482,31 +487,57 @@ function startMenuListify() {
 		startMenuRowTemplate.find('.start_menu_recent_clear').text('✕');
 		startMenuRowTemplate.find('.start_menu_favourite_toggle').text('☆');
 	}
-	var imgs = main.find('img').get();
+	var template_el = startMenuRowTemplate[0] || null;
+	var imgs = (main_el && main_el.querySelectorAll) ? main_el.querySelectorAll('img') : main.find('img').get();
 	var fragment = document.createDocumentFragment();
 	for (var i = 0; i < imgs.length; i++) {
-		var img = $(imgs[i]);
-		if (img.closest('.start_menu_item').length > 0) { continue; }
+		var img_el = imgs[i];
+		if (!img_el) { continue; }
+		if (typeof img_el.closest == 'function') {
+			if (img_el.closest('.start_menu_item')) { continue; }
+		}
+		else if ($(img_el).closest('.start_menu_item').length > 0) { continue; }
+		var style = (typeof img_el.getAttribute == 'function') ? (img_el.getAttribute('style') || '') : '';
 		// the leave and site-type buttons are absolutely placed in the top corner;
 		// wrapping them in a row would move them
-		if (/position\s*:\s*absolute/i.test(img.attr('style') || '')) { continue; }
-		var label = (img.attr('hint') || '').trim();
-		// the row template is parsed once; each icon clones it instead of
-		// parsing five fresh HTML strings per icon on every menu open (job 00001110)
-		var item = startMenuRowTemplate.clone();
-		var open = item.children('.start_menu_item_open');
-		if (label) { open.attr('aria-label', label); }
-		img.attr('aria-hidden', 'true');
-		open.prepend(img);
-		var span = open.children('.start_menu_item_text');
-		if (label) { span.text(label); } else { span.remove(); }
-		var key = img.attr('data-start-menu-target') || img.attr('id') || img.attr('hint') || label || '';
-		if (key) { item.attr('data-start-menu-key', key); }
-		item.attr('data-start-menu-label', label || '');
-		item.children('.start_menu_recent_clear').attr('aria-label', (forget_label + (label ? ' ' + label : '')).trim());
-		fragment.appendChild(item[0]);
+		if (/position\s*:\s*absolute/i.test(style)) { continue; }
+		var hint = (typeof img_el.getAttribute == 'function') ? (img_el.getAttribute('hint') || '') : '';
+		var label = hint.trim();
+		// the row template is parsed once; each icon clones it natively instead of
+		// jQuery clone/find/attr/prepend/prepend on every row (job 00001135)
+		var item_el = (template_el && typeof template_el.cloneNode == 'function')
+			? template_el.cloneNode(true) : startMenuRowTemplate.clone()[0];
+		if (!item_el) { continue; }
+		var open_el = item_el.querySelector ? item_el.querySelector('.start_menu_item_open') : null;
+		if (!open_el) { open_el = $(item_el).children('.start_menu_item_open')[0] || null; }
+		if (open_el && label && typeof open_el.setAttribute == 'function') { open_el.setAttribute('aria-label', label); }
+		if (typeof img_el.setAttribute == 'function') { img_el.setAttribute('aria-hidden', 'true'); }
+		if (open_el) {
+			if (open_el.firstChild && typeof open_el.insertBefore == 'function') { open_el.insertBefore(img_el, open_el.firstChild); }
+			else if (typeof open_el.appendChild == 'function') { open_el.appendChild(img_el); }
+			else { $(open_el).prepend($(img_el)); }
+			var span_el = open_el.querySelector ? open_el.querySelector('.start_menu_item_text') : null;
+			if (span_el) {
+				if (label) { if (span_el.textContent !== label) { span_el.textContent = label; } }
+				else if (span_el.parentNode) { span_el.parentNode.removeChild(span_el); }
+			}
+		}
+		else { $(item_el).children('.start_menu_item_open').prepend($(img_el)); }
+		var target = (typeof img_el.getAttribute == 'function') ? (img_el.getAttribute('data-start-menu-target') || '') : '';
+		var img_id = (typeof img_el.getAttribute == 'function') ? (img_el.getAttribute('id') || '') : '';
+		var key = target || img_id || hint || label || '';
+		if (typeof item_el.setAttribute == 'function') {
+			if (key) { item_el.setAttribute('data-start-menu-key', key); }
+			item_el.setAttribute('data-start-menu-label', label || '');
+		}
+		var clear_el = item_el.querySelector ? item_el.querySelector('.start_menu_recent_clear') : null;
+		if (clear_el && typeof clear_el.setAttribute == 'function') {
+			clear_el.setAttribute('aria-label', (forget_label + (label ? ' ' + label : '')).trim());
+		}
+		fragment.appendChild(item_el);
 	}
-	group.append(fragment);
+	if (group[0] && typeof group[0].appendChild == 'function') { group[0].appendChild(fragment); }
+	else { group.append(fragment); }
 	// lockdown keeps only the Security row and its note standing
 	main.find('.start_menu_item').has('#security_toggle').addClass('start_menu_lockdown_keep');
 	startMenuView();
@@ -818,6 +849,59 @@ function startMenuShown(node) {
 	return node.length > 0 && node.css('display') !== 'none';
 }
 
+// Write a display change only when the element is not already in that state:
+// the 59 recent-clear buttons and the group labels used to be written through
+// jQuery on every open even when nothing changed (job 00001135).
+function startMenuDisplaySet(el, shown) {
+	if (!el || !el.style) { return; }
+	var hidden = el.style.display === 'none';
+	if (shown === !hidden) { return; }
+	el.style.display = shown ? '' : 'none';
+}
+
+// Favourites and Recent hold copies of a catalogue row. The jQuery clone/remove
+// path did a selector query and an attr write per copy; do it with raw DOM calls
+// (the jQuery path stays for a node without cloneNode) (job 00001135).
+function startMenuCopyRow(found, key, group_el, with_recent_clear) {
+	if (!found || !group_el) { return null; }
+	if (typeof found.cloneNode != 'function' || typeof group_el.appendChild != 'function') {
+		var row = $(found);
+		var jcopy = row.clone();
+		jcopy.removeAttr('data-start-menu-key');
+		jcopy.find('[id]').removeAttr('id');
+		if (with_recent_clear) { jcopy.find('.start_menu_favourite_toggle').remove(); }
+		else { jcopy.find('.start_menu_favourite_toggle, .start_menu_recent_clear').remove(); }
+		jcopy.find('img').first().attr('data-start-menu-target', key);
+		jcopy.appendTo(group_el);
+		return jcopy[0] || null;
+	}
+	var copy = found.cloneNode(true);
+	if (typeof copy.removeAttribute == 'function') { copy.removeAttribute('data-start-menu-key'); }
+	var ids = copy.querySelectorAll ? copy.querySelectorAll('[id]') : [];
+	for (var i = 0; i < ids.length; i++) {
+		if (typeof ids[i].removeAttribute == 'function') { ids[i].removeAttribute('id'); }
+	}
+	var drops = copy.querySelectorAll ? copy.querySelectorAll(with_recent_clear
+		? '.start_menu_favourite_toggle'
+		: '.start_menu_favourite_toggle, .start_menu_recent_clear') : [];
+	for (var j = 0; j < drops.length; j++) {
+		if (drops[j].parentNode) { drops[j].parentNode.removeChild(drops[j]); }
+	}
+	var img = copy.querySelector ? copy.querySelector('img') : null;
+	if (img && typeof img.setAttribute == 'function') { img.setAttribute('data-start-menu-target', key); }
+	group_el.appendChild(copy);
+	return copy;
+}
+
+function startMenuGroupLabelSet(group_el, shown) {
+	if (!group_el || !group_el.children) { return; }
+	var kids = group_el.children;
+	for (var i = 0; i < kids.length; i++) {
+		var el = kids[i];
+		if (el && typeof el.classList == 'object' && el.classList.contains('start_menu_group_label')) { startMenuDisplaySet(el, shown); }
+	}
+}
+
 function startMenuView() {
 	var main = $('.start_menu_main_display');
 	if (main.length == 0) { return; }
@@ -865,46 +949,42 @@ function startMenuView() {
 	if (show_recent && favourites_group.length) {
 		var seen_fav = {};
 		var copied_fav = 0;
-		$.each(startMenuFavourites(), function (i, key) {
-			if (copied_fav >= 5 || seen_fav[key]) { return; }
+		var favourite_keys = startMenuFavourites();
+		var favourite_group_el = favourites_group[0] || null;
+		for (var fki = 0; fki < favourite_keys.length; fki++) {
+			var key = favourite_keys[fki];
+			if (copied_fav >= 5 || seen_fav[key]) { continue; }
 			var found = by_key[key];
-			if (!found) { return; }
+			if (!found) { continue; }
 			seen_fav[key] = true;
 			// the copy carries the catalogue row's key and presses that row's
 			// icon; it drops the catalogue-only controls and wears its icon
 			// above the name
-			var row = $(found);
-			var copy = row.clone();
-			copy.removeAttr('data-start-menu-key');
-			copy.find('[id]').removeAttr('id');
-			copy.find('.start_menu_favourite_toggle, .start_menu_recent_clear').remove();
-			copy.find('img').first().attr('data-start-menu-target', key);
-			copy.appendTo(favourites_group);
+			startMenuCopyRow(found, key, favourite_group_el, false);
 			copied_fav++;
-		});
+		}
 	}
 	if (show_recent && recent_group.length) {
 		var seen = {};
 		var copied = 0;
-		$.each(startMenuRecent(), function (i, key) {
-			if (copied >= 5 || seen[key]) { return; }
+		var recent_keys = startMenuRecent();
+		var recent_group_el = recent_group[0] || null;
+		var favourite_set = {};
+		for (var fsi = 0; fsi < favourite_keys.length; fsi++) { favourite_set[favourite_keys[fsi]] = 1; }
+		for (var rki = 0; rki < recent_keys.length; rki++) {
+			var key = recent_keys[rki];
+			if (copied >= 5 || seen[key]) { continue; }
 			// a favourite stays in Favourites alone
-			if (startMenuFavouriteHas(key)) { return; }
+			if (favourite_set[key]) { continue; }
 			var found = by_key[key];
-			if (!found) { return; }
+			if (!found) { continue; }
 			seen[key] = true;
 			// the copy has no id of its own: it carries the catalogue row's key
 			// and, on a press, presses that row's icon (the app's handlers hang
 			// off that id, and it must stay unique in the page)
-			var row = $(found);
-			var copy = row.clone();
-			copy.removeAttr('data-start-menu-key');
-			copy.find('[id]').removeAttr('id');
-			copy.find('.start_menu_favourite_toggle').remove();
-			copy.find('img').first().attr('data-start-menu-target', key);
-			copy.appendTo(recent_group);
+			startMenuCopyRow(found, key, recent_group_el, true);
 			copied++;
-		});
+		}
 	}
 	// a row stays when it is in the chosen shelf; read the category off the raw
 	// row/img and only touch the style when the row's visibility changes
@@ -927,14 +1007,19 @@ function startMenuView() {
 		if (visible) { all_visible++; }
 	}
 	// the X is the recents' own: a catalogue row or a shelf's rows do not wear it
-	recent_group.find('.start_menu_recent_clear').show();
-	all_group.find('.start_menu_recent_clear').hide();
+	var recent_group_el = recent_group[0] || null;
+	var all_group_el = all_group[0] || null;
+	var rec_clears = recent_group_el && recent_group_el.querySelectorAll ? recent_group_el.querySelectorAll('.start_menu_recent_clear') : [];
+	for (var rci = 0; rci < rec_clears.length; rci++) { startMenuDisplaySet(rec_clears[rci], true); }
+	var all_clears = all_group_el && all_group_el.querySelectorAll ? all_group_el.querySelectorAll('.start_menu_recent_clear') : [];
+	for (var aci = 0; aci < all_clears.length; aci++) { startMenuDisplaySet(all_clears[aci], false); }
 	var favourites_visible = favourites_group.length ? favourites_group.find('.start_menu_item').length : 0;
 	var recent_visible = recent_group.length ? recent_group.find('.start_menu_item').length : 0;
-	favourites_group.children('.start_menu_group_label').toggle(show_recent && favourites_visible > 0);
-	recent_group.children('.start_menu_group_label').toggle(show_recent && recent_visible > 0);
-	all_group.children('.start_menu_group_label').toggle(show_recent && all_visible > 0);
-	main.find('.start_menu_empty').toggle((favourites_visible + recent_visible + all_visible) === 0);
+	startMenuGroupLabelSet(favourites_group[0] || null, show_recent && favourites_visible > 0);
+	startMenuGroupLabelSet(recent_group[0] || null, show_recent && recent_visible > 0);
+	startMenuGroupLabelSet(all_group_el, show_recent && all_visible > 0);
+	var empty_nodes = main[0] && main[0].querySelectorAll ? main[0].querySelectorAll('.start_menu_empty') : [];
+	for (var eni = 0; eni < empty_nodes.length; eni++) { startMenuDisplaySet(empty_nodes[eni], (favourites_visible + recent_visible + all_visible) === 0); }
 }
 
 // The shelf the menu wears: exactly one chip is selected and says so. All is
