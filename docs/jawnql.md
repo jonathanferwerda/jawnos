@@ -1192,9 +1192,10 @@ Envelope/encryption overhead and FUSE read-through (phase 3) are out of this mea
 chunk-size sweep is job 00001137.
 
 **Open questions left for phase-1 measurement.** Chunk size sweep resolved below (1 MiB target);
-per-collection compression enablement waits on measuring real media. FUSE vs materialize-on-read
-cost on phone and laptop, the xattr/hardlink shape and Windows ProjFS/Android DocumentsProvider
-packaging are settled in the Phase 3 preparation design below.
+per-collection compression enablement resolved below (Auto by default for media/archive
+collections, Raw per-collection override, >=12.5% threshold keeps incompressible media raw). FUSE
+vs materialize-on-read cost on phone and laptop, the xattr/hardlink shape and Windows
+ProjFS/Android DocumentsProvider packaging are settled in the Phase 3 preparation design below.
 
 **Chunk-size sweep (decision 25 open question resolved, job 00001137, 2026-12-31).**
 `engine/crates/jawnql-chunk/examples/chunk_size_sweep.rs` runs the content-defined chunker at the
@@ -1418,6 +1419,37 @@ VFS design above; the phase-1 `vfs_node`/`vfs_chunk_ref` columns stay unchanged.
   interrupted file re-read; second full pass: 0 new chunks, 0 new node revisions), plus namespace
   node/chunk counts and the VFS-off fallback unchanged. Recorded in `docs/jawnql-scorecard.md`
   when the implementation lands.
+
+**Per-collection compression policy (decision 25 open question resolved, job 00001141, 2027-01-01).**
+`CompressionPolicies` (the per-collection twin of `PlacementPolicy`, in `engine/crates/jawnql-chunk`) carries
+the compression stance per VFS collection and `ChunkStore::store_blob_with` applies it. Policy:
+`Auto` (lz4 with the >=12.5% savings threshold) is the default for every VFS collection, including
+the `media` and `archive` collections; `Raw` is an explicit per-collection override
+(`CompressionPolicies::new(Compression::Raw)` plus `set(collection, Auto)` for measured
+collections, or `set("media-raw", Raw)` on an Auto default) for a collection whose owner measured
+that the codec buys nothing. A chunk that misses the >=12.5% threshold is stored raw (flagged
+incompressible), so `Auto` never grows storage on incompressible media - it only pays the codec
+attempt. Measured with `engine/crates/jawnql-chunk/examples/compression_policy.rs` (release build,
+this host, VFS 1 MiB chunk profile = min 256 KiB / mask `0xFFFFF` / max 4 MiB, deterministic
+fixtures, 16 MiB blob-size argument):
+
+| case | collection | stance | input MiB | stored MiB | saved | chunks | raw chunks |
+|---|---|---|---:|---:|---:|---:|---:|
+| media-shaped fixture (stored twice as an identical duplicate) | `media` | Auto | 32.00 | 9.90 | 69.0% | 9 | 0 |
+| media-shaped fixture (same data) | `media-raw` | Raw | 32.00 | 16.00 | 50.0% (dedupe only) | 9 | 9 |
+| compressible archive text | `archive` | Auto | 8.00 | 1.04 | 87.0% | 2 | 0 |
+| compressible archive text | `archive-raw` | Raw | 8.00 | 8.00 | 0.0% | 2 | 2 |
+| pure pseudorandom media | `media` | Auto | 4.00 | 4.00 | 0.0% (stored raw) | 5 | 5 |
+
+`Auto` saved 69.0% on the media-shaped fixture against 50.0% for `Raw` (dedupe alone): the codec
+pays for itself on the compressible container regions without ever charging storage on
+incompressible frames. Threshold behaviour is the decision-14 rule: pseudorandom media below the
+>=12.5% threshold is stored raw under `Auto` (0.0% saved, no growth, every chunk flagged
+incompressible) and `Auto` and `Raw` agree there. Recommendation: **default `Auto` for `media` and
+`archive` collections; `Raw` only as a measured per-collection override.** Deterministic
+media-shaped/text fixtures only, never private house media; a real-media spot-check remains a
+phase-3 acceptance item. Pinned by `engine/crates/jawnql-chunk/tests/compression_policy.rs` and
+`t/jawnql-compression-policy.t`.
 
 ### SQLite comparison scorecard
 
