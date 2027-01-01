@@ -7497,6 +7497,11 @@ A same-day audit of the 2026-12-28 jawn-web landings (computed-style caching v0.
 - **Timer preemption:** input can interrupt a long timer callback; one-shot timers are rearmed, and the JS shim retains callbacks only until non-interrupted completion.
 - **Verification:** `jawn-web-net` 163 passed, `jawn-web-shims` 20 passed, `a47_real_page` 15 passed. Live Manager `JAWN_WEB_TRACE=1` before/after measurements remain pending; see `docs/engine-a-compatibility.md`.
 
+### jawn-web native jQuery: the real Manager's jQuery UI runs without overflow, skip re-landed (2027-01-01, job 00001206)
+
+- `engine/crates/jawn-web-host/src/jquery.rs`: `isPlainObjectValue` uses jQuery's exact plain-object predicate, so `window` and class instances are not plain and jQuery UI's `widget.extend` no longer recurses through `window.window` to overflow the 2 MB page thread; `jQuery.easing`, `jQuery.speed` and easing-aware `.animate()` were added for jQuery UI's effects code.
+- The vendored `/js/jquery.js` skip is re-landed on the fixed core: `Page.native_jquery` in `page.rs`, `scripts::is_vendored_jquery` / `run_document_scripts` in `scripts.rs`, the dynamic pump in `dynamic_assets.rs`. Tests in `engine/crates/jawn-web/tests/a48_native_jquery.rs`; details in `docs/engine-a-compatibility.md`.
+
 ### A11.2 live-host measurement — QA box v0.1.8340 (2026-12-31 14:01 EST, job 00000331, corr web-a112; partial: box only)
 
 - **Method:** the box's `jawn_web_shell.Shell` harness (proxy + injected Manager page, 160,209 bytes; `host_argv`: `--url http://127.0.0.1:<proxy>/manager --runtime jawnjs --first-party --route-bridge --window-id jawnos-desktop --title JawnOS --width 1024 --height 600`) against staged `perl/web/jawn-web` (VERSION 0.1.8340, binary mtime 2026-12-31 12:31 EST), under a private `jawnos-compositor --headless 1280x720` with `WAYLAND_DEBUG=1`, 18 s warm-up + two 10 s `sample_host` windows; live rows from the long-running 1366×738 desktop view host (started 00:43 EST, binary rebuilt at 12:31 afterwards). Full method and targets in `docs/engine-a-compatibility.md` ("A11.2 live-host measurement — QA box v0.1.8340").

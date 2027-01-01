@@ -1156,6 +1156,46 @@ pub const JQUERY_SHIM_JS: &str = r#"
     speeds: { slow: 600, fast: 200, _default: 400 },
     step: {}
   };
+  jQuery.easing = {
+    linear: function (p) { return p; },
+    swing: function (p) { return 0.5 - Math.cos(p * Math.PI) / 2; }
+  };
+  // jQuery UI's widget/effects code (the real Manager layout loads
+  // jquery-ui.js) calls $.speed and registers easings on $.easing
+  // (job 00001206: both were missing on the native core).
+  jQuery.speed = function (speed, easing, fn) {
+    var opt;
+    if (speed && typeof speed === 'object') {
+      opt = jQuery.extend({}, speed);
+    } else {
+      opt = {
+        complete: fn || (!fn && typeof easing === 'function' ? easing : undefined) ||
+          (typeof speed === 'function' ? speed : undefined),
+        duration: speed,
+        easing: (fn && easing) || (easing && typeof easing !== 'function' ? easing : undefined)
+      };
+    }
+    if (jQuery.fx && jQuery.fx.off) {
+      opt.duration = 0;
+    } else if (typeof opt.duration !== 'number') {
+      var speeds = (jQuery.fx && jQuery.fx.speeds) || {};
+      if (opt.duration !== undefined && opt.duration !== null && speeds[opt.duration] !== undefined) {
+        opt.duration = Number(speeds[opt.duration]);
+      } else {
+        opt.duration = Number(speeds._default !== undefined ? speeds._default : 400);
+      }
+    }
+    if (opt.queue === undefined || opt.queue === null || opt.queue === true) opt.queue = 'fx';
+    opt.old = opt.complete;
+    opt.complete = function () {
+      if (typeof opt.old === 'function') opt.old.call(this);
+      if (opt.queue) {
+        var jq = jQuery(this);
+        if (jq && typeof jq.dequeue === 'function') jq.dequeue(opt.queue);
+      }
+    };
+    return opt;
+  };
   jQuery.expr = { pseudos: {}, filters: {}, find: {}, cacheLength: 50 };
   jQuery.holdReady = function (hold) {
     if (hold) {
@@ -1205,12 +1245,25 @@ pub const JQUERY_SHIM_JS: &str = r#"
     }
     return out;
   };
+  var plainHasOwn = Object.prototype.hasOwnProperty;
+  var plainToString = Object.prototype.toString;
+  var plainFnToString = Function.prototype.toString;
+  var plainObjectCtorString = plainFnToString.call(Object);
   function isPlainObjectValue(value) {
     if (!value || typeof value !== 'object' || isNode(value)) return false;
+    if (plainToString.call(value) !== '[object Object]') return false;
     if (jQuery.isArray(value)) return false;
     if (typeof Date !== 'undefined' && value instanceof Date) return false;
     if (typeof RegExp !== 'undefined' && value instanceof RegExp) return false;
-    return true;
+    // jQuery's exact predicate (job 00000483 in jawnjs, job 00001206 in the
+    // native shim): an object literal is plain, the window and class
+    // instances are not. Without the prototype check jQuery UI's
+    // widget.extend deep-cloned `position.of = window` and recursed through
+    // window.window until the call stack overflowed the page thread.
+    var proto = Object.getPrototypeOf(value);
+    if (!proto) return true;
+    var ctor = plainHasOwn.call(proto, 'constructor') && proto.constructor;
+    return typeof ctor === 'function' && plainFnToString.call(ctor) === plainObjectCtorString;
   }
   function extendInto(deep, target, sources) {
     for (var s = 0; s < sources.length; s++) {
@@ -3568,8 +3621,18 @@ pub const JQUERY_SHIM_JS: &str = r#"
     if (jQuery.fx && jQuery.fx.off) ms = 0;
     return { ms: ms, complete: complete };
   }
-  function runAnimation(node, properties, duration, complete) {
+  function easingFunction(easing) {
+    if (typeof easing === 'function') return easing;
+    if (typeof easing === 'string' && jQuery.easing
+        && Object.prototype.hasOwnProperty.call(jQuery.easing, easing)
+        && typeof jQuery.easing[easing] === 'function') {
+      return jQuery.easing[easing];
+    }
+    return null;
+  }
+  function runAnimation(node, properties, duration, complete, easing) {
     var timing = normalizeDuration(duration, complete);
+    var ease = easingFunction(easing);
     var names = Object.keys(properties);
     var specs = [];
     for (var i = 0; i < names.length; i++) {
@@ -3629,7 +3692,9 @@ pub const JQUERY_SHIM_JS: &str = r#"
         finish();
         return;
       }
-      applySpecs(node, specs, fraction);
+      var eased = ease ? ease(fraction) : fraction;
+      if (typeof eased !== 'number' || !(eased >= -1e9 && eased <= 1e9)) eased = fraction;
+      applySpecs(node, specs, eased);
       state.timer = setTimeout(step, 16);
     }
     state.timer = setTimeout(step, 16);
@@ -3637,7 +3702,13 @@ pub const JQUERY_SHIM_JS: &str = r#"
   }
 
   JQ.prototype.animate = function (properties, duration, easing, complete) {
-    if (typeof easing === 'function') {
+    if (duration && typeof duration === 'object') {
+      var options = duration;
+      if (typeof options.complete === 'function') complete = options.complete;
+      if (options.easing !== undefined) easing = options.easing;
+      duration = options.duration;
+    }
+    if (typeof easing === 'function' && complete === undefined) {
       complete = easing;
       easing = undefined;
     }
@@ -3646,7 +3717,9 @@ pub const JQUERY_SHIM_JS: &str = r#"
       duration = undefined;
     }
     for (var i = 0; i < this.length; i++) {
-      if (isNode(this[i]) && this[i].style) runAnimation(this[i], properties, duration, complete);
+      if (isNode(this[i]) && this[i].style) {
+        runAnimation(this[i], properties, duration, complete, easing);
+      }
     }
     return this;
   };

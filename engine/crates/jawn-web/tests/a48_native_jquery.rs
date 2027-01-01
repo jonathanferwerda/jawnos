@@ -1146,4 +1146,284 @@ mod jawnjs_core {
             JsValue::String("a,/|q1".to_string())
         );
     }
+
+    #[test]
+    fn jawnjs_start_menu_close_dispatch_with_manager_shaped_handlers_stays_within_budget() {
+        // Job 00001165: the real Manager registers ~1893 delegated click
+        // handlers (347 descendant, 72 comma lists, 64 attribute selectors) and
+        // the start menu opens and closes through them. Measure the matching
+        // cost for an open click, a close click and an Escape keydown over the
+        // same selector mix so a regression in the batched delegate path or
+        // the compiled-selector cache shows up here before the live box.
+        let mut html = String::from(
+            "<html><body><div id=\"desktop\" class=\"jonathan\"><div id=\"taskbar\">\
+             <button id=\"start_menu_toggle\" class=\"start_menu_toggle\">menu</button>\
+             <div id=\"start_menu\" style=\"display:none\"><div class=\"start_menu_main_display\">\
+               <button class=\"start_menu_item_open start_menu_list\">app</button></div></div>\
+             </div><div id=\"panel\"><section id=\"rows\"></section></div></div><script>",
+        );
+        html.push_str("var fired = 0; var menuOpen = false;\n");
+        html.push_str("var rows = document.getElementById('rows');\n");
+        html.push_str("for (var r = 0; r < 200; r++) { var d = document.createElement('div'); d.className = 'row row-' + r; d.innerHTML = '<span class=\"cell c-' + r + '\">row ' + r + '</span>'; rows.appendChild(d); }\n");
+        html.push_str("for (var i = 0; i < 1500; i++) {\n");
+        html.push_str("  $(document).on('click', '.miss-' + i, function () { fired += 1000; });\n");
+        html.push_str("}\n");
+        html.push_str("for (var i = 0; i < 250; i++) {\n");
+        html.push_str("  $(document).on('click', '.row-' + i + ' .cell-' + i, function () { fired += 100; });\n");
+        html.push_str("}\n");
+        html.push_str("for (var i = 0; i < 70; i++) {\n");
+        html.push_str("  $(document).on('click', '.miss-a-' + i + ', .miss-b-' + i, function () { fired += 10; });\n");
+        html.push_str("}\n");
+        html.push_str("for (var i = 0; i < 60; i++) {\n");
+        html.push_str("  $(document).on('click', '[data-k=\"k' + i + '\"]', function () { fired += 10; });\n");
+        html.push_str("}\n");
+        html.push_str("$(document).on('click', '#start_menu_toggle', function () { fired += 1; menuOpen = !menuOpen; });\n");
+        html.push_str("$(document).on('click', function (e) { if (!menuOpen) { return; } var t = $(e.target).closest('#start_menu, #start_menu_toggle, .start_menu_toggle_copy'); if (!t.length) { menuOpen = false; } });\n");
+        html.push_str("$(document).on('keydown', function (e) { if (!menuOpen) { return; } if ((e.key || '') === 'Escape') { fired += 1; menuOpen = false; } });\n");
+        html.push_str("globalThis.__toggleClick = function () { document.getElementById('start_menu_toggle').dispatchEvent(new Event('click', { bubbles: true })); return fired + ':' + menuOpen; };\n");
+        html.push_str("globalThis.__escapeKey = function () { var ev = new Event('keydown', { bubbles: true, cancelable: true }); ev.key = 'Escape'; document.getElementById('start_menu_toggle').dispatchEvent(ev); return fired + ':' + menuOpen; };\n");
+        html.push_str("</script></body></html>");
+        let mut page = Page::parse(&html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 1_000_000_000)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+
+        let time = |page: &mut Page, runtime: &mut dyn JsRuntime, expr: &str| -> (u64, String) {
+            let start = std::time::Instant::now();
+            let out = page.eval_with_dom(runtime, expr).unwrap();
+            let us = start.elapsed().as_micros() as u64;
+            let text = match out {
+                JsValue::String(text) => text,
+                other => format!("{other:?}"),
+            };
+            (us, text)
+        };
+        let (open_us, open_state) = time(&mut page, &mut *runtime, "globalThis.__toggleClick()");
+        assert!(open_state.ends_with(":true"), "the open click opens the menu: {open_state}");
+        let (close_us, close_state) = time(&mut page, &mut *runtime, "globalThis.__toggleClick()");
+        assert!(close_state.ends_with(":false"), "the close click closes the menu: {close_state}");
+        let (open2_us, _) = time(&mut page, &mut *runtime, "globalThis.__toggleClick()");
+        let (escape_us, escape_state) = time(&mut page, &mut *runtime, "globalThis.__escapeKey()");
+        assert!(escape_state.ends_with(":false"), "Escape closes the menu: {escape_state}");
+        eprintln!(
+            "job 00001165 start-menu shaped dispatch: open_us={open_us} close_us={close_us} open2_us={open2_us} escape_us={escape_us}"
+        );
+        let budget_us = 1_000_000; // vendored jQuery measured ~20-30 s on the same shape
+        for (label, us) in [
+            ("open", open_us),
+            ("close", close_us),
+            ("second open", open2_us),
+            ("escape", escape_us),
+        ] {
+            assert!(
+                us < budget_us,
+                "{label} dispatch took {us} us (budget {budget_us} us) over 1893 delegated handlers"
+            );
+        }
+    }
+
+    fn script_response(body: &[u8]) -> jawn_web::HttpResponse {
+        jawn_web::HttpResponse {
+            status: 200,
+            status_text: String::new(),
+            headers: jawn_web::HeaderMap::new(),
+            body: body.to_vec(),
+            url: String::new(),
+            from_cache: false,
+        }
+    }
+
+    #[test]
+    fn jawnjs_native_jquery_keeps_the_native_core_when_the_page_loads_vendored_jquery() {
+        // Job 00001165: the real Manager layout loads <script src="/js/jquery.js">.
+        // That script used to replace the native jQuery core, sending every
+        // click through vendored jQuery's interpreted Sizzle delegated matching
+        // (~1.75 s per click over ~1893 handlers). A page whose native jQuery
+        // surface is enabled skips the vendored script; a disabled policy still
+        // loads it (the external oracle mode).
+        let fake = b"globalThis.__vendored_jquery_ran = true; window.$ = window.jQuery = function () { return { vendor: true }; };";
+        let html = r#"<html><body><div id="list"><p class="item">one</p></div>
+<script src="/js/jquery.js"></script>
+<script>
+  globalThis.__after = (typeof $ === 'function' && typeof __jawn_jquery_delegate_matches === 'function' && !window.__vendored_jquery_ran) ? 'native' : 'vendor';
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        page.network = Network::with_transport(ScriptedTransport::new(vec![Ok(
+            script_response(fake),
+        )]));
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 100_000)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__after").unwrap(),
+            JsValue::String("native".to_string()),
+            "the native core must survive the vendored jquery.js script tag"
+        );
+        assert_eq!(report.skipped, 1, "the vendored script is skipped: {report:?}");
+
+        // With native jQuery disabled the same script tag still runs.
+        let mut page = Page::parse(html);
+        page.network = Network::with_transport(ScriptedTransport::new(vec![Ok(
+            script_response(fake),
+        )]));
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let mut policy = PagePolicy::first_party();
+        policy.jquery = JQueryPolicy::disabled();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 100_000)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__after").unwrap(),
+            JsValue::String("vendor".to_string()),
+            "a disabled native surface still lets the external jQuery load"
+        );
+    }
+
+    /// The real Manager layout serves these scripts from `public/js/`; the
+    /// vendored `/js/jquery.js` is the script the native core now skips.
+    const REAL_MANAGER_SCRIPTS: &[&str] = &[
+        "/js/jquery.js",
+        "/js/translate.js?string=test",
+        "/js/manager/clickfx.js?string=test",
+        "/js/jquery-ui.js",
+        "/js/jquery.ui.touch-punch.min.js",
+        "/js/touch-threshold.js",
+        "/js/numeral.min.js",
+        "/js/moment.js",
+        "/js/character_environments.js?string=test",
+        "/js/screensaver.js?string=test",
+        "/js/paperboy.js?string=test",
+    ];
+
+    fn manager_url_path(url: &str) -> &str {
+        let after_scheme = match url.find("://") {
+            Some(index) => &url[index + 3..],
+            None => url,
+        };
+        match after_scheme.find('/') {
+            Some(index) => &after_scheme[index..],
+            None => "/",
+        }
+    }
+
+    struct ManagerFilesTransport {
+        root: std::path::PathBuf,
+        requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl jawn_web::net::Transport for ManagerFilesTransport {
+        fn send(
+            &mut self,
+            request: &jawn_web::HttpRequest,
+        ) -> Result<jawn_web::HttpResponse, jawn_web::NetError> {
+            self.requests
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push(request.url.clone());
+            let path = manager_url_path(&request.url)
+                .split(['?', '#'])
+                .next()
+                .unwrap_or("/");
+            let body = match path.strip_prefix("/js/") {
+                Some(rest) => {
+                    let file = self.root.join("public").join("js").join(rest);
+                    std::fs::read(&file).unwrap_or_default()
+                }
+                None => Vec::new(),
+            };
+            Ok(jawn_web::HttpResponse {
+                status: 200,
+                status_text: String::new(),
+                headers: jawn_web::HeaderMap::new(),
+                body,
+                url: request.url.clone(),
+                from_cache: false,
+            })
+        }
+    }
+
+    #[test]
+    fn jawnjs_native_jquery_runs_the_real_manager_scripts_without_overflow() {
+        // Job 00001206: the real Manager page loads jQuery UI and the Manager
+        // plugins while keeping the native `$`/`jQuery` core. Before the fix,
+        // jQuery UI's widget.extend deep-cloned window through the native
+        // isPlainObject (a simplified predicate treated window and class
+        // instances as plain objects) and recursed until the page thread's
+        // stack overflowed; $.easing and $.speed were also missing. Run the
+        // real scripts from public/js through jawnjs on the page thread's
+        // stack and assert a completed run with no overflow and no failures.
+        let mut html = String::from(
+            "<html><body><div id=\"desktop\"><div id=\"taskbar\"></div>\
+             <div id=\"start_menu\" style=\"display:none\"></div>\
+             <div id=\"start_menu_toggle\" class=\"start_menu_toggle\"></div></div>",
+        );
+        for src in REAL_MANAGER_SCRIPTS {
+            html.push_str(&format!("<script src=\"{src}\"></script>"));
+        }
+        html.push_str(
+            "<script>globalThis.__manager_native = [typeof jQuery.ui, (typeof jQuery.ui === 'object' && jQuery.ui.version) ? String(jQuery.ui.version) : '', typeof $.easing.swing, typeof $.speed, $.isPlainObject({}), $.isPlainObject(window), $.isPlainObject($(document))].join('|');</script></body></html>",
+        );
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let thread_requests = std::sync::Arc::clone(&requests);
+        // 2 MB page-thread stack shape: the test thread's default stack is
+        // larger, so run the page on a bounded thread like PageWorker does.
+        let (executed, skipped, failures, probe) = std::thread::Builder::new()
+            .name("manager-native-jquery".to_string())
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let mut page = Page::parse(&html);
+                page.network = Network::with_transport(ManagerFilesTransport {
+                    root,
+                    requests: thread_requests,
+                });
+                let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+                let policy = PagePolicy::first_party();
+                let report = page
+                    .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 100_000)
+                    .expect("page runs");
+                let failures: Vec<String> = report
+                    .failures
+                    .iter()
+                    .map(|failure| {
+                        format!("{} {} {}", failure.phase, failure.location(), failure.message)
+                    })
+                    .collect();
+                let probe = runtime
+                    .eval("globalThis.__manager_native")
+                    .map(|value| match value {
+                        JsValue::String(text) => text,
+                        other => format!("{other:?}"),
+                    });
+                (report.executed, report.skipped, failures, probe)
+            })
+            .expect("spawn page thread")
+            .join()
+            .expect("page thread completes without a stack overflow");
+        assert!(failures.is_empty(), "script failures: {failures:?}");
+        assert!(executed >= REAL_MANAGER_SCRIPTS.len() - 1, "executed {executed}");
+        assert_eq!(skipped, 1, "the vendored jquery.js is skipped");
+        let requested = requests.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+        assert!(
+            !requested.iter().any(|url| url.ends_with("/js/jquery.js")),
+            "the vendored jquery.js must not be fetched: {requested:?}"
+        );
+        let probe = probe.expect("probe eval");
+        let parts: Vec<&str> = probe.split('|').collect();
+        assert_eq!(parts.len(), 7, "probe shape: {probe}");
+        assert_eq!(parts[0], "object", "jQuery UI loaded on the native core: {probe}");
+        assert!(!parts[1].is_empty(), "jQuery UI version is visible: {probe}");
+        assert_eq!(parts[2], "function", "$.easing.swing exists: {probe}");
+        assert_eq!(parts[3], "function", "$.speed exists: {probe}");
+        assert_eq!(parts[4], "true", "an object literal is plain: {probe}");
+        assert_eq!(parts[5], "false", "window is not a plain object: {probe}");
+        assert_eq!(parts[6], "false", "a jQuery collection is not a plain object: {probe}");
+    }
 }

@@ -126,6 +126,10 @@ pub struct Page {
     pub console: ConsoleLog,
     style_policy: StylePolicy,
     pub(crate) jquery_policy: JQueryPolicy,
+    /// True when the DOM binder actually installed the native `$`/`jQuery` core
+    /// for this page's last run (job 00001165: a later `/js/jquery.js` script
+    /// must not replace it).
+    pub(crate) native_jquery: bool,
     style_snapshot: Arc<Mutex<StyleSheet>>,
     /// The CSS source and house-sheet flag the stylesheet was last parsed
     /// from, so an element style/attribute write reuses the parsed sheet.
@@ -318,6 +322,7 @@ impl Default for Page {
             console: ConsoleLog::new(),
             style_policy: StylePolicy::unlimited(),
             jquery_policy: JQueryPolicy::house(),
+            native_jquery: false,
             style_snapshot: Arc::new(Mutex::new(StyleSheet::default())),
             style_source: String::new(),
             style_house: false,
@@ -393,6 +398,7 @@ impl Page {
             console: ConsoleLog::new(),
             style_policy: StylePolicy::unlimited(),
             jquery_policy: JQueryPolicy::house(),
+            native_jquery: false,
             style_snapshot,
             style_source: css,
             style_house: false,
@@ -2279,6 +2285,7 @@ impl Page {
         self.install_sandbox_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
         self.install_image_host_functions(url, runtime)?;
+        self.native_jquery = policy.jquery.allows_origin(url);
         let (mut report, slot) = {
             let console = self.console.clone();
             let layout_bindings = self.layout_bindings();
@@ -2639,6 +2646,7 @@ impl Page {
             Some(layout_bindings),
             Some(&jquery_policy),
         )?;
+        self.native_jquery = jquery_policy.allows_origin(url);
         for script in scripts {
             let outcome = crate::containment::contain_js(&self.crashes, "script", || {
                 runtime.eval(&script).and_then(|_| runtime.drain_jobs())
