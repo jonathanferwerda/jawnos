@@ -424,6 +424,20 @@ impl<S: Read + Write> Client<S> {
             .map_err(|e| TransportError::Io(e.to_string()))
     }
 
+    /// Run a pooled VFS seam request body over `Opcode::Vfs` (opcode tag 17):
+    /// the caller encodes a [`crate::vfs::VfsRequest`] via `encode()` and gets
+    /// the encoded [`crate::vfs::VfsResponse`] bytes back; refusals surface as
+    /// remote errors (e.g. `SVC_HANDLER_ERROR: SVC_SHUNNED: ...`).
+    pub fn vfs(
+        &mut self,
+        session: u64,
+        token: &[u8; 16],
+        body: &[u8],
+    ) -> Result<Vec<u8>, TransportError> {
+        let (_, reply) = self.send(Opcode::Vfs, authenticated_body(session, token, body))?;
+        Ok(Self::expect_result(reply)?.payload)
+    }
+
     /// Run a native Guide/voice retrieval search over `Opcode::Retrieval`:
     /// hybrid BM25 + quantized-vector hits with the seam's structured filters.
     pub fn retrieval_search(

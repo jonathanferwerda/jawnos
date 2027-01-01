@@ -128,6 +128,8 @@ pub enum Opcode {
     Jawncode = 15,
     /// Native Guide/voice hybrid retrieval search.
     Retrieval = 16,
+    /// Pooled VFS `VfsClient` seam request body (phase 3 remainder).
+    Vfs = 17,
 }
 
 impl Opcode {
@@ -149,6 +151,7 @@ impl Opcode {
             14 => Some(Opcode::Power),
             15 => Some(Opcode::Jawncode),
             16 => Some(Opcode::Retrieval),
+            17 => Some(Opcode::Vfs),
             _ => None,
         }
     }
@@ -567,6 +570,16 @@ pub trait ServiceHandler {
         let _ = payload;
         Err(ServiceError::Unsupported(
             "retrieval is not supported by this handler".to_string(),
+        ))
+    }
+    /// Run one pooled VFS seam body (see [`crate::vfs`]): the VfsRequest
+    /// bytes encode/decode through the handler's VfsClient, preserving
+    /// identity/shun/access/CAS refusals. Handlers without a VFS seam refuse
+    /// with `SVC_UNSUPPORTED`.
+    fn vfs(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError> {
+        let _ = payload;
+        Err(ServiceError::Unsupported(
+            "VFS is not supported by this handler".to_string(),
         ))
     }
     /// Run one opaque signed peer envelope (JQPEER1 bytes) proxied from the
@@ -1042,6 +1055,13 @@ impl<H: ServiceHandler> ServiceCore<H> {
             },
             Opcode::Retrieval => match self.authenticated_payload(frame) {
                 Ok((_, body)) => match self.handler.retrieval(&body) {
+                    Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
+                    Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+                },
+                Err(error) => Ok(self.error_frame(frame.request_id, &error)),
+            },
+            Opcode::Vfs => match self.authenticated_payload(frame) {
+                Ok((_, body)) => match self.handler.vfs(&body) {
                     Ok(reply) => Ok(Frame::new(Opcode::Result, frame.request_id, reply)),
                     Err(error) => Ok(self.error_frame(frame.request_id, &error)),
                 },

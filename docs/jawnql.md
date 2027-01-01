@@ -1395,6 +1395,17 @@ in the daemon `Core` handle loop and transport client; the real FUSE session rin
 laptop measurement; syncing the `xattrs` document through the storage/service; Backup/IDE app
 paths. The feature-gated `Domain/Archive.pm`/`File.pm`/`Backup.pm` seams from 00001149 stay
 compatible.
+**Phase 3 remainder part 2 (2026-12-31, job 00001183).** `Opcode::Vfs = 17` is registered in
+`engine/crates/jawnql-service/src/lib.rs` (enum + `from_tag`, `ServiceHandler::vfs` default,
+`Core::handle` authenticated dispatch) and the local socket client gains `Client::vfs(session,
+token, body)` over the same opcode; `VfsService` implements `ServiceHandler` so the Core routes
+`Opcode::Vfs` bodies through the seam, preserving `SVC_SHUNNED` (mapped to `ServiceError::Shunned`)
+and other refusal codes. Service tests: `cargo test -p jawnql-service --lib vfs::` 4 passed,
+including `opcode_vfs_dispatch_goes_through_core_and_shuns` (Hello + authenticated `Opcode::Vfs`
+frames, unknown path refuses, shunned identity reports `SVC_SHUNNED`). Still open on 00001183: a
+typed transport `VfsClient` wrapper over the socket/pipe (raw `Client::vfs` body method landed),
+the real FUSE session ring loop and live laptop measurement, syncing the `xattrs` document
+through storage, and the Backup/IDE app paths (photo/video already on VFS).
 **Migration design (2026-12-31, job 00001142).** Design only; the implementation is a later slice.
 
 - **Scanner input.** The scanner walks (a) every machine whose `remote_machines.archive_dir` is set
@@ -2621,6 +2632,12 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   CAS/xattr ops; 3 service tests), `scripts/jawnos-vfsd.pl --check` readiness helper, and
   t/jawnql-vfs.t pins. Partial increment: daemon Core Opcode registration, real FUSE session ring
   and live measurement, and synced xattr storage remain open on job 00001170.
+  **Pooled virtual filesystem phase 3 remainder part 2 (2026-12-31, job 00001183, Cora).**
+  `Opcode::Vfs = 17` registered (enum/from_tag/ServiceHandler::vfs/Core dispatch/transport
+  `Client::vfs`), VfsService implements ServiceHandler, and `opcode_vfs_dispatch` pins the
+  authenticated Core path and SVC_SHUNNED; 4 service vfs tests pass. Remainder: typed transport
+  VfsClient wrapper, real FUSE session ring/live measurement, storage-synced xattrs, Backup/IDE
+  paths.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);

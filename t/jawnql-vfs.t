@@ -1,4 +1,4 @@
-# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-service/src/vfs.rs engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/Cargo.toml scripts/jawnos-vfsd.pl engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs
+# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-service/src/vfs.rs engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/transport.rs engine/crates/jawnql-service/Cargo.toml scripts/jawnos-vfsd.pl engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs
 # covers:    the pooled virtual filesystem design (decision 25, job 00001082) and
 #            phase-1 prototype (job 00001132): namespace, vfs_node/vfs_chunk_ref
 #            schema, slice-8 chunk-store reuse, pooled placement and leaf eviction,
@@ -33,6 +33,8 @@ my $client_rs = slurp('engine/crates/jawnql-chunk/src/vfs_client.rs');
 my $fuse_rs = slurp('engine/crates/jawnql-chunk/src/vfs_fuse.rs');
 my $chunk_cargo = slurp('engine/crates/jawnql-chunk/Cargo.toml');
 my $vfs_service_rs = slurp('engine/crates/jawnql-service/src/vfs.rs');
+my $service_lib_rs = slurp('engine/crates/jawnql-service/src/lib.rs');
+my $service_transport_rs = slurp('engine/crates/jawnql-service/src/transport.rs');
 my $vfsd = slurp('scripts/jawnos-vfsd.pl');
 
 like($doc, qr/^25\. \*\*Pooled virtual filesystem \(VFS\) over jawnql chunks/m,
@@ -216,6 +218,18 @@ like($doc, qr/Phase 3 remainder increment \(2026-12-31, job 00001170\)/, 'the ph
 like($doc, qr/VFS_OPCODE_TAG/, 'the doc names the VFS socket opcode tag');
 like($facts, qr/Phase 3 remainder \(job 00001170\)/, 'the facts summary carries the phase-3 remainder');
 like($scorecard, qr/VFS phase 3 remainder \(job 00001170\)/, 'the scorecard records the phase-3 remainder row');
+like($service_lib_rs, qr/Vfs = 17/, 'Opcode::Vfs = 17 is registered');
+like($service_lib_rs, qr/17 => Some\(Opcode::Vfs\)/, 'the VFS opcode tag decodes');
+like($service_lib_rs, qr/fn vfs\(&mut self, payload: &\[u8\]\)/, 'ServiceHandler has a VFS seam default');
+like($service_lib_rs, qr/Opcode::Vfs => match self\.authenticated_payload/, 'Core dispatches Opcode::Vfs authenticated');
+like($service_transport_rs, qr/pub fn vfs\(/, 'the transport client has a VFS request method');
+like($service_transport_rs, qr/Opcode::Vfs/, 'the transport sends Opcode::Vfs');
+like($vfs_service_rs, qr/impl crate::ServiceHandler for VfsService/, 'VfsService implements ServiceHandler');
+like($vfs_service_rs, qr/ServiceError::Shunned/, 'SVC_SHUNNED maps to ServiceError::Shunned');
+like($vfs_service_rs, qr/fn opcode_vfs_dispatch_goes_through_core_and_shuns/, 'the Core VFS opcode dispatch test exists');
+like($doc, qr/Phase 3 remainder part 2 \(2026-12-31, job 00001183\)/, 'the phase-3 remainder part 2 note is recorded');
+like($facts, qr/Phase 3 remainder part 2 \(job 00001183\)/, 'the facts summary carries the phase-3 remainder part 2');
+like($scorecard, qr/VFS phase 3 remainder part 2 \(job 00001183\)/, 'the scorecard records the phase-3 remainder part 2 row');
 like($vfs_rs, qr/pub fn paths\(/, 'the namespace exposes its path map');
 like($vfs_rs, qr/pub fn put_symlink\(/, 'symlink nodes are created in the namespace');
 like($vfs_rs, qr/pub fn read_link\(/, 'symlink targets are read from the manifest');

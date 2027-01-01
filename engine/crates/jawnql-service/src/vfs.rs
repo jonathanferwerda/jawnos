@@ -651,6 +651,34 @@ fn node_response(node: &jawnql_chunk::vfs::VfsNode) -> VfsResponse {
     }
 }
 
+impl crate::ServiceHandler for VfsService {
+    fn query(&mut self, _payload: &[u8]) -> Result<Vec<u8>, crate::ServiceError> {
+        Err(crate::ServiceError::Unsupported(
+            "VFS service handles Opcode::Vfs only".to_string(),
+        ))
+    }
+
+    fn commit(&mut self, _payload: &[u8]) -> Result<u64, crate::ServiceError> {
+        Err(crate::ServiceError::Unsupported(
+            "VFS service handles Opcode::Vfs only".to_string(),
+        ))
+    }
+
+    fn handler_status(&self) -> crate::HandlerStatus {
+        crate::HandlerStatus::default()
+    }
+
+    fn vfs(&mut self, payload: &[u8]) -> Result<Vec<u8>, crate::ServiceError> {
+        self.handle_body(payload).map(|reply| reply.encode()).map_err(|refusal| {
+            if refusal.code == "SVC_SHUNNED" {
+                crate::ServiceError::Shunned(refusal.detail)
+            } else {
+                crate::ServiceError::Handler(format!("{}: {}", refusal.code, refusal.detail))
+            }
+        })
+    }
+}
+
 fn commit_response(outcome: CommitOutcome) -> VfsResponse {
     match outcome {
         CommitOutcome::Written(written) => VfsResponse::Committed {
@@ -837,6 +865,57 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(refusal.code, "ENOENT");
+    }
+
+    #[test]
+    fn opcode_vfs_dispatch_goes_through_core_and_shuns() {
+        use crate::{Frame, Opcode, ServiceCore, ServiceHandler};
+        let mut svc = service();
+        let request = VfsRequest::Open {
+            path: "/apps/photos/op.jpg".to_string(),
+            write: true,
+            create: true,
+        }
+        .encode();
+        let reply = ServiceHandler::vfs(&mut svc, &request).unwrap();
+        assert_eq!(reply.first(), Some(&3), "Opened response tag");
+
+        let mut core = ServiceCore::new(svc, 7);
+        let hello = core
+            .handle(&Frame::new(Opcode::Hello, 1, crate::encode_hello("vfs-test")))
+            .unwrap();
+        assert_eq!(hello.opcode, Opcode::Result);
+        let session = u64::from_le_bytes(hello.payload[0..8].try_into().unwrap());
+        let mut token = [0u8; 16];
+        token.copy_from_slice(&hello.payload[8..24]);
+        let mut body = Vec::new();
+        body.extend_from_slice(&session.to_le_bytes());
+        body.extend_from_slice(&token);
+        body.extend_from_slice(&VfsRequest::Resolve { path: "/apps/photos/nope.jpg".to_string() }.encode());
+        let reply = core.handle(&Frame::new(Opcode::Vfs, 2, body)).unwrap();
+        assert_eq!(reply.opcode, Opcode::Error, "unknown path refuses cleanly");
+
+        let mut session_core = ServiceCore::new(
+            {
+                let mut s = service();
+                s.apply_shun(true);
+                s
+            },
+            9,
+        );
+        let hello = session_core
+            .handle(&Frame::new(Opcode::Hello, 1, crate::encode_hello("vfs-shun")))
+            .unwrap();
+        let session = u64::from_le_bytes(hello.payload[0..8].try_into().unwrap());
+        let mut token = [0u8; 16];
+        token.copy_from_slice(&hello.payload[8..24]);
+        let mut body = Vec::new();
+        body.extend_from_slice(&session.to_le_bytes());
+        body.extend_from_slice(&token);
+        body.extend_from_slice(&VfsRequest::Resolve { path: "/apps/photos/x.jpg".to_string() }.encode());
+        let reply = session_core.handle(&Frame::new(Opcode::Vfs, 3, body)).unwrap();
+        assert_eq!(reply.opcode, Opcode::Error);
+        assert!(String::from_utf8_lossy(&reply.payload).contains("SVC_SHUNNED"));
     }
 
     #[test]
