@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8636 - docs(engine-a): A8.2 content-process investigation — stale staged engine library shadows the APK copy (job 00001188)
 - v0.1.8635 - tinyasr: optional local:tinyasr engine seam, installer and language map
 - v0.1.8634 - crypto profile S4 step 1: house CA and leaf P-384, placeholder off RSA-2048, dual-trust rotation (job 00001213)
 - v0.1.8633 - docs: QA-box after-number for first mousemove hide / DOM-change click on current trunk (job 00000981 partial)
