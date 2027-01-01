@@ -705,7 +705,329 @@ sub design_house_handle {
 	if ( $op eq 'delete' ) {
 		return $finish->( design_house_delete( $doc, $req->{'id'} ) );
 	}
+	if ( $op eq 'solids' ) {
+		my $res = design_house_solids( $doc, %opt );
+		$res->{'entities'} = design_house_normalise($doc)->{'entities'} unless ref $res->{'entities'} eq 'ARRAY';
+		return $res;
+	}
+	if ( $op eq 'export_solids' ) {
+		require MIME::Base64;
+		my $res = design_house_solids( $doc, %opt );
+		return $res unless $res->{'ok'};
+		my $glb = eval { &subs::design_geometry_export_glb( $res->{'mesh'} ) };
+		return { ok => 0, error => 'export_failed', reason => "$@" } unless ref $glb eq 'HASH' && $glb->{'ok'};
+		my $raw = $glb->{'data'};
+		return {
+			ok => 1, format => 'glb', filename => 'house.glb', encoding => 'base64',
+			data => MIME::Base64::encode_base64( $raw, '' ),
+			triangle_count => $res->{'mesh'}{'triangle_count'},
+			volume_mm3 => $res->{'mesh'}{'volume_mm3'},
+			bounds => $res->{'mesh'}{'bounds'},
+			entities => design_house_normalise($doc)->{'entities'},
+		};
+	}
+	if ( $op eq 'analyses' ) {
+		my $res = design_house_analyses( $doc, %opt );
+		$res->{'entities'} = design_house_normalise($doc)->{'entities'} unless ref $res->{'entities'} eq 'ARRAY';
+		return $res;
+	}
+	if ( $op eq 'packet' ) {
+		require MIME::Base64;
+		my $res = eval { &subs::design_packet_build( $doc, %opt ) };
+		return { ok => 0, error => 'packet_failed', reason => "$@" } unless ref $res eq 'HASH' && $res->{'ok'};
+		my @files;
+		foreach my $f ( @{ $res->{'files'} || [] } ) {
+			my %row = %{$f};
+			my $raw = delete $row{'data'};
+			$row{'encoding'} = 'base64';
+			$row{'data'} = MIME::Base64::encode_base64( defined $raw ? $raw : '', '' );
+			push @files, \%row;
+		}
+		return {
+			ok => 1, packet => $res->{'packet'}, files => \@files,
+			exports => ref $res->{'document'}{'exports'} eq 'ARRAY' ? $res->{'document'}{'exports'} : [],
+			entities => design_house_normalise($doc)->{'entities'},
+		};
+	}
 	return { ok => 0, error => 'unknown house op', reason => "unknown house op '$op'", entities => design_house_normalise($doc)->{'entities'} };
+}
+
+# ---- slice 8: 3D solids, analyses and the contractor packet ----------------
+
+sub _house_wall_loop {
+	my ( $from, $to, $thick ) = @_;
+	my $dx = $to->{'x'} - $from->{'x'};
+	my $dy = $to->{'y'} - $from->{'y'};
+	my $len = sqrt( $dx * $dx + $dy * $dy );
+	return undef if $len < 1e-6;
+	my $ux = $dx / $len;
+	my $uy = $dy / $len;
+	my $h = ( $thick || 100 ) / 2;
+	my $px = -$uy * $h;
+	my $py = $ux * $h;
+	my @pts = (
+		[ $from->{'x'} - $px, $from->{'y'} - $py ],
+		[ $to->{'x'} - $px, $to->{'y'} - $py ],
+		[ $to->{'x'} + $px, $to->{'y'} + $py ],
+		[ $from->{'x'} + $px, $from->{'y'} + $py ],
+	);
+	return { points => \@pts, length => $len, ux => $ux, uy => $uy };
+}
+
+sub _house_elevation_of {
+	my ( $doc, $wall ) = @_;
+	my $pr = ref $wall->{'props'} eq 'HASH' ? $wall->{'props'} : {};
+	my $sid = defined $pr->{'storey'} ? "$pr->{'storey'}" : '';
+	if ( !length $sid && ref $wall->{'relations'} eq 'ARRAY' ) {
+		foreach my $rel ( @{ $wall->{'relations'} } ) {
+			next unless ref $rel eq 'HASH' && ( $rel->{'type'} // '' ) eq 'belongs';
+			$sid = "$rel->{'to'}" if defined $rel->{'to'};
+		}
+	}
+	return 0 unless length $sid;
+	foreach my $e ( @{ design_house_normalise($doc)->{'entities'} } ) {
+		next unless ( $e->{'type'} // '' ) eq 'storey' && ( $e->{'id'} // '' ) eq $sid;
+		my $epr = ref $e->{'props'} eq 'HASH' ? $e->{'props'} : {};
+		return _house_num( $epr->{'elevation_mm'} ) || 0;
+	}
+	return 0;
+}
+
+sub design_house_solids {
+	my ( $doc, %opt ) = @_;
+	$doc = design_house_normalise($doc);
+	my @entities = @{ $doc->{'entities'} };
+	my @walls = grep { ( $_->{'type'} // '' ) eq 'wall' } @entities;
+	my @openings = grep { ( $_->{'type'} // '' ) eq 'opening' } @entities;
+	my @rows;
+	my $solid;
+	my $cuts = 0;
+	my @min = ( 1e300, 1e300 );
+	my @max = ( -1e300, -1e300 );
+	my ( $max_thick, $max_top ) = ( 0, 0 );
+	foreach my $w (@walls) {
+		my $pr = ref $w->{'props'} eq 'HASH' ? $w->{'props'} : {};
+		my $from = ref $pr->{'from'} eq 'HASH' ? $pr->{'from'} : {};
+		my $to = ref $pr->{'to'} eq 'HASH' ? $pr->{'to'} : {};
+		my $thick = _house_num( $pr->{'thickness_mm'} );
+		$thick = $DEFAULT_THICKNESS unless defined $thick && $thick > 0;
+		my $height = _house_num( $pr->{'height_mm'} );
+		$height = $DEFAULT_HEIGHT unless defined $height && $height > 0;
+		my $loop = _house_wall_loop( { x => $from->{'x'} || 0, y => $from->{'y'} || 0 }, { x => $to->{'x'} || 0, y => $to->{'y'} || 0 }, $thick );
+		next unless $loop;
+		my $z0 = _house_elevation_of( $doc, $w );
+		for my $pt ( @{ $loop->{'points'} } ) {
+			$min[0] = $pt->[0] if $pt->[0] < $min[0];
+			$min[1] = $pt->[1] if $pt->[1] < $min[1];
+			$max[0] = $pt->[0] if $pt->[0] > $max[0];
+			$max[1] = $pt->[1] if $pt->[1] > $max[1];
+		}
+		$max_thick = $thick if $thick > $max_thick;
+		$max_top = $z0 + $height if $z0 + $height > $max_top;
+		my $prism = &subs::_g_prism_polygons( { points => $loop->{'points'} }, $height, $z0 );
+		next unless ref $prism eq 'HASH' && $prism->{'ok'};
+		my $polys = $prism->{'polygons'};
+		foreach my $o (@openings) {
+			my $opr = ref $o->{'props'} eq 'HASH' ? $o->{'props'} : {};
+			next unless defined $opr->{'wall'} && "$opr->{'wall'}" eq "$w->{'id'}";
+			my $ow = _house_num( $opr->{'width_mm'} ) || $DEFAULT_DOOR_WIDTH;
+			my $oh = _house_num( $opr->{'height_mm'} ) || $DEFAULT_DOOR_HEIGHT;
+			my $osill = _house_num( $opr->{'sill_mm'} ) || 0;
+			my $ooff = _house_num( $opr->{'offset_mm'} ) || 0;
+			next unless $ow > 0 && $oh > 0;
+			my $sx = ( $from->{'x'} || 0 ) + $loop->{'ux'} * $ooff;
+			my $sy = ( $from->{'y'} || 0 ) + $loop->{'uy'} * $ooff;
+			my $ex = $sx + $loop->{'ux'} * $ow;
+			my $ey = $sy + $loop->{'uy'} * $ow;
+			my $half = $thick / 2 + 5;
+			my $px = -$loop->{'uy'} * $half;
+			my $py = $loop->{'ux'} * $half;
+			my @cut_pts = (
+				[ $sx - $px, $sy - $py ],
+				[ $ex - $px, $ey - $py ],
+				[ $ex + $px, $ey + $py ],
+				[ $sx + $px, $sy + $py ],
+			);
+			my $cut = &subs::_g_prism_polygons( { points => \@cut_pts }, $oh, $z0 + $osill );
+			next unless ref $cut eq 'HASH' && $cut->{'ok'};
+			$polys = &subs::_g_csg_subtract( $polys, $cut->{'polygons'} );
+			$cuts++;
+		}
+		push @rows, { id => ( $w->{'id'} // '' ), kind => ( $pr->{'kind'} // 'interior' ), thickness_mm => $thick, height_mm => $height, elevation_mm => $z0, length_mm => 0 + sprintf( '%.1f', $loop->{'length'} ) };
+		$solid = ref $solid eq 'ARRAY' ? &subs::_g_csg_union( $solid, $polys ) : $polys;
+	}
+	if ( @walls && ref $solid eq 'ARRAY' && $min[0] < 1e200 ) {
+		my $pad = $max_thick / 2;
+		my @fp = (
+			[ $min[0] - $pad, $min[1] - $pad ],
+			[ $max[0] + $pad, $min[1] - $pad ],
+			[ $max[0] + $pad, $max[1] + $pad ],
+			[ $min[0] - $pad, $max[1] + $pad ],
+		);
+		my $ft = _house_num( $opt{'floor_thickness_mm'} );
+		$ft = 100 unless defined $ft && $ft > 0;
+		my $rt = _house_num( $opt{'roof_thickness_mm'} );
+		$rt = 80 unless defined $rt && $rt > 0;
+		my $floor = &subs::_g_prism_polygons( { points => \@fp }, $ft, -$ft );
+		if ( ref $floor eq 'HASH' && $floor->{'ok'} ) {
+			$solid = &subs::_g_csg_union( $solid, $floor->{'polygons'} );
+			push @rows, { id => 'floor', kind => 'floor', thickness_mm => $ft, elevation_mm => -$ft, length_mm => 0, width_mm => 0 };
+		}
+		my $roof = &subs::_g_prism_polygons( { points => \@fp }, $rt, $max_top );
+		if ( ref $roof eq 'HASH' && $roof->{'ok'} ) {
+			$solid = &subs::_g_csg_union( $solid, $roof->{'polygons'} );
+			push @rows, { id => 'roof', kind => 'roof', thickness_mm => $rt, elevation_mm => $max_top, length_mm => 0, width_mm => 0 };
+		}
+	}
+	my $built = &subs::_g_mesh_from_polygons( ref $solid eq 'ARRAY' ? $solid : [], \@rows );
+	my $mesh = $built->{'mesh'};
+	$mesh->{'walls'} = \@rows;
+	$mesh->{'openings_cut'} = $cuts;
+	return { ok => 1, mesh => $mesh, volume_mm3 => $mesh->{'volume_mm3'}, triangle_count => $mesh->{'triangle_count'}, bounds => $mesh->{'bounds'}, entities => $doc->{'entities'} };
+}
+
+sub _house_qty {
+	my ( $val, $unit ) = @_;
+	my $q = eval { &subs::design_quantity( $val, $unit ) };
+	return $q if ref $q eq 'HASH' && $q->{'ok'};
+	return { ok => 1, value => $val, unit => $unit, si => $val, display => sprintf( '%.4g %s', $val, $unit ) };
+}
+
+sub _house_record {
+	my ( $doc, $id, $primitive, $title, $outputs, $inputs, $assumptions, $now ) = @_;
+	my $rec = {
+		id => $id, primitive => $primitive, title => $title,
+		input_exprs => { plan => 'house entities' },
+		inputs => $inputs, outputs => $outputs, assumptions => $assumptions,
+		version => 1, primitive_version => 1, ran_at => $now, stale => 0, notes => [],
+	};
+	$doc->{'derived'} = {} unless ref $doc->{'derived'} eq 'HASH';
+	$doc->{'derived'}{$id} = $rec;
+	return $rec;
+}
+
+sub design_house_analyses {
+	my ( $doc, %opt ) = @_;
+	$doc = design_house_normalise($doc);
+	my @entities = @{ $doc->{'entities'} };
+	my @walls = grep { ( $_->{'type'} // '' ) eq 'wall' } @entities;
+	my @openings = grep { ( $_->{'type'} // '' ) eq 'opening' } @entities;
+	my $unit = lc( defined $opt{'unit'} && !ref $opt{'unit'} && $opt{'unit'} =~ /\A(?:mm|cm|in)\z/ ? $opt{'unit'} : 'cm' );
+	my $areas = design_house_areas( $doc, unit => $unit );
+	my $floor_m2 = $areas->{'total_m2'} || 0;
+	my ( $wall_face_mm2, $envelope_mm2, $vol_mm3 ) = ( 0, 0, 0 );
+	my %open_on;
+	foreach my $o (@openings) {
+		my $opr = ref $o->{'props'} eq 'HASH' ? $o->{'props'} : {};
+		my $wid = defined $opr->{'wall'} ? "$opr->{'wall'}" : '';
+		next unless length $wid;
+		my $ow = _house_num( $opr->{'width_mm'} ) || 0;
+		my $oh = _house_num( $opr->{'height_mm'} ) || 0;
+		$open_on{$wid} += $ow * $oh;
+	}
+	foreach my $w (@walls) {
+		my $pr = ref $w->{'props'} eq 'HASH' ? $w->{'props'} : {};
+		my $from = ref $pr->{'from'} eq 'HASH' ? $pr->{'from'} : {};
+		my $to = ref $pr->{'to'} eq 'HASH' ? $pr->{'to'} : {};
+		my $len = sqrt( ( ( $to->{'x'} || 0 ) - ( $from->{'x'} || 0 ) ) ** 2 + ( ( $to->{'y'} || 0 ) - ( $from->{'y'} || 0 ) ) ** 2 );
+		my $h = _house_num( $pr->{'height_mm'} ) || $DEFAULT_HEIGHT;
+		my $t = _house_num( $pr->{'thickness_mm'} ) || $DEFAULT_THICKNESS;
+		my $face = $len * $h;
+		my $open_area = $open_on{ $w->{'id'} // '' } || 0;
+		$face -= $open_area;
+		$face = 0 if $face < 0;
+		$wall_face_mm2 += $face;
+		$envelope_mm2 += $face if ( $pr->{'kind'} // 'interior' ) eq 'exterior';
+		$vol_mm3 += $face * $t;
+	}
+	$envelope_mm2 = $wall_face_mm2 if $envelope_mm2 <= 0;
+	my $density = _house_num( $opt{'wall_density'} );
+	$density = 2400 unless defined $density && $density > 0;
+	my $uval = _house_num( $opt{'u_value'} );
+	$uval = 0.5 unless defined $uval && $uval > 0;
+	my $dt = _house_num( $opt{'delta_t'} );
+	$dt = 22 unless defined $dt && $dt > 0;
+	my $floor_area = 0 + sprintf( '%.3f', $floor_m2 );
+	my $wall_area = 0 + sprintf( '%.3f', $wall_face_mm2 / 1e6 );
+	my $envelope = 0 + sprintf( '%.3f', $envelope_mm2 / 1e6 );
+	my $wall_vol = 0 + sprintf( '%.4f', $vol_mm3 / 1e9 );
+	my $wall_mass = 0 + sprintf( '%.2f', $wall_vol * $density );
+	my $heating = 0 + sprintf( '%.1f', $uval * $envelope * $dt );
+	my $widest = 0;
+	foreach my $o (@openings) {
+		my $opr = ref $o->{'props'} eq 'HASH' ? $o->{'props'} : {};
+		my $ow = _house_num( $opr->{'width_mm'} ) || 0;
+		$widest = $ow if $ow > $widest;
+	}
+	$widest = $DEFAULT_DOOR_WIDTH unless $widest > 0;
+	my $span_m = $widest / 1000;
+	my $load = _house_num( $opt{'header_load_n'} );
+	$load = 5000 unless defined $load && $load > 0;
+	my $E = _house_num( $opt{'youngs_modulus_pa'} );
+	$E = 10e9 unless defined $E && $E > 0;
+	my $I_mm4 = _house_num( $opt{'second_moment_mm4'} );
+	$I_mm4 = 1e6 unless defined $I_mm4 && $I_mm4 > 0;
+	my $I_m4 = $I_mm4 * 1e-12;
+	my $defl_m = $load * $span_m ** 3 / ( 48 * $E * $I_m4 );
+	my $defl_mm = 0 + sprintf( '%.3f', $defl_m * 1000 );
+	my $allow_mm = 0 + sprintf( '%.3f', $span_m * 1000 / 240 );
+	my $moment = 0 + sprintf( '%.1f', $load * $span_m / 4 );
+	my $now = eval { &subs::rightNow() };
+	$now = int( time() * 1000 ) unless defined $now && !ref $now && $now =~ /\A\d+/;
+	my @assumptions = (
+		'Wall and floor areas come from wall centrelines and closed wall faces; corner overlaps are not deducted.',
+		'Mass = wall face area (less openings) * thickness * wall density (default 2400 kg/m3).',
+		'Heating load = U-value * exterior envelope area * temperature difference (defaults 0.5 W/m2K and 22 K); roof, floor, glazing and infiltration are not included.',
+		'Header check: simply supported point load on a 1e6 mm4 section; a qualified person sizes structural members.',
+		'These are Tier 0 estimates: not a permit set and no substitute for a licensed designer or engineer.',
+	);
+	my $inputs = {
+		walls => { kind => 'plan', raw => scalar @walls . ' walls' },
+		openings => { kind => 'plan', raw => scalar @openings . ' openings' },
+		wall_density => { kind => 'scalar', value => $density, unit => 'kg/m3', display => "$density kg/m3" },
+		u_value => { kind => 'scalar', value => $uval, unit => 'W/m2K', display => "$uval W/m2K" },
+		delta_t => { kind => 'scalar', value => $dt, unit => 'K', display => "$dt K" },
+		header_load => { kind => 'scalar', value => $load, unit => 'N', display => "$load N" },
+		span => { kind => 'scalar', value => $span_m, unit => 'm', display => "$span_m m" },
+	};
+	my @recs;
+	push @recs, _house_record( $doc, 'house_areas', 'geometry', 'House floor, wall and envelope areas', {
+		floor_area => _house_qty( $floor_area, 'm2' ),
+		wall_area => _house_qty( $wall_area, 'm2' ),
+		envelope_area => _house_qty( $envelope, 'm2' ),
+		wall_count => _house_qty( scalar @walls, '1' ),
+		opening_count => _house_qty( scalar @openings, '1' ),
+	}, $inputs, \@assumptions, $now );
+	push @recs, _house_record( $doc, 'house_mass', 'mass_cg', 'House wall mass roll-up', {
+		mass => _house_qty( $wall_mass, 'kg' ),
+		wall_volume => _house_qty( $wall_vol, 'm3' ),
+	}, $inputs, \@assumptions, $now );
+	push @recs, _house_record( $doc, 'house_heating', 'lumped_thermal', 'House lumped heating load', {
+		heating_load => _house_qty( $heating, 'W' ),
+	}, $inputs, \@assumptions, $now );
+	push @recs, _house_record( $doc, 'house_header', 'beam_deflection', 'House header deflection check', {
+		deflection => _house_qty( $defl_mm, 'mm' ),
+		allowable_deflection => _house_qty( $allow_mm, 'mm' ),
+		moment => _house_qty( $moment, 'N*m' ),
+		span => _house_qty( 0 + sprintf( '%.1f', $span_m * 1000 ), 'mm' ),
+		loading => _house_qty( $load, 'N' ),
+	}, $inputs, \@assumptions, $now );
+	my %values = (
+		floor_area => $doc->{'derived'}{'house_areas'}{'outputs'}{'floor_area'}{'display'},
+		wall_area => $doc->{'derived'}{'house_areas'}{'outputs'}{'wall_area'}{'display'},
+		envelope_area => $doc->{'derived'}{'house_areas'}{'outputs'}{'envelope_area'}{'display'},
+		wall_mass => $doc->{'derived'}{'house_mass'}{'outputs'}{'mass'}{'display'},
+		heating_load => $doc->{'derived'}{'house_heating'}{'outputs'}{'heating_load'}{'display'},
+		header_deflection => $doc->{'derived'}{'house_header'}{'outputs'}{'deflection'}{'display'},
+		header_allowable => $doc->{'derived'}{'house_header'}{'outputs'}{'allowable_deflection'}{'display'},
+	);
+	return {
+		ok => 1, unit => $unit,
+		analyses => { recorded => [ map { $_->{'id'} } @recs ], values => \%values },
+		assumptions => \@assumptions,
+		disclaimer => 'Estimates only: not a permit set; structural sizing needs a licensed designer or engineer.',
+		entities => $doc->{'entities'},
+	};
 }
 
 1;

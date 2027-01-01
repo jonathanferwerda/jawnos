@@ -385,6 +385,78 @@ function designHouseSync() {
 	designHouseRefresh();
 }
 
+function designHouseDownloadBase64(name, mime, b64) {
+	if (!b64) { return; }
+	var bin = atob(b64);
+	var bytes = new Uint8Array(bin.length);
+	for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+	var blob = new Blob([ bytes ], { type: mime || 'application/octet-stream' });
+	var url = URL.createObjectURL(blob);
+	var a = document.createElement('a');
+	a.href = url;
+	a.download = name || 'house.pdf';
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+}
+
+function designHouseEnsurePacketButtons() {
+	var sheet = document.getElementById('design_sheet');
+	if (!sheet || document.getElementById('design_house_packet_btns')) { return; }
+	var html = '<div id="design_house_packet_btns" class="design_house_packet_btns">'
+		+ '<button class="button design_house_solids hover">' + designHouseT('House 3D') + '</button>'
+		+ '<button class="button design_house_analyses hover">' + designHouseT('House analyses') + '</button>'
+		+ '<button class="button design_house_packet hover">' + designHouseT('Contractor packet') + '</button>'
+		+ '<button class="button design_house_glb hover">' + designHouseT('House GLB') + '</button>'
+		+ '</div>';
+	sheet.insertAdjacentHTML('beforeend', html);
+}
+
+function designHouseSolids() {
+	designHousePost({ op: 'solids' }, function (res) {
+		if (res && res.mesh) {
+			designHouseState.solids = res;
+			designHouseStatus(designHouseT('House 3D') + ': ' + (res.triangle_count || 0) + ' ' + designHouseT('triangles')
+				+ ', ' + designHouseT('openings cut') + ' ' + (res.mesh.openings_cut || 0));
+			if (typeof designSetView === 'function') { designSetView('view3d'); }
+		}
+	});
+}
+
+function designHouseAnalyses() {
+	designHousePost({ op: 'analyses' }, function (res) {
+		if (res && res.analyses) {
+			designHouseState.analyses = res.analyses;
+			var v = res.analyses.values || {};
+			var parts = [];
+			Object.keys(v).forEach(function (k) { parts.push(k + ': ' + v[k]); });
+			designHouseStatus(parts.join(' \u00b7 '));
+		}
+	});
+}
+
+function designHousePacket() {
+	designHousePost({ op: 'packet' }, function (res) {
+		if (res && res.files) {
+			designHouseState.packet = res.packet;
+			(res.files || []).forEach(function (f) {
+				designHouseDownloadBase64(f.name || 'house.pdf', 'application/pdf', f.data || '');
+			});
+			designHouseStatus(designHouseT('Packet built') + ': ' + ((res.packet && res.packet.title) || ''));
+		}
+	});
+}
+
+function designHouseGlb() {
+	designHousePost({ op: 'export_solids' }, function (res) {
+		if (res && res.data) {
+			designHouseDownloadBase64(res.filename || 'house.glb', 'model/gltf-binary', res.data);
+			designHouseStatus(designHouseT('Exported') + ' ' + (res.filename || 'house.glb'));
+		}
+	});
+}
+
 registerDesignPack('house', {
 	id: 'house',
 	title: 'House',
@@ -398,7 +470,7 @@ registerDesignPack('house', {
 	rules: ['wall_no_thickness', 'opening_wider_than_wall', 'open_room', 'storey_height_range'],
 	views: ['sketch', 'view3d', 'sheet'],
 	exporters: ['plan_svg', 'plan_pdf'],
-	init: function () { designHouseEnsureButtons(); designHouseRefresh(); },
+	init: function () { designHouseEnsureButtons(); designHouseEnsurePacketButtons(); designHouseRefresh(); },
 	sync: function () { designHouseSync(); },
 	drawSketch: function (ctx, doc) { designHouseDraw(ctx, doc); },
 	clickSketch: function (p, ctx) { return designHouseClick(p, ctx); }
@@ -408,4 +480,8 @@ $(document).on('click', '.design_house_rules', function () { designHouseRules();
 $(document).on('click', '.design_house_thickness', function () { designHouseSetThickness(); });
 $(document).on('click', '.design_house_equal', function () { designHouseEqualSpacing(); });
 $(document).on('click', '.design_house_delete', function () { designHouseDeleteSelected(); });
+$(document).on('click', '.design_house_solids', function () { designHouseSolids(); });
+$(document).on('click', '.design_house_analyses', function () { designHouseAnalyses(); });
+$(document).on('click', '.design_house_packet', function () { designHousePacket(); });
+$(document).on('click', '.design_house_glb', function () { designHouseGlb(); });
 $(document).on('click', '.design_house_toggle', function () { designHouseDimensionsToggle(); });

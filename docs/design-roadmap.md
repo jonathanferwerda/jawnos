@@ -162,7 +162,7 @@ thermal + beam + DC/AC rules; a network is graph + flow.
 
 ## 5. Build slices
 
-The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 1, 2 and 5 are built; 3, 4, 6 and 7 are being built; the rest are proposed open work.
+The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 1, 2, 4, 5, 6 and 7 are built; 3, 8, 10, 12, 13 and 15 are being built; the rest are proposed open work.
 
 ### Slice 1 — Design app shell and shared project record
 
@@ -333,6 +333,7 @@ advisory checks, saved in the shared design document.
 
 **Estimate:** 4d
 
+**Status:** built — `design_house_solids` extrudes each wall from its centreline and thickness to its height at the storey elevation, cuts every door and window with the kernel CSG, and closes the shell with a floor slab and a flat roof slab; `export_solids` writes GLB. `design_house_analyses` records four derived analyses (floor/wall/envelope areas, wall mass, lumped heating load, header deflection) with assumptions and the not-a-permit-set note, and the rule runner flags an over-deflected header. `lib/JawnOS/Domain/Design/Packet.pm` builds the contractor packet: plan and elevation PDF sheets (JawnOS::PDF), room and opening schedules, the study/plate cut list, assumptions, the engineer-review notice and the slice 5 engineering summary sheet. The house pack JS adds the House 3D, House analyses, Contractor packet and House GLB buttons in the Sheet view. Tests: `t/2341-design-house-packet.t` (opening cuts, golden numbers, packet contents).
 - **3D:** walls extruded with thickness/height, openings cut, floor and simple roof shell,
   dollhouse and section views, GLB export.
 - **Analyses:** mass/area roll-up (primitive), a beam/span table check for openings/headers,
