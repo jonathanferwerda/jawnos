@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "j-block"
+version = "0.1.0"
+
+[[package]]
 name = "j-boot"
 version = "0.1.0"
 dependencies = [
@@ -12,3 +16,10 @@ dependencies = [
 [[package]]
 name = "j-core"
 version = "0.1.0"
+
+[[package]]
+name = "j-fs"
+version = "0.1.0"
+dependencies = [
+ "j-block",
+]

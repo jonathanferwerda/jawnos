@@ -21,8 +21,8 @@ my $script = "$root/scripts/j_kernel.pl";
 # --- static contract --------------------------------------------------------
 ok(-f $manifest, 'kernel/Cargo.toml exists');
 my $workspace = -f $manifest ? read_file($manifest) : '';
-like($workspace, qr/members\s*=\s*\[\s*"crates\/j-core",\s*"crates\/j-boot"\s*\]/,
-	'the kernel workspace members are j-core and j-boot');
+like($workspace, qr/"crates\/j-core"/, 'j-core is a kernel workspace member');
+like($workspace, qr/"crates\/j-boot"/, 'j-boot is a kernel workspace member');
 like($workspace, qr/panic = "abort"/, 'the kernel profiles abort on panic');
 unlike($workspace, qr/jawnkernel/i, 'the kernel is named J, not jawnkernel');
 

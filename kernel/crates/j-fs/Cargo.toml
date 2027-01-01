@@ -1,0 +1,13 @@
+[package]
+name = "j-fs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J read-only seed filesystem: the JSEEDIMG v1 format, builder and bounds-checked parser"
+
+[lib]
+name = "j_fs"
+crate-type = ["rlib"]
+
+[dependencies]
+j-block = { path = "../j-block" }

@@ -1,0 +1,10 @@
+[package]
+name = "j-block"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J block-device seam: the fixed-block trait and the RAM-backed test device"
+
+[lib]
+name = "j_block"
+crate-type = ["rlib"]

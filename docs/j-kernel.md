@@ -148,6 +148,18 @@ the smoke test passes.
 Exit: two user programs run in isolated address spaces, exchange capability messages and are
 preempted by a timer; QEMU tests pass.
 
+### Parallel slice — Seed filesystem format and block-device seam (2a)
+
+**Estimate:** 1w
+
+**Status:** built 2026-12-31 — `kernel/crates/j-block` (512-byte `BlockDevice` seam + `MemBlockDevice`) and `kernel/crates/j-fs` (`JSEEDIMG` v1 read-only seed image: 32-byte superblock, 64-byte directory entries, FNV-1a checksums, bounds-checked `build_seed_image`/`SeedFs::parse`, no allocation); host tests `cargo test -p j-block -p j-fs` and `t/2345-j-seed-fs.t`. Ready in parallel with slice 1; slice 2 integrates both with the kernel allocator and virtio-blk.
+
+- **Block seam:** `j-block` defines the fixed-block trait and a RAM test device; a virtio-blk driver plugs in behind it later.
+- **Seed format:** block 0 superblock (`JSEEDIMG`, v1, 512-byte blocks, file count, directory blocks, data start), directory entries (31-byte names, first block, length, checksum), file data blocks; build and parse refuse bad magic/version/block size, truncation, out-of-range blocks, overlaps, duplicates, bad names, no space and bad checksums.
+- **Tests:** `t/2345-j-seed-fs.t` claims both crates and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-block -p j-fs` passes and `t/2345-j-seed-fs.t` passes.
+
 ### Slice 2 — Storage mechanism and the seed filesystem
 
 **Estimate:** 6w
