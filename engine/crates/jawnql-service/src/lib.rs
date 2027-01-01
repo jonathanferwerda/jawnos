@@ -51,6 +51,8 @@ pub mod jawncode_ir;
 pub mod jawncode_wire;
 /// Service-side IR query execution (slice 10, job 00001046).
 pub mod ir_query;
+/// Service-side VFS wire framing and handler for the phase-3 seam (job 00001170).
+pub mod vfs;
 /// Native retrieval documents and hybrid search at the service boundary (slice 11).
 pub mod retrieval;
 /// Wire bodies for the service-boundary retrieval search (slice 11).

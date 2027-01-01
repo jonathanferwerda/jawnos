@@ -1,4 +1,4 @@
-# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs
+# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-service/src/vfs.rs engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/Cargo.toml scripts/jawnos-vfsd.pl engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs
 # covers:    the pooled virtual filesystem design (decision 25, job 00001082) and
 #            phase-1 prototype (job 00001132): namespace, vfs_node/vfs_chunk_ref
 #            schema, slice-8 chunk-store reuse, pooled placement and leaf eviction,
@@ -32,6 +32,8 @@ my $example2 = slurp('engine/crates/jawnql-chunk/examples/vfs_phase2.rs');
 my $client_rs = slurp('engine/crates/jawnql-chunk/src/vfs_client.rs');
 my $fuse_rs = slurp('engine/crates/jawnql-chunk/src/vfs_fuse.rs');
 my $chunk_cargo = slurp('engine/crates/jawnql-chunk/Cargo.toml');
+my $vfs_service_rs = slurp('engine/crates/jawnql-service/src/vfs.rs');
+my $vfsd = slurp('scripts/jawnos-vfsd.pl');
 
 like($doc, qr/^25\. \*\*Pooled virtual filesystem \(VFS\) over jawnql chunks/m,
 	'decision 25 records the pooled VFS');
@@ -188,6 +190,32 @@ like($vfs_rs, qr/pub fn set_xattr\(/, 'xattrs can be set on the namespace node')
 like($vfs_rs, qr/pub fn remove_xattr\(/, 'xattrs can be removed from the namespace node');
 like($vfs_rs, qr/pub fn list_xattr\(/, 'xattrs can be listed from the namespace node');
 like($fuse_rs, qr/pub const EEXIST: i32 = 17/, 'EEXIST is mapped in the FUSE errno table');
+
+# --- phase 3 remainder (job 00001170): service framing + vfsd check --------
+like($vfs_service_rs, qr/pub const VFS_OPCODE_TAG: u8 = 17/, 'the VFS socket opcode tag is reserved');
+like($vfs_service_rs, qr/pub const VFS_WIRE_VERSION: u16 = 1/, 'the VFS wire version is pinned');
+like($vfs_service_rs, qr/pub enum VfsRequest/, 'the VFS request set is public');
+like($vfs_service_rs, qr/pub enum VfsResponse/, 'the VFS response set is public');
+like($vfs_service_rs, qr/pub struct VfsRefusal/, 'the stable refusal code type is public');
+like($vfs_service_rs, qr/pub struct VfsService/, 'the VFS service handler is public');
+like($vfs_service_rs, qr/pub fn handle_body\(/, 'the service decodes/wire-handles a VFS body');
+like($vfs_service_rs, qr/pub fn apply_shun\(/, 'the --shun-file snapshot applies SVC_SHUNNED');
+like($vfs_service_rs, qr/pub fn declare_root\(/, 'the service declares vfs_root roots');
+like($vfs_service_rs, qr/SVC_SHUNNED/, 'the shun refusal code is used');
+like($vfs_service_rs, qr/VfsRequest::Commit/, 'CAS commit is on the service frame');
+like($vfs_service_rs, qr/VfsRequest::SetXattr/, 'xattr set is on the service frame');
+like($vfs_service_rs, qr/VfsRequest::GetXattr/, 'xattr get is on the service frame');
+like($vfs_service_rs, qr/fn vfs_request_wire_round_trips_every_op/, 'the wire round-trip test exists');
+like($vfs_service_rs, qr/fn service_enforces_identity_shun_visibility_and_cas/, 'the identity/shun/access/CAS test exists');
+like($vfs_service_rs, qr/fn service_cas_commit_reports_written_noop_and_conflict/, 'the CAS outcome test exists');
+like($vfsd, qr/fuse_feature => 1/, 'jawnos-vfsd reports the dependency-free fuse feature');
+like($vfsd, qr/session_ring => 'pending'/, 'jawnos-vfsd names the pending session ring');
+like($vfsd, qr/fusermount3/, 'jawnos-vfsd checks rootless fusermount3');
+like($vfsd, qr/\/dev\/fuse/, 'jawnos-vfsd checks /dev/fuse');
+like($doc, qr/Phase 3 remainder increment \(2026-12-31, job 00001170\)/, 'the phase-3 remainder note is recorded');
+like($doc, qr/VFS_OPCODE_TAG/, 'the doc names the VFS socket opcode tag');
+like($facts, qr/Phase 3 remainder \(job 00001170\)/, 'the facts summary carries the phase-3 remainder');
+like($scorecard, qr/VFS phase 3 remainder \(job 00001170\)/, 'the scorecard records the phase-3 remainder row');
 like($vfs_rs, qr/pub fn paths\(/, 'the namespace exposes its path map');
 like($vfs_rs, qr/pub fn put_symlink\(/, 'symlink nodes are created in the namespace');
 like($vfs_rs, qr/pub fn read_link\(/, 'symlink targets are read from the manifest');

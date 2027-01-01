@@ -1380,6 +1380,21 @@ VFS design above; the phase-1 `vfs_node`/`vfs_chunk_ref` columns stay unchanged.
   session ring loop in `jawnos-vfsd` and syncing the xattr document are follow-ups; the phase-3
   projection cost estimates above stay design estimates until a live laptop FUSE session is
   measured.
+**Phase 3 remainder increment (2026-12-31, job 00001170).**
+`engine/crates/jawnql-service/src/vfs.rs` adds the service-side VFS framing and handler:
+opcode tag `VFS_OPCODE_TAG = 17` reserved next after `Retrieval = 16`, wire version 1, a
+little-endian `VfsRequest`/`VfsResponse` codec for resolve/readdir/open/read/write/commit CAS/
+release/mkdir/unlink/rename/get/list/set/removexattr/statfs/link/symlink/readlink, and
+`VfsService` over the `VfsClient` seam carrying the caller identity (device/owner/app/guest plus
+`--shun-file` shun state -> `SVC_SHUNNED`), declared `vfs_root` roots, owner/mode + visibility
+checks, CAS commit outcomes (written/noop/conflict) and xattr ops. `scripts/jawnos-vfsd.pl --check`
+reports the dependency-free `fuse` feature, `/dev/fuse`, rootless `fusermount3` and the pending
+session ring. Service tests: `cargo test -p jawnql-service --lib vfs::` 3 passed (wire round-trip,
+identity/shun/visibility/CAS, CAS outcomes). Remainder for 00001170: register `Opcode::Vfs = 17`
+in the daemon `Core` handle loop and transport client; the real FUSE session ring loop and live
+laptop measurement; syncing the `xattrs` document through the storage/service; Backup/IDE app
+paths. The feature-gated `Domain/Archive.pm`/`File.pm`/`Backup.pm` seams from 00001149 stay
+compatible.
 **Migration design (2026-12-31, job 00001142).** Design only; the implementation is a later slice.
 
 - **Scanner input.** The scanner walks (a) every machine whose `remote_machines.archive_dir` is set
@@ -2594,6 +2609,12 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `fusermount3`/`/dev/fuse` mount check (default build dependency-free); `vfs.rs` gains
   `paths`/`put_symlink`/`read_link`. Tests: crate 36 default / 38 with `--features fuse` plus
   `t/jawnql-vfs.t`; service opcode/socket wiring and the live FUSE session loop remain follow-ups.
+  **Pooled virtual filesystem phase 3 remainder (2026-12-31, job 00001170, Cora).** Adds
+  `engine/crates/jawnql-service/src/vfs.rs` (opcode tag 17, wire version 1, VfsRequest/Response
+  codec, VfsService over the VfsClient seam with identity/shun SVC_SHUNNED/visibility/owner-mode/
+  CAS/xattr ops; 3 service tests), `scripts/jawnos-vfsd.pl --check` readiness helper, and
+  t/jawnql-vfs.t pins. Partial increment: daemon Core Opcode registration, real FUSE session ring
+  and live measurement, and synced xattr storage remain open on job 00001170.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);
