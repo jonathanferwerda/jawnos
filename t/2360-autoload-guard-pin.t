@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/*.pm lib/JawnOS/Routes/*.pm perl/*.pl lib/JawnOS/Domain/*.pm lib/JawnOS/Domain/*/*.pm lib/JawnOS/Manager/*.pm lib/JawnOS/PDF/*.pm lib/JawnOS/Video/*.pm lib/JawnOS/Sco/*.pm .agents/skills/team-leader/SKILL.md .agents/skills/subagent-brief/SKILL.md
+# tests-for: lib/ lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/*.pm lib/JawnOS/Routes/*.pm perl/*.pl lib/JawnOS/Domain/*.pm lib/JawnOS/Domain/*/*.pm lib/JawnOS/Manager/*.pm lib/JawnOS/PDF/*.pm lib/JawnOS/Video/*.pm lib/JawnOS/Sco/*.pm .agents/skills/team-leader/SKILL.md .agents/skills/subagent-brief/SKILL.md
 # covers:    Team feedback 00000005: a `defined &subs::name` guard on a lazy
 #            Domain Loader name never triggers AUTOLOAD, so the guarded branch
 #            is dead until something else loads the module (a controller guard
