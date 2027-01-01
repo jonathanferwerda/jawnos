@@ -63,6 +63,9 @@ pub struct PositionedRecord {
     pub z_index: i32,
     /// `(x, y, width, height)` of the containing block used in layout.
     pub containing: (i32, i32, i32, Option<i32>),
+    /// Live DOM node id of the positioned ancestor that established
+    /// `containing` (`0` for the viewport) (job 00001038 child cache).
+    pub owner: u64,
     pub nodes: Vec<Node>,
 }
 
@@ -105,6 +108,11 @@ pub struct CachedChildLayout {
     pub scrolls: Vec<(u64, (i32, i32))>,
     pub transforms: Vec<(u64, jawn_ui::Affine2D)>,
     pub pointer_events: Vec<(u64, bool)>,
+    /// Out-of-flow positioned blocks laid out inside this child's subtree:
+    /// `(dom_node, z_index, containing_block, containing_owner, paints)` so a
+    /// reused child restores them for the SceneCache layer patches (job
+    /// 00001038).
+    pub positioned: Vec<(u64, i32, (i32, i32, i32, Option<i32>), u64, Vec<Node>)>,
 }
 
 /// In-flow incremental relayout context carried through one layout pass.
@@ -642,6 +650,145 @@ pub fn element_dom_node_chain(document: &Document, dom_node: u64) -> Option<Vec<
     } else {
         None
     }
+}
+
+/// The element-index path (matching `ElementBox::path`) of the snapshot
+/// element whose live DOM node id is `dom_node` (job 00001038 incremental
+/// show of an absolutely positioned layer).
+pub fn element_box_path(document: &Document, dom_node: u64) -> Option<Vec<usize>> {
+    fn walk(children: &[HtmlNode], path: &mut Vec<usize>, target: u64) -> bool {
+        let mut index = 0usize;
+        for node in children {
+            if let HtmlNode::Element(element) = node {
+                path.push(index);
+                if element.dom_node == target {
+                    return true;
+                }
+                if walk(&element.children, path, target) {
+                    return true;
+                }
+                path.pop();
+                index += 1;
+            }
+        }
+        false
+    }
+    let mut path = Vec::new();
+    if walk(&document.children, &mut path, dom_node) {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// The live DOM node id of the nearest ancestor of `dom_node` that establishes
+/// an absolute containing block (`position` not `static`), or `None` when the
+/// element has no positioned ancestor (job 00001038 incremental show).
+pub fn positioned_ancestor_dom_node(
+    document: &Document,
+    filtered: &StyleSheet,
+    dom_node: u64,
+) -> Option<u64> {
+    fn walk<'a>(
+        children: &'a [HtmlNode],
+        ancestors: &mut Vec<&'a Element>,
+        parent: &ComputedStyle,
+        sheet: &StyleSheet,
+        nearest: Option<u64>,
+        target: u64,
+    ) -> Option<Option<u64>> {
+        for node in children {
+            if let HtmlNode::Element(element) = node {
+                let style = compute_style(element, ancestors.as_slice(), parent, sheet);
+                if element.dom_node == target {
+                    return Some(nearest);
+                }
+                let positioned = matches!(
+                    style.position,
+                    Position::Relative | Position::Absolute | Position::Sticky | Position::Fixed
+                );
+                let next = if positioned { Some(element.dom_node) } else { nearest };
+                ancestors.push(element);
+                let found = walk(&element.children, ancestors, &style, sheet, next, target);
+                ancestors.pop();
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+        None
+    }
+    let mut ancestors: Vec<&Element> = Vec::new();
+    let root = ComputedStyle::initial();
+    walk(&document.children, &mut ancestors, &root, filtered, None, dom_node)?
+}
+
+/// The containing block `(x, y, width, height)` an absolutely positioned
+/// element uses when its nearest positioned ancestor is `ancestor_dom_node`:
+/// that ancestor's content box from its laid-out border box `border_box`
+/// (job 00001038 incremental show). `height` is `Some` only when the ancestor
+/// declares a definite pixel height, mirroring the layout's `PositionedBlock`.
+/// Returns `None` when the box cannot be derived without layout (percentage
+/// padding, or a percentage/calc/replaced/aspect height), falling back to a
+/// full rebuild.
+pub fn positioned_ancestor_containing_block(
+    document: &Document,
+    filtered: &StyleSheet,
+    ancestor_dom_node: u64,
+    border_box: (i32, i32, i32, i32),
+) -> Option<(i32, i32, i32, Option<i32>)> {
+    fn walk<'a>(
+        children: &'a [HtmlNode],
+        ancestors: &mut Vec<&'a Element>,
+        parent: &ComputedStyle,
+        sheet: &StyleSheet,
+        target: u64,
+    ) -> Option<ComputedStyle> {
+        for node in children {
+            if let HtmlNode::Element(element) = node {
+                let style = compute_style(element, ancestors.as_slice(), parent, sheet);
+                if element.dom_node == target {
+                    return Some(style);
+                }
+                ancestors.push(element);
+                let found = walk(&element.children, ancestors, &style, sheet, target);
+                ancestors.pop();
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+        None
+    }
+    let mut ancestors: Vec<&Element> = Vec::new();
+    let root = ComputedStyle::initial();
+    let style = walk(&document.children, &mut ancestors, &root, filtered, ancestor_dom_node)?;
+    let pct = style.padding_percent;
+    if pct.top != 0 || pct.right != 0 || pct.bottom != 0 || pct.left != 0 {
+        return None;
+    }
+    if style.height_percent.is_some()
+        || style.height_calc.is_some()
+        || style.replaced_intrinsic_size.is_some()
+        || style.aspect_ratio.is_some()
+    {
+        return None;
+    }
+    let (bx, by, bw, _bh) = border_box;
+    let padding = resolve_edges(style.padding, style.padding_percent, 0);
+    let border = style.border;
+    let x = bx + border.left + padding.left;
+    let y = by + border.top + padding.top;
+    let width = (bw - border.left - border.right - padding.left - padding.right).max(0);
+    let inset = border.top + border.bottom + padding.top + padding.bottom;
+    let height = style.height.map(|h| {
+        if style.box_sizing == BoxSizing::BorderBox {
+            (h - inset).max(0)
+        } else {
+            h.max(0)
+        }
+    });
+    Some((x, y, width, height))
 }
 
 /// One out-of-flow positioned element laid out in isolation (job 00001038).
@@ -1370,6 +1517,7 @@ impl BoxRecorder {
         dom_node: u64,
         z_index: i32,
         containing: (i32, i32, i32, Option<i32>),
+        owner: u64,
         nodes: &[Node],
     ) {
         if !self.enabled || dom_node == 0 || nodes.is_empty() {
@@ -1380,9 +1528,24 @@ impl BoxRecorder {
             PositionedRecord {
                 z_index,
                 containing,
+                owner,
                 nodes: nodes.to_vec(),
             },
         );
+    }
+
+    /// The positioned-block records whose live DOM node id is in `dom_nodes`
+    /// (job 00001038 in-flow child cache).
+    pub fn positioned_records_for(
+        &self,
+        dom_nodes: &std::collections::HashSet<u64>,
+    ) -> Vec<(u64, PositionedRecord)> {
+        self.positioned_blocks
+            .borrow()
+            .iter()
+            .filter(|(dom_node, _)| dom_nodes.contains(dom_node))
+            .map(|(dom_node, record)| (*dom_node, record.clone()))
+            .collect()
     }
 
     pub fn finish_positioned_blocks(&self) -> HashMap<u64, PositionedRecord> {
@@ -1649,6 +1812,8 @@ struct PositionedBlock {
     y: i32,
     width: i32,
     height: Option<i32>,
+    /// Live DOM node id of the positioned element that owns this block.
+    owner: u64,
 }
 
 /// One floated box in absolute scene coordinates.
@@ -2554,7 +2719,8 @@ impl<'a> Layout<'a> {
         let mut inline: Vec<InlineItem> = Vec::new();
         let mut spans: Vec<InlineSpan> = Vec::new();
         let mut prev_margin_bottom = 0i32;
-        let mut positioned_nodes: Vec<(i32, u64, (i32, i32, i32, Option<i32>), Vec<Node>)> = Vec::new();
+        let mut positioned_nodes: Vec<(i32, u64, (i32, i32, i32, Option<i32>), u64, Vec<Node>)> =
+            Vec::new();
         if let Some(owner) = element {
             let owner_ancestors = if ancestors.last().map_or(false, |a| std::ptr::eq(*a, owner)) {
                 &ancestors[..ancestors.len() - 1]
@@ -2671,6 +2837,7 @@ impl<'a> Layout<'a> {
                                 positioned_style.height = Some(stretched);
                             }
                         }
+                        let containing_owner = self.positioned.map_or(0, |block| block.owner);
                         let atomic =
                             self.inline_block_atomic(element, ancestors, &positioned_style, cw);
                         let ax = if let Some(left) = left {
@@ -2692,7 +2859,7 @@ impl<'a> Layout<'a> {
                             shift_node(&mut node, ax, ay);
                             z_nodes.push(node);
                         }
-                        positioned_nodes.push((style.z_index, element.dom_node, (cx, cy, cw, ch), z_nodes));
+                        positioned_nodes.push((style.z_index, element.dom_node, (cx, cy, cw, ch), containing_owner, z_nodes));
                         self.recorder.merge_shifted(atomic.boxes, ax, ay);
                         continue;
                     }
@@ -2810,7 +2977,13 @@ impl<'a> Layout<'a> {
                                             && cached
                                                 .pointer_events
                                                 .iter()
-                                                .all(|(dn, _)| elements.contains_key(dn));
+                                                .all(|(dn, _)| elements.contains_key(dn))
+                                            && cached.positioned.iter().all(
+                                                |(dn, _, _, owner, _)| {
+                                                    elements.contains_key(dn)
+                                                        && elements.contains_key(owner)
+                                                },
+                                            );
                                         if keys_ok {
                                             let dx = child_pos.0 - cached.origin.0;
                                             let dy = child_pos.1 - cached.origin.1;
@@ -2851,6 +3024,27 @@ impl<'a> Layout<'a> {
                                                 if let Some(el) = elements.get(dn) {
                                                     self.recorder.record_pointer_events(*el, *pe);
                                                 }
+                                            }
+                                            for (dn, z, containing, owner, nodes) in &cached.positioned
+                                            {
+                                                let mut shifted = nodes.clone();
+                                                let mut containing = *containing;
+                                                if dx != 0 || dy != 0 {
+                                                    for n in &mut shifted {
+                                                        shift_node(n, dx, dy);
+                                                    }
+                                                    containing.0 += dx;
+                                                    containing.1 += dy;
+                                                }
+                                                self.recorder.record_positioned_block(
+                                                    *dn, *z, containing, *owner, &shifted,
+                                                );
+                                            }
+                                            if !cached.positioned.is_empty() {
+                                                ctx.positioned_seen.set(
+                                                    ctx.positioned_seen.get()
+                                                        + cached.positioned.len() as u32,
+                                                );
                                             }
                                             self.pending_marker = None;
                                             prev_margin_bottom = resolve_edges(
@@ -2896,6 +3090,7 @@ impl<'a> Layout<'a> {
                         );
                         let placed = self.recorder.end_scope();
                         let final_placed;
+                        let mut relative_shift = (0i32, 0i32);
                         if matches!(style.position, Position::Relative | Position::Sticky) {
                             let (dx, dy) = relative_offset(&style, width);
                             if dx != 0 || dy != 0 {
@@ -2903,6 +3098,7 @@ impl<'a> Layout<'a> {
                                     shift_node(node, dx, dy);
                                 }
                                 final_placed = self.recorder.merge_shifted(placed, dx, dy);
+                                relative_shift = (dx, dy);
                             } else {
                                 self.recorder.merge(placed.clone());
                                 final_placed = placed;
@@ -2911,7 +3107,45 @@ impl<'a> Layout<'a> {
                             self.recorder.merge(placed.clone());
                             final_placed = placed;
                         }
-                        let storable = self.positioned_seen_for_cache() == pos_before
+                        let positioned_seen = self.positioned_seen_for_cache() != pos_before;
+                        let mut positioned: Vec<(
+                            u64,
+                            i32,
+                            (i32, i32, i32, Option<i32>),
+                            u64,
+                            Vec<Node>,
+                        )> = Vec::new();
+                        let mut positioned_ok = true;
+                        if positioned_seen {
+                            let mut ptr_to_dom: HashMap<usize, u64> = HashMap::new();
+                            collect_subtree_ptr_doms(element, &mut ptr_to_dom);
+                            let doms: std::collections::HashSet<u64> =
+                                ptr_to_dom.values().copied().collect();
+                            let (rx, ry) = relative_shift;
+                            for (dn, rec) in self.recorder.positioned_records_for(&doms) {
+                                if rec.owner == 0 || !doms.contains(&rec.owner) {
+                                    // The containing block lives outside this
+                                    // child, so the record's paints do not move
+                                    // with it: keep the full relayout.
+                                    positioned_ok = false;
+                                    break;
+                                }
+                                let mut nodes = rec.nodes;
+                                let mut containing = rec.containing;
+                                if rx != 0 || ry != 0 {
+                                    for n in &mut nodes {
+                                        shift_node(n, rx, ry);
+                                    }
+                                    containing.0 += rx;
+                                    containing.1 += ry;
+                                    self.recorder.record_positioned_block(
+                                        dn, rec.z_index, containing, rec.owner, &nodes,
+                                    );
+                                }
+                                positioned.push((dn, rec.z_index, containing, rec.owner, nodes));
+                            }
+                        }
+                        let storable = positioned_ok
                             && self.float_seen_for_cache() == float_before
                             && self.canvas_slots_len() == slots_before
                             && self.floats.borrow().is_empty();
@@ -2949,6 +3183,7 @@ impl<'a> Layout<'a> {
                                         scrolls,
                                         transforms,
                                         pointer_events,
+                                        positioned,
                                     },
                                 );
                             } else {
@@ -3021,9 +3256,9 @@ impl<'a> Layout<'a> {
                 out,
             );
         }
-        positioned_nodes.sort_by_key(|(z, _, _, _)| *z);
-        for (z, dom_node, containing, nodes) in positioned_nodes {
-            self.recorder.record_positioned_block(dom_node, z, containing, &nodes);
+        positioned_nodes.sort_by_key(|(z, _, _, _, _)| *z);
+        for (z, dom_node, containing, owner, nodes) in positioned_nodes {
+            self.recorder.record_positioned_block(dom_node, z, containing, owner, &nodes);
             out.extend(nodes);
         }
         cursor
@@ -3148,6 +3383,7 @@ impl<'a> Layout<'a> {
                 y: content_y,
                 width: content_width,
                 height: declared_height,
+                owner: element.dom_node,
             });
         }
         let definite_content_height = declared_height.map(|mut height| {

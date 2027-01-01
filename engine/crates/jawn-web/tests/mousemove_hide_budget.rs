@@ -422,6 +422,188 @@ fn adding_a_row_inside_an_open_absolute_layer_skips_the_full_layout_walk() {
     );
 }
 
+/// Job 00001038: showing a hidden `position: absolute` layer whose containing
+/// block is a positioned ancestor (the relative `#host`, not the viewport)
+/// lays out just that layer against the ancestor's content box.
+#[test]
+fn showing_a_hidden_absolute_layer_under_a_positioned_ancestor_skips_the_full_layout_walk() {
+    let mut page = Page::parse(&absolute_menu_page());
+    let amenu = page.dom.get_element_by_id("amenu").expect("amenu");
+    let hidden_style = "position:absolute;left:10px;top:10px;width:300px;height:200px;z-index:9999;display:none";
+    page.dom
+        .set_attribute(amenu, "style", hidden_style)
+        .expect("hide menu");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    let rebuild_start = Instant::now();
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let rebuild_us = rebuild_start.elapsed().as_micros() as u64;
+    assert_eq!(cache.rebuild_count(), 1, "the first paint lays the page out once");
+    {
+        let scene = cache.scene(&mut page, WIDTH, HEIGHT);
+        assert!(
+            !scene.nodes().any(|(_, node)| matches!(
+                &node.paint,
+                jawn_ui::Paint::Text { text, .. } if text.contains("aitem")
+            )),
+            "the hidden absolute menu is not painted"
+        );
+    }
+
+    let shown_style =
+        "position:absolute;left:10px;top:10px;width:300px;height:200px;z-index:9999;display:block";
+    page.dom
+        .set_attribute(amenu, "style", shown_style)
+        .expect("show menu");
+    let start = Instant::now();
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let prepaint_us = start.elapsed().as_micros() as u64;
+    assert!(prepared.is_some(), "showing the menu changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "showing an absolute layer under a positioned ancestor must not relayout the page"
+    );
+    let scene = cache.scene(&mut page, WIDTH, HEIGHT);
+    let item = scene
+        .nodes()
+        .find(|(_, node)| {
+            matches!(&node.paint, jawn_ui::Paint::Text { text, .. } if text.contains("aitem"))
+        })
+        .map(|(_, node)| node.clone());
+    let item = item.expect("the shown absolute layer's paints are in the retained scene");
+    assert!(
+        item.bounds.x >= 30 && item.bounds.x < 200,
+        "the absolute layer is laid out against the relative host's content box (x=20 + left:10), got x={}",
+        item.bounds.x
+    );
+    eprintln!(
+        "job 00001038 shown absolute layer under positioned ancestor: rebuild_us={rebuild_us} prepaint_us={prepaint_us} rebuilds={}",
+        cache.rebuild_count()
+    );
+    assert!(
+        prepaint_us * 3 < rebuild_us,
+        "showing the absolute layer ({prepaint_us} us) is not a cheap patch against a {rebuild_us} us full rebuild"
+    );
+}
+
+/// Job 00001038: a clean in-flow child that carries an out-of-flow positioned
+/// descendant (an absolute menu inside a `position: relative` panel) is cached
+/// and reused with the descendant's record shifted, instead of relaying out
+/// that child.
+fn positioned_child_page() -> String {
+    String::from(
+        "<html><head><style>body{margin:0}</style></head><body>\
+         <div id=\"a\" style=\"display:block\">alpha</div>\
+         <div id=\"panel\" style=\"display:block;position:relative;left:10px;top:0;width:300px;height:100px\">\
+         <div id=\"menu\" style=\"display:block;position:absolute;left:5px;top:15px;width:100px;height:50px;z-index:9999\">menutext</div>\
+         paneltext</div></body></html>",
+    )
+}
+
+fn menu_text_bounds(cache: &mut SceneCache, page: &mut Page) -> Option<(i32, i32)> {
+    let scene = cache.scene(page, WIDTH, HEIGHT);
+    scene.nodes().find_map(|(_, node)| match &node.paint {
+        jawn_ui::Paint::Text { text, .. } if text.contains("menutext") => {
+            Some((node.bounds.x, node.bounds.y))
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn in_flow_change_reuses_a_clean_child_carrying_a_positioned_descendant() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&positioned_child_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        1_000_000_000_000,
+    )
+    .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    let rebuild_start = Instant::now();
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let rebuild_us = rebuild_start.elapsed().as_micros() as u64;
+    assert_eq!(cache.rebuild_count(), 1);
+    let before = menu_text_bounds(&mut cache, &mut page).expect("menutext before");
+    assert!(
+        before.0 >= 15,
+        "menu text laid out inside the relative panel (x=10 relative + left:5), got x={}",
+        before.0
+    );
+
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "document.getElementById('a').innerHTML += '<div style=\"height:30px\">more</div>'; 'ok'",
+    );
+    let start = Instant::now();
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let prepaint_us = start.elapsed().as_micros() as u64;
+    assert!(prepared.is_some(), "the added row changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "an in-flow change must reuse a clean child carrying a positioned descendant"
+    );
+    let after = menu_text_bounds(&mut cache, &mut page).expect("menutext after");
+    assert!(
+        after.1 > before.1,
+        "the positioned descendant moved down with its host (before y={}, after y={})",
+        before.1,
+        after.1
+    );
+
+    // The restored positioned record must let the SceneCache still hide the
+    // menu layer incrementally after the reuse.
+    let menu = page.dom.get_element_by_id("menu").expect("menu");
+    page.dom
+        .set_attribute(
+            menu,
+            "style",
+            "position:absolute;left:5px;top:15px;width:100px;height:50px;z-index:9999;display:none",
+        )
+        .expect("hide menu");
+    let hidden = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    assert!(hidden.is_some(), "hiding the menu changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "hiding the reused positioned descendant skips the full relayout"
+    );
+    assert!(
+        menu_text_bounds(&mut cache, &mut page).is_none(),
+        "the hidden menu layer is dropped from the retained scene"
+    );
+    eprintln!(
+        "job 00001038 reused positioned-descendant child: rebuild_us={rebuild_us} prepaint_us={prepaint_us} rebuilds={}",
+        cache.rebuild_count()
+    );
+
+    // A full rebuild agrees with the reused child's scene.
+    let mut fresh = SceneCache::new();
+    let mut fresh_frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    fresh.paint_frame(&mut page, WIDTH, HEIGHT, &mut fresh_frame);
+    let incremental: Vec<jawn_ui::Node> = cache
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    let full: Vec<jawn_ui::Node> = fresh
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    assert_eq!(
+        incremental, full,
+        "the reused child and a full rebuild paint the same scene"
+    );
+}
+
 fn hidden_in_flow_page() -> String {
     let mut html = String::from(
         "<html><head><style>body{margin:0} div{display:block;height:20px}</style></head><body>",

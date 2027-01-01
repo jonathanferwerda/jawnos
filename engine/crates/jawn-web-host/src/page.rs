@@ -917,6 +917,47 @@ impl Page {
         )
     }
 
+    /// The containing block `(x, y, width, height)` an absolutely positioned
+    /// element `dom_node` uses from its nearest positioned ancestor (job
+    /// 00001038 incremental show). `None` falls back to a full rebuild.
+    pub(crate) fn absolute_containing_block(
+        &self,
+        dom_node: u64,
+        width: i32,
+        height: i32,
+    ) -> Option<(i32, i32, i32, Option<i32>)> {
+        let document = self.document();
+        let sheet = self.filtered_stylesheet(width, height);
+        let ancestor = layout::positioned_ancestor_dom_node(&document, sheet.as_ref(), dom_node)?;
+        let border_box = self.element_border_box(ancestor, width, height)?;
+        layout::positioned_ancestor_containing_block(
+            &document,
+            sheet.as_ref(),
+            ancestor,
+            border_box,
+        )
+    }
+
+    /// The laid-out border box of the live DOM element `dom_node` from the
+    /// cached input layout for this viewport (job 00001038 incremental show).
+    fn element_border_box(
+        &self,
+        dom_node: u64,
+        width: i32,
+        height: i32,
+    ) -> Option<(i32, i32, i32, i32)> {
+        let cache = self.input_layout.as_ref()?;
+        if cache.width != width || cache.height != height {
+            return None;
+        }
+        let path = layout::element_box_path(&cache.document, dom_node)?;
+        cache
+            .boxes
+            .iter()
+            .find(|b| b.path == path)
+            .map(|b| (b.x, b.y, b.width, b.height))
+    }
+
     /// Adopt the DOM snapshot and hit-test boxes recorded by a scene rebuild
     /// so the next pointer input hits the cache without a second layout pass
     /// (job 00000968).
@@ -2816,14 +2857,15 @@ impl SceneCache {
             }
             return self.relayout_owned_layer(page, layer, width, height);
         }
-        // (a) Every target is a visible fixed element not yet in the scene:
-        // show it by laying out just its subtree and appending its paints.
+        // (a) Every target is a visible out-of-flow element not yet in the
+        // scene: show it by laying out just its subtree and appending its
+        // paints. Its containing block is the viewport (fixed, or absolute
+        // with no positioned ancestor) or the nearest positioned ancestor's
+        // content box from the cached layout.
         for target in &targets {
             let info = page.flow_info(*target, width, height)?;
-            let viewport_containing =
-                info.fixed || (info.out_of_flow && !info.positioned_ancestor);
             if info.in_hidden_subtree
-                || !viewport_containing
+                || !info.out_of_flow
                 || self.owned_nodes.contains_key(target)
             {
                 return None;
@@ -2876,32 +2918,42 @@ impl SceneCache {
                 return None;
             }
             prev_z = info.z_index;
-            let subtree = page.relayout_positioned_subtree(*target, None, width, height)?;
-            results.push((*target, info.z_index, subtree));
+            let containing = if info.fixed || !info.positioned_ancestor {
+                (0, 0, width, Some(height))
+            } else {
+                page.absolute_containing_block(*target, width, height)?
+            };
+            let subtree =
+                page.relayout_positioned_subtree(*target, Some(containing), width, height)?;
+            results.push((*target, info.z_index, containing, subtree));
         }
         let revision = page.dom.revision();
         let style_generation = page.style_generation();
         page.take_invalidation();
-        let mut inserted: Vec<(u64, i32, Vec<jawn_ui::NodeId>)> = Vec::new();
+        let mut inserted: Vec<(
+            u64,
+            i32,
+            (i32, i32, i32, Option<i32>),
+            Vec<jawn_ui::NodeId>,
+        )> = Vec::new();
         let mut all_slots: Vec<layout::CanvasPlacement> = Vec::new();
         let snapshot = {
             let scene = &mut self.cached.as_mut().unwrap().4;
-            for (target, z, subtree) in results {
+            for (target, z, containing, subtree) in results {
                 let mut ids = Vec::new();
                 for node in subtree.nodes {
                     ids.push(scene.insert(node));
                 }
-                inserted.push((target, z, ids));
+                inserted.push((target, z, containing, ids));
                 all_slots.extend(subtree.slots);
             }
             let _ = scene.take_damage();
             scene.clone()
         };
-        for (target, z, ids) in inserted {
+        for (target, z, containing, ids) in inserted {
             self.owned_nodes.insert(target, ids);
             self.owned_z.insert(target, z);
-            self.owned_containing
-                .insert(target, (0, 0, width, Some(height)));
+            self.owned_containing.insert(target, containing);
         }
         if !all_slots.is_empty() {
             let mapped = Self::map_canvas_slots(&self.cached.as_ref().unwrap().4, all_slots);
