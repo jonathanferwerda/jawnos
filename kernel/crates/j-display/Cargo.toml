@@ -1,0 +1,10 @@
+[package]
+name = "j-display"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J display helpers: allocation-free EDID base-block parser with a bounded mode list and a bounded damage-region rectangle list"
+
+[lib]
+name = "j_display"
+crate-type = ["rlib"]

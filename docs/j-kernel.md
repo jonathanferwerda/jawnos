@@ -473,12 +473,7 @@ windows redraw on damage; the suite passes.
 
 **Estimate:** 1w
 
-**Status:** proposed — job 00001225; ready now, no slice 1 dependency. A `kernel/crates/j-display`
-no_std, no-dependency, allocation-free EDID 128-byte base-block parser (header, established
-timings, standard and detailed timing descriptors, preferred mode into a bounded mode list
-with bounded errors for bad header, truncation and zero timing) and a bounded damage-region
-rect list (add, clamp to screen, coalesce overlapping or adjacent rects, count, clear).
-Slice 5 integrates it with the KMS/framebuffer mechanism and the compositor port.
+**Status:** built 2027-01-01 — `kernel/crates/j-display` (no_std, no dependencies, allocation-free): `parse_edid` reads a 128-byte EDID base block (header and checksum, manufacturer/product/serial, established timings, 8 standard timing entries, 4 detailed timing descriptors with the first DTD marked preferred) into a bounded `ModeList` (width, height, refresh in mHz, preferred flag), refusing a truncated block, bad header/checksum, zero timing and out-of-range timing; `DamageRegion` is a bounded rectangle list (add with overlapping/adjacent coalescing, add_clamped, clamp_all, coalesce, count, clear). Host tests `cargo test --offline --manifest-path kernel/Cargo.toml -p j-display` (9 tests: good 1080p preferred mode, established+standard timings, bad header/checksum/truncation, zero timing, out-of-range timing and monitor-descriptor skip, non-preferred second descriptor, damage add/clamp/coalesce/count/clear) and `t/2361-j-display-mode.t`. Slice 5 integrates it with the KMS/framebuffer mechanism and the compositor port.
 
 - **Parser:** EDID base block header/manufacturer/product, established timings, detailed timing descriptors for preferred/additional modes (width, height, refresh, preferred flag); bounded mode count; error enum.
 - **Damage:** bounded rectangle list with add, clamp to a screen extent, coalesce overlapping or adjacent rects, count, clear.

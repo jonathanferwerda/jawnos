@@ -21,6 +21,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "j-display"
+version = "0.1.0"
+
+[[package]]
 name = "j-fs"
 version = "0.1.0"
 dependencies = [
