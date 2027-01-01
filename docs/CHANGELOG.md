@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8463 - docs: QA-box after-number for the v0.1.8457 start-menu favouritePaint cut (job 00001163) at v0.1.8460 — toggle click 3.69/1.92/1.86 s dispatch, render ~1.75-1.89 s, first pointerdown ~1.74 s while screensaver is up
 - v0.1.8462 - Design 9: consultant kernel (context, validated plans, scenarios, derived-write refusal)
 - v0.1.8461 - jawnql pooled VFS phase 3 remainder: service VFS framing/handler and vfsd check (partial job 00001170)
 - v0.1.8460 - jawnql-bench schema probes and real rowids (job 00001160)
