@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- jawnql slice 8b: service write IR (insert/update/delete) + live ColdEnablement for power_bucket
 - v0.1.8440 - jawn-web Music-open timers: slow the paused display tick and native geometry poll; centre-sample visible windows
 - v0.1.8439 - jawnql pooled VFS per-collection compression policy: Auto by default for media/archive, Raw per-collection override (job 00001141)
 - v0.1.8438 - feat(j-kernel): J slice 0 boot skeleton under OVMF/QEMU Add the kernel/ no_std Rust workspace: j-core (COM1 serial console, rdtsc tick, panic path) and j-boot (x86_64-unknown-uefi efi_main entry). Add scripts/j_kernel.pl to build the PE32+ image and boot it under OVMF/QEMU, and t/2344-j-kernel-boot.t to pin the static contract and the serial banner + timer tick smoke boot. Update docs/j-kernel.md (slice 0 built), docs/roadmap.md and docs/AGENTS-layout.md; ignore kernel/target/. Jawn-Job: 00001123
