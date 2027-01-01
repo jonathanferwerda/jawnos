@@ -1,0 +1,15 @@
+package JawnOS::Routes::manager_design;
+
+# Design app routes (slice 1a): the page, its Design document, saving the
+# document into the shared project record, and the kernel <-> pack contract.
+# The document store and the design subs live in Domain/Design.pm (slice 1b).
+our @routes = (
+	[44890, 'get', '/manager/design', 'action_44890'],
+	[44891, 'get', '/manager/design/document', 'action_44891'],
+	[44892, 'post', '/manager/design/save', 'action_44892'],
+	[44893, 'get', '/manager/design/packs', 'action_44893'],
+);
+
+sub routes { return @routes; }
+
+1;

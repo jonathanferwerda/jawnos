@@ -184,6 +184,7 @@ our @manager_bundle_files = qw(
 	/js/manager/window_share_host.js
 	/js/manager/narratorprinter.js
 	/js/manager/marker.js
+	/js/manager/design.js
 	/js/pm.js
 	/js/manager/terminal.js
 	/js/manager/network.js
@@ -297,6 +298,7 @@ our %manager_app_scripts = (
 	synth           => [qw(/js/manager/synth_presets.js /js/manager/synth.js)],
 	studio          => [qw(/js/manager/studio.js /js/manager/synth_presets.js /js/manager/synth.js)],
 	marker          => [qw(/js/manager/marker.js)],
+	design          => [qw(/js/manager/design.js)],
 	terminal        => [qw(/js/manager/terminal.js)],
 	travel          => [qw(/js/manager/travel.js)],
 	twirl           => [qw(/js/manager/twirl.js)],
@@ -355,6 +357,7 @@ our %manager_app_entry = (
 	synth           => [qw(pianoInit)],
 	studio          => [qw(studioInit)],
 	marker          => [qw(markerInit)],
+	design          => [qw(designInit designOpen designPackRegister)],
 	terminal        => [qw(terminalOpener)],
 	travel          => [qw(travelViewer)],
 	twirl           => [qw(twirlGame)],
@@ -391,6 +394,7 @@ our %manager_app_entry = (
 # opens the same Search app, so core must load that chunk on its first press.
 our %manager_toggle_apps = (
 	synth_toggle => 'synth', studio_toggle => 'studio', marker_toggle => 'marker',
+	design_toggle => 'design',
 	terminal_toggle => 'terminal', travel_toggle => 'travel', twirl_toggle => 'twirl',
 	pipedream_toggle => 'pipedream', minesweeper_toggle => 'minesweeper',
 	editor_toggle => 'editor', relational_toggle => 'relational', people_toggle => 'people',

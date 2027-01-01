@@ -165,6 +165,28 @@ $topic{'marker'} = {
 	],
 	related => [ 'gallery', 'studio' ]
 	};
+$topic{'design'} = {
+	title => 'Design', category => 'apps', app => 'design',
+	templates => [ 'templates/design.html.ep' ],
+	controls => [ 'Design name', 'Save this design', 'Start a new design', 'Open as drawing', '2D sketch', '3D view', 'Sheet', 'Graph', 'Add a layer', 'Design unit', 'Design pack', 'Current view', 'Shared project session' ],
+	verified => '2026-12-31',
+	summary => 'A design workbench beside your drawing: real units, a sketch layer, packs and views.',
+	body => [
+		'Design opens beside a Marker drawing as one shared project. The drawing is a raster layer shown as the underlay of the 2D sketch, and the design document is saved in the same project, so reopening the project brings both back.',
+		'Units are stored in SI (millimetres, kilograms, seconds, amps, joules, watts and newtons). The Units list only chooses how numbers are shown and typed: millimetres, centimetres or inches; centimetres to start.',
+		'The Views fold switches between 2D sketch, 3D view, Sheet and Graph. The 3D view loads three.js only when it is first opened.',
+		'The Pack list names the domain the design belongs to: house, board, network, pattern or vehicle, or Generic for none. A pack declares its entities, rules, views, libraries and exporters, and registers its own script, so a new domain does not change the kernel.',
+		'Save stores the design document in the project, creating the project when the page was not opened on one. Open as drawing returns to Marker on the same project, with the drawing layers it holds.'
+	],
+	steps => [
+		'Open Design from the start menu, or press Design this drawing in Marker to open Design on that drawing with the drawing as the underlay.',
+		'Type a name in the design name box, choose the unit you want to read (cm, mm or in) and the pack the design belongs to.',
+		'Sketch on the 2D sketch view over the drawing; the grid is drawn in the chosen unit.',
+		'Press Save to keep the design document in the shared project. Reloading or reopening the project restores the document and its underlay.',
+		'Use the Views fold to check the 3D view, the Sheet, or the Graph, and press Open as drawing to go back to Marker on the same project.'
+	],
+	related => [ 'marker' ]
+	};
 $topic{'studio'} = {
 		title => 'Studio', category => 'apps', app => 'studio',
 		templates => [ 'templates/studio/studio.html.ep', 'templates/studio/markup.html.ep', 'templates/studio/drums.html.ep', 'templates/studio/synth.html.ep', 'templates/studio/notes.html.ep', 'templates/synth_inner.html.ep', 'templates/synth_style.html.ep', 'templates/studio/song_select.html.ep', 'templates/studio/plug_selection.html.ep', 'public/js/manager/studio.js' ],

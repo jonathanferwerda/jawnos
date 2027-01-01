@@ -1,0 +1,41 @@
+/* [[js-split]]
+   design.js is part 1. The rest live in design/ in name order:
+     00_shell.js  - the Design shell: the document state, the shared project
+                    record, the views, the pack registry and the handoff back
+                    to Marker. three.js and the heavy views load only when a
+                    view is opened.
+   /js/manager/bundle.js concatenates the index and these parts.
+   [[/js-split]] */
+
+// Design is a general workbench beside the Marker drawing: one shared project
+// record (a Marker session row) carries the raster drawing as an underlay and
+// the typed Design document in its `design` section. SI is stored; the unit
+// dropdown (mm, cm, in; default cm) is display and entry only.
+var designState = {
+	doc: null,
+	record: '',
+	layers: [],
+	view: 'sketch',
+	units: ['mm', 'cm', 'in'],
+	packs: {},
+	busy: false
+};
+
+function designDefaultDoc(name) {
+	return {
+		version: 1,
+		name: name || 'Design',
+		system: 'si',
+		units: 'cm',
+		pack: 'house',
+		layers: [
+			{ kind: 'raster', id: 'underlay_1', ref: '' },
+			{ kind: 'sketch', id: 'sketch_1', geometry: [], constraints: [] }
+		],
+		features: [],
+		entities: [],
+		params: {},
+		variants: [],
+		exports: []
+	};
+}

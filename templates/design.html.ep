@@ -1,0 +1,85 @@
+<% use Mojo::JSON qw/encode_json/; %>
+<% my $unit = ref $document->{'units'} eq 'HASH' ? ($document->{'units'}->{'display'} || 'cm') : 'cm'; %>
+<div id="design" class="design">
+	<%# ---- the bar: the design's name, unit, pack and the handoff back to Marker %>
+	<div id="design_bar" class="design_bar">
+		<span id="design_title" class="design_title"><%= &subs::ui('Design') %></span>
+		<input type="text" id="design_name" class="design_name" value="<%= $document->{'name'} || 'Design' %>" hint="<%= &subs::ui('Design name') %>">
+		<button class="button design_save hover" id="design_save" hint="Save this design">Save</button>
+		<button class="button design_new hover" id="design_new" hint="Start a new design">New</button>
+		<button class="button design_open_drawing hover" id="design_open_drawing" hint="Open as drawing">Open as drawing</button>
+		<label class="design_field" for="design_units"><%= &subs::ui('Units') %></label>
+		<select id="design_units" class="design_units" hint="Design unit">
+			<% foreach my $u ( @{ $units || [ 'mm', 'cm', 'in' ] } ) { %>
+				<option value="<%= $u %>"<%== $unit eq $u ? ' selected' : '' %>><%= $u %></option>
+			<% } %>
+		</select>
+		<label class="design_field" for="design_pack"><%= &subs::ui('Pack') %></label>
+		<select id="design_pack" class="design_pack" hint="Design pack">
+			<option value=""<%== ( $document->{'pack'} || '' ) eq '' ? ' selected' : '' %>><%= &subs::ui('Generic') %></option>
+			<% foreach my $p (qw/house board network pattern vehicle/) { %>
+				<option value="<%= $p %>"<%== ( $document->{'pack'} || '' ) eq $p ? ' selected' : '' %>><%= &subs::format_name($p) %></option>
+			<% } %>
+		</select>
+	</div>
+
+	<div class="design_body">
+		<%# ---- the left rail: views, layers, entities, parameters, packs %>
+		<div id="design_rail" class="design_rail">
+			<section class="design_group" data-open="yes">
+				<button class="design_group_head" group="views"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Views') %></button>
+				<div class="design_group_body">
+					<button class="button design_view hover selected" view="sketch" hint="2D sketch">2D sketch</button>
+					<button class="button design_view hover" view="view3d" hint="3D view">3D view</button>
+					<button class="button design_view hover" view="sheet" hint="Sheet">Sheet</button>
+					<button class="button design_view hover" view="graph" hint="Graph">Graph</button>
+				</div>
+			</section>
+			<section class="design_group" data-open="yes">
+				<button class="design_group_head" group="layers"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Layers') %></button>
+				<div class="design_group_body">
+					<button class="button design_layer_add hover" hint="Add a layer">+</button>
+					<div id="design_layers"></div>
+				</div>
+			</section>
+			<section class="design_group" data-open="no">
+				<button class="design_group_head" group="entities"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Entities') %></button>
+				<div class="design_group_body">
+					<div id="design_entities"></div>
+				</div>
+			</section>
+			<section class="design_group" data-open="no">
+				<button class="design_group_head" group="params"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Parameters') %></button>
+				<div class="design_group_body">
+					<div id="design_params"></div>
+				</div>
+			</section>
+			<section class="design_group" data-open="no">
+				<button class="design_group_head" group="packs"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Packs') %></button>
+				<div class="design_group_body">
+					<div id="design_packs"></div>
+				</div>
+			</section>
+		</div>
+
+		<%# ---- the stage: the 2D sketch (underlay + sketch canvas), 3D, sheet and graph %>
+		<div id="design_stage" class="design_stage">
+			<div id="design_sketch_view" class="design_view_panel">
+				<canvas id="design_underlay" class="design_underlay"></canvas>
+				<canvas id="design_sketch_canvas" class="design_sketch_canvas"></canvas>
+			</div>
+			<div id="design_view3d" class="design_view_panel" style="display:none;"></div>
+			<div id="design_sheet" class="design_view_panel" style="display:none;"></div>
+			<div id="design_graph" class="design_view_panel" style="display:none;"></div>
+			<div id="design_status_bar" class="design_status_bar">
+				<span id="design_status_view" class="design_status_item" hint="Current view">2D sketch</span>
+				<span id="design_status_units" class="design_status_item" hint="Design unit"><%= $unit %></span>
+				<span id="design_status_session" class="design_status_item design_status_right" hint="Shared project session"><%= $session %></span>
+				<span id="design_status_message" class="design_status_item" hint="Status"></span>
+			</div>
+		</div>
+	</div>
+
+	<input type="hidden" id="design_session" value="<%= $session %>">
+	<script nonce="<%= &subs::csp_nonce() %>">var designStart = <%== encode_json($document) %>;</script>
+</div>

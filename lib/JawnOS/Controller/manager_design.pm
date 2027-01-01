@@ -1,0 +1,142 @@
+package Manager;
+
+# Design app controller (slice 1a): the page shell, the Design document read,
+# the save into the shared project record and the kernel <-> pack contract.
+# Routes live in lib/JawnOS/Routes/manager_design.pm; the domain subs
+# (subs::design_document_v1, design_load, design_save, design_pack_contract)
+# live in lib/JawnOS/Domain/Design.pm (slice 1b).
+use strict;
+use warnings;
+
+my $DESIGN_SESSION_RE = qr/\A[A-Za-z0-9_.-]{1,80}\z/;
+
+# The v1 fallback document, used only when the domain layer is not loaded yet
+# so the page still renders one sketch layer and a cm display unit.
+sub _design_fallback_doc {
+	my ($name) = @_;
+	$name = 'Design' unless defined $name && length $name;
+	return {
+		version => 1,
+		name => $name,
+		units => { display => 'cm' },
+		layers => [
+			{ kind => 'raster', ref => 'layer:0' },
+			{ kind => 'sketch', geometry => [], constraints => [] },
+		],
+		features => [],
+		entities => [],
+		params => {},
+		pack => '',
+		variants => [],
+		exports => [],
+	};
+}
+
+sub _design_fresh_doc {
+	my ($name) = @_;
+	my $doc = eval { &subs::design_document_v1() };
+	return $doc if ref $doc eq 'HASH';
+	return &_design_fallback_doc($name);
+}
+
+# GET /manager/design
+# The Design page inside Manager::window_maker, the way Marker's page is made
+# (action_44680). ?session=<uuid> opens the shared project record that Marker's
+# "Design this drawing" handed over: its raster layer is the drawing underlay
+# and its `design` section is the document.
+sub action_44890 {
+	my $c = shift;
+	my $session = $c->param('session') || $c->param('session_uuid') || '';
+	$session = '' unless defined $session && $session =~ $DESIGN_SESSION_RE;
+	my $document = &_design_fresh_doc();
+	if (length $session) {
+		my $loaded = eval { &subs::design_load($session) };
+		if (ref $loaded eq 'HASH' && ref $loaded->{'document'} eq 'HASH') {
+			$document = $loaded->{'document'};
+		}
+	}
+	my $settings = &subs::settings_grabber({ app => 'design' });
+
+	my $contents = $c->render_to_string(
+		template => 'design',
+		window_maker => 'yes',
+		session => $session,
+		document => $document,
+		units => [ 'mm', 'cm', 'in' ],
+		settings => $settings
+	);
+
+	my $website = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'design', contents => $contents }, $c->param('timestamp'));
+	$c->render(text => $website);
+}
+
+# GET /manager/design/document
+# The shared project record's Design document: subs::design_load($uuid)
+# answers { session, document }. The session's raster layers ride along so the
+# page can show the drawing (session.layers[0] is the Marker PNG data URL) as
+# its underlay.
+sub action_44891 {
+	my $c = shift;
+	my $session = $c->param('session') || $c->param('session_uuid') || '';
+	unless (defined $session && $session =~ $DESIGN_SESSION_RE) {
+		return $c->render(json => { ok => 0, error => 'no session' }, status => 400);
+	}
+	my $loaded = eval { &subs::design_load($session) } || {};
+	my $project = $loaded->{'session'};
+	my $layers = ref $project eq 'HASH' && ref $project->{'layers'} eq 'ARRAY' ? $project->{'layers'} : [];
+	$c->render(json => {
+		ok => 1,
+		session => $session,
+		document => ref $loaded->{'document'} eq 'HASH' ? $loaded->{'document'} : &_design_fresh_doc(),
+		layers => $layers,
+		name => ( ref $project eq 'HASH' && defined $project->{'name'} ) ? $project->{'name'} : undef,
+	});
+}
+
+# POST /manager/design/save
+# Save the Design document into the shared project record:
+# subs::design_save($uuid, $doc) answers { session, document }. The Marker
+# session keeps its raster layers beside the document.
+sub action_44892 {
+	my $c = shift;
+	my $raw = $c->param('document');
+	$raw = $c->param('design') if !defined $raw || ref $raw;
+	my $doc = eval { return decode_json $raw } if defined $raw && !ref $raw;
+	$doc = $raw if ref $raw eq 'HASH';
+	return $c->render(json => { ok => 0, error => 'no design document' }) unless ref $doc eq 'HASH';
+
+	my $session = $c->param('session_uuid') || $c->param('session') || '';
+	$session = '' unless defined $session && $session =~ $DESIGN_SESSION_RE;
+
+	my $saved = eval { &subs::design_save($session, $doc) };
+	if ($@ || ref $saved ne 'HASH') {
+		return $c->render(json => { ok => 0, error => 'could not save the design' });
+	}
+	my $project = $saved->{'session'};
+	my $uuid = ref $project eq 'HASH' && defined $project->{'uuid'} ? $project->{'uuid'} : $session;
+	$c->render(json => {
+		ok => 1,
+		session => $uuid,
+		session_uuid => $uuid,
+		document => ref $saved->{'document'} eq 'HASH' ? $saved->{'document'} : $doc,
+		layers => ref $project eq 'HASH' && ref $project->{'layers'} eq 'ARRAY' ? $project->{'layers'} : [],
+	});
+}
+
+# GET /manager/design/packs
+# The kernel <-> pack contract: the keys a pack declares (entity_schema,
+# primitives, rules, views, libraries, exporters, js_part) and how its JS part
+# registers itself, so a pack never edits the kernel.
+sub action_44893 {
+	my $c = shift;
+	my $contract = eval { &subs::design_pack_contract() };
+	$c->render(json => {
+		ok => 1,
+		contract => ref $contract eq 'HASH' ? $contract : {
+			entity_schema => {}, primitives => [], rules => [], views => [],
+			libraries => [], exporters => [], js_part => 'public/js/manager/design/packs/<name>.js',
+		},
+	});
+}
+
+1;

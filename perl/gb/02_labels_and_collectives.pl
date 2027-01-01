@@ -180,6 +180,7 @@ our $known_appts = {
 	editor => { icon => "/images/decipherable/love letter.png" },
 	pen => { icon => "/images/decipherable/love letter.png" },
 	marker => { icon => "/images/decipherable/marker.png" },
+	design => { icon => "/images/decipherable/palette.png" },
 	twirl => { icon => "/images/decipherable/tetris.png" },
 	studio => { icon => "/images/decipherable/mixer.png" },
 	video => { icon => "/images/make believe/camera.png" },

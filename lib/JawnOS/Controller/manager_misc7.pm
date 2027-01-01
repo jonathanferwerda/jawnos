@@ -642,7 +642,7 @@ sub action_26091 {
 	# window uses (the icon is office_toggle).
 	my %builtin = map { $_ => 1 } qw( reading
 		configure handbook budget travel mailbox music embedded controllers box_office cards
-		security terminal ide network gallery synth editor marker twirl studio store relational web warehouse
+		security terminal ide network gallery synth editor marker design twirl studio store relational web warehouse
 		measures folders process_monitor market notes phone people email chat pen internet search help
 		office_app camera scan clock power sound packages keyboard calculator weather health
 		display stage pipedream minesweeper notifications intelligence
