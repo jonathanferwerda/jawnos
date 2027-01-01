@@ -60,10 +60,12 @@ function jawnosNotice(opts) {
 		});
 		card.on('click', function () {
 			var app = card.attr('data-notice-app') || '';
+			var conv = card.attr('data-notice-conversation') || '';
 			jawnosNoticeClose(key);
 			if (app && typeof appWindowOpener === 'function') {
 				appWindowOpener(app, Date.now(), { visible: 'yes' });
 			}
+			if (conv) { jawnosNotificationConversationOpen(app, conv); }
 		});
 		box.prepend(card);
 		jawnos_notice_by_key[key] = card;
@@ -74,6 +76,7 @@ function jawnosNotice(opts) {
 	}
 	card.attr('data-notice-level', opts.level ? String(opts.level) : 'info');
 	card.attr('data-notice-app', opts.app ? String(opts.app) : '');
+	card.attr('data-notice-conversation', opts.conversation ? String(opts.conversation) : '');
 	card.find('.jawnos_notice_title').text(opts.title || '');
 	card.find('.jawnos_notice_body').text(opts.message || '').toggle(!!opts.message);
 	var path = opts.icon ? String(opts.icon) : '';
@@ -102,6 +105,7 @@ function jawnosNoticeUpdate(key, opts) {
 		if (path) { img.attr('src', path).show(); } else { img.hide().removeAttr('src'); }
 	}
 	if (opts.app !== undefined) { card.attr('data-notice-app', opts.app ? String(opts.app) : ''); }
+	if (opts.conversation !== undefined) { card.attr('data-notice-conversation', opts.conversation ? String(opts.conversation) : ''); }
 	return true;
 }
 
@@ -112,22 +116,40 @@ function jawnosNoticeUpdate(key, opts) {
 // so a notice is never a dead click. A notice that names no app has no window
 // of its own, so it opens Notifications instead. Scan is the one app whose
 // notice wants its own screen: the paper pool.
-function jawnosNotificationOpener(app, timestamp) {
+function jawnosNotificationOpener(app, timestamp, conversation) {
 	app = app ? String(app) : '';
 	timestamp = parseInt(timestamp, 10) || Date.now();
+	conversation = conversation ? String(conversation) : '';
 	if (app == 'scan' && typeof scanOpener === 'function') { scanOpener(); return; }
 	if (app && typeof appointmentGrabber === 'function') {
 		appointmentGrabber(app, timestamp, 'notification');
-		return;
 	}
-	if (typeof appWindowOpener === 'function') {
+	else if (typeof appWindowOpener === 'function') {
 		appWindowOpener(app || 'notifications', timestamp, { visible: 'yes' });
 	}
+	if (conversation) { jawnosNotificationConversationOpen(app, conversation); }
+}
+
+// A notice that names a conversation (a personal message from an agent) opens
+// that conversation once its app's chunk has loaded. The shell stays free of
+// app symbols: it offers `jawnos:open_conversation` on the document and the
+// IDE chunk answers 1 once it has taken the conversation (a `msg-` name opens
+// the Message modal's chat, any other name a coding thread).
+function jawnosNotificationConversationOpen(app, conversation) {
+	conversation = String(conversation || '');
+	if (!conversation) { return; }
+	var tries = 0;
+	var timer = setInterval(function () {
+		tries += 1;
+		var took = $(document).triggerHandler('jawnos:open_conversation', [conversation, app || '']);
+		if (took) { clearInterval(timer); }
+		else if (tries > 120) { clearInterval(timer); }
+	}, 100);
 }
 
 $(document).on('click', '.notification', function (e) {
 	if ($(e.target).closest('.notification_remove').length) { return; }
-	jawnosNotificationOpener($(this).attr('app'), $(this).attr('timestamp'));
+	jawnosNotificationOpener($(this).attr('app'), $(this).attr('timestamp'), $(this).attr('conversation'));
 });
 
 // The rows are divs with a button's role, so Enter and Space press them too.

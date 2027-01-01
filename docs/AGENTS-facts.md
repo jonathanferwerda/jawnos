@@ -123,6 +123,7 @@ impersonate the whole domain. Give each machine its own with `scripts/tls_issue.
 (still DNS-01, its own certbot lineage); `scripts/house_ca.pl peer --all --out DIR` stages a peer leaf per
 `remote_machines` row, with its IPs, tailnet address and fqdn in the SAN.
 
+**Notification conversation column.** `notifications.conversation` (VARCHAR(255), `database/schema.sql`, `Domain/Migrations.pm`, and a one-time `alter` guard in `notification_sender`) holds the URL-safe conversation token a personal-message notice is about (`msg-<kind>-<id>`); the row template `templates/notification.html.ep` carries it as `conversation`, and the websocket `notification` frame carries the same token, so a press opens that chat.
 **Journal is a use case, not a table** — `notes` plus the Handbook, no `journal` table or template.
 **Notes free-text index.** `notes_fts` is an optional external-content FTS5 table over `notes`
 (`text`, `app`; `content='notes', content_rowid='rowid'`), with three triggers (`notes_fts_ai/ad/au`)

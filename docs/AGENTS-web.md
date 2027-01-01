@@ -57,12 +57,17 @@ Read this when a change is visible in the WebUI.
   1.5 s cache; the old whole-document query matched every node inside the Claims board
   only to skip it. The once-a-second avoidance tick returns early while the page is
   hidden. Pinned by `t/777-thejawn-companion.t`.
-- **Message modal poll.** `public/js/manager/ide_agent.js` refreshes an open Message modal
+- **Message modal poll and chat.** `public/js/manager/ide_agent.js` refreshes an open Message modal
   on the websocket `agent_message` push (`ideClaimMessagePushed`) with a 15 s fallback
   poll, skips the chat log repaint when `last_id`/`last_incoming_id`/count/unread/name are
   unchanged, and drops the duplicate `input` auto-grow binding (the shared
   `textarea, .text-editor` handler grows the field; `ideClaimMessageAutoGrow` keeps the
-  overflow-safe math). Pinned by `t/2248-person-messages.t`.
+  overflow-safe math). The modal is a small chat: a left rail lists conversations behind a
+  Conversations dropdown (All conversations, All, Individual, Team, Team leader), the right
+  three quarters shows the chosen conversation oldest first, a narrow window folds the list
+  behind the `☰` toggle, and a message notification press (`data-notice-conversation` /
+  `conversation=` on `/manager?app=ide`) opens the modal on that conversation
+  (`ideClaimMessageNotice`). Pinned by `t/2248-person-messages.t`.
 - Log in with a ticket URL: `https://127.0.0.1:3000/box_office/<uuid>?s=<token>`. The live token is in
   `.shots/ticket.txt` (gitignored, a real credential).
 - It mints the `president` session cookie and redirects to

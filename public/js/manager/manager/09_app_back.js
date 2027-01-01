@@ -1124,9 +1124,12 @@ $(function () {
 		var convTries = 0;
 		var convTimer = setInterval(function () {
 			convTries += 1;
-			if (typeof ideAgentOpenConversation === 'function') {
+			var isMsg = /^msg-/.test(conversation);
+			var fn = isMsg ? (typeof ideClaimMessageNotice === 'function' ? ideClaimMessageNotice : null)
+				: (typeof ideAgentOpenConversation === 'function' ? ideAgentOpenConversation : null);
+			if (fn) {
 				clearInterval(convTimer);
-				ideAgentOpenConversation(conversation);
+				fn(conversation);
 			}
 			else if (convTries > 120) { clearInterval(convTimer); }
 		}, 100);

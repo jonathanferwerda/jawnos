@@ -2328,6 +2328,90 @@ my $_person_state_write = sub {
 # with JSON::PP; the board poll reads them every few seconds, so memo the answer
 # against a digest of the message, names and state files (reading and hashing
 # them costs about 20 ms).
+# The chat conversation a personal message belongs to: the broadcast to all
+# agents, one individual agent, one team, or that team's leader. The token is
+# URL-safe (msg-<kind>-<id>) so a notice's tap target can name it and the
+# Message modal's rail can highlight the same conversation after a reload.
+# Leaders and team membership come from the board's team files
+# (teams/<id>.json), so a team leader's note lands in that team's Team leader
+# conversation, not an individual one.
+my $_person_conv_token = sub {
+	my ($kind, $id) = @_;
+	$kind = defined $kind ? lc "$kind" : '';
+	$kind = 'agent' unless $kind =~ /^(all|agent|team|leader)$/;
+	$id = defined $id ? "$id" : '';
+	my $raw = lc(join(':', $kind, $id));
+	$raw =~ s/[^a-z0-9]+/-/g;
+	$raw =~ s/^-+|-+$//g;
+	return length $raw ? "msg-$raw" : '';
+};
+my $_person_conv_leaders = sub {
+	my ($dir) = @_;
+	my (%leader_of, %team_of);
+	my $tdir = (defined $dir && !ref $dir) ? "$dir/teams" : '';
+	return (\%leader_of, \%team_of) unless length $tdir;
+	opendir(my $dh, $tdir) or return (\%leader_of, \%team_of);
+	my @files = grep { /^[A-Za-z0-9_.-]+[.]json$/ } readdir($dh);
+	closedir $dh;
+	for my $fn (@files) {
+		open(my $fh, '<:raw', "$tdir/$fn") or next;
+		local $/;
+		my $raw = <$fh>;
+		close $fh;
+		my $r = eval { decode_json($raw // '') };
+		next unless ref $r eq 'HASH';
+		my $tid = (defined $r->{'id'} && !ref $r->{'id'} && length "$r->{'id'}") ? "$r->{'id'}" : ($fn =~ /^(.+)[.]json$/ ? $1 : '');
+		next unless length $tid;
+		my $leader = (defined $r->{'leader'} && !ref $r->{'leader'}) ? "$r->{'leader'}" : '';
+		$leader_of{$leader} = $tid if length $leader && !exists $leader_of{$leader};
+		for my $m (keys %{ ref $r->{'members'} eq 'HASH' ? $r->{'members'} : {} }) {
+			$team_of{$m} = $tid if !exists $team_of{$m};
+		}
+	}
+	return (\%leader_of, \%team_of);
+};
+sub intelligence_person_message_conversation {
+	my ($m, $leader_of, $nmap) = @_;
+	$leader_of = {} unless ref $leader_of eq 'HASH';
+	$nmap = {} unless ref $nmap eq 'HASH';
+	return { token => '', kind => '', name => '', team => '', agent => '' } unless ref $m eq 'HASH';
+	my $outgoing = $m->{'outgoing'} ? 1 : 0;
+	my $to = (defined $m->{'to'} && !ref $m->{'to'}) ? "$m->{'to'}" : '';
+	$to =~ s/^\s+|\s+$//g;
+	my $from = (defined $m->{'from'} && !ref $m->{'from'}) ? "$m->{'from'}" : '';
+	my $team_id = (defined $m->{'team_id'} && !ref $m->{'team_id'}) ? "$m->{'team_id'}" : '';
+	my $name_of = sub { my $id = shift; return (defined $nmap->{$id} && length "$nmap->{$id}") ? "$nmap->{$id}" : "$id"; };
+	if ($outgoing) {
+		if ($to eq 'leader') {
+			my $tid = $team_id;
+			return { token => $_person_conv_token->('leader', $tid), kind => 'leader', name => (length($tid) ? $tid : 'Team leader'), team => $tid, agent => '' };
+		}
+		if ($to =~ m{^team:([^/]+)/(.+)$}) {
+			my ($tid, $agent) = ($1, $2);
+			if (($leader_of->{$agent} // '') eq $tid) {
+				return { token => $_person_conv_token->('leader', $tid), kind => 'leader', name => $tid, team => $tid, agent => $agent };
+			}
+			return { token => $_person_conv_token->('agent', $agent), kind => 'agent', name => $name_of->($agent), team => $tid, agent => $agent };
+		}
+		if ($to =~ m{^team:(.+)$}) {
+			my $tid = $1;
+			return { token => $_person_conv_token->('team', $tid), kind => 'team', name => $tid, team => $tid, agent => '' };
+		}
+		if ($to eq '' || lc($to) eq 'all' || $to =~ /,/) {
+			return { token => $_person_conv_token->('all', 'all'), kind => 'all', name => 'All agents', team => '', agent => '' };
+		}
+		return { token => $_person_conv_token->('agent', $to), kind => 'agent', name => $name_of->($to), team => '', agent => $to };
+	}
+	my $lead_team = $leader_of->{$from} // '';
+	if (length $lead_team) {
+		return { token => $_person_conv_token->('leader', $lead_team), kind => 'leader', name => $lead_team, team => $lead_team, agent => $from };
+	}
+	if (length $team_id) {
+		return { token => $_person_conv_token->('team', $team_id), kind => 'team', name => $team_id, team => $team_id, agent => $from };
+	}
+	return { token => $_person_conv_token->('agent', $from), kind => 'agent', name => $name_of->($from), team => '', agent => $from };
+}
+
 my %_person_messages_cache;
 sub intelligence_person_messages {
 	my ($dir, %opts) = @_;
@@ -2360,6 +2444,18 @@ sub intelligence_person_messages {
 		}
 		push @tok_parts, $extra . ':' . md5_hex($raw);
 	}
+	if (opendir(my $tdh, "$dir/teams")) {
+		for my $fn (sort grep { /^[A-Za-z0-9_.-]+[.]json$/ } readdir($tdh)) {
+			my $raw = '';
+			if (open(my $tfh, '<:raw', "$dir/teams/$fn")) {
+				local $/;
+				$raw = <$tfh> // '';
+				close $tfh;
+			}
+			push @tok_parts, "teams/$fn:" . md5_hex($raw);
+		}
+		closedir $tdh;
+	}
 	my $token = md5_hex(join("\0", $name, @tok_parts));
 	my $key = $dir . "\0" . $name;
 	my $hit = $_person_messages_cache{$key};
@@ -2368,6 +2464,7 @@ sub intelligence_person_messages {
 	}
 	my $nmap = {};
 	eval { $nmap = $_agent_names_run->($dir) || {} };
+	my ($leader_of, $team_of) = $_person_conv_leaders->($dir);
 	my @rows;
 	my $max_incoming = 0;
 	for my $pair (@raw) {
@@ -2414,8 +2511,16 @@ sub intelligence_person_messages {
 	my $seen = (defined $state->{'seen'} && $state->{'seen'} =~ /^\d+$/) ? int($state->{'seen'}) : 0;
 	my $unread = 0;
 	for my $r (@rows) {
+		my $conv = &intelligence_person_message_conversation($r, $leader_of, $nmap);
+		$r->{'conversation'} = $conv->{'token'};
+		$r->{'conversation_kind'} = $conv->{'kind'};
+		$r->{'conversation_name'} = $conv->{'name'};
+		$r->{'conversation_team'} = $conv->{'team'} if length($conv->{'team'} // '');
+		$r->{'conversation_agent'} = $conv->{'agent'} if length($conv->{'agent'} // '');
+		my $un = (!$r->{'outgoing'} && ($r->{'id'} + 0) > $seen) ? 1 : 0;
+		$r->{'unread'} = $un;
 		next if $r->{'outgoing'};
-		$unread++ if ($r->{'id'} + 0) > $seen;
+		$unread++ if $un;
 	}
 	my $result = {
 		ok => 1, name => $name, unread => $unread, messages => \@rows,
@@ -2504,6 +2609,7 @@ sub intelligence_person_message_tick {
 			title => 'Message from ' . $who,
 			message => ($prio eq 'normal' ? '' : "[$prio] ") . $text,
 			dedupe => 'person-message-' . $m->{'id'},
+			conversation => ($m->{'conversation'} // ''),
 		);
 		my $ok = 0;
 		if ($sender) { $ok = eval { $sender->(\%note, $m) ? 1 : 0 }; }

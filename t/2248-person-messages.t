@@ -108,6 +108,7 @@ is($notes[0][0]{'app'}, 'ide', 'the notification is for the ide app');
 like($notes[0][0]{'title'}, qr/Message from Alice/, 'the notification names the sender');
 like($notes[0][0]{'message'}, qr/\[emergency\] please look at the build/, 'the notification carries priority and text');
 like($notes[0][0]{'dedupe'}, qr/person-message-00000006/, 'the notification is deduped by message id');
+is($notes[0][0]{'conversation'}, 'msg-agent-agent-a', 'the notification names the message conversation');
 my $tick2 = subs::intelligence_person_message_tick(dir => $ac, name => 'Marie', notify => sub { push @notes, [@_]; 1 });
 is($tick2->{'sent'}, 0, 'a second tick does not notify the same message again');
 
@@ -192,7 +193,7 @@ like($js, qr/ide_claim_message_reply_btn/, 'an incoming agent message has a repl
 like($js, qr/ideClaimMessageReplySubmit/, 'the inline reply form has a send handler');
 like($js, qr/reply_to/, 'the inline reply sends the parent message id');
 like($js, qr/function ideClaimMessagePaintBadge\b/, 'the badge painter exists');
-like($js, qr/\Q.prop('hidden', messages.length > 0)\E/, 'the chat log empty state toggles hidden as a boolean property');
+like($js, qr/\Q.prop('hidden', shownRows > 0)\E/, 'the chat log empty state toggles hidden as a boolean property');
 like($ide, qr/<textarea name="text" rows="1"/, 'the message field starts one line tall');
 like($ide, qr/textarea\[name="text"\] \{[^}]*resize:none/s, 'the message field auto-grows instead of manual resize');
 like($ide, qr/ide_claim_message_actions[^}]*ide_claim_message_status[^}]*ide_claim_message_submit/s, 'the sending status sits on the Send button line');
@@ -212,9 +213,61 @@ unlike($js, qr/\$\(document\)\.on\('input', '#ide_claim_message textarea\[name="
 like($js, qr/var overflow = el\.scrollHeight - el\.clientHeight;/, 'the message field grows by its overflow without the auto collapse');
 my $help = slurp("$root/perl/help/topics_apps.pl");
 like($help, qr/'No messages from agents yet\.'/, 'the help controls name the chat log empty state');
-like($help, qr/'Messages'/, 'the help controls name the Messages log');
+like($help, qr/'All conversations'/, 'the help controls name the conversation filter');
+like($help, qr/'Conversations'/, 'the help controls name the conversation rail');
+like($help, qr/'New message'/, 'the help controls name the New message button');
 my $docs = slurp("$root/docs/agent-teams.md");
 like($docs, qr/person-state\.json/, 'the agent-teams doc names the person state file');
 like($docs, qr/intelligence_person_message_tick/, 'the agent-teams doc names the notification tick');
+
+# ---- conversation tokens for the chat panel ---------------------------------
+is(subs::intelligence_person_message_conversation({ from => 'agent-a', to => 'me' }, {}, { 'agent-a' => 'Alice' })->{'token'}, 'msg-agent-agent-a', 'an individual agent message has its own conversation token');
+is(subs::intelligence_person_message_conversation({ from => 'agent-a', to => 'me' }, {}, { 'agent-a' => 'Alice' })->{'kind'}, 'agent', 'an agent note is an individual conversation');
+is(subs::intelligence_person_message_conversation({ from => 'agent-a', to => 'me' }, {}, { 'agent-a' => 'Alice' })->{'name'}, 'Alice', 'the conversation is named with the agent name');
+is(subs::intelligence_person_message_conversation({ from => 'Marie', to => 'team:alpha', outgoing => 1 })->{'token'}, 'msg-team-alpha', 'a note to a team is a team conversation');
+is(subs::intelligence_person_message_conversation({ from => 'Marie', to => 'team:alpha', outgoing => 1 })->{'kind'}, 'team', 'a note to a team is kind team');
+is(subs::intelligence_person_message_conversation({ from => 'Marie', to => 'all', outgoing => 1, team_id => 'alpha' })->{'token'}, 'msg-all-all', 'a broadcast to all agents is one All conversation');
+is(subs::intelligence_person_message_conversation({ from => 'Marie', to => 'leader', outgoing => 1, team_id => 'alpha' })->{'token'}, 'msg-leader-alpha', 'a note to a team leader is that team leader conversation');
+is(subs::intelligence_person_message_conversation({ from => 'lead-a', to => 'me' }, { 'lead-a' => 'alpha' }, {})->{'token'}, 'msg-leader-alpha', 'a team leader note lands in the same Team leader conversation');
+my $cvdm = subs::intelligence_person_message_conversation({ from => 'Marie', to => 'team:alpha/worker-a', outgoing => 1 }, { 'lead-a' => 'alpha' }, { 'worker-a' => 'Wanda' });
+is($cvdm->{'token'}, 'msg-agent-worker-a', 'a note to one team member is an individual conversation');
+is($cvdm->{'name'}, 'Wanda', 'the individual conversation uses the agent name');
+is($view->{'messages'}[0]{'conversation'}, 'msg-team-alpha', 'an outgoing team note carries its conversation token');
+is($view->{'messages'}[2]{'conversation'}, 'msg-agent-agent-a', 'an incoming agent note carries its conversation token');
+ok($view->{'messages'}[2]{'unread'}, 'an unread incoming note is flagged per row');
+
+my $convdir = "$tmp/conv/agent-claims";
+make_path("$convdir/messages", "$convdir/teams");
+put_file("$convdir/teams/alpha.json", $JSON->encode({ id => 'alpha', leader => 'lead-a', members => { 'lead-a' => { agent => 'lead-a', role => 'leader' }, 'worker-a' => { agent => 'worker-a', role => 'worker' } }, task => 'alpha' }));
+put_file("$convdir/names.json", $JSON->encode({ 'lead-a' => { agent => 'lead-a', name => 'Lea' }, 'worker-a' => { agent => 'worker-a', name => 'Wanda' } }));
+put_file("$convdir/messages/00000001.json", $JSON->encode({ id => '00000001', from => 'lead-a', to => 'me', person => 1, text => 'lead note', time => 2000 }));
+put_file("$convdir/messages/00000002.json", $JSON->encode({ id => '00000002', from => 'worker-a', to => 'me', person => 1, team_id => 'alpha', text => 'team note', time => 2001 }));
+put_file("$convdir/messages/00000003.json", $JSON->encode({ id => '00000003', from => 'Marie', to => 'leader', team_id => 'alpha', text => 'to the lead', time => 2002 }));
+put_file("$convdir/messages/00000004.json", $JSON->encode({ id => '00000004', from => 'Marie', to => 'all', team_id => 'alpha', text => 'to everyone', time => 2003 }));
+my $cview = subs::intelligence_person_messages($convdir, name => 'Marie');
+my %by_id = map { ($_->{'id'} => $_) } @{ $cview->{'messages'} || [] };
+is($by_id{'00000001'}{'conversation'}, 'msg-leader-alpha', 'a team leader note lands in the team leader conversation');
+is($by_id{'00000002'}{'conversation'}, 'msg-team-alpha', 'a team mailbox note lands in the team conversation');
+is($by_id{'00000003'}{'conversation'}, 'msg-leader-alpha', 'a note to the leader uses the same team leader conversation');
+is($by_id{'00000004'}{'conversation'}, 'msg-all-all', 'a broadcast to all agents is the All conversation');
+is($by_id{'00000003'}{'conversation_kind'}, 'leader', 'the leader conversation is kind leader');
+
+like($ide, qr/ide_claim_message_filter_select/, 'the modal has a conversation filter dropdown');
+like($ide, qr/ide_claim_message_conv_list/, 'the modal has a conversation list rail');
+like($ide, qr/ide_claim_message_list_toggle/, 'the modal has a mobile list toggle');
+like($ide, qr/grid-template-columns:minmax\(150px, 1fr\) minmax\(0, 2\.6fr\)/, 'the conversation pane takes about three quarters of the modal');
+like($ide, qr/All conversations/, 'the filter names all conversations');
+like($js, qr/function ideClaimMessageConversations\b/, 'the JS groups messages into conversations');
+like($js, qr/function ideClaimMessageNotice\b/, 'the JS opens the modal at a conversation from a notice');
+like($js, qr/msg-/, 'the conversation token prefix is msg-');
+my $toast = slurp("$root/public/js/manager/notifications_toast.js");
+like($toast, qr/function jawnosNotificationConversationOpen\b/, 'a notice press opens the conversation it names');
+like($toast, qr/data-notice-conversation/, 'the notice card remembers its conversation');
+my $back = slurp("$root/public/js/manager/manager/09_app_back.js");
+like($back, qr/ideClaimMessageNotice/, 'the /manager?app=ide&conversation= deep link opens the message conversation');
+my $notify = slurp("$root/lib/JawnOS/Domain/Notify.pm");
+like($notify, qr/conversation => \$conversation/, 'the notification frame carries the conversation');
+my $ntpl = slurp("$root/templates/notification.html.ep");
+like($ntpl, qr/conversation="<%= \$n->\{'conversation'\}/, 'the notification row carries its conversation');
 
 done_testing();

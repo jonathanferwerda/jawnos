@@ -131,6 +131,10 @@ sub update_database($data) {
 		'alter table people add column pin_set_at VARCHAR(25)',
 		'alter table people add column till_token_hash VARCHAR(255)',
 		'alter table people add column till_token_at VARCHAR(25)',
+		# The conversation a notification is about (a personal message from an
+		# agent carries its msg-<kind>-<id> token), so the Notifications list and
+		# a reload keep the tap target that opens that chat.
+		'alter table notifications add column conversation VARCHAR(255)',
 		'create index if not exists idx3_people on people (till_token_hash)',
 		'create table if not exists roles (
 			uuid VARCHAR(255) unique,

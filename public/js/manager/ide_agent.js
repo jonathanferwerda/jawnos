@@ -3771,15 +3771,135 @@ function ideClaimMessageWhen(time) {
 	}
 	return when.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
+// ---- conversations ----------------------------------------------------------
+// The Message modal is a small chat: every personal message belongs to one
+// conversation - the broadcast to all agents, one individual agent, one team,
+// or that team's leader - named by the conversation token the server stamps on
+// each message (msg-<kind>-<id>). The dropdown filters the rail by kind; a
+// conversation is picked by its token, and the composer follows it.
+function ideClaimMessageSlug(kind, id) {
+	var raw = (String(kind || 'agent') + ':' + String(id || '')).toLowerCase();
+	var slug = raw.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+	return slug ? ('msg-' + slug) : '';
+}
+function ideClaimMessageConvLabel(kind) {
+	if (kind === 'all') { return ideAgentT('All'); }
+	if (kind === 'team') { return ideAgentT('Team'); }
+	if (kind === 'leader') { return ideAgentT('Team leader'); }
+	return ideAgentT('Individual');
+}
+function ideClaimMessageConversations(messages) {
+	var map = {}, order = [];
+	for (var i = 0; i < messages.length; i++) {
+		var m = messages[i] || {};
+		var token = String(m.conversation || '');
+		if (!token) { continue; }
+		var c = map[token];
+		if (!c) {
+			c = map[token] = {
+				token: token,
+				kind: String(m.conversation_kind || 'agent'),
+				name: String(m.conversation_name || m.from_name || m.from || token),
+				team: String(m.conversation_team || ''),
+				agent: String(m.conversation_agent || ''),
+				last: 0, lastText: '', unread: 0
+			};
+			order.push(c);
+		}
+		if ((m.time || 0) >= c.last) {
+			c.last = m.time || 0;
+			c.lastText = String(m.text || '');
+		}
+		if (m.unread) { c.unread += 1; }
+	}
+	order.sort(function (a, b) {
+		return (b.last - a.last) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+	});
+	return { list: order, byToken: map };
+}
+function ideClaimMessageConvPaint(box, data) {
+	var list = box.find('.ide_claim_message_conv_list');
+	if (!list.length) { return; }
+	var messages = (data && data.messages) || box.data('ide_claim_messages') || [];
+	var convs = ideClaimMessageConversations(messages);
+	box.data('ide_claim_convs', convs.byToken);
+	var filter = String(box.find('.ide_claim_message_filter_select').val() || 'everything');
+	var active = String(box.attr('data-conversation') || '');
+	list.empty();
+	var shown = 0;
+	for (var i = 0; i < convs.list.length; i++) {
+		var c = convs.list[i];
+		if (filter !== 'everything' && c.kind !== filter) { continue; }
+		shown += 1;
+		var row = $('<button type="button" class="ide_claim_message_conv" role="option"></button>')
+			.attr('data-conversation', c.token)
+			.attr('data-kind', c.kind)
+			.attr('aria-selected', c.token === active ? 'true' : 'false')
+			.toggleClass('is_active', c.token === active);
+		row.append($('<span class="ide_claim_message_conv_kind"></span>').text(ideClaimMessageConvLabel(c.kind)));
+		var nameLine = $('<span class="ide_claim_message_conv_name"></span>').text(c.name);
+		if (c.unread) {
+			nameLine.append($('<span class="ide_claim_message_conv_unread"></span>').text(String(c.unread)));
+		}
+		row.append(nameLine);
+		var snippet = String(c.lastText || '').replace(/\s+/g, ' ');
+		if (snippet.length > 60) { snippet = snippet.slice(0, 59) + '\u2026'; }
+		row.append($('<span class="ide_claim_message_conv_last"></span>').text(snippet));
+		list.append(row);
+	}
+	box.find('.ide_claim_message_conv_empty')
+		.prop('hidden', shown > 0)
+		.text(filter === 'everything' ? ideAgentT('No conversations yet.') : ideAgentT('No conversations of that kind yet.'));
+}
+function ideClaimMessagePickerFromConversation(box) {
+	var token = String(box.attr('data-conversation') || '');
+	var convs = box.data('ide_claim_convs') || {};
+	var c = token && token !== 'none' ? convs[token] : null;
+	var form = box.find('form.ide_claim_message_form');
+	if (!c || !form.length) { return; }
+	var kind = c.kind === 'agent' ? 'agent' : c.kind === 'team' ? 'team' : c.kind === 'leader' ? 'leader' : 'all';
+	form.find('input[name="target"]').each(function () {
+		$(this).prop('checked', ($(this).val() || '') === kind);
+	});
+	if (kind === 'agent' && c.agent) { form.find('select[name="agent"]').val(c.agent); }
+	if ((kind === 'team' || kind === 'leader') && c.team) { form.find('select[name="team"]').val(c.team); }
+	ideClaimMessageSync(box);
+}
 function ideClaimMessageLogPaint(box, data) {
 	var list = box.find('.ide_claim_message_log_list');
 	if (!list.length) { return; }
 	var messages = (data && data.messages) || [];
 	var name = String((data && data.name) || '');
-	box.find('.ide_claim_message_log_me').text(name ? (ideAgentT('with') + ' ' + name) : '');
+	box.data('ide_claim_messages', messages);
+	box.data('ide_claim_name', name);
+	box.data('ide_claim_unread', data ? data.unread : undefined);
+	// Paint the rail first: a conversation named by a notice has a row to
+	// highlight, and the active choice is checked against what really exists.
+	ideClaimMessageConvPaint(box, data);
+	var token = String(box.attr('data-conversation') || '');
+	var convs = box.data('ide_claim_convs') || {};
+	if (token !== 'none' && (!token || !convs[token])) {
+		var sorted = ideClaimMessageConversations(messages).list;
+		token = sorted.length ? sorted[0].token : '';
+		box.attr('data-conversation', token);
+	}
+	var activeConv = token && token !== 'none' ? convs[token] : null;
+	// The composer follows the conversation: sync the Send-to picker when the
+	// active conversation changes, never on every poll (a manual target choice
+	// stays put until another conversation is picked or a send lands).
+	var lastPick = String(box.data('ide_claim_picker_conv') || 'none');
+	if (token !== lastPick) {
+		box.data('ide_claim_picker_conv', token);
+		ideClaimMessagePickerFromConversation(box);
+	}
+	box.find('.ide_claim_message_conv_title').text(activeConv ? activeConv.name
+		: (token === 'none' ? ideAgentT('New message') : ideAgentT('All conversations')));
+	box.find('.ide_claim_message_composer_who').text(activeConv
+		? (ideAgentT('Message') + ' ' + activeConv.name) : ideAgentT('New message'));
+	box.find('.ide_claim_message_conv_title').attr('data-conversation', token);
 	var listEl = list[0];
 	var oldTop = listEl ? listEl.scrollTop : 0;
-	var nearTop = oldTop < 48;
+	var nearBottom = listEl ? (listEl.scrollHeight - oldTop - listEl.clientHeight) < 48 : true;
 	var reply = null;
 	var oldReply = list.find('.ide_claim_message_reply_form').first();
 	if (oldReply.length) {
@@ -3797,8 +3917,13 @@ function ideClaimMessageLogPaint(box, data) {
 		}
 	}
 	list.empty();
-	for (var i = 0; i < messages.length; i++) {
+	// Oldest first and newest at the bottom, only the active conversation's words.
+	var shownRows = 0;
+	for (var i = messages.length - 1; i >= 0; i--) {
 		var m = messages[i] || {};
+		if (token === 'none') { continue; }
+		if (token && String(m.conversation || '') !== token) { continue; }
+		shownRows += 1;
 		var out = !!m.outgoing;
 		var bubble = $('<div class="ide_claim_message_bubble"></div>').toggleClass('is_out', out);
 		bubble.attr('data-message-id', m.id || '');
@@ -3836,9 +3961,12 @@ function ideClaimMessageLogPaint(box, data) {
 			return false;
 		});
 	}
-	box.find('.ide_claim_message_log_empty').prop('hidden', messages.length > 0);
+	box.find('.ide_claim_message_log_empty')
+		.prop('hidden', shownRows > 0)
+		.text(token === 'none' ? ideAgentT('Pick a target and type a message below.')
+			: (token ? ideAgentT('No messages in this conversation yet.') : ideAgentT('No messages from agents yet.')));
 	if (listEl) {
-		if (!data || !data.keepScroll || nearTop) { listEl.scrollTop = 0; }
+		if (!data || !data.keepScroll || nearBottom) { listEl.scrollTop = listEl.scrollHeight; }
 		else { listEl.scrollTop = oldTop; }
 	}
 	if (data && data.unread !== undefined) { ideClaimMessagePaintBadge(data.unread); }
@@ -3961,10 +4089,34 @@ function ideClaimMessagePushed() {
 	ideClaimMessagePushedAt = now;
 	ideClaimMessageLoad(box, { keepScroll: true });
 }
-function ideClaimMessageOpen(win) {
+function ideClaimMessageOpen(win, conversation) {
 	var box = ideClaimMessageBox(win);
 	if (!box.length) { return; }
+	if (conversation !== undefined) {
+		// A notice about one conversation names it, so a press on the card
+		// opens that conversation rather than the app's front door.
+		box.attr('data-conversation', String(conversation || ''));
+		var tries = 0, started = false;
+		var timer = setInterval(function () {
+			tries += 1;
+			var boxNow = ideClaimMessageBox();
+			if (boxNow.length && boxNow.attr('hidden') === undefined) { clearInterval(timer); ideClaimMessageOpen(undefined, conversation); return; }
+			if (ideAgentMode() === 'claims' && boxNow.length) { clearInterval(timer); ideClaimMessageOpen(undefined, conversation); return; }
+			if (!$('.wind[app="ide"] #ide').length && !$('#ide').length) {
+				if (tries > 120) { clearInterval(timer); }
+				return;
+			}
+			if (!started && typeof ideAgentModeSet === 'function') { started = true; ideAgentModeSet('claims'); }
+			if (tries > 200) { clearInterval(timer); }
+		}, 100);
+	}
 	box.removeAttr('hidden');
+	// A narrow window folds the conversation list away; the toggle (or picking a
+	// conversation) brings it back. A wide window starts with it open.
+	var narrow = (window.innerWidth || 0) <= 720;
+	var wantList = conversation !== undefined ? (!narrow || !String(conversation || '')) : !narrow;
+	box.toggleClass('is_list_open', wantList);
+	box.find('.ide_claim_message_list_toggle').attr('aria-expanded', wantList ? 'true' : 'false');
 	ideClaimMessageStatus(box, '', false);
 	ideClaimMessageResetSend(box.find('.ide_claim_message_submit'));
 	ideClaimMessageTargets(box);
@@ -3990,6 +4142,32 @@ function ideClaimMessageClose(win) {
 	ideClaimMessageStatus(box, '', false);
 	ideClaimMessageResetSend(box.find('.ide_claim_message_submit'));
 	if (ideClaimMessageTimer) { clearInterval(ideClaimMessageTimer); ideClaimMessageTimer = null; }
+}
+// A notice that an agent sent the person a message names its conversation
+// (msg-<slug>), so a press on it opens the IDE's Message modal at that
+// conversation rather than the app's front door. The modal is drawn only in
+// the Claims pane, so the IDE switches there first and the modal is opened
+// once the pane is in the page. Returns 1 once the open was started or done.
+function ideClaimMessageNotice(conversation) {
+	conversation = String(conversation || '').replace(/[^A-Za-z0-9_.-]/g, '');
+	if (!conversation) { return 0; }
+	var tries = 0, started = false;
+	var timer = setInterval(function () {
+		tries += 1;
+		var box = ideClaimMessageBox();
+		if (ideAgentMode() === 'claims' && box.length) {
+			clearInterval(timer);
+			ideClaimMessageOpen(undefined, conversation);
+			return;
+		}
+		if (!$('.wind[app="ide"] #ide').length && !$('#ide').length) {
+			if (tries > 120) { clearInterval(timer); }
+			return;
+		}
+		if (!started && typeof ideAgentModeSet === 'function') { started = true; ideAgentModeSet('claims'); }
+		if (tries > 200) { clearInterval(timer); }
+	}, 100);
+	return 1;
 }
 function ideClaimMessageSubmit(form) {
 	form = $(form);
@@ -4039,6 +4217,12 @@ function ideClaimMessageSubmit(form) {
 			ideClaimMessageMarkSent(box, btn);
 			form.find('select[name="priority"]').val('normal');
 			ideClaimAgentNote(ideAgentT('Sent the message to ') + (r.count || 0) + ' ' + ideAgentT('target(s)'));
+			// Stay on the conversation the message just went to.
+			var sentConv = '';
+			if (target === 'all') { sentConv = ideClaimMessageSlug('all', 'all'); }
+			else if (target === 'agent' && agent) { sentConv = ideClaimMessageSlug('agent', agent); }
+			else if ((target === 'team' || target === 'leader') && team) { sentConv = ideClaimMessageSlug(target, team); }
+			if (sentConv) { box.attr('data-conversation', sentConv); }
 			ideClaimMessageLoad(box, { keepScroll: false });
 			ideClaimsNudge(win);
 		},
@@ -4053,7 +4237,51 @@ $(document).on('click', '#ide_claims .ide_claim_message_btn', function (e) {
 	e.preventDefault();
 	ideClaimMessageOpen($(this).closest('.wind'));
 });
+$(document).on('change', '#ide_claim_message .ide_claim_message_filter_select', function () {
+	var box = $(this).closest('#ide_claim_message');
+	ideClaimMessageConvPaint(box, {
+		messages: box.data('ide_claim_messages') || [],
+		name: box.data('ide_claim_name') || '',
+		unread: box.data('ide_claim_unread')
+	});
+});
+$(document).on('click', '#ide_claim_message .ide_claim_message_conv', function () {
+	var box = $(this).closest('#ide_claim_message');
+	box.attr('data-conversation', $(this).attr('data-conversation') || '');
+	if ((window.innerWidth || 0) <= 720) {
+		box.removeClass('is_list_open');
+		box.find('.ide_claim_message_list_toggle').attr('aria-expanded', 'false');
+	}
+	ideClaimMessagePickerFromConversation(box);
+	ideClaimMessageLogPaint(box, {
+		messages: box.data('ide_claim_messages') || [],
+		name: box.data('ide_claim_name') || '',
+		unread: box.data('ide_claim_unread'),
+		keepScroll: false
+	});
+});
+$(document).on('click', '#ide_claim_message .ide_claim_message_list_toggle', function () {
+	var box = $(this).closest('#ide_claim_message');
+	box.toggleClass('is_list_open');
+	$(this).attr('aria-expanded', box.hasClass('is_list_open') ? 'true' : 'false');
+});
+$(document).on('click', '#ide_claim_message .ide_claim_message_conv_new', function () {
+	var box = $(this).closest('#ide_claim_message');
+	box.attr('data-conversation', 'none');
+	box.find('.ide_claim_message_filter_select').val('everything');
+	box.find('form.ide_claim_message_form input[name="target"][value="all"]').prop('checked', true);
+	ideClaimMessageSync(box);
+	ideClaimMessageLogPaint(box, {
+		messages: box.data('ide_claim_messages') || [],
+		name: box.data('ide_claim_name') || '',
+		unread: box.data('ide_claim_unread'),
+		keepScroll: false
+	});
+	box.find('textarea[name="text"]').trigger('focus');
+});
 $(document).on('change', '#ide_claim_message input[name="target"]', function () {
+	var box = $(this).closest('#ide_claim_message');
+	box.data('ide_claim_picker_conv', String(box.attr('data-conversation') || 'none'));
 	ideClaimMessageSync($(this).closest('#ide_claim_message'));
 });
 $(document).on('click', '#ide_claim_message .ide_claim_message_close, #ide_claim_message .ide_claim_message_cancel', function (e) {
@@ -4717,6 +4945,20 @@ function ideAgentOpenConversation(name) {
 	}
 	return 0;
 }
+
+// A notice that names a conversation (`jawnos:open_conversation` from the
+// shell's notice card or the `/manager?app=ide&conversation=` deep link) opens
+// it here once this chunk has loaded: a `msg-` conversation opens the Message
+// modal's chat on that conversation, any other name a coding thread in Agent
+// mode.
+$(document).on('jawnos:open_conversation', function (e, conversation, app) {
+	conversation = String(conversation || '').replace(/[^A-Za-z0-9_.-]/g, '');
+	if (!conversation) { return 0; }
+	if (/^msg-/.test(conversation)) {
+		return typeof ideClaimMessageNotice === 'function' && ideClaimMessageNotice(conversation) ? 1 : 0;
+	}
+	return typeof ideAgentOpenConversation === 'function' && ideAgentOpenConversation(conversation) ? 1 : 0;
+});
 
 // The chunk usually arrives before the IDE window, whose own script boots the
 // pane; this covers a window already on the page when the chunk loads.

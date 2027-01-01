@@ -61,6 +61,11 @@ sub sound_web_url {
 	return '/' . $path;
 }
 
+# A notice about one conversation (see notification_sender) stores its token in
+# notifications.conversation. Databases created before that column get it added,
+# once per process, on the first such notice.
+my $notifications_conversation_ready = 0;
+
 sub notification_sender($m,$db) {
 	my $origin = &subs::format_name(&subs::config_reader()->{'name'} || &subs::setting_grabber({ app => 'me', setting => 'computer_name' })) ||&subs::shorthand_name(&subs::machine_hostname());
 
@@ -96,6 +101,12 @@ sub notification_sender($m,$db) {
 		$m->{'uuid'} = $event_uuid if $event_uuid;
 	}
 	$m->{'uuid'} ||= &subs::random_string_creator(20);
+	# A notice about one conversation (a personal message from an agent) carries
+	# its URL-safe conversation token, so a press on the desk opens that chat
+	# rather than the app's front door. The token also rides the stored row's
+	# conversation column, so the Notifications list keeps the door after a
+	# reload. Older databases get the column added here, once per process.
+	my $conversation = (defined $m->{'conversation'} && !ref $m->{'conversation'}) ? "$m->{'conversation'}" : '';
 	# An update is the same notice with a new reading. It keeps the row's own
 	# timestamp: the taskbar counts a notice as new by it, and a fresh stamp
 	# would make old news unread.
@@ -208,8 +219,8 @@ sub notification_sender($m,$db) {
 		if (defined $m->{'notify_url'} && length $m->{'notify_url'}) {
 			$url = $m->{'notify_url'};
 		}
-		elsif (defined $m->{'conversation'} && length $m->{'conversation'}) {
-			(my $conv = $m->{'conversation'}) =~ s/[^A-Za-z0-9_-]//g;
+		elsif (length $conversation) {
+			(my $conv = $conversation) =~ s/[^A-Za-z0-9_-]//g;
 			$url .= '&conversation=' . $conv if length $conv;
 		}
 		# The app posts it (JawnNotifyReceiver), so the badge lands on the app's
@@ -289,6 +300,7 @@ sub notification_sender($m,$db) {
 					type => 'notification_update',
 					uuid => $m->{'uuid'},
 					app => $m->{'app'},
+					conversation => $conversation,
 					title => $m->{'title'},
 					message => $m->{'message'},
 					icon => &subs::icon_for($m->{'image'}),
@@ -306,6 +318,7 @@ sub notification_sender($m,$db) {
 					message => $m->{'message'},
 					icon => &subs::icon_for($m->{'image'}),
 					timestamp => $m->{'timestamp'},
+					conversation => $conversation,
 					html => $content
 				});
 			}
@@ -338,6 +351,11 @@ sub notification_sender($m,$db) {
 	if (eval { $sql->db } && $sql->dsn !~ /:$/) {
 		my $db = $sql->db;
 
+		if (length($conversation) && !$notifications_conversation_ready) {
+			$notifications_conversation_ready = 1;
+			eval { &subs::db_query('alter table notifications add column conversation VARCHAR(255)') };
+		}
+
 		if ($m->{'update'}) {
 			# No new row: this notice already exists and only its reading moved.
 			# server_time advances so the sync carries the edit; timestamp stays
@@ -348,6 +366,7 @@ sub notification_sender($m,$db) {
 				title => $m->{'title'},
 				image => $m->{'image'},
 				message => $m->{'message'},
+				(defined $m->{'conversation'} && length $conversation ? (conversation => $conversation) : ()),
 				server_time => &subs::rightNow(),
 			}, { uuid => $m->{'uuid'} }) if $update_row;
 		}
@@ -365,7 +384,8 @@ sub notification_sender($m,$db) {
 					image => $m->{'image'},
 					message => $m->{'message'},
 					timestamp => $m->{'timestamp'},
-					uuid => $m->{'uuid'}
+					uuid => $m->{'uuid'},
+					(defined $m->{'conversation'} && length $conversation ? (conversation => $conversation) : ()),
 				});
 			}
 		}

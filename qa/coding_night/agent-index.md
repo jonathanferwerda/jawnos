@@ -119,7 +119,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - model (25): app, name, price, characteristics, timestamp, server_time, uuid, files, cost, description, discount, markup, ost, manufacturer, def, quantity, unit, save_app, file, delay_start, delay_stop, def_month, def_day, def_hour, def_wday
 - neighbour_link (9): uuid, initiator, connections, server_time, initiated, status, ost, credential, name
 - notes (9): uuid, timestamp, server_time, app, device, text, ost, category, status
-- notifications (11): timestamp, message, title, tag, id, image, uuid, server_time, ost, role, app
+- notifications (12): timestamp, message, title, tag, id, image, uuid, server_time, ost, role, app, conversation
 - office_asset (9): uuid, document_uuid, file, mime, size, sha256, timestamp, server_time, ost
 - office_document (18): uuid, kind, title, status, visibility, owner, person, source, source_uuid, appointment_uuid, version, model, created, modified, timestamp, server_time, device, ost
 - office_revision (9): uuid, document_uuid, version, summary, model, export_path, timestamp, server_time, ost
@@ -181,7 +181,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 849 Manager helpers across 39 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-7544 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+7545 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

@@ -253,7 +253,13 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   opens.
 - The page's own `jawnos_notice` stack (`notifications_toast.js`) stays for
   in-page notices; server notifications are shown natively on the Sway desktop
-  rather than through `mako`/`xfce4-notifyd`.
+  rather than through `mako`/`xfce4-notifyd`. A notice that names a conversation
+  (`data-notice-conversation`, or the `conversation` attribute on a stored
+  notification row) opens it after the app window: `jawnosNotificationConversationOpen`
+  offers `jawnos:open_conversation` on the document and the IDE chunk answers
+  (`ideClaimMessageNotice` for a `msg-` personal-message conversation,
+  `ideAgentOpenConversation` for a coding thread), so the shell names no app
+  symbols.
 
 ### 5. Native apps as JawnOS apps (Sway IPC)
 

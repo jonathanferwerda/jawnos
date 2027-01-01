@@ -150,7 +150,8 @@ like($css, qr/\.taskbar_notifications_choice\.answered/, 'an answered pill is di
 
 my $appback = read_file("$root/public/js/manager/manager/09_app_back.js");
 like($appback, qr/params\.get\('conversation'\)/, 'the desk reads a conversation from the notice address');
-like($appback, qr/ideAgentOpenConversation\(conversation\)/, 'and opens that conversation in the IDE');
+like($appback, qr/ideAgentOpenConversation/, 'and opens a coding conversation in the IDE');
+like($appback, qr/ideClaimMessageNotice/, 'and opens a message conversation in the IDE');
 my $ide = read_file("$root/public/js/manager/ide_agent.js");
 like($ide, qr/function ideAgentOpenConversation\b/, 'ide_agent.js has the open-conversation helper');
 my $notify = read_file("$root/lib/JawnOS/Domain/Notify.pm");

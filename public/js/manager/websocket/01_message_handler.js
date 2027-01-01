@@ -428,7 +428,7 @@ function wsMessageDispatch(raw) {
 			// the browser's only sometimes, and it cannot be themed, searched or
 			// reached from the taskbar.
 			if (typeof jawnosNotice === 'function') {
-				jawnosNotice({ key: data['uuid'], title: data['title'], message: data['message'], app: data['app'], icon: data['icon'] });
+				jawnosNotice({ key: data['uuid'], title: data['title'], message: data['message'], app: data['app'], icon: data['icon'], conversation: data['conversation'] });
 			}
 			if (typeof jawnosNotificationsTaskbarLoad === 'function') { jawnosNotificationsTaskbarLoad(); }
 			if ($('#notifications').is(':visible')) {
@@ -454,7 +454,7 @@ function wsMessageDispatch(raw) {
 				}
 			}
 			if (typeof jawnosNoticeUpdate === 'function') {
-				jawnosNoticeUpdate(updateUuid, { title: data['title'], message: data['message'], app: data['app'], icon: data['icon'] });
+				jawnosNoticeUpdate(updateUuid, { title: data['title'], message: data['message'], app: data['app'], icon: data['icon'], conversation: data['conversation'] });
 			}
 			if (typeof jawnosNotificationsTaskbarLoad === 'function') { jawnosNotificationsTaskbarLoad(); }
 		}

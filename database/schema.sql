@@ -130,7 +130,7 @@ CREATE TABLE "notifications" (
 			key VARCHAR(500),
 			id INT,
 			image VARCHAR(500)
-		, uuid VARCHAR(255) unique, server_time VARCHAR(50), ost VARCHAR(25), role VARCHAR(100), app VARCHAR(255));
+		, uuid VARCHAR(255) unique, server_time VARCHAR(50), ost VARCHAR(25), role VARCHAR(100), app VARCHAR(255), conversation VARCHAR(255));
 CREATE TABLE "option" (
 			app VARCHAR(500),
 			name VARCHAR(500),
