@@ -806,9 +806,15 @@ fn lower_expr_ctx(
         SqlExpr::Function(function) => {
             let lowered_name = function.name.to_ascii_lowercase();
             if let Some(kind) = aggregate_kind(&lowered_name) {
-                if function.distinct {
-                    return Err(unsupported("DISTINCT aggregate function"));
-                }
+                let kind = if function.distinct {
+                    if kind == AggKind::Count {
+                        AggKind::CountDistinct
+                    } else {
+                        return Err(unsupported("DISTINCT aggregate function"));
+                    }
+                } else {
+                    kind
+                };
                 let arg = match function.args.as_slice() {
                     [jawnql_sql_parser::FunctionArg::Star] if kind == AggKind::Count => {
                         // COUNT(*) counts rows; a non-null constant per row does that.
@@ -1000,6 +1006,7 @@ fn aggregate_kind(name: &str) -> Option<AggKind> {
         "avg" => Some(AggKind::Avg),
         "min" => Some(AggKind::Min),
         "max" => Some(AggKind::Max),
+        "group_concat" => Some(AggKind::GroupConcat),
         _ => None,
     }
 }
@@ -1065,6 +1072,79 @@ fn collect_aggregates(expr: &Expr, out: &mut Vec<Expr>) {
 /// A SELECT alias substitutes for a bare column name in GROUP BY, HAVING and
 /// ORDER BY (SQLite resolves output aliases there), as long as it names a
 /// select item; otherwise the expression lowers normally.
+fn lower_constant_select(
+    select: &SqlSelect,
+    ctes: Option<Vec<(String, Option<Vec<String>>, Plan)>>,
+) -> Result<Plan, LowerError> {
+    if select.where_clause.is_some() || !select.group_by.is_empty() || select.having.is_some() {
+        return Err(unsupported(
+            "WHERE/GROUP BY/HAVING on a SELECT without FROM",
+        ));
+    }
+    if !select.order_by.is_empty() {
+        return Err(unsupported("ORDER BY on a SELECT without FROM"));
+    }
+    let mut columns = Vec::with_capacity(select.columns.len());
+    let mut row = Vec::with_capacity(select.columns.len());
+    for (idx, item) in select.columns.iter().enumerate() {
+        let SqlSelectItem::Expr { expr, alias } = item else {
+            return Err(unsupported("wildcard in a SELECT without FROM"));
+        };
+        let lowered = lower_expr_ctx(expr, &[], false)?;
+        let value = match lowered {
+            Expr::Literal(value) => value,
+            _ => {
+                return Err(unsupported(
+                    "non-literal expression in a SELECT without FROM",
+                ))
+            }
+        };
+        columns.push(alias.clone().unwrap_or_else(|| format!("column{}", idx + 1)));
+        row.push(value);
+    }
+    let mut plan = Plan::Values {
+        columns,
+        rows: vec![row],
+    };
+    if select.limit.is_some() {
+        let limit = literal_u64(select.limit.as_ref().unwrap())?;
+        let offset = select
+            .offset
+            .as_ref()
+            .map(literal_u64)
+            .transpose()?
+            .unwrap_or(0);
+        plan = Plan::Limit {
+            input: Box::new(plan),
+            limit,
+            offset,
+        };
+    } else if select.offset.is_some() {
+        return Err(unsupported("OFFSET without LIMIT"));
+    }
+    for (op, rhs) in &select.compounds {
+        let right = lower_select(rhs)?;
+        let plan_op = match op {
+            SqlCompoundOp::Union => CompoundOp::Union,
+            SqlCompoundOp::UnionAll => CompoundOp::UnionAll,
+            SqlCompoundOp::Intersect => CompoundOp::Intersect,
+            SqlCompoundOp::Except => CompoundOp::Except,
+        };
+        plan = Plan::Compound {
+            op: plan_op,
+            left: Box::new(plan),
+            right: Box::new(right),
+        };
+    }
+    if let Some(ctes) = ctes {
+        plan = Plan::With {
+            ctes,
+            body: Box::new(plan),
+        };
+    }
+    Ok(plan)
+}
+
 fn lower_clause_expr(
     expr: &SqlExpr,
     aliases: &[(String, Expr)],
@@ -1076,7 +1156,88 @@ fn lower_clause_expr(
             return Ok(lowered.clone());
         }
     }
-    lower_expr_ctx(expr, sources, joined)
+    let lowered = lower_expr_ctx(expr, sources, joined)?;
+    Ok(substitute_aliases(lowered, aliases))
+}
+
+/// Replace bare `Expr::Column` names matching a SELECT alias anywhere in a
+/// lowered GROUP BY / HAVING / ORDER BY expression (SQLite resolves aliases in
+/// those clauses, including nested forms such as `HAVING c > 1`).
+fn substitute_aliases(expr: Expr, aliases: &[(String, Expr)]) -> Expr {
+    if aliases.is_empty() {
+        return expr;
+    }
+    let find = |name: &str| aliases.iter().find(|(alias, _)| alias == name).map(|(_, e)| e.clone());
+    match expr {
+        Expr::Column(name) => match find(&name) {
+            Some(found) => found,
+            None => Expr::Column(name),
+        },
+        Expr::Binary { op, left, right } => Expr::Binary {
+            op,
+            left: Box::new(substitute_aliases(*left, aliases)),
+            right: Box::new(substitute_aliases(*right, aliases)),
+        },
+        Expr::Unary { op, expr } => Expr::Unary {
+            op,
+            expr: Box::new(substitute_aliases(*expr, aliases)),
+        },
+        Expr::Case {
+            when,
+            then,
+            otherwise,
+        } => Expr::Case {
+            when: Box::new(substitute_aliases(*when, aliases)),
+            then: Box::new(substitute_aliases(*then, aliases)),
+            otherwise: Box::new(substitute_aliases(*otherwise, aliases)),
+        },
+        Expr::Cast { expr, type_name } => Expr::Cast {
+            expr: Box::new(substitute_aliases(*expr, aliases)),
+            type_name,
+        },
+        Expr::Function {
+            name,
+            args,
+            distinct,
+        } => Expr::Function {
+            name,
+            args: args
+                .into_iter()
+                .map(|arg| substitute_aliases(arg, aliases))
+                .collect(),
+            distinct,
+        },
+        Expr::Aggregate { kind, expr } => Expr::Aggregate {
+            kind,
+            expr: Box::new(substitute_aliases(*expr, aliases)),
+        },
+        Expr::PathExtract { doc, path } => Expr::PathExtract {
+            doc: Box::new(substitute_aliases(*doc, aliases)),
+            path,
+        },
+        Expr::InSubquery {
+            expr,
+            plan,
+            negated,
+        } => Expr::InSubquery {
+            expr: Box::new(substitute_aliases(*expr, aliases)),
+            plan,
+            negated,
+        },
+        Expr::RowInSubquery {
+            exprs,
+            plan,
+            negated,
+        } => Expr::RowInSubquery {
+            exprs: exprs
+                .into_iter()
+                .map(|e| substitute_aliases(e, aliases))
+                .collect(),
+            plan,
+            negated,
+        },
+        other => other,
+    }
 }
 
 fn table_source(source: &SqlTableSource, clause: &str) -> Result<String, LowerError> {
@@ -1205,9 +1366,6 @@ fn contains_search(expr: &Expr) -> bool {
 }
 
 fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
-    if select.distinct {
-        return Err(unsupported("DISTINCT SELECT"));
-    }
     let ctes = match &select.with {
         Some(with) => {
             if with.recursive {
@@ -1227,6 +1385,9 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
         }
         None => None,
     };
+    if select.from.is_empty() {
+        return lower_constant_select(select, ctes);
+    }
     if select.from.len() != 1 {
         return Err(unsupported("SELECT requires exactly one FROM source"));
     }
@@ -1357,6 +1518,11 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     }
     if !project.is_empty() {
         plan = plan.project(project);
+    }
+    if select.distinct {
+        plan = Plan::Distinct {
+            input: Box::new(plan),
+        };
     }
     if !order_keys.is_empty() {
         plan = plan.order(order_keys);
@@ -1625,7 +1791,7 @@ mod tests {
                 "select a from items where (a, b) < (1, 2)",
                 "row value comparison other than",
             ),
-            ("select distinct a from items", "DISTINCT SELECT"),
+            ("select sum(*) from items", "sum with *"),
         ];
         for (sql, expected) in cases {
             let Ok(statement) = parse_statement(sql) else {
@@ -2272,7 +2438,7 @@ mod tests {
 
     #[test]
     fn unsupported_shapes_are_errors() {
-        let statement = parse_statement("select distinct a from items").unwrap();
+        let statement = parse_statement("select a from items, users").unwrap();
         assert!(lower_statement(&statement).is_err());
     }
 
@@ -2437,7 +2603,7 @@ mod tests {
             "select u.name from users u right join orders o on u.id = o.user_id",
             "select u.name from users u full join orders o on u.id = o.user_id",
             "select u.name from users u join orders o using (id)",
-            "select count(distinct city) from users",
+            "select sum(distinct age) from users",
             "select sum(*) from users",
             "select city from users group by count(*)",
             "select u.name from users u join orders o",

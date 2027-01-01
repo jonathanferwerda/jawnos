@@ -181,6 +181,24 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
             group_by,
             aggs,
         } => compile_aggregate(input, group_by, aggs, ctx),
+        PlanNode::Distinct { input } => {
+            let inner = compile_node(input, ctx)?;
+            let width = inner.columns.len();
+            if width == 0 {
+                return Ok(inner);
+            }
+            let group_by: Vec<Expr> = (0..width).map(Expr::Column).collect();
+            Ok(CompiledNode {
+                plan: Plan::AggregateRows {
+                    input: Box::new(inner.plan),
+                    group_by,
+                    aggregates: Vec::new(),
+                },
+                columns: inner.columns,
+                computed: inner.computed,
+                qualified: inner.qualified,
+            })
+        }
         PlanNode::Order { input, keys } => compile_order(input, keys, ctx),
         PlanNode::With { ctes, body } => compile_with(ctes, body, ctx),
         PlanNode::Values { columns, rows } => compile_values(columns, rows),
@@ -778,7 +796,8 @@ fn plan_uses_fts_aux(plan: &PlanNode) -> bool {
         PlanNode::Scan { .. } | PlanNode::Values { .. } | PlanNode::Pragma { .. } => false,
         PlanNode::Search { input, .. }
         | PlanNode::Limit { input, .. }
-        | PlanNode::PathExtract { input, .. } => plan_uses_fts_aux(input),
+        | PlanNode::PathExtract { input, .. }
+        | PlanNode::Distinct { input } => plan_uses_fts_aux(input),
         PlanNode::Filter { input, predicate } => {
             plan_uses_fts_aux(input) || expr_uses_fts_aux(predicate)
         }
@@ -860,6 +879,7 @@ fn plan_uses_rowid(plan: &PlanNode) -> bool {
         }
         PlanNode::Limit { input, .. }
         | PlanNode::PathExtract { input, .. }
+        | PlanNode::Distinct { input }
         | PlanNode::Search { input, .. } => plan_uses_rowid(input),
         PlanNode::With { ctes, body } => {
             ctes.iter().any(|(_, _, plan)| plan_uses_rowid(plan)) || plan_uses_rowid(body)
@@ -1663,6 +1683,7 @@ fn plan_contains_aggregate(plan: &PlanNode) -> bool {
         PlanNode::Order { input, keys } => {
             plan_contains_aggregate(input) || keys.iter().any(|key| contains_plan_aggregate(&key.expr))
         }
+        PlanNode::Distinct { input } => plan_contains_aggregate(input),
         PlanNode::Limit { input, .. }
         | PlanNode::PathExtract { input, .. }
         | PlanNode::Search { input, .. } => plan_contains_aggregate(input),
@@ -1684,6 +1705,8 @@ fn agg_kind_name(kind: AggKind) -> &'static str {
         AggKind::Avg => "avg",
         AggKind::Min => "min",
         AggKind::Max => "max",
+        AggKind::GroupConcat => "group_concat",
+        AggKind::CountDistinct => "count_distinct",
     }
 }
 
@@ -1859,6 +1882,7 @@ fn plan_node_name(plan: &PlanNode) -> &'static str {
         PlanNode::PathExtract { .. } => "path extract",
         PlanNode::Join { .. } => "join",
         PlanNode::Aggregate { .. } => "aggregate",
+        PlanNode::Distinct { .. } => "distinct",
         PlanNode::Order { .. } => "order",
         PlanNode::Limit { .. } => "limit",
         PlanNode::Search { .. } => "search",
@@ -2303,6 +2327,55 @@ mod tests {
     }
 
     #[test]
+    fn having_resolves_nested_select_aliases() {
+        let rows = run(
+            "select city, count(*) as c from users group by city having c > 1 order by city",
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("lyon"), Value::Int(2)],
+                vec![t("oslo"), Value::Int(2)],
+            ]
+        );
+        let rows = run(
+            "select city, count(*) as c from users group by city having c > 1 and c < 2 order by city",
+            &[users()],
+        );
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn distinct_select_count_distinct_and_group_concat() {
+        let rows = run("select distinct city from users order by city", &[users()]);
+        assert_eq!(rows, vec![vec![t("lyon")], vec![t("oslo")]]);
+        let rows = run("select count(distinct city) from users", &[users()]);
+        assert_eq!(rows, vec![vec![Value::Int(2)]]);
+        let rows = run("select count(distinct age) from users", &[users()]);
+        assert_eq!(rows, vec![vec![Value::Int(3)]]);
+        let rows = run(
+            "select city, group_concat(name) from users group by city order by city",
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("lyon"), t("amy,bo")],
+                vec![t("oslo"), t("cy,di")],
+            ]
+        );
+    }
+
+    #[test]
+    fn constant_select_cte_and_union_all() {
+        let rows = run("select 1 as a union all select 2", &[]);
+        assert_eq!(rows, vec![vec![Value::Int(1)], vec![Value::Int(2)]]);
+        let rows = run("with x as (select 1 as a) select count(*) from x", &[]);
+        assert_eq!(rows, vec![vec![Value::Int(1)]]);
+    }
+
+    #[test]
     fn group_by_and_order_by_aliases_substitute_select_expressions() {
         let rows = run(
             "select age / 10 as bucket, count(*) as c from users group by bucket order by bucket",
@@ -2411,12 +2484,13 @@ mod tests {
         .unwrap();
         assert!(jawnql_planner::lowering::lower_statement(&right_join).is_err());
 
-        // DISTINCT aggregates and sum(*) are refused at lowering.
-        let distinct = jawnql_sql_parser::parse_statement(
-            "select count(distinct city) from users",
+        // DISTINCT aggregates other than count(distinct ...) and sum(*) are
+        // still refused at lowering.
+        let distinct_sum = jawnql_sql_parser::parse_statement(
+            "select sum(distinct age) from users",
         )
         .unwrap();
-        assert!(jawnql_planner::lowering::lower_statement(&distinct).is_err());
+        assert!(jawnql_planner::lowering::lower_statement(&distinct_sum).is_err());
         let star_sum = jawnql_sql_parser::parse_statement("select sum(*) from users").unwrap();
         assert!(jawnql_planner::lowering::lower_statement(&star_sum).is_err());
 

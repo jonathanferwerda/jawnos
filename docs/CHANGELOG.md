@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8459 - jawnql SQL gaps from sampled house calls: HAVING alias, DISTINCT SELECT, COUNT(DISTINCT), GROUP_CONCAT, no-FROM SELECT/UNION ALL (job 00001156)
 - v0.1.8458 - login: bypass the box-office splash when a session is already held (job 00000147)
 - v0.1.8457 - jawn-web start menu: startMenuFavouritePaint reads favourites once and writes natively only on change
 - v0.1.8456 - J parallel slice 2b: writable state-partition journal (j-state)

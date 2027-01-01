@@ -213,6 +213,8 @@ fn agg_kind(text: &str) -> Result<AggKind, ServiceError> {
         "avg" => Ok(AggKind::Avg),
         "min" => Ok(AggKind::Min),
         "max" => Ok(AggKind::Max),
+        "group_concat" => Ok(AggKind::GroupConcat),
+        "count_distinct" => Ok(AggKind::CountDistinct),
         other => Err(unsupported(format!(
             "IR aggregate kind '{other}' is not supported"
         ))),

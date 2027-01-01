@@ -71,6 +71,10 @@ pub enum AggKind {
     Avg,
     Min,
     Max,
+    /// `group_concat(expr)` (comma separator).
+    GroupConcat,
+    /// `count(DISTINCT expr)`.
+    CountDistinct,
 }
 
 /// Native search operator family (FTS/BM25 or vector).
@@ -206,6 +210,8 @@ pub enum Plan {
         group_by: Vec<Expr>,
         aggs: Vec<Expr>,
     },
+    /// `SELECT DISTINCT`: remove duplicate output rows.
+    Distinct { input: Box<Plan> },
     Order {
         input: Box<Plan>,
         keys: Vec<OrderKey>,

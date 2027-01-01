@@ -1956,11 +1956,50 @@ pub fn aggregate_group_concat(values: &[Value], separator: &str) -> Value {
     }
 }
 
+/// Map one value to a hashable key under SQLite DISTINCT equality: NULL is
+/// never distinct-counted, integer and integral real spellings unify, and
+/// text/blob keys keep their type so `'1'` and `1` stay distinct.
+fn distinct_value_key(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::Int(v) => Some(format!("n:{v}")),
+        Value::Real(v) => {
+            if v.is_nan() {
+                None
+            } else if v.fract() == 0.0 && *v >= i64::MIN as f64 && *v <= i64::MAX as f64 {
+                Some(format!("n:{}", *v as i64))
+            } else {
+                Some(format!("f:{:016x}", v.to_bits()))
+            }
+        }
+        Value::Text(s) => Some(format!("t:{}:{}", s.len(), s)),
+        Value::Blob(bytes) => {
+            let mut key = format!("b:{}:", bytes.len());
+            for byte in bytes {
+                key.push_str(&format!("{:02x}", byte));
+            }
+            Some(key)
+        }
+    }
+}
+
+/// `count(DISTINCT expr)`: count of distinct non-null values.
+pub fn aggregate_count_distinct(values: &[Value]) -> Value {
+    let mut seen = std::collections::HashSet::new();
+    for value in values {
+        if let Some(key) = distinct_value_key(value) {
+            seen.insert(key);
+        }
+    }
+    Value::Int(seen.len() as i64)
+}
+
 /// Evaluate a named aggregate over a group's values. `count` counts
 /// non-nulls; the caller handles COUNT(*) with the row count directly.
 pub fn eval_aggregate(name: &str, values: &[Value]) -> Result<Value, FuncError> {
     match name.to_ascii_lowercase().as_str() {
         "count" => Ok(aggregate_count(values)),
+        "count_distinct" => Ok(aggregate_count_distinct(values)),
         "sum" => Ok(aggregate_sum(values)),
         "total" => Ok(aggregate_total(values)),
         "avg" => Ok(aggregate_avg(values)),
@@ -1984,6 +2023,22 @@ mod tests {
         assert_eq!(CRATE_NAME, "jawnql-functions");
         assert!(!VERSION.is_empty());
         assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    }
+
+    #[test]
+    fn count_distinct_dedupes_with_sqlite_equality() {
+        assert_eq!(
+            eval_aggregate(
+                "count_distinct",
+                &[t("a"), Value::Null, t("a"), Value::Int(1), Value::Real(1.0), t("1")]
+            )
+            .unwrap(),
+            Value::Int(3)
+        );
+        assert_eq!(
+            eval_aggregate("count_distinct", &[Value::Null, Value::Null]).unwrap(),
+            Value::Int(0)
+        );
     }
 
     #[test]
