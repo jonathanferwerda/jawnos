@@ -354,3 +354,33 @@ posts to the live charm route behind `--notify-url` and is wired into the
 parity/baselines/QA runners, tested over loopback by `t/2211-oracle-notify.t`;
 `charm_gate.pl` lists the promoted report rules and reads `oracle_baselines.pl`
 reports (`t/2175`).
+
+## Rule performance (owner task, 2027-01-01)
+
+The promoted rule list is meant to grow toward a thousand rules, and the landing
+gate must stay under three seconds there. `scripts/charm_gate.pl` therefore does
+not test every rule against every changed line:
+
+- **Anchors.** A rule may carry `anchors => [...]`: lowercase literal words or
+  phrases, at least one of which MUST occur (case-insensitively) in a line
+  whenever the pattern can match. `build_rule_index` maps each anchor's longest
+  word to the rules that name it; a changed line is tokenised into its lowered
+  words and only the handful of candidate rules whose words it contains are run
+  (then the anchor substring, then the pattern). Give anchors the pattern always
+  requires: an anchor that is only sometimes required would hide matches, while
+  an extra one only costs work. A rule with no anchors still runs on every line
+  (slower) and is reported that way by the gate's own notes.
+- **Class.** A rule may carry `class => ['js']` (also `css`, `perl`, `ep`), so a
+  line only meets rules for its own file family: `delete-armed-not-dialog` is js
+  + ep and the zoom rules are css + ep + js.
+- **One diff.** The changed lines of the whole change set come from one
+  `git diff --unified=0 --no-renames` per mode instead of one git child per
+  changed path; a path the batch does not name (an untracked file, a quoted
+  path) falls back to its own diff, so the answer never depends on the parse.
+- **Rule packs.** `--rules FILE.json` loads extra promoted rules (rule, pattern,
+  flags, anchors, class, detail, fix) so a rule family can grow without editing
+  the script; a bad pack exits 2 with the reason.
+- **Budget.** `t/2369-charm-gate-speed.t` builds a 1000-rule pack and a 40-file /
+  200-line change and fails if the run takes 3 s or more (it is about 0.25 s).
+  Small lists (24 rules or fewer) keep the plain direct loop; both paths give the
+  same answer.

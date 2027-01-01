@@ -68,6 +68,7 @@ my %opt = (
 	worktree => 0,
 	baseline => 'qa/ui/charm_baseline.json',
 	findings => undef,
+	rules => undef,
 	today => '',
 	json => 0,
 	help => 0,
@@ -80,6 +81,7 @@ GetOptions(
 	'worktree' => \$opt{'worktree'},
 	'baseline=s' => \$opt{'baseline'},
 	'findings=s' => \$opt{'findings'},
+	'rules=s'  => \$opt{'rules'},
 	'today=s'  => \$opt{'today'},
 	'json'     => \$opt{'json'},
 	'help|h'   => \$opt{'help'},
@@ -100,6 +102,9 @@ my $today = length $opt{'today'} ? $opt{'today'} : subs::charm_baseline_today();
 die "charm_gate: --today must be a YYYY-MM-DD date\n"
 	unless subs::charm_baseline_date_valid($today);
 my %untracked_path;
+my (%diff_lines, %diff_seen);
+my $diff_prepared = 0;
+my %fix_by_rule;
 
 # --- the promoted rules -----------------------------------------------------
 
@@ -107,30 +112,38 @@ my @PROMOTED_RULES = (
 	{
 		rule => 'no-flat-error-copy',
 		re => qr/\b(?:an error occurred|something went wrong|the request failed|request failed|operation failed|try again later)\b/i,
+		anchors => [ 'an error occurred', 'something went wrong', 'the request failed', 'request failed', 'operation failed', 'try again later' ],
 		detail => 'a flat generic failure says nothing about what happened or what to do next',
 		fix => 'say what happened and what to do next (or name the retry / text path)',
 	},
 	{
 		rule => 'no-corporate-error-copy',
 		re => qr/\b(?:we apologize for the inconvenience|please be advised|we are unable to|we were unable to|we appreciate your patience|at your earliest convenience|reach out to our team|as an ai)\b/i,
+		anchors => [ 'we apologize', 'please be advised', 'we are unable', 'we were unable', 'we appreciate your patience', 'at your earliest convenience', 'reach out to our team', 'as an ai' ],
 		detail => 'corporate apology or ritual instead of a person saying what happened next',
 		fix => 'replace the corporate apology with the concrete cause and the next step',
 	},
 	{
 		rule => 'delete-armed-not-dialog',
 		re => qr/(?:jawnosConfirm|(?<![\w\$])confirm)\s*\(\s*(?:[A-Za-z_\$][\w\$]*T\s*\(\s*)?['"](?:delete|remove|discard|purge|erase|forget|clear\s+all|wipe|throw\s+[^'"]{0,30}?\baway)\b/i,
+		anchors => [ 'delete', 'remove', 'discard', 'purge', 'erase', 'forget', 'clear', 'wipe', 'away' ],
+		class => [ 'js', 'ep' ],
 		detail => 'a delete button asks in a dialog instead of arming red on the first press and confirming on the second',
 		fix => 'use jawnosArmDelete(button, do_delete) from public/js/manager/dialog.js: the first press turns the button red and arms it, the second press deletes',
 	},
 	{
 		rule => 'zoom-line-height-unitless',
 		re => qr/(?:^|[;{\s])line-height\s*:\s*-?\d*\.?\d+px\b/i,
+		anchors => [ 'line-height' ],
+		class => [ 'css', 'ep', 'js' ],
 		detail => 'a pixel line-height pins the line box so zoomed or theme-text-scaled words spill out of their container',
 		fix => 'use a unitless line-height (1.2-1.4) or normal so the line box grows with the text; keep row height on min-height + padding',
 	},
 	{
 		rule => 'zoom-fixed-height-text',
 		re => qr/(?:^|[;{\s])height\s*:\s*\d+(?:\.\d+)?px\s*;(?=[^\n{}]*font-size\s*:\s*(?:1[2-9]|[2-9]\d)(?:\.\d+)?px)[^\n{}]*font-size\s*:/i,
+		anchors => [ 'font-size' ],
+		class => [ 'css', 'ep', 'js' ],
 		detail => 'a fixed pixel height on a text-bearing control clips or lets zoomed text hang out of its box',
 		fix => 'use min-height + padding or height:auto; a scrolling flex column keeps each row flex:0 0 auto; a scrolling box uses max-height + overflow:auto',
 	},
@@ -139,6 +152,47 @@ my @PROMOTED_RULES = (
 my @PROMOTED_REPORT_RULES = qw(
 	visual_flat_palette copy_help_bloat low_contrast focus_not_visible
 );
+
+# --- optional extra promoted rules (a rule pack; see --rules) -------------------
+# The rule list is meant to grow toward a thousand rules, so rules can arrive in
+# a JSON pack instead of being baked into this file. Each entry: rule (name),
+# pattern (regex body), flags (optional, i/m/s/x), anchors (lowercase literal
+# words or phrases, at least one of which must occur in a line for the pattern
+# to have a chance - see build_rule_index), class (optional: js, css, perl, ep),
+# detail and fix. A rule without anchors still runs on every line, just slower.
+
+my @EXTRA_RULES;
+if (defined $opt{'rules'} && length $opt{'rules'}) {
+	my $rules_path = $opt{'rules'};
+	$rules_path = "$root/$rules_path" unless $rules_path =~ m{^/} || -f $rules_path;
+	my $raw = slurp($rules_path);
+	finish_errors("cannot read rules '$opt{'rules'}'") unless defined $raw;
+	my $doc = eval { JSON::PP->new->utf8->decode($raw) };
+	finish_errors("rules '$opt{'rules'}' is not JSON: $@") unless ref $doc eq 'ARRAY' || ref $doc eq 'HASH';
+	my $list = ref $doc eq 'ARRAY' ? $doc : ($doc->{'rules'} || []);
+	finish_errors("rules '$opt{'rules'}' holds no rules") unless ref $list eq 'ARRAY' && @$list;
+	my $n = 0;
+	for my $r (@$list) {
+		$n++;
+		next unless ref $r eq 'HASH';
+		my $name = defined $r->{'rule'} && !ref $r->{'rule'} ? "$r->{'rule'}" : '';
+		my $pattern = defined $r->{'pattern'} && !ref $r->{'pattern'} ? "$r->{'pattern'}" : '';
+		finish_errors("rules '$opt{'rules'}': rule $n needs a name and a pattern") unless length $name && length $pattern;
+		my $flags = defined $r->{'flags'} && !ref $r->{'flags'} ? "$r->{'flags'}" : '';
+		$flags =~ s/[^imsxadlpu]//g;
+		my $re = eval { length $flags ? qr/(?$flags:$pattern)/ : qr/$pattern/ };
+		finish_errors("rules '$opt{'rules'}': rule '$name' does not compile: $@") unless ref $re eq 'Regexp';
+		my $anchors = ref $r->{'anchors'} eq 'ARRAY'
+			? [ map { defined $_ && !ref $_ && length $_ ? lc "$_" : () } @{ $r->{'anchors'} } ] : [];
+		push @EXTRA_RULES, {
+			rule => $name, re => $re, anchors => $anchors,
+			class => (ref $r->{'class'} eq 'ARRAY' ? [ map { lc "$_" } @{ $r->{'class'} } ] : undef),
+			detail => (defined $r->{'detail'} ? "$r->{'detail'}" : "$name rule"),
+			fix => (defined $r->{'fix'} ? "$r->{'fix'}"
+				: 'fix the finding or accept it in the reviewed baseline with a reason and expiry'),
+		};
+	}
+}
 
 # --- the reviewed baseline ---------------------------------------------------
 
@@ -170,13 +224,14 @@ my %seen;
 my @sources = grep { is_charm_source($_) } @changed;
 
 my (@source_hits, %source_lines);
+my $rule_index = build_rule_index(@PROMOTED_RULES, @EXTRA_RULES);
 for my $path (@sources) {
+	my $class = file_class($path);
 	my @lines = changed_lines($path);
 	for my $ln (@lines) {
 		my $text = $ln->{'text'};
 		next if is_comment_line($text);
-		for my $rule (@PROMOTED_RULES) {
-			next unless $text =~ $rule->{'re'};
+		for my $rule (rules_for_line($rule_index, $text, $class)) {
 			my $evidence = clip($text, 200);
 			push @source_hits, {
 				route => $path, path => $path, rule => $rule->{'rule'},
@@ -270,7 +325,7 @@ my $report = {
 	source_files_judged => scalar @sources,
 	source_hits => scalar @source_hits,
 	findings_source => $findings_source,
-	source_rules => [ map { $_->{'rule'} } @PROMOTED_RULES ],
+	source_rules => [ map { $_->{'rule'} } @{ $rule_index->{'rules'} } ],
 	report_rules => [@PROMOTED_REPORT_RULES],
 	violations => \@violations,
 	new => ($cmp->{'new'} || []),
@@ -320,6 +375,99 @@ exit 1;
 
 # --- rules and helpers -------------------------------------------------------
 
+# --- the rule index: anchors so a thousand rules stay cheap -------------------
+# A rule may name lowercase literal anchors: at least one of them MUST occur
+# (case-insensitively) in a line whenever its pattern can match. The index maps
+# each anchor's longest word to the rules anchored on it, so a changed line only
+# meets the handful of rules whose words it actually contains instead of every
+# rule in the list; the pattern still decides the match (anchors are only a
+# necessary condition). A rule with no anchors, or an anchor with no word of two
+# characters, always runs. An optional class (js, css, perl, ep) narrows a rule
+# to file families. Lists of 24 rules or fewer keep the plain direct loop.
+# An anchor that the pattern does not require only costs work; an anchor that is
+# required only sometimes would hide matches - give anchors the pattern always
+# needs. Detail: docs/ferwerda-charm-roadmap.md "Rule performance".
+sub file_class {
+	my ($path) = @_;
+	return 'js' if $path =~ /\.(?:js|mjs|cjs)$/i;
+	return 'css' if $path =~ /\.css$/i;
+	return 'ep' if $path =~ /\.ep$/i;
+	return 'perl' if $path =~ /\.(?:pm|pl)$/i;
+	return 'other';
+}
+
+sub build_rule_index {
+	my (@rules) = @_;
+	my (@prepared, @unanchored, %word_index, %order);
+	my $n = 0;
+	for my $rule (@rules) {
+		next unless ref $rule eq 'HASH';
+		my $name = $rule->{'rule'};
+		next unless defined $name && length $name && !exists $order{$name};
+		$order{$name} = $n++;
+		$fix_by_rule{$name} = $rule->{'fix'} if defined $rule->{'fix'};
+		my @anchors = grep { length } map { lc "$_" }
+			@{ ref $rule->{'anchors'} eq 'ARRAY' ? $rule->{'anchors'} : [] };
+		my $class = ref $rule->{'class'} eq 'ARRAY'
+			? { map { lc($_) => 1 } @{ $rule->{'class'} } } : undef;
+		my $id = scalar @prepared;
+		push @prepared, { %$rule, anchors => \@anchors, class => $class };
+		next unless @anchors;
+		my ($keyed, %seen_key) = (0);
+		for my $anchor (@anchors) {
+			my @words = grep { length >= 2 } $anchor =~ /[a-z0-9_]+/g;
+			my ($key) = sort { length($b) <=> length($a) || $a cmp $b } @words;
+			next unless defined $key;
+			$keyed = 1;
+			next if $seen_key{$key}++;
+			push @{ $word_index{$key} }, $id;
+		}
+		push @unanchored, $id unless $keyed;
+	}
+	return {
+		rules => \@prepared,
+		word_index => \%word_index,
+		unanchored => \@unanchored,
+		use_index => (scalar(@prepared) > 24 ? 1 : 0),
+	};
+}
+
+sub rules_for_line {
+	my ($index, $text, $class) = @_;
+	my $rules = $index->{'rules'};
+	my @candidates;
+	if (!$index->{'use_index'}) {
+		@candidates = (0 .. $#$rules);
+	}
+	else {
+		my %seen = map { $_ => 1 } @{ $index->{'unanchored'} };
+		@candidates = keys %seen;
+		my $wi = $index->{'word_index'};
+		my $lc = lc $text;
+		for my $word ($lc =~ /[a-z0-9_]{2,}/g) {
+			my $ids = $wi->{$word} or next;
+			for my $id (@$ids) { next if $seen{$id}++; push @candidates, $id; }
+		}
+		@candidates = sort { $a <=> $b } @candidates;
+	}
+	my $lc_text;
+	my @out;
+	for my $id (@candidates) {
+		my $rule = $rules->[$id];
+		next if $rule->{'class'} && !$rule->{'class'}{$class};
+		my $anchors = $rule->{'anchors'};
+		if (@$anchors) {
+			$lc_text = lc $text unless defined $lc_text;
+			my $hit = 0;
+			for my $a (@$anchors) { if (index($lc_text, $a) >= 0) { $hit = 1; last; } }
+			next unless $hit;
+		}
+		next unless $text =~ $rule->{'re'};
+		push @out, $rule;
+	}
+	return @out;
+}
+
 sub is_charm_source {
 	my ($path) = @_;
 	return 0 unless defined $path && length $path;
@@ -340,9 +488,7 @@ sub is_comment_line {
 
 sub fix_hint {
 	my ($rule) = @_;
-	for my $r (@PROMOTED_RULES) {
-		return $r->{'fix'} if $r->{'rule'} eq $rule;
-	}
+	return $fix_by_rule{$rule} if defined $fix_by_rule{$rule} && length $fix_by_rule{$rule};
 	return 'fix the finding or accept it in the reviewed baseline with a reason and expiry';
 }
 
@@ -460,6 +606,39 @@ sub unchanged_all_lines {
 	return @out;
 }
 
+# One `git diff --unified=0` for the whole change set instead of one per changed
+# path: a landing that touches 200 files used to spawn 200 git children before a
+# rule ran. A path the batch parse did not see (an untracked file, a quoted
+# path) falls back to its own diff, so the answer never depends on the parse.
+sub prepare_diff_lines {
+	return if $diff_prepared++;
+	return unless length $mode && ($mode eq 'range' || $mode eq 'staged' || $mode eq 'worktree');
+	my @diffargs = ('-c', 'core.quotepath=false', 'diff', '--unified=0', '--no-color', '--no-renames');
+	push @diffargs, '--cached' if $mode eq 'staged';
+	push @diffargs, $opt{'range'} if $mode eq 'range';
+	my ($rc, $out) = git(@diffargs);
+	return if $rc != 0;
+	utf8::decode($out) unless utf8::is_utf8($out);
+	my ($cur_path, $cur);
+	for my $line (split /\n/, $out, -1) {
+		if ($line =~ m{^\+\+\+ b/(.*)$}) {
+			$cur_path = normalize_path($1);
+			$diff_seen{$cur_path} = 1;
+			$diff_lines{$cur_path} ||= [];
+			next;
+		}
+		if ($line =~ m{^(?:diff --git |\+\+\+ /dev/null)}) { $cur_path = undef; next; }
+		next unless defined $cur_path;
+		if ($line =~ /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/) { $cur = int($1); next; }
+		if ($line =~ /^\+(?!\+\+)/) {
+			push @{ $diff_lines{$cur_path} }, { line => $cur, text => substr($line, 1) };
+			$cur++;
+			next;
+		}
+		if ($line =~ /^ /) { $cur++; next; }
+	}
+}
+
 sub changed_lines {
 	my ($path) = @_;
 	if (!length $mode) {
@@ -467,6 +646,11 @@ sub changed_lines {
 	}
 	if ($mode eq 'worktree' && untracked_file($path)) {
 		return unchanged_all_lines($path);
+	}
+	prepare_diff_lines();
+	if ($diff_seen{$path}) {
+		my $lines = $diff_lines{$path} || [];
+		return @$lines;
 	}
 	my @diffargs = ('diff', '--unified=0', '--no-color');
 	push @diffargs, '--cached' if $mode eq 'staged';
@@ -577,6 +761,10 @@ charm_gate.pl - the promoted Ferwerda Charm landing comparator
   --baseline FILE  reviewed expiring baseline (default qa/ui/charm_baseline.json)
   --findings FILE  judge an existing Oracle findings report with the same baseline
                    (never launches a browser/UI probe)
+  --rules FILE   extra promoted rules from a JSON pack (rule, pattern, flags,
+                 anchors, class, detail, fix) - the rule list is meant to grow
+                 toward a thousand rules; anchors keep a line cheap (Rule
+                   performance in docs/ferwerda-charm-roadmap.md)
   --today DATE   YYYY-MM-DD for baseline expiry (default today)
 
 Promoted blocking rules: no-flat-error-copy, no-corporate-error-copy and
