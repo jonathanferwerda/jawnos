@@ -191,8 +191,11 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
     policy with explicit conflict copies; offline recording is a local pinned node committed when
     connectivity returns; per-file/dir House identity and per-device wrapped keys with shun
     enforcement; chunk target 1 MiB (256 KiB min / 4 MiB max), streaming range reads, device-class
-    cache budgets (phone recording floor min 10% free, 20 GiB). Migration imports existing
-    per-machine trees by content hash with local mirrors kept; FUSE/passthrough is phase 3.
+    cache budgets (phone recording floor min 10% free, 20 GiB). Migration (design 2026-12-31,
+    job 00001142) imports existing per-machine trees through a checkpointed, opt-in scanner by
+    content hash into `/archive/<location>/...` with local mirrors kept as caches until phase 3;
+    `Archive.pm` transfer jobs become hub chunk puts, `File.pm::archive_file_path` a VFS resolve
+    and `Backup.pm` a namespace listing; FUSE/passthrough is phase 3.
 
 ## Architecture
 
@@ -1316,6 +1319,80 @@ VFS design above; the phase-1 `vfs_node`/`vfs_chunk_ref` columns stay unchanged.
   `--auth-token-file` gates `Hello`/ops. Perl: extend `t/jawnql-device-shun.t` with VFS outbox
   commit refusal and post-clear reconciliation and `t/jawnql-vfs.t` with the design/columns; a
   house-copy shun drill shows the withheld outbox commit reconciling after clear. Fixtures only.
+**Migration design (2026-12-31, job 00001142).** Design only; the implementation is a later slice.
+
+- **Scanner input.** The scanner walks (a) every machine whose `remote_machines.archive_dir` is set
+  and mounted, one subfolder per `subs::location_types()` (`music`, `download`, `photo`,
+  `document`, `video`, `scan`, `rec`; `archive_location_folder` naming), and (b) the file location
+  settings — the device-scoped misc keys `photo_location`, `video_location`, `music_location`,
+  `document_location`, `download_location`, `scan_location`, `rec_location` resolved through
+  `subs::folder_location`/`archive_location_for`, matching the longest base first across device
+  settings so a row carrying another machine's path still resolves. Local-only paths are skipped by
+  the same rule as the namespace: anything under `@house_local_settings`/`$gb::forbidden`,
+  `~/.president`, build/cache dirs, live SQLite/WAL files, device-only recordings before
+  commit and any `/local/...` path never gets a `vfs_node`. The walk is read-only: import never
+  moves, renames or deletes a source file.
+- **Content hash, manifest and dedupe.** Each file is chunked with the VFS 1 MiB chunk profile
+  (min 256 KiB, mask `0xFFFFF`, max 4 MiB; job 00001137) through the same `jawnql-chunk` CDC
+  chunker; chunk ids are `jawnql-chunk::chunk_id`; the file's plaintext SHA-256 is `content_hash`
+  on the `vfs_node`. The manifest is `vfs_chunk_ref(node, seq, offset, length, chunk_id)` in
+  offset order. Before chunking, a file whose `content_hash` already names a node reuses that
+  node's manifest (file-level dedupe); during the put, an existing chunk id adds only a reference
+  (chunk-level dedupe, reference-counted in `ChunkStore`). Chunks stay encrypted with the
+  per-collection DEK wrapped to authorised devices (`EnvelopeWrap`) and compressed by the
+  Auto/Raw collection policy (>=12.5% threshold; per-collection enablement settled by 00001141).
+- **Namespace placement.** The canonical archive copy is created under
+  `/archive/<location>/<relative path>` (or the existing path view when `archive_file_path`
+  resolved a local path), with parent directories created as `kind=dir` nodes. A path that already
+  exists with the same `content_hash` is an idempotent match (no new revision); a differing hash at
+  the same path follows the conflict policy (explicit `<name> (conflict <machine> <mtime>)` copy,
+  never silent overwrite). Machine-local views still show `/machines/<name>/...`.
+- **Idempotency, resume and checkpoint.** A per-machine import record carries the scanner
+  fingerprint (device uuid, location, root), the last completed relative path (lexicographic
+  resume), the per-file state and a checkpoint every N files/bytes (the Minion job notes carry the
+  progress view, like `archive_transfer_job`). A re-run is a no-op for unchanged files (same path +
+  same `content_hash`: no chunk puts, no node revision); a changed file commits a CAS revision with
+  `parent_revision`; a source that disappeared is not tombstoned while local mirrors stay the
+  source of truth (missing files are reported, tombstoning waits for the phase-3 projection). A
+  crash resumes at the last checkpoint and re-reads at most the interrupted file; cancel is
+  honoured at a file boundary.
+- **Opt-in per archive_dir machine.** A blank `archive_dir` (the default) means the machine is not
+  an archive and is never scanned. Each machine opts in explicitly for its archive root/location
+  set; a leaf's local folders are scanned only when the owner opts that machine in. There is no
+  automatic first-run import, and turning the opt-in off stops the scanner without touching
+  namespace rows or source files.
+- **Local mirrors and rollback.** The existing per-machine folders remain the source of truth
+  (mirrors/caches) until phase-3 projection: import only adds chunks and `vfs_node` rows, so a VFS
+  outage or a disabled opt-in never stops the House. Rollback is turning off the opt-in and
+  ignoring/dropping the namespace rows; source files are untouched and the current direct archive
+  path remains the fallback while VFS is off.
+- **Shun enforcement and keys.** A shunned device (decision 21) loses chunk/envelope access and its
+  import/outbox commits are refused until cleared; an import from a shunned machine's
+  `archive_dir` is refused. Every `vfs_node` carries the House owner/mode and app/collection
+  identity; keys stay per-device wrapped (`EnvelopeWrap`) and per-collection, and the existing
+  private/sealed visibility rules apply to namespace listing and retrieval.
+- **Seam replacements (implementation slice).** `Domain/Archive.pm` transfer jobs
+  (`archive_transfer_job`, `archive_local_transfer_job`, `archive_send_file`) become chunk puts
+  through the hub: each file is chunked and committed as a `vfs_node` + manifest under
+  `/archive/<location>/<relative>` instead of a raw file copy to the archive drive; the archive
+  manifest becomes the namespace listing and resume uses the chunk manifest/checkpoint instead of a
+  byte offset. `Domain/File.pm::archive_file_path` becomes a VFS resolve (map the local path to
+  `/archive/<location>/<relative>`, return the cached/materialized file or a handle that reads the
+  manifest chunks; keep the `-e` fast path and the current manifest lookup as the VFS-off
+  fallback). `Domain/Backup.pm`'s snapshot list reads through the namespace: the local backups dir
+  and archive card `Backups` folder enumeration become a namespace listing
+  (`/machines/<name>/Backups` or `/archive/<location>/Backups`), with sealed snapshot files,
+  retention and mirroring unchanged and a direct-folder fallback while VFS is off. Each seam is
+  feature-gated and switches only after the migration measurement passes.
+- **Measurement plan.** Record on a representative real media/archive tree from the house archive
+  machine: storage saved (logical vs stored bytes, dedupe saved, compression saved, stored/logical
+  ratio; phase-1 baseline 6.062 MiB -> 1.211 MiB, 80.0% saved), scan throughput (files/s and
+  MiB/s for scanning + 1 MiB chunking + hub chunk puts, cold and warm page cache, archive machine
+  and member, plus a real-video spot check), and resume/idempotency (kill at a checkpoint
+  mid-tree: files/bytes re-processed on resume, target 0 duplicate chunk puts and only the
+  interrupted file re-read; second full pass: 0 new chunks, 0 new node revisions), plus namespace
+  node/chunk counts and the VFS-off fallback unchanged. Recorded in `docs/jawnql-scorecard.md`
+  when the implementation lands.
 
 ### SQLite comparison scorecard
 
@@ -2353,6 +2430,13 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   recording floor 12.800 GiB met after evicting 60 cold chunks (0.251 MiB freed, 223 protected left).
   `Domain/Archive.pm`/`Domain/File.pm` unchanged; pinned by `t/jawnql-vfs.t` and the crate tests.
   **Pooled virtual filesystem phase 2 (2026-12-31, job 00001134, Elara).** `engine/crates/jawnql-chunk/src/vfs_pool.rs` adds the pooled policy layer over phase 1: `CapacityProvider`/`rank_capacity_providers`/`plan_placement` pick the hub authority and chunk targets (server/hub first, then `archive_dir` holders and free-space members by free bytes, never a leaf; `archive_providers` ranks the `archive_dir` providers), reusing `assign_role`/`rank_hubs`/`select_hub`/`PlacementPolicy`; `LeafPolicy` (30-day recent window) classifies recent/pinned/`local_only`-outbox kept nodes vs cold evictable paths and drives `LeafCache` cold eviction and the `min(10% storage, 20 GiB)` recording floor; `VfsOutbox` records leaf writes as `local_only`, defers offline/battery/metered/shunned passes (`SyncConditions`, shun refused), and syncs on mains+Wi-Fi through `PooledVfs::put_file_cas`; `CommitOutcome` implements the CAS conflict policy (equal revision writes; stale + equal hash = no-op; stale + different hash = explicit `<name> (conflict <machine> <mtime>)` copy beside the untouched original); `set_node_flags` clears `local_only` after a synced write. `Domain/Archive.pm`/`File.pm` behaviour is unchanged (phase 3). Measured with `examples/vfs_phase2.rs`: placement hub authority `hub` with targets `hub,archive,laptop` and archive provider `archive`; 3 queued outbox files (1.570 MiB) deferred offline and on battery, synced 3 entries into the hub (3 files, 1.500 MiB stored); 1 stale CAS commit produced an explicit conflict copy with the hub original preserved; leaf retention kept 3 (1 recent, 1 pinned, 1 outbox), 1 cold evictable, 78 cold chunks evicted; 128 GiB phone floor 12.800 GiB met after evicting 78 chunks (384.0 KiB freed, 127 protected). Pinned by crate tests and `t/jawnql-vfs.t`.
+  **Pooled virtual filesystem migration design (2026-12-31, job 00001142, Cora).** Design increment
+  only: decision 25 and the "Migration design (2026-12-31, job 00001142)" note in the VFS section
+  settle the scanner input, content-hash/chunk-manifest/dedupe, `/archive/<location>/...` nodes,
+  checkpointed idempotent/resumable opt-in import, shun/keys, mirror/rollback policy, the
+  `Archive.pm`/`File.pm::archive_file_path`/`Backup.pm` seams and the measurement plan;
+  `docs/AGENTS-facts.md` VFS summary and the `docs/jawnql-scorecard.md` plan updated. No code
+  changes; implementation is a later slice.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);

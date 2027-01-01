@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8435 - docs(jawnql): pooled VFS migration design increment (job 00001142)
 - v0.1.8434 - jawnql pooled VFS access-control design (job 00001144)
 - v0.1.8433 - jawnql pooled VFS phase 2: pooled placement, leaf retention/outbox policy, offline sync and CAS conflict policy (job 00001134)
 - v0.1.8432 - A9 accessibility: re-verify live AT-SPI on box and close Manager ARIA gaps (job 00000313 partial)

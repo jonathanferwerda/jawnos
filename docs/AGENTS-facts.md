@@ -17,7 +17,7 @@ plaintext SHA-256, chunk ids are `jawnql-chunk::chunk_id`. The hub owns namespac
 nodes plus an outbox and fetch deeper chunks on demand, evicting cold unpinned chunks to keep a
 phone recording floor (min 10% free, 20 GiB). Conflicts are content-hash CAS with explicit
 `<name> (conflict <machine> <mtime>)` copies, never silent last-write-wins. Existing per-machine
-trees import by content hash with local mirrors kept; FUSE/passthrough projection is phase 3.
+trees import by content hash through the opt-in, checkpointed migration scanner (docs/jawnql.md decision 25, design 2026-12-31 job 00001142) into `/archive/<location>/...` with local mirrors kept as caches until phase 3; `Archive.pm` transfer jobs become hub chunk puts, `File.pm::archive_file_path` a VFS resolve and `Backup.pm` a namespace listing. FUSE/passthrough projection is phase 3.
 Phase-3 prep (job 00001139): Linux FUSE 3 low-level mounter, Windows ProjFS/Cloud Files
 placeholder provider and Android DocumentsProvider pipe streaming share one `VfsClient` seam over
 jawnqld; materialize-on-read + commit-on-write is the fallback (POSIX-sensitive paths stay `/local`
