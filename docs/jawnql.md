@@ -1408,6 +1408,30 @@ the real FUSE session ring loop and live laptop measurement, syncing the `xattrs
 through storage, and the Backup/IDE app paths (photo/video already on VFS).
 **Phase 3 remainder part 3 (2027-01-01, job 00001193).** `engine/crates/jawnql-service/src/vfs.rs` adds the typed transport `VfsClient` wrapper `VfsTransportClient<S>` over the local jawnqld socket/pipe: it owns the authenticated session (session id + token) and the generic transport `Client`, encodes one `VfsRequest` and decodes the `VfsResponse` reply (new `VfsResponse::decode`) over `Opcode::Vfs`, and maps service refusals back to stable `VfsRefusal` codes through `VfsTransportError` (`Transport`/`Refusal`/`Decode`), with typed resolve/readdir/open/read/write/commit/release/mkdir/unlink/rename/get/list/set/removexattr/statfs/link/symlink/readlink methods and `connect(path, client_name)`. `engine/crates/jawnql-storage/src/xattrs.rs` adds the storage-backed synced `xattrs` document `XattrDocument` (node path-id hex -> `user.jawnos.<key>` name -> value bytes, names <=255 bytes, total <=64 KiB) stored as one durable JDoc document through `Store::put_xattrs_document`/`Store::read_xattrs_document`; `VfsService` snapshots it with `xattrs_document`, restores it with `restore_xattrs_document`, syncs/loads it explicitly with `sync_xattrs_to_store`/`load_xattrs_from_store`, and keeps it in step durably on every `SetXattr`/`RemoveXattr` once `attach_xattr_store(store, page)` is attached (`xattrs_page` returns the document page). Service tests: `cargo test -p jawnql-service --lib vfs::` 7 passed (adding the response wire round-trip, typed transport socket round-trip and storage-synced xattrs survive-a-service-restart); storage tests: `cargo test -p jawnql-storage --lib xattrs` 2 passed. Still open on 00001183: the real FUSE session ring loop and live laptop measurement, and the Backup/IDE app paths.
 **Backup and IDE app paths on VFS (2027-01-01, job 00001195).** `engine/crates/jawnql-chunk/src/vfs_client.rs` adds the generic whole-file seam helpers `VfsClient::read_file`/`write_file` (the app-path counterparts of `media_get`/`media_put`: shun/root/visibility checks, materialize-on-read and staged write + CAS commit) and the IDE app path `IDE_APP_ROOT = "/apps/ide"` (`declare_ide_root`, `ide_path`, `ide_put`, `ide_get`, collection `documents`). `Domain/Backup.pm` extends the feature-gated VFS seam with `backup_vfs_client`/`backup_vfs_list_snapshots` (`list` on `/machines/<name>/Backups` and `/archive/backup/Backups`, used by `backup_verify_retained` and the card prune) and mirrors a sealed snapshot through `read_file`/`write_file` (`/machines/<name>/Backups/<name>` -> `/archive/backup/Backups/<name>`) in `backup_mirror_archive`, keeping the staged `File::Copy` fallback while VFS is off or the backend refuses. `Domain/File.pm` adds the IDE text seam `ide_vfs_client`/`ide_file_vfs_read`/`ide_file_vfs_write` (same `$subs::VFS_MIGRATION_ENABLED`/`vfs_migration_enabled` gate and `$subs::VFS_MIGRATION_BACKEND` backend hash, app `ide`, kind `text`), wired into `Manager::ide_file_open` (read) and the `POST /manager/ide/save` action (write) ahead of the confined `O_NOFOLLOW` Perl read/write fallback, which stays unchanged while VFS is off. Tests: `cargo test -p jawnql-chunk --lib vfs_client` 8 passed (adding `ide_and_backup_whole_file_paths_ride_the_seam`), `t/jawnql-vfs-migration-seams.t` covers the Backup list/mirror and IDE read/write seams on, off and refused. Still open on 00001183: the real FUSE session ring loop and live laptop measurement.
+**Phase 3 FUSE session ring loop (2027-01-01, job 00001194).**
+`engine/crates/jawnql-chunk/src/vfs_fuse.rs` gains the real Linux FUSE 3 session ring loop
+behind the default-off `fuse` feature (no Cargo dependency): `FuseSession::handle_request`
+decodes one raw `fuse_in_header` request (INIT negotiates 7.31 with 256 pages / 1 MiB
+`max_write`, `FUSE_ASYNC_READ|FUSE_BIG_WRITES`; LOOKUP/GETATTR/READLINK/SYMLINK/MKDIR/
+UNLINK/RMDIR/RENAME/RENAME2/LINK/OPEN/CREATE/READ/WRITE/RELEASE/FLUSH/FSYNC/ACCESS/OPENDIR/
+READDIR/RELEASEDIR/GETXATTR/LISTXATTR/SETXATTR/REMOVEXATTR/STATFS/INTERRUPT/DESTROY, with
+FORGET/BATCH_FORGET and their batch form as no-reply ops), dispatches the `FuseOp` through
+the `VfsClient` seam and encodes the `fuse_out_header` reply; `FuseInodes` maps kernel
+nodeid ↔ namespace path; a staged write commits through the CAS commit on `RELEASE`;
+`run_loop` serves any request/reply byte stream (`InProcessRing` where `/dev/fuse` is
+absent) and `mount_rootless_session` performs the real rootless mount through setuid
+`fusermount3` (`-o rw,nosuid,nodev,fsname=jawnos-vfs,subtype=jawnos`, `_FUSE_COMMFD` socket
+handover with the `/dev/fuse` fd received over `SCM_RIGHTS`) and unmounts with
+`fusermount3 -u -z`. `vfs.rs` adds `put_repeated_file` (one stored pattern repeated into a
+4 GiB logical manifest) and `examples/vfs_phase3_fuse.rs` prints the in-process ring check
+and the live-mount measurement. `scripts/jawnos-vfsd.pl --check` reports
+`session_ring => implemented`, `--plan` prints the rootless mount command, the `/local`
+bind pass-through and the session plan, and `--session <mount_point> [local_dir]` execs the
+example in the foreground. Live measurement on the laptop (the dev box has no `/dev/fuse`):
+per-op stat 37.8 µs, open+close 36.3 µs, readdir 191.3 µs, xattr set+get 56.1 µs, 4 GiB
+sequential read 15.284 s (268.0 MiB/s), random seek+open+4 KiB read 1,243.1 µs,
+write+commit 929.7 files/s (232.4 MiB/s), 59,828 requests answered with 0 errors (a repeat run under heavier laptop load varied 37.8–54.1 µs per-op stat and 268.0–184.7 MiB/s with the same 0 errors); see the
+scorecard row "VFS phase 3 FUSE session ring (job 00001194)".
 **Migration design (2026-12-31, job 00001142).** Design only; the implementation is a later slice.
 
 - **Scanner input.** The scanner walks (a) every machine whose `remote_machines.archive_dir` is set
@@ -2654,6 +2678,22 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   fallback); `Domain/File.pm` IDE seam (`ide_file_vfs_read`/`ide_file_vfs_write`) wired into
   `Manager::ide_file_open` and `/manager/ide/save` ahead of the confined Perl fallback; chunk vfs
   tests 8 pass and `t/jawnql-vfs-migration-seams.t` covers on/off/refused.
+  **Pooled virtual filesystem phase 3 FUSE session ring (2027-01-01, job 00001194, Worf).**
+  `vfs_fuse.rs` behind the feature-gated `fuse` feature gains the real Linux FUSE 3 session
+  ring loop (`FuseSession::handle_request`/`run_loop`): raw `fuse_in_header` requests
+  (INIT 7.31 and the lookup/getattr/readdir/open/read/write/create/commit-on-release/rename/
+  unlink/mkdir/symlink/readlink/link/xattr/statfs ops, FORGET/BATCH_FORGET no-reply) decode
+  to the `VfsClient` seam and encode `fuse_out_header` replies; `FuseInodes` maps
+  nodeid ↔ path; `mount_rootless_session` mounts through setuid `fusermount3`
+  (`_FUSE_COMMFD` + `SCM_RIGHTS`, unmount `-u -z`); `InProcessRing` runs the same loop
+  without `/dev/fuse`. `vfs.rs` adds `put_repeated_file` (one stored pattern repeated to a
+  4 GiB logical file); `examples/vfs_phase3_fuse.rs` prints the in-process ring and the live
+  laptop measurement (per-op stat 37.8 µs, open+close 36.3 µs, readdir 191.3 µs, xattr
+  set+get 56.1 µs, 4 GiB sequential read 15.284 s = 268.0 MiB/s, random seek+open 1,243.1
+  µs, write+commit 929.7 files/s, 59,828 requests, 0 errors); `scripts/jawnos-vfsd.pl`
+  reports `session_ring => implemented`, the fusermount3 mount command, the `/local` bind
+  pass-through and `--session`; `t/jawnql-vfs.t` pins the ring, the helper and the scorecard
+  rows.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);

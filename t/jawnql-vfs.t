@@ -1,4 +1,4 @@
-# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-service/src/vfs.rs engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/transport.rs engine/crates/jawnql-service/Cargo.toml scripts/jawnos-vfsd.pl engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs engine/crates/jawnql-storage/src/xattrs.rs engine/crates/jawnql-storage/src/lib.rs
+# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-service/src/vfs.rs engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/transport.rs engine/crates/jawnql-service/Cargo.toml scripts/jawnos-vfsd.pl engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs engine/crates/jawnql-chunk/examples/vfs_phase3_fuse.rs engine/crates/jawnql-storage/src/xattrs.rs engine/crates/jawnql-storage/src/lib.rs
 # covers:    the pooled virtual filesystem design (decision 25, job 00001082) and
 #            phase-1 prototype (job 00001132): namespace, vfs_node/vfs_chunk_ref
 #            schema, slice-8 chunk-store reuse, pooled placement and leaf eviction,
@@ -31,6 +31,7 @@ my $example = slurp('engine/crates/jawnql-chunk/examples/vfs_prototype.rs');
 my $example2 = slurp('engine/crates/jawnql-chunk/examples/vfs_phase2.rs');
 my $client_rs = slurp('engine/crates/jawnql-chunk/src/vfs_client.rs');
 my $fuse_rs = slurp('engine/crates/jawnql-chunk/src/vfs_fuse.rs');
+my $fuse_example = slurp('engine/crates/jawnql-chunk/examples/vfs_phase3_fuse.rs');
 my $chunk_cargo = slurp('engine/crates/jawnql-chunk/Cargo.toml');
 my $vfs_service_rs = slurp('engine/crates/jawnql-service/src/vfs.rs');
 my $service_lib_rs = slurp('engine/crates/jawnql-service/src/lib.rs');
@@ -213,7 +214,11 @@ like($vfs_service_rs, qr/fn vfs_request_wire_round_trips_every_op/, 'the wire ro
 like($vfs_service_rs, qr/fn service_enforces_identity_shun_visibility_and_cas/, 'the identity/shun/access/CAS test exists');
 like($vfs_service_rs, qr/fn service_cas_commit_reports_written_noop_and_conflict/, 'the CAS outcome test exists');
 like($vfsd, qr/fuse_feature => 1/, 'jawnos-vfsd reports the dependency-free fuse feature');
-like($vfsd, qr/session_ring => 'pending'/, 'jawnos-vfsd names the pending session ring');
+like($vfsd, qr/session_ring => 'implemented'/, 'jawnos-vfsd reports the implemented session ring');
+like($vfsd, qr/session_loop => 'vfs_fuse::FuseSession::run_loop'/, 'jawnos-vfsd names the FUSE session loop');
+like($vfsd, qr/fusermount3_cmd/, 'jawnos-vfsd builds the rootless fusermount3 mount command');
+like($vfsd, qr/local_passthrough_cmd/, 'jawnos-vfsd plans the /local bind pass-through');
+like($vfsd, qr/--session/, 'jawnos-vfsd has a foreground session command');
 like($vfsd, qr/fusermount3/, 'jawnos-vfsd checks rootless fusermount3');
 like($vfsd, qr/\/dev\/fuse/, 'jawnos-vfsd checks /dev/fuse');
 like($doc, qr/Phase 3 remainder increment \(2026-12-31, job 00001170\)/, 'the phase-3 remainder note is recorded');
@@ -295,5 +300,37 @@ like($client_rs, qr/fn ide_and_backup_whole_file_paths_ride_the_seam/, 'the IDE 
 like($doc, qr/Backup and IDE app paths on VFS \(2027-01-01, job 00001195\)/, 'the Backup/IDE VFS note is recorded');
 like($facts, qr/Backup and IDE app paths \(job 00001195\)/, 'the facts summary carries the Backup/IDE app paths');
 like($scorecard, qr/VFS Backup and IDE app paths \(job 00001195\)/, 'the scorecard records the Backup/IDE app paths');
+
+# --- phase 3 FUSE session ring loop (job 00001194) ---------------------------------------
+like($fuse_rs, qr/pub const FUSE_KERNEL_VERSION: u32 = 7/, 'the FUSE kernel protocol major version is pinned');
+like($fuse_rs, qr/pub const FUSE_KERNEL_MINOR_VERSION: u32 = 31/, 'the FUSE kernel protocol minor version is pinned');
+like($fuse_rs, qr/pub const FUSE_OP_INIT: u32 = 26/, 'the FUSE INIT opcode is pinned');
+like($fuse_rs, qr/pub const FUSE_OP_READDIR: u32 = 28/, 'the FUSE READDIR opcode is pinned');
+like($fuse_rs, qr/pub struct FuseSession/, 'the FUSE session ring is public');
+like($fuse_rs, qr/pub fn run_loop</, 'the session ring loop is public');
+like($fuse_rs, qr/pub fn handle_request\(/, 'one raw request is decoded/dispatched/encoded in one call');
+like($fuse_rs, qr/pub struct FuseInodes/, 'the nodeid table is public');
+like($fuse_rs, qr/pub struct InProcessRing/, 'the in-process ring exists for hosts without /dev/fuse');
+like($fuse_rs, qr/pub fn encode_request\(/, 'raw kernel requests can be seeded');
+like($fuse_rs, qr/pub fn decode_reply\(/, 'raw replies can be decoded');
+like($fuse_rs, qr/pub fn mount_rootless_session\(/, 'the live rootless mount is public');
+like($fuse_rs, qr/pub struct MountedFuseSession/, 'the mounted session type is public');
+like($fuse_rs, qr/_FUSE_COMMFD/, 'the fusermount3 fd handover uses _FUSE_COMMFD');
+like($fuse_rs, qr/SCM_RIGHTS/, 'the /dev/fuse fd is received over SCM_RIGHTS');
+like($fuse_rs, qr/fn fuse_session_ring_loop_serves_kernel_requests_in_process/, 'the in-process ring test exists');
+like($fuse_rs, qr/fn repeated_file_helper_repeats_pattern_manifest_and_reads_back/, 'the repeated-file helper test exists');
+like($vfs_rs, qr/pub fn put_repeated_file\(/, 'the repeated-file helper is public');
+like($fuse_example, qr/vfs_phase3_fuse/, 'the phase-3 FUSE example is named');
+like($fuse_example, qr/--mount/, 'the example takes a live mount point');
+like($fuse_example, qr/seq_4gib_read/, 'the example prints the 4 GiB sequential read measurement');
+like($fuse_example, qr/random_seek_open/, 'the example prints the random seek/open measurement');
+like($fuse_example, qr/write_commit/, 'the example prints the write/commit measurement');
+like($doc, qr/Phase 3 FUSE session ring loop \(2027-01-01, job 00001194\)/, 'the phase-3 FUSE session ring note is recorded');
+like($facts, qr/Phase 3 FUSE session ring \(job 00001194\)/, 'the facts summary carries the FUSE session ring');
+like($scorecard, qr/VFS phase 3 FUSE session ring \(job 00001194\)/, 'the scorecard records the FUSE session ring measurement');
+like($scorecard, qr/268\.0 MiB\/s/, 'the scorecard records the measured 4 GiB sequential read rate');
+like($scorecard, qr/per-op stat 37\.8/, 'the scorecard records the measured per-op cost');
+like($scorecard, qr/59,828 requests/, 'the scorecard records the measured session request count');
+like($doc, qr/session_ring => implemented/, 'the doc records the implemented session ring');
 
 done_testing;

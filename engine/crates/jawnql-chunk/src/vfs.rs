@@ -811,6 +811,94 @@ impl PooledVfs {
         })
     }
 
+    /// Ingest a file whose logical bytes repeat one stored pattern `reps`
+    /// times (synthetic large-file helper for the phase-3 FUSE measurement):
+    /// the pattern is chunked and stored once, then its manifest chunk rows
+    /// are repeated `reps` times with advancing offsets, so a 4 GiB logical
+    /// file costs one pattern's bytes and manifest memory. Callers that
+    /// release the node should not rely on the chunk refcount (one store
+    /// reference backs every repetition).
+    pub fn put_repeated_file(
+        &mut self,
+        path: &str,
+        pattern: &[u8],
+        reps: u32,
+        attrs: &NodeAttrs,
+    ) -> Result<PutOutcome, VfsError> {
+        let canonical = canonical_path(path)?;
+        if canonical == "/" {
+            return Err(VfsError::IsDirectory(canonical));
+        }
+        if pattern.is_empty() || reps == 0 {
+            return Err(VfsError::InvalidPath(
+                "repeated-file pattern is empty or reps is zero".to_string(),
+            ));
+        }
+        self.ensure_parent_dirs(&canonical, attrs)?;
+        let parent_path = parent_of(&canonical);
+        let parent_id = *self
+            .paths
+            .get(&parent_path)
+            .ok_or_else(|| VfsError::NotFound(parent_path.clone()))?;
+        let name = name_of(&canonical);
+        let id = path_id(&canonical);
+        let before_chunks = self.store.stored_chunks();
+        let manifest = self
+            .store
+            .store_blob_with(&self.chunker, pattern, self.compression)
+            .map_err(VfsError::Chunk)?;
+        let after_chunks = self.store.stored_chunks();
+        let chunks_added = after_chunks.saturating_sub(before_chunks);
+        let bounds = self.chunker.bounds(pattern);
+        if bounds.len() != manifest.chunks.len() {
+            return Err(VfsError::Chunk(ChunkError::CorruptChunk(
+                "chunker bounds/manifest length mismatch".to_string(),
+            )));
+        }
+        let pattern_len = pattern.len() as u64;
+        let total_len = pattern_len * reps as u64;
+        let mut refs = Vec::with_capacity(bounds.len() * reps as usize);
+        let mut seq = 0u32;
+        for rep in 0..reps {
+            let base = rep as u64 * pattern_len;
+            for (chunk_ref, (start, end)) in manifest.chunks.iter().zip(bounds.iter()) {
+                refs.push(VfsChunkRef {
+                    node: id,
+                    seq,
+                    offset: base + *start as u64,
+                    length: (end - start) as u64,
+                    chunk_id: chunk_ref.id,
+                });
+                seq += 1;
+            }
+        }
+        let revision = self.next_revision();
+        let node = VfsNode {
+            path_id: id,
+            parent: Some(parent_id),
+            name,
+            kind: VfsNodeKind::File,
+            mode: attrs.mode,
+            owner: attrs.owner.clone(),
+            mtime_ms: attrs.mtime_ms,
+            size: total_len,
+            content_hash: Some(content_hash(pattern)),
+            revision,
+            tombstone: false,
+            local_only: attrs.local_only,
+            pinned_until: attrs.pinned_until,
+        };
+        self.nodes.insert(id, node.clone());
+        self.paths.insert(canonical, id);
+        self.chunk_refs.insert(id, refs.clone());
+        Ok(PutOutcome {
+            node,
+            chunk_refs: refs,
+            chunks_added,
+            chunks_deduped: 0,
+        })
+    }
+
     /// Reassemble a file from its manifest over the chunk store.
     pub fn read_file(&self, path: &str) -> Result<Vec<u8>, VfsError> {
         let node = self.node(path)?;
