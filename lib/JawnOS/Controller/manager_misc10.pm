@@ -287,6 +287,11 @@ sub action_31008 {
 	if ($file_type eq 'office' || $file_type eq 'pdf') {
 		return $c->render(json => { status => 'read_only' }, status => 403);
 	}
+	# Store the file through the feature-gated VFS seam when it is on; the
+	# O_NOFOLLOW Perl write below stays the fallback (job 00001195).
+	if (&subs::ide_file_vfs_write($file, $content)) {
+		return $c->render(json => { status => 'success' });
+	}
 	# A lexical check does not stop a symlink inside the root from taking the
 	# write out of it. O_NOFOLLOW makes the kernel refuse that path.
 	my $opened = sysopen(my $save_fh, $file, Fcntl::O_WRONLY() | Fcntl::O_CREAT() | Fcntl::O_TRUNC() | Fcntl::O_NOFOLLOW(), 0644);

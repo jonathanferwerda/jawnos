@@ -2317,4 +2317,43 @@ sub archive_plan {
 	return { jobs => \@jobs, refused => \@refused };
 }
 
+# ---- the IDE's VFS seam (job 00001195) -------------------------------------
+#
+# Off by default. Set $subs::VFS_MIGRATION_ENABLED (or the misc setting
+# vfs_migration_enabled) and install a phase-3 VfsClient backend hash in
+# $subs::VFS_MIGRATION_BACKEND with read_file/write_file coderefs and the
+# IDE's text read/save ride the VFS seam; while off, or when the backend
+# misses or fails, the IDE falls back to its confined local Perl read/write.
+
+sub ide_vfs_client {
+	my $vfs_on = $subs::VFS_MIGRATION_ENABLED;
+	$vfs_on = eval { &subs::setting_grabber({ app => 'misc', setting => 'vfs_migration_enabled' }) } || 0 unless defined $vfs_on;
+	my $vfs_client = ref($subs::VFS_MIGRATION_BACKEND) eq 'HASH' ? $subs::VFS_MIGRATION_BACKEND : undef;
+	return ($vfs_on && $vfs_client ? 1 : 0, $vfs_client);
+}
+
+# The IDE's text read through the seam: returns the file text, or undef when
+# the seam is off, has no read_file backend, or the backend refuses/fails, so
+# the caller keeps its confined local read fallback.
+sub ide_file_vfs_read($file) {
+	return undef unless defined $file && length $file;
+	my ($vfs_on, $vfs_client) = &ide_vfs_client();
+	return undef unless $vfs_on && $vfs_client && ref($vfs_client->{'read_file'}) eq 'CODE';
+	my $content = eval { $vfs_client->{'read_file'}->({ path => $file, app => 'ide', kind => 'text' }) };
+	return undef if $@ || !defined $content || ref $content;
+	return $content;
+}
+
+# The IDE's text save through the seam: returns 1 when the backend stored the
+# file; 0 when the seam is off/failed so the caller keeps its O_NOFOLLOW
+# local Perl write fallback.
+sub ide_file_vfs_write($file, $content) {
+	return 0 unless defined $file && length $file;
+	my ($vfs_on, $vfs_client) = &ide_vfs_client();
+	return 0 unless $vfs_on && $vfs_client && ref($vfs_client->{'write_file'}) eq 'CODE';
+	$content = '' unless defined $content;
+	my $wrote = eval { $vfs_client->{'write_file'}->({ path => $file, app => 'ide', kind => 'text', content => $content }) };
+	return (!$@ && $wrote) ? 1 : 0;
+}
+
 1;

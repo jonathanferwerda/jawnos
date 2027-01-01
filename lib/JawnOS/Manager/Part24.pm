@@ -636,11 +636,15 @@ sub ide_file_open($file,$source) {
 		return ('','',$file);
 	}
 	my $content = '';
+	# Read through the feature-gated VFS seam when it is on; the confined local
+	# read below stays the fallback (job 00001195).
+	$content = &subs::ide_file_vfs_read($file);
 	# A request path or a stored open-tab key is data, not a command. Read it in
 	# Perl, and only inside this house's home (or the phone's shared store).
-	if (&subs::path_is_under($file, &subs::home('~'), '/sdcard') && -f $file) {
+	if (!defined $content && &subs::path_is_under($file, &subs::home('~'), '/sdcard') && -f $file) {
 		$content = eval { read_file($file) } // '';
 	}
+	$content = '' unless defined $content;
 	my @file_name = split '/', $file;
 	my $status = '';
 	if ($source eq 'open') {

@@ -509,6 +509,33 @@ sub backup_storage_summary {
 	return $summary;
 }
 
+# VFS seam for the Backup snapshot paths (list seam job 00001149; mirror
+# read/write seam job 00001195): feature-gated off by default. With
+# $subs::VFS_MIGRATION_ENABLED (or the misc setting vfs_migration_enabled) and
+# a phase-3 VfsClient backend hash in $subs::VFS_MIGRATION_BACKEND carrying
+# list/read_file/write_file coderefs, snapshots list from the namespace and a
+# card mirror reads/writes through the seam; the direct folder glob and
+# File::Copy stay the fallback while VFS is off or the backend fails.
+sub backup_vfs_client {
+	my $vfs_on = $subs::VFS_MIGRATION_ENABLED;
+	$vfs_on = eval { &subs::setting_grabber({ app => 'misc', setting => 'vfs_migration_enabled' }) } || 0 unless defined $vfs_on;
+	my $vfs_client = ref($subs::VFS_MIGRATION_BACKEND) eq 'HASH' ? $subs::VFS_MIGRATION_BACKEND : undef;
+	return ($vfs_on && $vfs_client ? 1 : 0, $vfs_client);
+}
+
+# List snapshots in one namespace through the seam: returns an arrayref of
+# existing paths, or undef when the seam is off or answered nothing so the
+# caller falls back to the direct folder glob.
+sub backup_vfs_list_snapshots($namespace) {
+	my ($vfs_on, $vfs_client) = &backup_vfs_client();
+	return undef unless $vfs_on && $vfs_client && ref($vfs_client->{'list'}) eq 'CODE';
+	my $listed = eval { $vfs_client->{'list'}->({ namespace_path => $namespace, kind => 'backup' }) };
+	return undef unless ref $listed eq 'ARRAY';
+	my @paths = map { ref $_ eq 'HASH' && defined $_->{'path'} && length $_->{'path'} ? $_->{'path'} : () } @$listed;
+	@paths = grep { -f $_ } @paths;
+	return @paths ? \@paths : undef;
+}
+
 # Copy one sealed archive to the card. Returns 1 when the sealed bytes are in
 # place; a missing card or a zero quota is a quiet skip, never a failed backup.
 sub backup_mirror_archive($path) {
@@ -524,6 +551,18 @@ sub backup_mirror_archive($path) {
 	return 0 unless defined $name && $name =~ /^jawnos(?:_\d+)?\.enc\z/;
 	my $dest = $dir . '/' . $name;
 	return 1 if -e $dest && -s $dest == -s $path;
+	# Mirror through the VFS seam when it is on: the sealed snapshot is read
+	# from the local snapshots namespace and written to the card namespace; the
+	# staged File::Copy below stays the fallback (job 00001195).
+	my ($vfs_on, $vfs_client) = &backup_vfs_client();
+	if ($vfs_on && $vfs_client && ref($vfs_client->{'read_file'}) eq 'CODE' && ref($vfs_client->{'write_file'}) eq 'CODE') {
+		my $machine = &subs::machine_name() || 'this';
+		my $bytes = eval { $vfs_client->{'read_file'}->({ namespace_path => '/machines/' . $machine . '/Backups/' . $name, path => $path, kind => 'backup' }) };
+		if (!$@ && defined $bytes && !ref $bytes) {
+			my $wrote = eval { $vfs_client->{'write_file'}->({ namespace_path => '/archive/backup/Backups/' . $name, path => $dest, kind => 'backup', content => $bytes }) };
+			return 1 if !$@ && $wrote;
+		}
+	}
 	my $staged = $dest . '.new.' . $$;
 	File::Copy::copy($path, $staged) or do { unlink $staged if -e $staged; return 0; };
 	chmod 0600, $staged;
@@ -564,8 +603,9 @@ sub backup_archive_prune {
 		if defined $owner && length $owner && length $mine && $owner ne $mine;
 	my $quota = &backup_quota_percent();
 	return { enabled => 0, reason => 'backup quota is off', quota => $quota } if $quota <= 0;
+	my $card_list = &backup_vfs_list_snapshots('/archive/backup/Backups');
 	my @backups = sort { &backup_file_stamp($b) <=> &backup_file_stamp($a) }
-		grep { -f $_ } glob($dir . '/jawnos_*.enc');
+		grep { -f $_ } (defined $card_list ? @$card_list : glob($dir . '/jawnos_*.enc'));
 	my $tiers = &backup_retention_settings();
 	my $plan = &backup_retention_keep(\@backups, $tiers);
 	my %keep = map { $_ => 1 } @{ $plan->{'keep'} || [] };
@@ -723,22 +763,11 @@ sub backup_verify_file($path, $secret) {
 # decrypting every monthly archive on a phone.
 sub backup_verify_retained {
 	my $secret = eval { &subs::suds_grabber() } || '';
-	# VFS list seam (job 00001149): feature-gated off by default; the
-	# direct-folder glob below is the fallback while VFS is off. Only the
-	# listing changes; sealed verification, retention and mirroring stay.
-	my $vfs_on = $subs::VFS_MIGRATION_ENABLED;
-	$vfs_on = eval { &subs::setting_grabber({ app => 'misc', setting => 'vfs_migration_enabled' }) } || 0 unless defined $vfs_on;
-	my $vfs_client = ref($subs::VFS_MIGRATION_BACKEND) eq 'HASH' ? $subs::VFS_MIGRATION_BACKEND : undef;
-	my $vfs_list = sub {
-		my ($namespace) = @_;
-		return undef unless $vfs_on && $vfs_client && ref($vfs_client->{'list'}) eq 'CODE';
-		my $listed = eval { $vfs_client->{'list'}->({ namespace_path => $namespace, kind => 'backup' }) };
-		return undef unless ref $listed eq 'ARRAY';
-		my @paths = map { ref $_ eq 'HASH' && defined $_->{'path'} && length $_->{'path'} ? $_->{'path'} : () } @$listed;
-		@paths = grep { -f $_ } @paths;
-		return @paths ? \@paths : undef;
-	};
-	my $local_list = $vfs_list->('/machines/' . (&subs::machine_name() || 'this') . '/Backups');
+	# VFS list seam (job 00001149, mirror seam job 00001195): feature-gated off
+	# by default; the direct-folder glob below is the fallback while VFS is off.
+	# Snapshots list from the namespace and the card mirror reads/writes through
+	# the seam; sealed verification and retention stay.
+	my $local_list = &backup_vfs_list_snapshots('/machines/' . (&subs::machine_name() || 'this') . '/Backups');
 	my @local = sort { &backup_file_stamp($b) <=> &backup_file_stamp($a) }
 		grep { -f $_ } (defined $local_list ? @$local_list : glob(&subs::backups_dir() . '/jawnos_*.enc'));
 	my @pick;
@@ -751,7 +780,7 @@ sub backup_verify_retained {
 		undef $card if defined $owner && length $owner && length $mine && $owner ne $mine;
 	}
 	if ($card) {
-		my $card_list = $vfs_list->('/archive/backup/Backups');
+		my $card_list = &backup_vfs_list_snapshots('/archive/backup/Backups');
 		my @copies = sort { &backup_file_stamp($b) <=> &backup_file_stamp($a) }
 			grep { -f $_ } (defined $card_list ? @$card_list : glob($card . '/jawnos_*.enc'));
 		push @pick, $copies[0] if scalar @copies;

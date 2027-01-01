@@ -284,4 +284,16 @@ like($doc, qr/XattrDocument/, 'the doc names the synced xattrs document');
 like($facts, qr/Phase 3 remainder part 3 \(job 00001193\)/, 'the facts summary carries the phase-3 remainder part 3');
 like($scorecard, qr/VFS phase 3 remainder part 3 \(job 00001193\)/, 'the scorecard records the phase-3 remainder part 3');
 
+# --- Backup and IDE app paths on VFS (job 00001195) ------------------------
+like($client_rs, qr/pub fn read_file\(/, 'whole-file read is on the VFS seam');
+like($client_rs, qr/pub fn write_file\(/, 'whole-file write is on the VFS seam');
+like($client_rs, qr/pub const IDE_APP_ROOT: &str = "\/apps\/ide"/, 'the IDE app path root is declared');
+like($client_rs, qr/pub fn declare_ide_root\(/, 'the IDE root is declared under /apps/ide');
+like($client_rs, qr/pub fn ide_put\(/, 'the IDE app path writes through the seam');
+like($client_rs, qr/pub fn ide_get\(/, 'the IDE app path reads through the seam');
+like($client_rs, qr/fn ide_and_backup_whole_file_paths_ride_the_seam/, 'the IDE and Backup whole-file seam test exists');
+like($doc, qr/Backup and IDE app paths on VFS \(2027-01-01, job 00001195\)/, 'the Backup/IDE VFS note is recorded');
+like($facts, qr/Backup and IDE app paths \(job 00001195\)/, 'the facts summary carries the Backup/IDE app paths');
+like($scorecard, qr/VFS Backup and IDE app paths \(job 00001195\)/, 'the scorecard records the Backup/IDE app paths');
+
 done_testing;

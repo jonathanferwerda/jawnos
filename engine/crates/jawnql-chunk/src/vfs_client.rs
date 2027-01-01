@@ -69,6 +69,13 @@ pub const MEDIA_OWNER_APP: &str = "photos";
 /// Collection holding photo/video chunks (per-collection DEK/keyed ids).
 pub const MEDIA_COLLECTION: &str = "media";
 
+/// IDE app root: the text-file app path wired in phase 3 (job 00001195).
+pub const IDE_APP_ROOT: &str = "/apps/ide";
+/// Owner app of the IDE root.
+pub const IDE_OWNER_APP: &str = "ide";
+/// Collection holding IDE text-file chunks.
+pub const IDE_COLLECTION: &str = "documents";
+
 /// Xattr prefix that maps to the synced `xattrs` document.
 pub const XATTR_PREFIX: &str = "user.jawnos.";
 /// Longest permitted xattr name in bytes.
@@ -1216,6 +1223,62 @@ impl VfsClient {
         let path = Self::media_path(relative)?;
         self.materialize_read(&path)
     }
+
+    /// Whole-file read through the seam: the generic counterpart of
+    /// `media_get` for app paths that read a file as bytes (the IDE's text
+    /// read and the Backup snapshot stream). Runs the shun, root and
+    /// visibility checks, then materializes the committed bytes.
+    pub fn read_file(&self, path: &str) -> Result<Vec<u8>, VfsClientError> {
+        self.materialize_read(path)
+    }
+
+    /// Whole-file write through the seam: the generic counterpart of
+    /// `media_put` for app paths that write a whole file (the IDE save and
+    /// the Backup archive mirror). Opens/creates the node, stages the bytes
+    /// and commits with the CAS conflict policy.
+    pub fn write_file(
+        &mut self,
+        path: &str,
+        data: &[u8],
+        now_ms: i64,
+    ) -> Result<CommitOutcome, VfsClientError> {
+        let handle = self.open_write(path, true)?;
+        self.write(handle, 0, data)?;
+        self.commit(handle, now_ms)
+    }
+
+    /// Declare the IDE text-file root (`/apps/ide`, collection `documents`).
+    pub fn declare_ide_root(&mut self) -> Result<VfsRoot, VfsClientError> {
+        self.declare_root(IDE_APP_ROOT, IDE_OWNER_APP, IDE_COLLECTION, Visibility::Private)
+    }
+
+    /// The canonical IDE path for a relative text-file name.
+    pub fn ide_path(relative: &str) -> Result<String, VfsClientError> {
+        let trimmed = relative.trim_start_matches('/');
+        if trimmed.is_empty() {
+            return Err(VfsClientError::InvalidPath("empty ide name".to_string()));
+        }
+        canonical(&format!("{}/{}", IDE_APP_ROOT, trimmed))
+    }
+
+    /// Wire the IDE app path: write a whole text file through the seam under
+    /// `/apps/ide` (staged write + CAS commit).
+    pub fn ide_put(
+        &mut self,
+        relative: &str,
+        data: &[u8],
+        now_ms: i64,
+    ) -> Result<CommitOutcome, VfsClientError> {
+        let path = Self::ide_path(relative)?;
+        self.write_file(&path, data, now_ms)
+    }
+
+    /// Wire the IDE app path: read a whole text file through the seam under
+    /// `/apps/ide`.
+    pub fn ide_get(&self, relative: &str) -> Result<Vec<u8>, VfsClientError> {
+        let path = Self::ide_path(relative)?;
+        self.read_file(&path)
+    }
 }
 
 #[cfg(test)]
@@ -1595,6 +1658,63 @@ mod tests {
         assert_eq!(
             VfsClient::media_path("2026/a.jpg").unwrap(),
             "/apps/photos/2026/a.jpg"
+        );
+    }
+
+    #[test]
+    fn ide_and_backup_whole_file_paths_ride_the_seam() {
+        fn identity(app: &str) -> VfsIdentity {
+            VfsIdentity {
+                device: "laptop".to_string(),
+                owner: "alice".to_string(),
+                app: app.to_string(),
+                guest: false,
+                shunned: false,
+            }
+        }
+        // The IDE app path: whole-file read/write under /apps/ide.
+        let mut ide = VfsClient::new(PooledVfs::new()).with_identity(identity("ide"));
+        let root = ide.declare_ide_root().unwrap();
+        assert_eq!(root.path, IDE_APP_ROOT);
+        assert_eq!(root.owner_app, "ide");
+        assert_eq!(root.collection, "documents");
+        assert_eq!(root.visibility, Visibility::Private);
+
+        match ide.ide_put("project/notes.txt", b"hello ide", 1_000).unwrap() {
+            CommitOutcome::Written(outcome) => {
+                assert_eq!(outcome.node.kind, VfsNodeKind::File);
+                assert_eq!(outcome.node.size, 9);
+                assert_eq!(outcome.node.owner, "alice");
+            }
+            other => panic!("expected written, got {:?}", other),
+        }
+        assert_eq!(ide.ide_get("project/notes.txt").unwrap(), b"hello ide");
+        // Overwrite through the same path keeps one node and bumps revision.
+        ide.ide_put("project/notes.txt", b"hello again", 2_000).unwrap();
+        assert_eq!(ide.ide_get("project/notes.txt").unwrap(), b"hello again");
+        assert_eq!(ide.readdir("/apps/ide/project").unwrap().len(), 1);
+        assert!(matches!(VfsClient::ide_path(""), Err(VfsClientError::InvalidPath(_))));
+        assert!(matches!(
+            VfsClient::ide_path("../secret"),
+            Err(VfsClientError::InvalidPath(_))
+        ));
+
+        // Another app cannot read the private IDE root.
+        let other = VfsClient::new(PooledVfs::new()).with_identity(identity("backup"));
+        assert!(other.read_file("/apps/ide/project/notes.txt").is_err());
+
+        // Backup mirror path: whole-file read/write across the two namespaces
+        // (local snapshots -> archive card) through the same helpers.
+        let mut backup = VfsClient::new(PooledVfs::new()).with_identity(identity("backup"));
+        backup
+            .declare_root("/archive/backup/Backups", "backup", "backup", Visibility::Private)
+            .unwrap();
+        backup
+            .write_file("/archive/backup/Backups/jawnos_1000.enc", b"sealed-bytes", 3_000)
+            .unwrap();
+        assert_eq!(
+            backup.read_file("/archive/backup/Backups/jawnos_1000.enc").unwrap(),
+            b"sealed-bytes"
         );
     }
 }
