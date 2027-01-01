@@ -17,7 +17,7 @@
 		<label class="design_field" for="design_pack"><%= &subs::ui('Pack') %></label>
 		<select id="design_pack" class="design_pack" hint="Design pack">
 			<option value=""<%== ( $document->{'pack'} || '' ) eq '' ? ' selected' : '' %>><%= &subs::ui('Generic') %></option>
-			<% foreach my $p (qw/house board network pattern vehicle/) { %>
+			<% foreach my $p (qw/house board network sewing vehicle/) { %>
 				<option value="<%= $p %>"<%== ( $document->{'pack'} || '' ) eq $p ? ' selected' : '' %>><%= &subs::format_name($p) %></option>
 			<% } %>
 		</select>

@@ -136,6 +136,9 @@ thermal + beam + DC/AC rules; a network is graph + flow.
 - **Design app page**: `templates/design.html.ep`, `public/js/manager/design.js` + lazy
   `public/js/manager/design/NN_*.js` parts (2D sketch, 3D, graph, table, library, analysis,
   consultant); routes under `/manager/design/...`; controller actions in a new controller.
+  The Pack select offers the declared pack ids (`house`, `board`, `network`, `sewing`,
+  `vehicle`), each loading `public/js/manager/design/packs/<id>.js`; Generic is the empty
+  choice, and the design help topic names the same ids.
 - **Geometry / analysis numerics**: start in browser JS where it is cheap and testable;
   Tier-1 simulation and heavy CSG/export move into a new Rust crate `engine/crates/jawn-geom`
   beside the existing engines when the first ODE analysis lands (`scripts/build_engine.pl

@@ -34,6 +34,15 @@ like($template, qr/id="design_name"/, 'the header carries the design name');
 like($template, qr/id="design_units"/, 'the header carries the unit dropdown');
 like($template, qr/\@\{ \$units \|\| \[ 'mm', 'cm', 'in' \] \}/, 'the unit dropdown offers mm, cm and in');
 like($template, qr/id="design_pack"/, 'the header carries the pack selector');
+# The pack selector offers the declared pack ids (the sewing pack's id is
+# 'sewing', not 'pattern') and every option value has its packs/<id>.js part.
+my ($pack_list) = $template =~ /foreach my \$p \(qw\/([^\/]+)\/\)/;
+my @pack_ids = split /\s+/, ($pack_list // '');
+is_deeply(\@pack_ids, [qw(house board network sewing vehicle)], 'the pack selector offers the declared pack ids');
+unlike($template, qr/\bpattern\b/, 'the pack selector does not offer an unregistered pattern pack id');
+for my $id (@pack_ids) {
+	ok(-f "$root/public/js/manager/design/packs/$id.js", "the pack option $id has its JS part packs/$id.js");
+}
 like($template, qr/hint="Save this design"/, 'the Save button says what it saves');
 like($template, qr/id="design_new"[^>]*hint="Start a new design"/, 'the New button starts a new design');
 like($template, qr/id="design_open_drawing"[^>]*hint="Open as drawing"/, 'the Open as drawing button names the handoff back to Marker');
