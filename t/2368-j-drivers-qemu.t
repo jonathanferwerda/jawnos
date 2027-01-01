@@ -1,4 +1,4 @@
-# tests-for: kernel/crates/j-core/src/drivers.rs kernel/crates/j-core/src/lib.rs kernel/crates/j-core/Cargo.toml kernel/crates/j-drivers/src/lib.rs scripts/j_kernel.pl docs/j-kernel.md
+# tests-for: kernel/crates/j-core/src/drivers.rs kernel/crates/j-core/src/driver_service.rs kernel/crates/j-core/src/ring3.rs kernel/crates/j-core/src/lib.rs kernel/crates/j-core/Cargo.toml kernel/crates/j-drivers/src/lib.rs scripts/j_kernel.pl docs/j-kernel.md
 # covers:    J slice 3 remainder: the kernel HAL hookup (j-core/src/drivers.rs)
 #            over the boot PCI scan - register enumerated devices, bind two
 #            driver services to two legacy virtio-blk disks, check per-service
@@ -36,6 +36,18 @@ like($drivers, qr/J: drivers done ok/, 'the boot proof prints its ok marker');
 like($drivers, qr/J: drivers FAIL/, 'and a bounded failure marker');
 my $lib = read_file("$root/kernel/crates/j-core/src/lib.rs");
 like($lib, qr/^pub mod drivers;$/m, 'j-core exports the drivers module');
+like($lib, qr/^pub mod driver_service;$/m, 'j-core exports the ring-3 driver service module');
+my $ds = read_file("$root/kernel/crates/j-core/src/driver_service.rs");
+like($ds, qr/pub fn sys_bind\(/, 'the ring-3 bind syscall exists');
+like($ds, qr/pub fn sys_check\(/, 'the ring-3 MMIO/DMA check syscall exists');
+like($ds, qr/pub fn sys_irq\(/, 'the ring-3 IRQ line syscall exists');
+like($ds, qr/pub const CAP_DRIVER_GRANT: u32 = 0x0002_0000;/, 'the DRIVER_GRANT capability gates the driver syscalls');
+like($ds, qr/E_NO_CAPABILITY/, 'a caller without the capability is refused');
+like($ds, qr/journal|fn check_services/, 'the kernel checks the user-written results');
+my $ring3 = read_file("$root/kernel/crates/j-core/src/ring3.rs");
+like($ring3, qr/pub const SYS_DRIVER_BIND: u64 = 7;/, 'ring3 dispatches syscall 7 (driver bind)');
+like($ring3, qr/pub const SYS_DRIVER_CHECK: u64 = 8;/, 'ring3 dispatches syscall 8 (driver check)');
+like($ring3, qr/pub const SYS_DRIVER_IRQ: u64 = 9;/, 'ring3 dispatches syscall 9 (driver irq)');
 like($lib, qr/drivers::boot_if_present\(\);/, 'the boot path runs the HAL proof');
 my $core_manifest = read_file("$root/kernel/crates/j-core/Cargo.toml");
 like($core_manifest, qr/^j-drivers = \{ path = "\.\.\/j-drivers" \}$/m, 'j-core depends on j-drivers');
@@ -101,6 +113,7 @@ SKIP: {
 	like($out, qr/^J: drivers irq owner=1 line=\d+$/m, 'the IRQ line routes only to service 1');
 	like($out, qr/^J: drivers unbind revoke=ok$/m, 'unbind revokes every grant');
 	like($out, qr/^J: drivers done ok$/m, 'the drivers proof finished ok');
+	like($out, qr/^J: drivers ring3 ok$/m, 'the ring-3 driver services bound the devices and passed isolation/IRQ/DMA checks');
 	unlike($out, qr/^J: drivers FAIL/m, 'no drivers proof step failed');
 	like($out, qr/^j_kernel: drivers HAL proof ok$/m, 'the runner reports success');
 }

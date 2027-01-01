@@ -206,7 +206,7 @@ sub boot_qemu {
 			last if $buffer =~ /J: virtio-blk done ok/ || $buffer =~ /J: virtio-blk FAIL/;
 		}
 		elsif (($mode // 'smoke') eq 'drivers') {
-			last if $buffer =~ /J: drivers done ok/ || $buffer =~ /J: drivers FAIL/;
+			last if $buffer =~ /J: drivers ring3 ok/ || $buffer =~ /J: drivers FAIL/;
 		}
 		elsif (($mode // 'smoke') eq 'handoff') {
 			last if $buffer =~ /^J: ready$/m;
@@ -352,7 +352,7 @@ my $output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode, \@extra);
 print $output;
 print "\n" if length($output) && $output !~ /\n\z/;
 if ($mode eq 'drivers') {
-	my $ok = ($output =~ /^J: drivers done ok$/m && $output !~ /^J: drivers FAIL/m) ? 1 : 0;
+	my $ok = ($output =~ /^J: drivers done ok$/m && $output =~ /^J: drivers ring3 ok$/m && $output !~ /^J: drivers FAIL/m) ? 1 : 0;
 	if ($ok) {
 		print "j_kernel: drivers HAL proof ok\n";
 		exit 0;

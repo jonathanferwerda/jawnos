@@ -56,6 +56,12 @@ pub const SYS_RECV: u64 = 3;
 /// Syscall number: `j_sched_set_priority` (`rdi` target thread, `rsi` JPN,
 /// `r10` caller capability bits). Returns the accepted JPN.
 pub const SYS_SCHED_SET_PRIORITY: u64 = 6;
+/// Driver service: bind a HAL manifest for the caller's device.
+pub const SYS_DRIVER_BIND: u64 = 7;
+/// Driver service: check an MMIO (0) or DMA (1) window against the caller's grant.
+pub const SYS_DRIVER_CHECK: u64 = 8;
+/// Driver service: the IRQ line granted to the caller.
+pub const SYS_DRIVER_IRQ: u64 = 9;
 
 /// Negative syscall results (returned in RAX as a two's-complement u64).
 pub const E_INVALID_CAPABILITY: i64 = -2;
@@ -803,6 +809,27 @@ pub fn syscall_dispatch(frame: *mut u64) -> *mut u64 {
 		}
 		SYS_SCHED_SET_PRIORITY => {
 			let ret = sys_sched_set_priority(a0, a1, a3);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_DRIVER_BIND => {
+			let ret = crate::driver_service::sys_bind(pid as usize, a0, a1);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_DRIVER_CHECK => {
+			let ret = crate::driver_service::sys_check(pid as usize, a0, a1, a2, a3);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_DRIVER_IRQ => {
+			let ret = crate::driver_service::sys_irq(pid as usize, a0);
 			unsafe {
 				frame_set(frame, 14, ret as u64);
 			}

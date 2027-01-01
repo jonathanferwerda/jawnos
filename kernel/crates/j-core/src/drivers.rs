@@ -21,7 +21,7 @@
 use core::fmt::Write;
 use crate::serial;
 use j_drivers::{DeviceClass, DeviceId, DeviceInfo, DriverManifest, Hal, HalError, VIRTIO_VENDOR};
-use j_pci::{Bar, Device, PortIo};
+use j_pci::{Device, PortIo};
 use j_hal::x86;
 
 const CONFIG_DWORDS: usize = 64;
@@ -102,10 +102,20 @@ fn describe(error: HalError) -> &'static str {
 	}
 }
 
-/// Run the HAL driver-service proof when two virtio block devices are present;
-/// print nothing when they are not (a plain or storage-image boot is
-/// unchanged).
-pub fn boot_if_present() {
+/// What a boot PCI scan found and registered in the HAL.
+#[derive(Clone, Copy)]
+pub struct Scan {
+	/// The first two virtio block devices found.
+	pub blocks: [DeviceId; 2],
+	/// How many virtio block devices were found (0..=2).
+	pub block_count: usize,
+	/// How many PCI devices were registered in the HAL.
+	pub found: usize,
+}
+
+/// Scan PCI, read each device's 256-byte config image, classify virtio
+/// devices and register every valid device in `hal`.
+pub fn scan_into(hal: &mut Hal) -> Scan {
 	let mut io = X86PciIo;
 	let mut raw: [Option<Device>; j_drivers::MAX_DEVICES] = [None; j_drivers::MAX_DEVICES];
 	let mut raw_count = 0usize;
@@ -115,12 +125,8 @@ pub fn boot_if_present() {
 			raw_count += 1;
 		}
 	});
-	if raw_count == 0 {
-		return;
-	}
-	let mut hal = Hal::new();
 	let mut found = 0usize;
-	let mut block_ids: [DeviceId; 2] = [DeviceId::new(0, 0, 0); 2];
+	let mut blocks: [DeviceId; 2] = [DeviceId::new(0, 0, 0); 2];
 	let mut block_count = 0usize;
 	for slot in raw.iter().flatten() {
 		let device = *slot;
@@ -142,7 +148,7 @@ pub fn boot_if_present() {
 		};
 		if let Some(virtio) = info.virtio.as_ref() {
 			if virtio.class == DeviceClass::Block && block_count < 2 {
-				block_ids[block_count] = info.id;
+				blocks[block_count] = info.id;
 				block_count += 1;
 			}
 		}
@@ -150,14 +156,38 @@ pub fn boot_if_present() {
 			found += 1;
 		}
 	}
-	if block_count < 2 {
-		if found > 0 {
-			let _ = writeln!(serial::Console, "J: drivers FAIL block_devices={} of {}", block_count, found);
-		}
+	Scan { blocks, block_count, found }
+}
+
+/// Run the HAL driver-service proof when two virtio block devices are present;
+/// print nothing when they are not (a plain or storage-image boot is
+/// unchanged). After the kernel-side proof, two ring-3 driver services bind
+/// the same two devices through the driver syscalls (`driver_service.rs`).
+pub fn boot_if_present() {
+	let mut hal = Hal::new();
+	let scan = scan_into(&mut hal);
+	if scan.found == 0 {
 		return;
 	}
-	if let Err(why) = run_check(&mut hal, found, block_ids) {
+	if scan.block_count < 2 {
+		let _ = writeln!(
+			serial::Console,
+			"J: drivers FAIL block_devices={} of {}",
+			scan.block_count, scan.found
+		);
+		return;
+	}
+	if let Err(why) = run_check(&mut hal, scan.found, scan.blocks) {
 		let _ = writeln!(serial::Console, "J: drivers FAIL {}", why);
+		return;
+	}
+	match crate::driver_service::selftest() {
+		Ok(()) => {
+			let _ = writeln!(serial::Console, "J: drivers ring3 ok");
+		}
+		Err(why) => {
+			let _ = writeln!(serial::Console, "J: drivers FAIL ring3 {}", why);
+		}
 	}
 }
 

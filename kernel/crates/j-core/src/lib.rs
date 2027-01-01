@@ -25,6 +25,7 @@
 
 pub mod arch;
 pub mod cpu;
+pub mod driver_service;
 pub mod drivers;
 pub mod elf;
 pub mod frame;
