@@ -230,7 +230,12 @@ pub fn virtio_info(config: &[u8], bars: &[Bar; 6]) -> Result<VirtioInfo, HalErro
 	let device_type = j_virtio_pci::virtio_device_type(device_id).ok_or(HalError::InvalidDevice)?;
 	let has_caps = config[6] & 0x10 != 0 && config[0x34] != 0;
 	if has_caps {
-		return parse_virtio_config(config, bars);
+		// A modern capability list must parse and carry the common/notify/
+		// device windows; a legacy-only transitional device that merely has a
+		// (non-virtio) capability list falls back to its legacy device id.
+		if let Ok(info) = parse_virtio_config(config, bars) {
+			return Ok(info);
+		}
 	}
 	Ok(VirtioInfo {
 		device_type,

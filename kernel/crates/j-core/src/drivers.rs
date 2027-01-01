@@ -151,6 +151,9 @@ pub fn boot_if_present() {
 		}
 	}
 	if block_count < 2 {
+		if found > 0 {
+			let _ = writeln!(serial::Console, "J: drivers FAIL block_devices={} of {}", block_count, found);
+		}
 		return;
 	}
 	if let Err(why) = run_check(&mut hal, found, block_ids) {
