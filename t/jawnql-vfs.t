@@ -84,4 +84,15 @@ like($scorecard, qr/^## Pooled VFS phase-1 measurement \(decision 25, job 000011
 like($scorecard, qr/4\.852 MiB \(80\.0% saved; stored\/logical 0\.200\)/, 'the scorecard records the saved bytes');
 like($scorecard, qr/12\.800 GiB = min\(10%, 20 GiB\)/, 'the scorecard records the phone-space guarantee');
 
+like($doc, qr/\*\*Phase 3 preparation design \(2026-12-31, job 00001139\)\.\*\*/, 'the phase 3 preparation design increment is recorded');
+like($doc, qr/FUSE 3 low-level/, 'the Linux FUSE 3 projection is chosen');
+like($doc, qr/Windows ProjFS\/Cloud Files provider/, 'the Windows ProjFS packaging seam is named');
+like($doc, qr/Android: a `DocumentsProvider`/, 'the Android DocumentsProvider seam is named');
+like($doc, qr/materialize-on-read \+ commit-on-write stays the universal fallback/, 'materialize-on-read is the fallback');
+like($doc, qr/user\.jawnos\.<key>/, 'the namespaced xattr shape is settled');
+like($doc, qr/vfs_hardlink\(group_id, path_id\)/, 'the hardlink follow-up shape is reserved');
+like($doc, qr/one small `VfsClient` seam/, 'the minimal projection seam is named');
+like($facts, qr/Phase-3 prep \(job 00001139\)/, 'the facts summary carries the phase 3 prep');
+like($scorecard, qr/VFS phase 3 projection cost estimate \(design, job 00001139\)/, 'the scorecard records the projection cost estimate');
+
 done_testing;

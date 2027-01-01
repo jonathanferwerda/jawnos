@@ -1188,10 +1188,10 @@ chunks, freeing 0.251 MiB, left 223 protected chunks and 3.124 MiB cached, and m
 Envelope/encryption overhead and FUSE read-through (phase 3) are out of this measurement; the
 chunk-size sweep is job 00001137.
 
-**Open questions left for phase-1 measurement.** FUSE vs materialize-on-read cost on the phone and
-laptop; chunk size sweep (256 KiB/1 MiB/4 MiB) on real video (resolved below: 1 MiB target);
-whether xattr/hardlink needs a shape before phase 3; per-collection compression enablement after
-measuring real media; Windows ProjFS/Android DocumentsProvider packaging.
+**Open questions left for phase-1 measurement.** Chunk size sweep resolved below (1 MiB target);
+per-collection compression enablement waits on measuring real media. FUSE vs materialize-on-read
+cost on phone and laptop, the xattr/hardlink shape and Windows ProjFS/Android DocumentsProvider
+packaging are settled in the Phase 3 preparation design below.
 
 **Chunk-size sweep (decision 25 open question resolved, job 00001137, 2026-12-31).**
 `engine/crates/jawnql-chunk/examples/chunk_size_sweep.rs` runs the content-defined chunker at the
@@ -1218,6 +1218,50 @@ than the default. The crate's `default_profile` stays the small-chunk unit-test 
 chunker uses the 1 MiB profile. Media-shaped data is used rather than private house media; a
 real-video spot-check remains a phase-3 acceptance item. Pinned by
 `engine/crates/jawnql-chunk/tests/chunk_size_sweep.rs` and `t/jawnql-chunk-size-sweep.t`.
+
+**Phase 3 preparation design (2026-12-31, job 00001139).**
+
+- **Projection choice and cost estimate.** Per device class:
+
+  | device class | primary projection | per-op estimate | 4 GiB video sequential read | random seek / open | write path | fallback |
+  |---|---|---|---|---|---|---|
+  | laptop (Linux) | FUSE 3 low-level `jawnos-vfsd` mount | 20–40 µs per callback (stat/readdir/read); ~4,096 read callbacks for 4 GiB at 1 MiB chunks ≈ 0.1–0.2 s FUSE CPU overhead | cache hit: chunk read + memcpy at disk speed; cold: hub fetch + prefetch next 4 chunks | 1–2 chunk fetches (1–2 MiB) + hub RTT | stage chunks, commit `vfs_node` revision + CAS on close (`flush`/`release`) | materialize-on-read + commit-on-write with an exclusive lease |
+  | Windows | ProjFS (Cloud Files API) placeholder provider | ~50–100 µs per placeholder callback; hydration callbacks read chunk ranges | placeholder hydrates in 1 MiB ranges; cached chunks local | same 1–2 chunk range fetch | hydrate + stage, commit on close | materialize + commit with lease |
+  | phone (Android) | DocumentsProvider + pipe-backed `ParcelFileDescriptor` (SAF); FUSE needs root and is not packageable | SAF/document callback ~1–2 ms metadata; streamed range read is network/pipe-bound | streamed range reads, no 4 GiB copy; pinned/recent chunks local; recording floor enforced before capture | chunk fetch + RTT (offline: clear error for cold chunks) | createDocument/openDocument("w") stages chunks, commits on close | materialize-on-read only for share/small files (never 4 GiB video) |
+
+  Recommendation: phase 3 ships the Linux FUSE 3 low-level mounter first (laptop/desktop), the
+  Windows ProjFS/Cloud Files provider second, and on the phone uses DocumentsProvider streaming
+  rather than a mount; materialize-on-read + commit-on-write stays the universal fallback for
+  apps that need a real local file (SQLite, build/index tools, backup walkers) — those paths stay
+  `/local` by default and only materialize with an exclusive lease when explicitly pooled. A FUSE
+  mount is never required for correctness; a tool that cannot run over it falls back without
+  changing the namespace or conflict rules.
+
+- **xattr and hardlink shape (consistent with POSIX fidelity).** Xattrs are opt-in and namespaced:
+  only `user.jawnos.<key>` maps to a synced optional `xattrs` document on `vfs_node` (canonical
+  JDoc/JSON object of name→value, names ≤255 bytes, total ≤64 KiB, row HLC/LWW like the rest of
+  node metadata; set/remove is a metadata-only CAS/LWW change, no chunk storage). `security.*`,
+  `trusted.*`, `system.*`, `user.*` outside the prefix and oversized values return
+  `ENOTSUP`/`EOPNOTSUPP`; local-only paths keep the host filesystem's own xattrs. Hardlinks stay
+  refused in phase 3 (`EXDEV`/`ENOTSUP`, one `vfs_node` = one path); the reserved follow-up shape
+  is a `vfs_hardlink(group_id, path_id)` alias table whose group owns one content manifest and
+  reference-counted chunks (no schema change now; symlinks remain the existing `kind=symlink`
+  node with the in-namespace target).
+
+- **Packaging and the minimal seam.** Every projection speaks one small `VfsClient` seam over the
+  local jawnqld socket/pipe: resolve(path/handle)→`vfs_node` (path_id, size, mtime, mode, kind),
+  readdir(parent), open(read/write/create)→handle, read(handle, offset, len) with 1 MiB chunk
+  range fetch + next-4 prefetch, write(handle, offset, bytes) staging, commit(handle) (chunks +
+  `vfs_node` revision CAS), rename/unlink/mkdir, getxattr/listxattr/setxattr/removexattr, statfs;
+  it reuses the phase-2 placement/eviction and the slice-8 chunk store. Linux: `fuse3` userland +
+  `/dev/fuse` (rootless via `fusermount3`), one `jawnos-vfsd` binary/mount helper installed with
+  the JawnOS packages and started per desktop session at a mountpoint (e.g. `~/JawnOS`), with
+  `/local` bind-passthrough; Windows: a ProjFS provider (Cloud Files API) DLL/service shipped by
+  `installer/windows`, talking to the named-pipe jawnqld, placeholder metadata from `vfs_node` and
+  hydration callbacks streaming chunk ranges; Android: a `DocumentsProvider` in `~/jawnos-app`
+  (`MANAGE_DOCUMENTS`, `DocumentsContract` ids = `path_id`), JNI to the in-app jawnql client, and
+  `openDocument` returning a pipe-backed `ParcelFileDescriptor` that range-reads chunks (write
+  mode stages + commits on close); no root FUSE.
 
 ### SQLite comparison scorecard
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8430 - jawnql pooled VFS phase 3 prep design: projection cost estimates, xattr/hardlink shape, packaging seams (job 00001139)
 - v0.1.8429 - Design sewing pack (slice 13): measurements, garment blocks, piece editor, seams and rules
 - v0.1.8428 - jawnql slice 8b: PowerLog typed power_bucket writer through JawnOS::DB (SQLite fallback kept)
 - v0.1.8427 - jawnql pooled VFS phase 1 chunk-size sweep measurement (job 00001137)
