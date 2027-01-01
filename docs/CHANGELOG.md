@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8492 - jawnql round-2 sampled benchmark re-run on post-fix trunk (job 00001185, docs 00001197)
 - v0.1.8491 - domain: guard the uninitialized-value warnings in the Device.pm neighbour scan (job 00001186)
 - v0.1.8490 - docs: record the eight multi-user tenancy and identity decisions (job 00000155)
 - v0.1.8489 - QA and landing schedules in America/Toronto house time (04:00-06:00 Eastern)
