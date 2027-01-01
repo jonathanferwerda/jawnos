@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- jawnql slice 11: bound reopen time — lazy in-memory retrieval index load (job 00001133) DurableHandler::open no longer rebuilds the in-memory RetrievalStore from the durable retrieval_index collection; the first retrieval search/import/remove/index access loads it once (ensure_retrieval_loaded; retrieval_loaded exposes state), so open/status and non-retrieval work skip the 65k-document tokenization. Measured on the 65,505-row / 30.9 MB corpus with the release retrieval_import_bench: import 4,629 ms (14,150 rows/s), 4,640 packed pages, database 38.0 MB; reopen (open only) 148.7 ms with 4,640 page-cache misses (was 2.31-2.65 s), loaded_after_open=false; first use (index build) 2,933.7 ms once with 0 extra page misses. Added crate test durable_reopen_defers_retrieval_load_until_first_use, updated the bench example to report open vs first-use, t/jawnql-service.t pins, docs/jawnql-service.md + docs/jawnql-scorecard.md. Verification: cargo test -p jawnql-service green; tests_for --staged --run 5 files / 706 assertions PASS; docs_gate pass. Jawn-Job: 00001133
 - v0.1.8423 - Design PCB outputs and enclosure (slice 11): Gerber/drill round-trip, fab profile, STL/3MF, packet
 - v0.1.8422 - jawnql slice 5 docs/tests: SQL FTS5 surface, fixture count and corpus statuses (job 00001112)
 - jawnql slice 5 gap: SQL FTS5 bm25/snippet/highlight over joins and native optimize (job 00001112)

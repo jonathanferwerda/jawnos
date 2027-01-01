@@ -931,6 +931,18 @@ database (+135 KB WAL). Tests: `retrieval_wire` import round-trip/refusal tests,
 `t/jawnql-retrieval-import.t` (socket fake server speaks op 2) and
 `t/jawnql-service.t` pins.
 
+**Slice 11 lazy retrieval index load (2026-12-31, job 00001133).**
+`DurableHandler::open` no longer rebuilds the in-memory `RetrievalStore` from
+`retrieval_index`; the first retrieval search/import/remove/index access loads it
+once (`ensure_retrieval_loaded`), so open/status and non-retrieval work skip the
+65k-document tokenization. Measured on the 65,505-row / 30.9 MB corpus (release
+`retrieval_import_bench`): reopen (open only) 148.7 ms with 4,640 page-cache
+misses (was 2.31–2.65 s), `loaded_after_open=false`; first use 2,933.7 ms once
+with 0 extra page misses; import 3.1–4.6 s into 4,640 pages / 38.0 MB. Tests:
+`durable_reopen_defers_retrieval_load_until_first_use`, the existing
+import/change-feed/reopen/delete/search tests, `t/jawnql-service.t` pins;
+`docs/jawnql-service.md` and `docs/jawnql-scorecard.md` carry the measurement.
+
 **Slice 11 native retrieval latency fix (2026-12-31, job 00001101).**
 `RetrievalIndex::search` now filters `index`/`action_kind` in the candidate pass
 (`DocMeta`/`RetrievalQuery`), scores matching docs with a precomputed BM25 pass
