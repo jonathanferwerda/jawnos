@@ -25,6 +25,7 @@
 
 pub mod arch;
 pub mod cpu;
+pub mod drivers;
 pub mod elf;
 pub mod frame;
 pub mod handoff_boot;
@@ -81,6 +82,7 @@ pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 	selftest::run_all();
 	storage::boot_if_present();
 	virtio_blk::boot_if_present();
+	drivers::boot_if_present();
 	let _ = writeln!(serial::Console, "J: ready");
 	idle_forever()
 }

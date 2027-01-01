@@ -22,6 +22,7 @@ name = "j-core"
 version = "0.1.0"
 dependencies = [
  "j-block",
+ "j-drivers",
  "j-fs",
  "j-hal",
  "j-handoff",
@@ -29,6 +30,7 @@ dependencies = [
  "j-reload",
  "j-state",
  "j-virtio-blk",
+ "j-virtio-pci",
 ]
 
 [[package]]

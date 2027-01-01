@@ -18,3 +18,5 @@ j-fs = { path = "../j-fs" }
 j-state = { path = "../j-state" }
 j-pci = { path = "../j-pci" }
 j-virtio-blk = { path = "../j-virtio-blk" }
+j-drivers = { path = "../j-drivers" }
+j-virtio-pci = { path = "../j-virtio-pci" }

@@ -35,6 +35,9 @@ like($lib, qr/pub fn check_mmio_access\(/, 'MMIO access is checked against the s
 like($lib, qr/pub fn check_dma_access\(/, 'DMA access is checked against the service grant');
 like($lib, qr/pub fn irq_owner\(/, 'IRQ routing names only the granting service');
 like($lib, qr/pub fn parse_virtio_config\(/, 'virtio PCI config parsing is exported');
+like($lib, qr/pub fn virtio_info\(/, 'legacy and modern virtio config classification is exported');
+like($lib, qr/pub fn device_irq\(/, 'the HAL exposes a device IRQ identity');
+like($lib, qr/pub fn bar_window_of\(/, 'and its BAR windows');
 like($lib, qr/pub const MAX_DMA_WINDOW: u64 = 1 << 30;/, 'DMA windows are bounded');
 like($lib, qr/pub const MAX_PHYS_ADDR: u64 = 1 << 52;/, 'physical windows are bounded');
 like($lib, qr/revoke_service\(manifest\.service\)/, 'a refused bind rolls back every grant');
@@ -66,7 +69,7 @@ SKIP: {
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p j-drivers 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-drivers passes') or diag($out);
-	like($out, qr/test result: ok\. 6 passed; 0 failed/, 'the j-drivers tests ran');
+	like($out, qr/test result: ok\. 7 passed; 0 failed/, 'the j-drivers tests ran');
 	like($out, qr/driver_service_cannot_touch_another_devices_mmio/, 'cross-device MMIO isolation is covered');
 	like($out, qr/undeclared_bar_class_and_rollback_refusals/, 'and undeclared-resource rollback refusal');
 }

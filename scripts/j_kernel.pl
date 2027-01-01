@@ -10,6 +10,8 @@
 #   --handoff FILE [--expect ready|refused|aborted]  H2 warm handoff: boot J
 #               with a staged slot image on fw_cfg (opt/j/update) and require
 #               kernel B's warm ready, a refusal, or the watchdog abort.
+#   --drivers   slice-3 HAL proof: two legacy virtio-blk-pci disks registered
+#               in the j-drivers HAL and wait for "J: drivers done ok"
 #   --build     build only
 # Exit 0 when the requested boot contract holds.
 use strict;
@@ -33,7 +35,7 @@ my $handoff_file = '';
 
 sub usage {
 	my ($code) = @_;
-	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--handoff FILE [--expect ready|refused|aborted]] [--timeout SECONDS]\n";
+	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--handoff FILE [--expect ready|refused|aborted]] [--drivers] [--timeout SECONDS]\n";
 	exit $code;
 }
 
@@ -203,6 +205,9 @@ sub boot_qemu {
 		elsif (($mode // 'smoke') eq 'blkimage') {
 			last if $buffer =~ /J: virtio-blk done ok/ || $buffer =~ /J: virtio-blk FAIL/;
 		}
+		elsif (($mode // 'smoke') eq 'drivers') {
+			last if $buffer =~ /J: drivers done ok/ || $buffer =~ /J: drivers FAIL/;
+		}
 		elsif (($mode // 'smoke') eq 'handoff') {
 			last if $buffer =~ /^J: ready$/m;
 		}
@@ -235,6 +240,7 @@ while (my $arg = shift @ARGV) {
 	elsif ($arg eq '--selftest') { $mode = 'selftest'; }
 	elsif ($arg eq '--seed-image') { $mode = 'seedimage'; }
 	elsif ($arg eq '--blk-image') { $mode = 'blkimage'; }
+	elsif ($arg eq '--drivers') { $mode = 'drivers'; }
 	elsif ($arg eq '--handoff') {
 		$mode = 'handoff';
 		$handoff_file = shift @ARGV;
@@ -326,9 +332,34 @@ if ($mode eq 'blkimage') {
 		'-device', 'virtio-blk-pci,drive=jstate,disable-modern=on';
 }
 
+if ($mode eq 'drivers') {
+	$image_dir = tempdir(CLEANUP => 1);
+	my $state = build_state_image(64, 'seed boot record');
+	my $other = "\0" x (8 * 512);
+	for my $pair ([ 'state.img', $state ], [ 'other.img', $other ]) {
+		open my $fh, '>:raw', "$image_dir/$pair->[0]" or die "j_kernel: write $pair->[0]: $!\n";
+		print $fh $pair->[1];
+		close $fh;
+	}
+	push @extra,
+		'-drive', "file=$image_dir/state.img,format=raw,if=none,id=jstate",
+		'-device', 'virtio-blk-pci,drive=jstate,disable-modern=on',
+		'-drive', "file=$image_dir/other.img,format=raw,if=none,id=jother",
+		'-device', 'virtio-blk-pci,drive=jother,disable-modern=on';
+}
+
 my $output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode, \@extra);
 print $output;
 print "\n" if length($output) && $output !~ /\n\z/;
+if ($mode eq 'drivers') {
+	my $ok = ($output =~ /^J: drivers done ok$/m && $output !~ /^J: drivers FAIL/m) ? 1 : 0;
+	if ($ok) {
+		print "j_kernel: drivers HAL proof ok\n";
+		exit 0;
+	}
+	print STDERR "j_kernel: drivers HAL proof failed\n";
+	exit 1;
+}
 if ($mode eq 'blkimage') {
 	my $ok = ($output =~ /^J: virtio-blk done ok$/m && $output !~ /^J: virtio-blk FAIL/m) ? 1 : 0;
 	if ($ok) {

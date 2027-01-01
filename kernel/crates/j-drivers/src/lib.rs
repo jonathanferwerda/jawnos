@@ -140,8 +140,9 @@ pub struct VirtioInfo {
 	pub isr: Option<VirtioWindow>,
 	/// Device-specific configuration capability.
 	pub device: Option<VirtioWindow>,
-	/// Every parsed capability (raw, bounded by `j-virtio-pci`).
-	pub caps: CapList,
+	/// Every parsed capability (raw, bounded by `j-virtio-pci`) for a modern
+	/// device; `None` for a legacy-only device with no capability list.
+	pub caps: Option<CapList>,
 }
 
 fn window(cap: VirtioCap) -> VirtioWindow {
@@ -210,7 +211,35 @@ pub fn parse_virtio_config(config: &[u8], bars: &[Bar; 6]) -> Result<VirtioInfo,
 		notify,
 		isr,
 		device,
-		caps,
+		caps: Some(caps),
+	})
+}
+
+/// Classify a virtio PCI device from its config image: modern devices with a
+/// capability list go through [`parse_virtio_config`]; a legacy-only device
+/// (vendor 0x1af4 and a legacy device id, no capability list) is accepted
+/// with its device type and class and no capability windows.
+pub fn virtio_info(config: &[u8], bars: &[Bar; 6]) -> Result<VirtioInfo, HalError> {
+	if config.len() < j_virtio_pci::CONFIG_SIZE {
+		return Err(HalError::InvalidDevice);
+	}
+	if config[0] != 0xF4 || config[1] != 0x1A {
+		return Err(HalError::InvalidDevice);
+	}
+	let device_id = u16::from_le_bytes([config[2], config[3]]);
+	let device_type = j_virtio_pci::virtio_device_type(device_id).ok_or(HalError::InvalidDevice)?;
+	let has_caps = config[6] & 0x10 != 0 && config[0x34] != 0;
+	if has_caps {
+		return parse_virtio_config(config, bars);
+	}
+	Ok(VirtioInfo {
+		device_type,
+		class: class_for_virtio_type(device_type),
+		common: None,
+		notify: None,
+		isr: None,
+		device: None,
+		caps: None,
 	})
 }
 
@@ -460,6 +489,21 @@ impl Hal {
 		self.find(id).and_then(|slot| self.devices[slot].as_ref()).and_then(|record| record.owner)
 	}
 
+	/// The device's IRQ line identity, when the device is registered.
+	pub fn device_irq(&self, id: DeviceId) -> Option<u16> {
+		self.find(id).and_then(|slot| self.devices[slot].as_ref()).map(|record| record.info.irq_line)
+	}
+
+	/// One decoded BAR window `(base, len)` of a registered device.
+	pub fn bar_window_of(&self, id: DeviceId, index: usize) -> Option<(u64, u64)> {
+		if index >= 6 {
+			return None;
+		}
+		self.find(id)
+			.and_then(|slot| self.devices[slot].as_ref())
+			.and_then(|record| bar_window(&record.info.bars[index]))
+	}
+
 	/// Unbind the service that owns `id`, revoking every grant it holds.
 	pub fn unbind(&mut self, id: DeviceId, service: u32) -> Result<(), HalError> {
 		let index = self.find(id).ok_or(HalError::NoSuchDevice)?;
@@ -634,6 +678,24 @@ mod tests {
 		assert_eq!(class_for_virtio_type(18), DeviceClass::Input);
 		assert_eq!(class_for_virtio_type(3), DeviceClass::Console);
 		assert_eq!(class_for_virtio_type(99), DeviceClass::Other(99));
+	}
+
+	#[test]
+	fn legacy_virtio_config_is_classified_without_caps() {
+		let mut config = [0u8; 256];
+		config[0] = 0xF4;
+		config[1] = 0x1A;
+		config[2] = 0x01; // legacy virtio-blk id 0x1001
+		config[3] = 0x10;
+		let bars = bars_for_mmio([(0xC000, 0x20), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]);
+		let info = virtio_info(&config, &bars).unwrap();
+		assert_eq!(info.device_type, 2);
+		assert_eq!(info.class, DeviceClass::Block);
+		assert!(info.caps.is_none());
+		// A non-virtio vendor is refused.
+		let mut bad = config;
+		bad[0] = 0x00;
+		assert_eq!(virtio_info(&bad, &bars).err(), Some(HalError::InvalidDevice));
 	}
 
 	#[test]
