@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8521 - guide: offer Reconcile when a bank page is in a browser custom tab
 - v0.1.8520 - jawnql-bench: sqlite_master schema map reads the full source sqlite_master
 - v0.1.8519 - Team feedback 00000005: reserve t/NNNN in team assignments + pin the defined-&subs:: AUTOLOAD pitfall
 - v0.1.8518 - v0.1.xxxx - J parallel slice 5a: display mode table and damage-region helpers (j-display)

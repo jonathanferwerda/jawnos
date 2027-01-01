@@ -1212,8 +1212,9 @@ sub bank_reconcile_result {
 		$l->{'movement'} = $l->{'counterpart'} ? 'transfer'
 			: ($transfer_like && !$fee_remainder) ? 'transfer'
 			: ($amount < 0 ? 'expense' : 'income');
-		$l->{'app_default'} = $l->{'counterpart'} ? $l->{'counterpart'}->{'account'}
-			: ($transfer_like && !$fee_remainder && length $transfer_app ? $transfer_app : $account);
+		$l->{'app_default'} = ($l->{'counterpart'} || ($transfer_like && !$fee_remainder)) && length $transfer_app
+			? $transfer_app
+			: ($l->{'counterpart'} ? $l->{'counterpart'}->{'account'} : $account);
 	}
 	# a merchant the house has paid before supplies a default app; the line is
 	# still shown with Record/Ignore so the person confirms it
@@ -1659,8 +1660,12 @@ sub accessibility_ledger_check {
 			}
 		}
 	}
-	my $use_libro = ($package =~ /^ca\.libro(?:\.|$)/i) ? 1 : 0;
-	my $use_koho = ($package =~ /^ca\.koho(?:\.|$)/i) ? 1 : 0;
+	my $account_arg = $arg->{'account'} || '';
+	my $account_key = lc($account_arg);
+	my $use_libro = ($package =~ /^ca\.libro(?:\.|$)/i ? 1 : 0)
+		|| ($account_key eq lc('libro_chequing') ? 1 : 0);
+	my $use_koho = ($package =~ /^ca\.koho(?:\.|$)/i ? 1 : 0)
+		|| ($account_key eq lc('koho') ? 1 : 0);
 	my $cfg = &subs::accessibility_for(&subs::signatorial_designer());
 	my ($entry) = grep { ref $_ eq 'HASH' && ($_->{'package'} || '') eq $package } @{ $cfg->{'apps'} || [] };
 	$entry ||= { package => $package, label => ($use_libro ? 'Libro' : ($use_koho ? 'Koho' : $package)), mode => 'ledger' };
@@ -2902,6 +2907,27 @@ sub thejawn_context_for {
 		return undef;
 	};
 	my $entry = $match_entry->($ctx_package, $ctx_label, $ctx_app);
+	# A bank app may show its activity in a browser custom tab (Libro opens
+	# Chrome Custom Tabs for its web banking). When the active package is a
+	# browser, match a tracked ledger app whose label or account appears in the
+	# page, and keep the active package so the reconcile check reads this screen.
+	if (!$entry && length $ctx_package && $ctx_package =~ /(?:chrome|browser|firefox)/i) {
+		my $page = lc join ' ', $ctx_url, $ctx_title, $ctx_text;
+		if (length $page) {
+			foreach my $cand ( @apps ) {
+				next unless lc($cand->{'mode'} || 'ledger') eq 'ledger';
+				next unless length($cand->{'account'} || '');
+				my $label = lc($cand->{'label'} || '');
+				my $slug = lc(&subs::unformat_name($cand->{'label'} || ''));
+				next unless length $slug || length $label;
+				my $hit = ($slug && $page =~ /(?<![a-z0-9])\Q$slug\E(?![a-z0-9])/)
+					|| ($label && $page =~ /(?<![a-z0-9])\Q$label\E(?![a-z0-9])/);
+				next unless $hit;
+				$entry = { %{$cand}, package => $ctx_package };
+				last;
+			}
+		}
+	}
 	# With no package or label in hand, the newest accessibility snapshot can
 	# name the app. Best effort and short: a context tap must stay instant.
 	if (!$entry && !length($ctx_package) && !length($ctx_label) && @apps

@@ -110,6 +110,7 @@ my $with_counterpart = Manager::bank_reconcile_result('libro_chequing',
 my ($cp) = @{$with_counterpart->{'lines'}};
 is($cp->{'movement'}, 'transfer', 'an opposite leg on another account makes the line a transfer');
 is($cp->{'counterpart'}->{'account'}, 'koho', 'and names the account it came from');
+is($cp->{'app_default'}, 'e-transfer', 'a transfer whose other leg is in the ledger keeps the transfer label, not the other account');
 
 my $typed = Manager::bank_reconcile_result('libro_chequing',
 	[ line(timestamp => $t, amount => -50, description => 'SAVINGS MOVE', type => 'Transfer') ],
