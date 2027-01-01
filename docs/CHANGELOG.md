@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8386 - jawnjs: retire the old 5000-object peak assertion now arguments arrays are lazy (job 00001049)
+- jawn-web: lazy arguments arrays and cached DOM helpers remove the transient 2M-object heap peak
 - v0.1.8385 - jawnql slice 11: record native retrieval latency/memory scorecard row (job 00001096)
 - v0.1.8384 - jawnql slice 5 remainder: FTS scan latency and scorecard search budget (job 00001095) - engine/crates/jawnql-fts: a one-token phrase returns term_docs directly; phrase_in_doc binary-searches the doc range; add_document keeps each term's postings sorted for out-of-order adds; FtsScanIndex::scan walks the sorted matched docids with a rowid binary search and honours its limit (matching_docs via parse_query, no BM25 scoring). - engine/crates/jawnql-exec: Plan::Search execution shares search_matched_rows (rowid binary search); Plan::Limit over Search (or Project over Search) pushes limit+offset into the scan so only the needed rows are materialised. - scripts/jawnql_scorecard.pl: kind=fts queries are excluded from the generic query_latency ratio gate (FTS latency is measured on the scorecard search row until a parity budget lands). - Measured debug-build p50 on copies of the live databases (rows/hashes unchanged): memory_index chunk_fts 0.34 -> 0.02 ms, code_index chunk_fts 74.1 -> 1.77 ms, house appointments_fts 28.7 -> 3.21 ms. - Tests: fts out-of-order postings/phrase test, exec limit/offset over Search case, t/jawnql-scorecard.t source pin, t/jawnql-exec.t and t/jawnql-fts.t pins; docs/jawnql.md and docs/jawnql-scorecard.md updated. Jawn-Job: 00001095
 - v0.1.8383 - Design 5a: quantities, parameters and the analysis kernel

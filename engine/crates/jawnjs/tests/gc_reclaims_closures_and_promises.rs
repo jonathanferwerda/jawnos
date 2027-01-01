@@ -24,7 +24,9 @@ fn unreachable_closures_handlers_and_timers_are_reclaimed() {
     let (peak, _) = live_after(
         "for (var i = 0; i < 2000; i++) { (function () { var x = i; return function () { return x; }; })(); }",
     );
-    assert!(peak > 5000, "peak {peak}");
+    // Job 00001049: per-call arguments Arrays are no longer allocated, so the
+    // peak is the 2000 outer + 2000 inner closure objects (no arguments arrays).
+    assert!(peak > 2000, "peak {peak}");
     live_after(
         "for (var i = 0; i < 2000; i++) { var el = {}; el.onclick = function () { return i; }; }",
     );
