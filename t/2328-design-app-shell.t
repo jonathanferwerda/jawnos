@@ -80,6 +80,9 @@ like($routes, qr/\[44890, 'get', '\/manager\/design', 'action_44890'\]/, 'the pa
 like($routes, qr/\[44891, 'get', '\/manager\/design\/document', 'action_44891'\]/, 'the document route is registered');
 like($routes, qr/\[44892, 'post', '\/manager\/design\/save', 'action_44892'\]/, 'the save route is registered');
 like($routes, qr/\[44893, 'get', '\/manager\/design\/packs', 'action_44893'\]/, 'the packs route is registered');
+like($routes, qr/\[44894, 'post', '\/manager\/design\/kernel', 'action_44894'\]/, 'the analysis kernel dispatcher route is registered');
+like($controller, qr/\bsub\s+action_44894\b/, 'the controller defines the kernel dispatcher');
+like($controller, qr/op => registry \| params \|/, 'the kernel dispatcher documents its ops');
 like($routes_pm, qr/\bmanager_design\b/, 'manager_design is listed in @NAMES');
 like($template, qr/use Mojo::JSON qw\/encode_json\//, 'the template encodes the starting document');
 

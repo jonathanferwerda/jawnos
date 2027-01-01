@@ -139,4 +139,34 @@ sub action_44893 {
 	});
 }
 
+# POST /manager/design/kernel
+# One dispatcher for the analysis kernel (slice 5): the request is a JSON
+# object (param 'request', or individual params) with op => registry | params |
+# param_set | run | recompute | stale | derived_write | rules | variant | summary
+# and session => <uuid>; subs::design_kernel_handle answers JSON-ready. The
+# handler is called through a name so this shell does not depend on the kernel
+# slice's module being loaded.
+sub action_44894 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op session)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	my $handler = 'subs::design_kernel_handle';
+	my $out = eval {
+		no strict 'refs';
+		return { ok => 0, error => 'kernel_unavailable' } unless defined &{$handler};
+		return &{$handler}($req);
+	};
+	my $err = $@;
+	$out = { ok => 0, error => 'kernel_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;

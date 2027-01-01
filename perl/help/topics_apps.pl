@@ -161,6 +161,7 @@ $topic{'marker'} = {
 		'To draw a new picture with AI, set Mode to Text API, choose a chat model (the Guide\'s model is the default) or leave it, type what to draw (for example "a stick figure of a cat"), and press Draw with AI. The picture is drawn step by step with Marker\'s tools: Ctrl+Z steps back through the AI\'s operations, Stop ends the drawing where it stands, and the result lands on a new layer there. Drawing again with Text API while that layer is active revises the plan.',
 		'Save puts the drawing in the portfolio beside you; Ctrl+S saves the same way, asking for the app name first when Marker was opened over no app. Save to appointment asks which appointment takes it; Save session keeps every layer so you can reopen it later.',
 		'Save as app icon asks which app takes the drawing, fits it into a square icon and gives that app the picture everywhere it appears.',
+		'Design this drawing saves the drawing as a session and opens it in Design as the underlay of the shared project; Open as drawing in Design comes back to Marker on the same session.',
 		'Your work autosaves; reopen the drawing later from the sessions fold. The Guide can name the newest one for you: ask "open my last drawing" and it answers with the latest saved session, loading it when Marker is already open.'
 	],
 	related => [ 'gallery', 'studio' ]

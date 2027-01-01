@@ -169,7 +169,7 @@ built yet; they are proposed open work.
 
 **Estimate:** 5d
 
-**Status:** building — split for parallel work. **1a** is the app shell (template, route,
+**Status:** 1a app shell built (page, routes, controller, JS shell, lazy maps, help topic, `t/2328-design-app-shell.t`); 1b shared project record landed (v0.1.8368). **1a** is the app shell (template, route,
 controller, JS shell, lazy maps, help topic). **1b** is the shared project record:
 `lib/JawnOS/Domain/Design.pm` (`subs::design_document_v1`, `subs::design_load`,
 `subs::design_save`, `subs::design_pack_contract`, `subs::design_pack_validate`), the

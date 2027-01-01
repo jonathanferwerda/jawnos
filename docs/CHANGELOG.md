@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8373 - Design shell: analysis kernel dispatcher route, handoff help note and slice 1a status
+- Design app shell (slice 1a): page, routes, controller, lazy chunk, start-menu and help topic
 - v0.1.8372 - jawnql slice 13: Perl policy/confirm lists for compiled programs and confirmed write dispatch (job 00001085)
 - v0.1.8371 - jawnql slice 11: socket retrieval bridge answers the seam bridge shape + fake-socket e2e test (job 00001030) - lib/JawnOS/Domain/SemanticIndex.pm: jawnql_retrieval_socket_install's bridge coderef now returns { ok => 1, backend => 'jawnql', pointers => [...] } over the raw hit items, so retrieval_service_query accepts it (a bare item list was ignored and the seam silently fell back to the local index). - t/2295-jawnql-retrieval-seam.t: fake jawnqld Unix socket end-to-end (Hello/Auth/Opcode::Retrieval 16/Bye), request fields, and memory_index_retrieve structured filter + live-row read-back of the bridge hit. - docs/jawnql.md, docs/jawnql-service.md, docs/memory-index.md updated. Jawn-Job: 00001030
 - v0.1.8370 - jawnql S9: migrate third batch of script DBI/Mojo callers onto JawnOS::DB (job 00001088)
