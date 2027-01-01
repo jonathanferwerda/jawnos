@@ -410,13 +410,26 @@ sub _encode_jawncode_program {
     $now = int($now) if defined $now;
     my $place = (defined $req{'place'} && !ref $req{'place'} && length "$req{'place'}")
         ? "$req{'place'}" : undef;
+    my $allowed = ref $req{'allowed'} eq 'ARRAY'
+        ? [ map { "$_" } grep { defined $_ && !ref $_ && length "$_" } @{ $req{'allowed'} } ] : [];
+    my $confirmed = ref $req{'confirmed'} eq 'ARRAY'
+        ? [ map { "$_" } grep { defined $_ && !ref $_ && length "$_" } @{ $req{'confirmed'} } ] : [];
+    die "SVC_BAD_FRAME: jawncode allowed list is too long\n" if @$allowed > 0xFFFF;
+    die "SVC_BAD_FRAME: jawncode confirmed list is too long\n" if @$confirmed > 0xFFFF;
     my $flags = 0;
     $flags |= 0b0010 if defined $place;
     $flags |= 0b0001 if defined $now;
+    $flags |= 0b0100 if @$allowed;
+    $flags |= 0b1000 if @$confirmed;
     my $body = pack('C C', JAWNCODE_WIRE_VERSION, JAWNCODE_PROGRAM)
         . _wire_u16_str($source, 'program source') . pack('C', $flags);
     $body .= pack('q<', $now) if defined $now;
     $body .= _wire_u16_str($place, 'program place') if defined $place;
+    foreach my $pair ([ $allowed, 'program allowed' ], [ $confirmed, 'program confirmed' ]) {
+        my ($list, $what) = @$pair;
+        next unless @$list;
+        $body .= pack('v', scalar @$list) . join('', map { _wire_u16_str($_, $what) } @$list);
+    }
     return $body;
 }
 
@@ -435,7 +448,7 @@ sub _decode_jawncode_program {
     die "SVC_BAD_FRAME: short jawncode flags\n" if $at >= length $body;
     my $flags = ord(substr($body, $at, 1));
     $at += 1;
-    die "SVC_BAD_FRAME: unknown jawncode program flags $flags\n" if $flags & ~0b0011;
+    die "SVC_BAD_FRAME: unknown jawncode program flags $flags\n" if $flags & ~0b1111;
     my $now_ms;
     if ($flags & 0b0001) {
         die "SVC_BAD_FRAME: short jawncode program now\n" if $at + 8 > length $body;
@@ -443,8 +456,31 @@ sub _decode_jawncode_program {
         $at += 8;
     }
     my $place = ($flags & 0b0010) ? _wire_get_str($body, \$at, 'program place') : undef;
+    my @allowed;
+    if ($flags & 0b0100) {
+        my ($n) = _wire_get_string_list($body, \$at, 'program allowed');
+        @allowed = @$n;
+    }
+    my @confirmed;
+    if ($flags & 0b1000) {
+        my ($n) = _wire_get_string_list($body, \$at, 'program confirmed');
+        @confirmed = @$n;
+    }
     die "SVC_BAD_FRAME: jawncode body has trailing bytes\n" if $at != length $body;
-    return { source => $source, now_ms => $now_ms, place => $place };
+    return { source => $source, now_ms => $now_ms, place => $place,
+             allowed => \@allowed, confirmed => \@confirmed };
+}
+
+sub _wire_get_string_list {
+    my ($body, $at_ref, $what) = @_;
+    die "SVC_BAD_FRAME: short jawncode $what list\n" if $$at_ref + 2 > length $body;
+    my ($count) = unpack('v', substr($body, $$at_ref, 2));
+    $$at_ref += 2;
+    my @items;
+    for (1 .. $count) {
+        push @items, _wire_get_str($body, $at_ref, $what);
+    }
+    return \@items;
 }
 
 sub _encode_jawncode_program_reply {
@@ -465,7 +501,8 @@ sub _encode_jawncode_program_reply {
             $out .= _wire_u16_str($call->{'capability'} // '', 'call capability')
                 . _wire_u16_str($call->{'effect'} // '', 'call effect')
                 . _wire_u16_str($call->{'group'} // '', 'call group')
-                . pack('C', $call->{'fingerprint'} ? 1 : 0);
+                . pack('C', $call->{'fingerprint'} ? 1 : 0)
+                . pack('C', $call->{'requires_confirmation'} ? 1 : 0);
             if (defined $call->{'bind'} && !ref $call->{'bind'} && length "$call->{'bind'}") {
                 $out .= pack('C', 1) . _wire_u16_str($call->{'bind'}, 'call bind');
             }
@@ -508,6 +545,9 @@ sub _decode_jawncode_program_reply {
             die "SVC_BAD_FRAME: short jawncode call fingerprint\n" if $at >= length $body;
             my $cfp = ord(substr($body, $at, 1)) != 0 ? 1 : 0;
             $at += 1;
+            die "SVC_BAD_FRAME: short jawncode call confirmation\n" if $at >= length $body;
+            my $creq = ord(substr($body, $at, 1)) != 0 ? 1 : 0;
+            $at += 1;
             die "SVC_BAD_FRAME: short jawncode call bind flag\n" if $at >= length $body;
             my $has_bind = ord(substr($body, $at, 1));
             $at += 1;
@@ -532,6 +572,7 @@ sub _decode_jawncode_program_reply {
                 effect      => $ceffect,
                 group       => $group,
                 fingerprint => $cfp,
+                requires_confirmation => $creq,
                 bind        => $bind,
                 args        => \@args,
             };

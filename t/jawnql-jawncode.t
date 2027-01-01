@@ -62,6 +62,16 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use JawnOSTest;
 
+# The Perl app/guide action registry rows: the same files the app loads, so
+# jawncode_policy_index sees the app actions beside the policy/guide rows.
+require './perl/gb/03_engines_and_tools.pl';
+require './perl/gb/09_voice_actions_house.pl';
+require './perl/gb/10_voice_actions_comms.pl';
+require './perl/gb/11_voice_actions_system.pl';
+require './perl/gb/12_voice_actions_errand.pl';
+require './perl/gb/13_voice_actions_media.pl';
+require './perl/help.pl';
+
 my $root = abs_path("$FindBin::Bin/..");
 my $manifest = "$root/engine/Cargo.toml";
 my $crate = "$root/engine/crates/jawnql-jawncode";
@@ -694,6 +704,7 @@ eval {
 		jawncode_index_terms jawncode_index_lookup_best jawncode_index_search
 		jawncode_index_get guide_capability_lookup
 		guide_capability_read guide_capability_program
+		jawncode_policy_index jawncode_policy_lists jawncode_dispatch_write
 	));
 };
 is_deeply(subs::jawncode_index_terms('Count  threads, in a folder!'),
@@ -821,10 +832,39 @@ ok(!subs::jawncode_service_lookup_get(), 'the service bridge is cleared');
 						}
 					}
 					elsif ($op == 3) {
-						my $call = $str->('a') . $str->('read') . $str->('records')
-							. pack('C', 0) . pack('C', 0) . pack('V', 0);
-						$send->(6, $id, pack('V', 1) . $str->('p') . $str->('service-ir')
-							. $str->('read') . pack('C', 0) . pack('V', 1) . $call);
+						my $at3 = 4 + $qlen;
+						my $fl = ord(substr($body, $at3, 1)); $at3++;
+						$at3 += 8 if $fl & 1;
+						if ($fl & 2) { my ($n) = unpack('v', substr($body, $at3, 2)); $at3 += 2 + $n; }
+						my (@allowed3, @confirmed3);
+						if ($fl & 4) {
+							my ($n) = unpack('v', substr($body, $at3, 2)); $at3 += 2;
+							for (1 .. $n) { my ($l) = unpack('v', substr($body, $at3, 2)); push @allowed3, substr($body, $at3 + 2, $l); $at3 += 2 + $l; }
+						}
+						if ($fl & 8) {
+							my ($n) = unpack('v', substr($body, $at3, 2)); $at3 += 2;
+							for (1 .. $n) { my ($l) = unpack('v', substr($body, $at3, 2)); push @confirmed3, substr($body, $at3 + 2, $l); $at3 += 2 + $l; }
+						}
+						my %allowed3 = map { $_ => 1 } @allowed3;
+						my %confirmed3 = map { $_ => 1 } @confirmed3;
+						if ($q =~ /\(program shop /) {
+							if ($allowed3{'market_add_item'} && $confirmed3{'market_add_item'}) {
+								my $call = $str->('market_add_item') . $str->('write') . $str->('records')
+									. pack('C', 0) . pack('C', 1) . pack('C', 0) . pack('V', 2)
+									. $str->('list') . $str->('"groceries"') . $str->('text') . $str->('"milk"');
+								$send->(6, $id, pack('V', 1) . $str->('shop') . $str->('done')
+									. $str->('write') . pack('C', 0) . pack('V', 1) . $call);
+							}
+							else {
+								$send->(7, $id, "SVC_HANDLER_ERROR\0capability_not_allowed:market_add_item");
+							}
+						}
+						else {
+							my $call = $str->('a') . $str->('read') . $str->('records')
+								. pack('C', 0) . pack('C', 0) . pack('C', 0) . pack('V', 0);
+							$send->(6, $id, pack('V', 1) . $str->('p') . $str->('service-ir')
+								. $str->('read') . pack('C', 0) . pack('V', 1) . $call);
+						}
 					}
 					elsif ($q eq 'none') {
 						$send->(6, $id, "\0");
@@ -902,6 +942,78 @@ ok(!subs::jawncode_service_lookup_get(), 'the service bridge is cleared');
 	my $gp = subs::guide_capability_program('(program p (call "a"))', { place => 'home' });
 	is(ref $gp eq 'HASH' ? $gp->{service} : undef, 1,
 		'guide_capability_program runs through the wired entry');
+
+	# --- slice 13: Perl policy/confirm lists and confirmed write dispatch ---
+	my $write_prog_source = '(define-capability (market_add_item)'
+		. ' (words "add an item") (desc "add an item") (effect :write)'
+		. ' (group :records) (confirm "1")'
+		. ' (slots (list string "the list") (text string "the item"))'
+		. ' (does (app "market" "add_item" (list $list) (text $text))))'
+		. ' (define-capability (mailbox_count_threads) (words "count threads")'
+		. ' (desc "count threads") (effect :read) (group :comms)'
+		. ' (slots (folder string "inbox"))'
+		. ' (does (say "count threads")))'
+		. ' (program shop (call "mailbox_count_threads" (folder "inbox"))'
+		. ' (call "market_add_item" (list "groceries") (text "milk")))';
+	my $pol_idx = subs::jawncode_policy_index();
+	is(ref $pol_idx eq 'HASH' ? $pol_idx->{'market_add_item'}{'kind'} : undef, 'write',
+		'the app action policy row is a write');
+	is($pol_idx->{'market_add_item'}{'app'}, 'market', 'the app action policy row names its app');
+	is($pol_idx->{'market_add_item'}{'do'}, 'add_item', 'the app action policy row names its do');
+	is($pol_idx->{'page'}{'kind'}, 'write', 'the hand-written policy row is present');
+	is($pol_idx->{'page'}{'confirm'}, 1, 'the policy row carries its confirm flag');
+	my $pol_none = subs::jawncode_policy_lists($write_prog_source, { surface => 'guide' });
+	is_deeply($pol_none->{'allowed'}, [], 'no write is allowed without a confirmation decision');
+	my $pol_allow = subs::jawncode_policy_lists($write_prog_source,
+		{ surface => 'guide', allowed => ['market_add_item'] });
+	is_deeply($pol_allow->{'allowed'}, ['market_add_item'], 'an explicit allow lists the write');
+	is_deeply($pol_allow->{'confirmed'}, [], 'an allow without a confirmation does not confirm it');
+	my $pol_conf = subs::jawncode_policy_lists($write_prog_source,
+		{ surface => 'guide', confirmed => ['market_add_item'] });
+	is_deeply($pol_conf->{'allowed'}, ['market_add_item'], 'a confirmed decision allows the write');
+	is_deeply($pol_conf->{'confirmed'}, ['market_add_item'], 'a confirmed decision confirms the write');
+	my $pol_resume = subs::jawncode_policy_lists($write_prog_source,
+		{ surface => 'guide', resume => 1 });
+	is_deeply($pol_resume->{'confirmed'}, ['market_add_item'],
+		'a resumed Guide confirmation confirms the write');
+	my $pol_surface = subs::jawncode_policy_lists($write_prog_source,
+		{ surface => 'voice', confirmed => ['market_add_item'] });
+	is_deeply($pol_surface->{'allowed'}, [], 'surface policy keeps the write off an undeclared surface');
+	{
+		local *subs::setting_grabber = sub { return 'off' };
+		my $pol_auto = subs::jawncode_policy_lists($write_prog_source, { surface => 'guide' });
+		is_deeply($pol_auto->{'confirmed'}, ['market_add_item'],
+			'guide_confirm off auto-confirms the write');
+	}
+	{
+		local *subs::guide_rule_confirmation_waived = sub { return 1 };
+		my $pol_waived = subs::jawncode_policy_lists($write_prog_source, { surface => 'guide' });
+		is_deeply($pol_waived->{'confirmed'}, ['market_add_item'],
+			'a waived per-app rule auto-confirms the write');
+	}
+	my @svc_dispatch;
+	my $shop_svc = subs::jawncode_index_program($write_prog_source,
+		{ place => 'home', confirmed => ['market_add_item'],
+		  dispatch => sub {
+			my ($name, $params) = @_;
+			push @svc_dispatch, [ $name, { %$params } ];
+			return { ok => 1, value => 'svc wrote' };
+		  } });
+	ok(ref $shop_svc eq 'HASH' && $shop_svc->{service} == 1,
+		'the policy write program runs over the service');
+	is_deeply(\@svc_dispatch,
+		[ [ 'market_add_item', { list => 'groceries', text => 'milk' } ] ],
+		'the service write result dispatches through the Perl route callback');
+	is($shop_svc->{results}[0]{calls}[0]{requires_confirmation}, 1,
+		'the service write call reports requires_confirmation');
+	is($shop_svc->{results}[0]{calls}[0]{dispatch}{ok}, 1,
+		'the service write call carries the dispatch outcome');
+	my $shop_unconfirmed = subs::jawncode_index_program($write_prog_source, { place => 'home' });
+	ok(!(ref $shop_unconfirmed eq 'HASH' && $shop_unconfirmed->{ok}),
+		'an unconfirmed write program is refused');
+	like(ref $shop_unconfirmed eq 'HASH' ? ($shop_unconfirmed->{error} // '') : '',
+		qr/capability_not_allowed:market_add_item/,
+		'the refusal names the unconfirmed capability');
 	my $local_prog_source = '(define-capability (aa) (words "alpha") (desc "alpha")'
 		. ' (effect :read) (surfaces :guide) (slots (folder string required))'
 		. ' (does (say "one"))) (define-capability (bb) (words "beta")'
@@ -956,6 +1068,39 @@ ok(!subs::jawncode_service_lookup_get(), 'the service bridge is cleared');
 	my $gpr = subs::guide_capability_program($local_prog_source, { place => 'home' });
 	is(ref $gpr eq 'HASH' ? $gpr->{results}[0]{name} : undef, 'both',
 		'guide_capability_program runs through the wired entry');
+	{
+		local *subs::setting_grabber = sub {
+			my ($req) = @_;
+			return 'on' if ref $req eq 'HASH' && ($req->{'setting'} // '') eq 'guide_confirm';
+			return '';
+		};
+		my $local_refused = subs::jawncode_index_program($write_prog_source, { place => 'home' });
+		is(ref $local_refused eq 'HASH' ? $local_refused->{'ok'} : undef, 0,
+			'an unconfirmed write program is refused locally');
+		like($local_refused->{'error'} // '', qr/capability_not_allowed:market_add_item/,
+			'the local refusal names the unconfirmed capability');
+		my $local_need = subs::jawncode_index_program($write_prog_source,
+			{ place => 'home', allowed => ['market_add_item'] });
+		like($local_need->{'error'} // '', qr/confirmation_required:market_add_item/,
+			'an allowed write still needs its confirmation locally');
+		my @local_dispatch;
+		my $local_ran = subs::jawncode_index_program($write_prog_source,
+			{ place => 'home', confirmed => ['market_add_item'],
+			  dispatch => sub {
+				my ($name, $params) = @_;
+				push @local_dispatch, [ $name, { %$params } ];
+				return { ok => 1, value => 'local wrote' };
+			  } });
+		ok(ref $local_ran eq 'HASH' && $local_ran->{'ok'},
+			'a confirmed write program runs locally');
+		is_deeply(\@local_dispatch,
+			[ [ 'market_add_item', { list => 'groceries', text => 'milk' } ] ],
+			'the local write dispatches through the Perl route callback with its args');
+		is($local_ran->{'results'}[0]{'calls'}[1]{'requires_confirmation'}, 1,
+			'the local write call record marks requires_confirmation');
+		is($local_ran->{'results'}[0]{'value'}, 'local wrote',
+			'the local program value carries the dispatch result');
+	}
 	subs::jawncode_service_lookup_set(undef);
 	subs::_jawncode_service_conn_drop();
 	{

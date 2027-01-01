@@ -2712,6 +2712,276 @@ sub jawncode_service_read {
 	return { ok => 1, rows => $rows, service => 1 };
 }
 
+# ---- jawnql slice 13: Perl policy/confirm lists for compiled programs ----
+
+# A capability name in the emitted registry spelling (matching
+# CapabilityLang.pm _cap_lang_sym and scripts/jawncode_emit_registry.pl).
+sub _jawncode_cap_sym {
+	my ($s) = @_;
+	$s = '' unless defined $s;
+	$s = lc $s;
+	$s =~ s/[^a-z0-9_]+/_/g;
+	$s =~ s/^_+|_+$//g;
+	$s = 'p_' . $s if $s =~ /^[0-9]/;
+	$s = 'p' if $s eq '';
+	return $s;
+}
+
+# The Perl policy rows for capability names: the hand-written %CAPABILITY_POLICY
+# (help::capability_policy), the app actions (help::APP_ACTION_INDEX) and the
+# guide tools (conservative write default). Each row carries kind/confirm and
+# the app/do or route/function a confirmed write needs.
+sub jawncode_policy_index {
+	my %by;
+	my @policy = eval { defined &help::capability_policy ? &help::capability_policy() : () };
+	foreach my $r (@policy) {
+		next unless ref $r eq 'HASH';
+		my $name = &_jawncode_cap_sym($r->{'name'} // $r->{'function'} // '');
+		next unless length $name;
+		$by{$name} = {
+			name     => $name,
+			kind     => (($r->{'kind'} // 'read') eq 'write') ? 'write' : 'read',
+			confirm  => $r->{'confirm'} ? 1 : 0,
+			route    => $r->{'route'},
+			method   => $r->{'method'},
+			function => $r->{'function'},
+			surfaces => [qw(guide associate script)],
+			source   => $r->{'source'} // 'policy',
+		};
+	}
+	if (defined &help::_app_action_index && eval { &help::_app_action_index(); 1 }) {
+		foreach my $key (keys %help::APP_ACTION_INDEX) {
+			my $a = $help::APP_ACTION_INDEX{$key};
+			next unless ref $a eq 'HASH';
+			my $app = $a->{'app'} // '';
+			my $do = $a->{'do'} // '';
+			my $name = &_jawncode_cap_sym($app . '_' . $do);
+			next unless length $name;
+			$by{$name} = {
+				name     => $name,
+				kind     => (($a->{'kind'} // 'read') eq 'write') ? 'write' : 'read',
+				confirm  => $a->{'confirm'} ? 1 : 0,
+				app      => $app,
+				do       => $do,
+				route    => $a->{'route'},
+				method   => $a->{'method'},
+				surfaces => [qw(voice guide associate script)],
+				source   => 'app',
+			};
+		}
+	}
+	foreach my $t (@gb::guide_tools) {
+		next unless ref $t eq 'HASH';
+		my $name = &_jawncode_cap_sym($t->{'name'} // '');
+		next unless length $name;
+		next if $by{$name};
+		$by{$name} = {
+			name     => $name,
+			kind     => 'write',
+			confirm  => 1,
+			tool     => $name,
+			surfaces => [qw(voice guide associate script)],
+			source   => 'tool',
+		};
+	}
+	return \%by;
+}
+
+# A capability-name list option: arrayref/hashref of names, a single name, or
+# 1/all/* meaning every capability.
+sub _jawncode_name_list {
+	my ($v) = @_;
+	my (%set, $all);
+	if (ref $v eq 'ARRAY') {
+		foreach my $name (@$v) {
+			next if ref $name || !defined $name || !length "$name";
+			$set{ &_jawncode_cap_sym("$name") } = 1;
+		}
+	}
+	elsif (ref $v eq 'HASH') {
+		foreach my $name (keys %$v) {
+			next if !$v->{$name} || ref $name || !length "$name";
+			$set{ &_jawncode_cap_sym("$name") } = 1;
+		}
+	}
+	elsif (defined $v && !ref $v && length "$v") {
+		if ("$v" =~ /^(?:1|all|\*)$/i) { $all = 1; }
+		else { $set{ &_jawncode_cap_sym("$v") } = 1; }
+	}
+	return (\%set, $all ? 1 : 0);
+}
+
+# Walk the (call ...) steps of a compiled program through its wrappers.
+sub _jawncode_walk_clause_caps {
+	my ($steps, $cb) = @_;
+	foreach my $step (@{ ref $steps eq 'ARRAY' ? $steps : [] }) {
+		&_jawncode_walk_clause_step($step, $cb);
+	}
+	return;
+}
+
+sub _jawncode_walk_clause_step {
+	my ($step, $cb) = @_;
+	if (ref $step eq 'ARRAY') { &_jawncode_walk_clause_caps($step, $cb); return; }
+	return unless ref $step eq 'HASH';
+	my $kind = $step->{'kind'} // '';
+	if ($kind eq 'fallback') { &_jawncode_walk_clause_caps($step->{'steps'}, $cb); return; }
+	if ($kind eq 'optional' || $kind eq 'retry') {
+		&_jawncode_walk_clause_step($step->{'step'}, $cb);
+		return;
+	}
+	my $cap = $step->{'capability'} // '';
+	return if ref $cap || !length $cap;
+	$cb->($cap, $step);
+	return;
+}
+
+# The allow/confirm capability-name lists a compiled program needs, decided in
+# Perl from the existing policy and confirmation sources: the capability's own
+# declared effect/confirm/surfaces, %CAPABILITY_POLICY and the app/guide
+# registry rows, plus the caller's confirmation decision ($opts->{confirmed}|
+# {resume}|{auto_confirm}, the __president guide_confirm setting off, or a
+# waived per-app rule). Reads always run; a write is listed in allowed only when
+# a confirmation decision covers it, and in confirmed only when confirmed.
+# Surface policy keeps a capability off a surface it does not declare.
+sub jawncode_policy_lists {
+	my ($source, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $index = &jawncode_policy_index();
+	my %meta;
+	my %called;
+	my $text = defined $source && !ref $source ? "$source" : '';
+	my $compiled = eval {
+		defined &subs::capability_lang_compile ? &subs::capability_lang_compile($text) : undef;
+	};
+	if (ref $compiled eq 'HASH') {
+		foreach my $cap (@{ ref $compiled->{'capabilities'} eq 'ARRAY' ? $compiled->{'capabilities'} : [] }) {
+			next unless ref $cap eq 'HASH';
+			my $name = $cap->{'name'} // '';
+			next if ref $name || !length $name;
+			my $body0 = ref $cap->{'body'} eq 'ARRAY' && ref $cap->{'body'}[0] eq 'HASH'
+				? $cap->{'body'}[0] : {};
+			$meta{$name} = {
+				kind     => (($cap->{'effect'} // 'read') eq 'read') ? 'read' : 'write',
+				confirm  => length($cap->{'confirm'} // '') ? 1 : 0,
+				surfaces => ref $cap->{'surfaces'} eq 'ARRAY' ? $cap->{'surfaces'} : [],
+				app      => (($body0->{'prim'} // '') eq 'app') ? $body0->{'app'} : undef,
+				do       => (($body0->{'prim'} // '') eq 'app') ? $body0->{'do'} : undef,
+				route    => $cap->{'route'},
+				function => $cap->{'function'},
+			};
+		}
+		foreach my $prog (@{ ref $compiled->{'programs'} eq 'ARRAY' ? $compiled->{'programs'} : [] }) {
+			next unless ref $prog eq 'HASH';
+			&_jawncode_walk_clause_caps($prog->{'steps'}, sub {
+				my ($name, $step) = @_;
+				$called{$name} = 1;
+				$meta{$name} ||= {
+					kind    => (($step->{'effect'} // 'read') eq 'read') ? 'read' : 'write',
+					confirm => (($step->{'effect'} // 'read') eq 'read') ? 0 : 1,
+				};
+			});
+		}
+	}
+	if (!%called && length $text) {
+		while ($text =~ /\(call\s+"([a-z][a-z0-9_-]*)"/g) {
+			$called{ &_jawncode_cap_sym($1) } = 1;
+		}
+	}
+	my $surface = (defined $opts->{'surface'} && !ref $opts->{'surface'} && length "$opts->{'surface'}")
+		? "$opts->{'surface'}" : '';
+	my ($allowed_explicit, $allowed_all) = &_jawncode_name_list(
+		exists $opts->{'allowed'} ? $opts->{'allowed'} : $opts->{'allow'});
+	my ($confirmed_explicit, $confirmed_all) = &_jawncode_name_list(
+		exists $opts->{'confirmed'} ? $opts->{'confirmed'} : $opts->{'confirm'});
+	my $site_auto = 0;
+	$site_auto = 1 if $opts->{'auto_confirm'} || $opts->{'confirmed_all'} || $opts->{'resume'};
+	$site_auto = 1 if $confirmed_all;
+	if (!$site_auto && eval { defined &subs::setting_grabber }) {
+		my $setting = eval {
+			&subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
+		};
+		$site_auto = 1 if defined $setting && $setting eq 'off';
+	}
+	my (@allowed, @confirmed);
+	my %seen;
+	foreach my $name (sort keys %called) {
+		my $info = $meta{$name} || {};
+		my $pol = $index->{$name} || {};
+		my $kind = $info->{'kind'} // $pol->{'kind'} // 'write';
+		next if $kind eq 'read';
+		my $surfaces = ref $info->{'surfaces'} eq 'ARRAY' && @{ $info->{'surfaces'} }
+			? $info->{'surfaces'}
+			: (ref $pol->{'surfaces'} eq 'ARRAY' ? $pol->{'surfaces'} : []);
+		if (length $surface && @$surfaces && !grep { $_ eq $surface } @$surfaces) {
+			next;
+		}
+		my $app = $info->{'app'} // $pol->{'app'};
+		my $auto = $site_auto ? 1 : 0;
+		if (!$auto && defined $app && length $app) {
+			$auto = 1 if eval {
+				defined &subs::guide_rule_confirmation_waived
+					? &subs::guide_rule_confirmation_waived($app) : 0;
+			};
+		}
+		my $is_confirmed = ($auto || $confirmed_all || $confirmed_explicit->{$name}) ? 1 : 0;
+		my $is_allowed = ($is_confirmed || $allowed_all || $allowed_explicit->{$name}) ? 1 : 0;
+		next unless $is_allowed;
+		push @allowed, $name unless $seen{$name}++;
+		push @confirmed, $name if $is_confirmed;
+	}
+	return { allowed => \@allowed, confirmed => \@confirmed };
+}
+
+# Dispatch one confirmed write capability through the existing Perl app-route
+# layer. A caller-supplied $opts->{dispatch} coderef wins (Guide/Coding tests
+# and custom hosts); otherwise the capability's declared app action runs through
+# Manager::app_action_execute with the confirmation already given.
+sub jawncode_dispatch_write {
+	my ($name, $params, $opts, $cap) = @_;
+	$params = {} unless ref $params eq 'HASH';
+	$opts = {} unless ref $opts eq 'HASH';
+	if (ref $opts->{'dispatch'} eq 'CODE') {
+		my $r = eval { $opts->{'dispatch'}->($name, $params, $opts, $cap) };
+		my $died = $@;
+		return { ok => 0, error => "$died" } if $died;
+		if (ref $r eq 'HASH') {
+			return { ok => 0, error => ($r->{'error'} // 'that write did not run') }
+				unless $r->{'ok'};
+			my $value = defined $r->{'value'} && !ref $r->{'value'} ? "$r->{'value'}"
+				: (defined $r->{'speech'} && !ref $r->{'speech'} ? "$r->{'speech'}" : undef);
+			return { ok => 1, value => $value };
+		}
+		return { ok => 1, value => (defined $r && !ref $r ? "$r" : undef) };
+	}
+	my $app = ref $cap eq 'HASH' ? $cap->{'app'} : undef;
+	my $do = ref $cap eq 'HASH' ? $cap->{'do'} : undef;
+	if ((!defined $app || !length "$app") || (!defined $do || !length "$do")) {
+		my $pol = &jawncode_policy_index()->{$name} || {};
+		$app = $pol->{'app'} // $app;
+		$do = $pol->{'do'} // $do;
+	}
+	return { ok => 0, error => "write_dispatch_unavailable:$name" }
+		unless defined $app && length "$app" && defined $do && length "$do"
+			&& defined &Manager::app_action_execute;
+	my $controller = ref $opts->{'controller'} ? $opts->{'controller'} : undef;
+	if (!$controller && eval { defined &subs::controller_builder }) {
+		$controller = eval { &subs::controller_builder() };
+	}
+	my $r = eval {
+		&Manager::app_action_execute($controller, {
+			action => 'app', app => "$app", do => "$do",
+			params => { %$params }, confirmed => 1,
+		}, { %$opts, resume => 1, definition => 1 });
+	};
+	my $died = $@;
+	return { ok => 0, error => "$died" } if $died;
+	return { ok => 0, error => (ref $r eq 'HASH' ? ($r->{'error'} // 'that write did not run') : 'that write did not run') }
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	my $value = defined $r->{'speech'} && !ref $r->{'speech'} ? "$r->{'speech'}" : undef;
+	return { ok => 1, value => $value };
+}
+
 # Opcode::Jawncode program run (op 3) over the local socket; undef when no
 # socket is configured or the service declines/errors so the local VM
 # fallback can answer.
@@ -2728,6 +2998,9 @@ sub jawncode_service_program {
 		if defined $opts->{'now_ms'} && !ref $opts->{'now_ms'} && $opts->{'now_ms'} =~ /^-?\d+$/;
 	$request->{'place'} = "$opts->{'place'}"
 		if defined $opts->{'place'} && !ref $opts->{'place'} && length "$opts->{'place'}";
+	my $policy = &jawncode_policy_lists($source, $opts);
+	$request->{'allowed'} = $policy->{'allowed'} if @{ $policy->{'allowed'} };
+	$request->{'confirmed'} = $policy->{'confirmed'} if @{ $policy->{'confirmed'} };
 	my $results = eval {
 		my $dbh = &_jawncode_service_conn($socket);
 		$dbh->func($request, 'jawnql_jawncode_program');
@@ -2799,6 +3072,9 @@ sub _jawncode_local_program_run {
 		if defined $opts->{'now_ms'} && !ref $opts->{'now_ms'} && $opts->{'now_ms'} =~ /^-?\d+$/;
 	$ctx{'place'} = "$opts->{'place'}"
 		if defined $opts->{'place'} && !ref $opts->{'place'} && length "$opts->{'place'}";
+	my $policy = &jawncode_policy_lists($source, $opts);
+	my %allowed = map { $_ => 1 } @{ $policy->{'allowed'} };
+	my %confirmed = map { $_ => 1 } @{ $policy->{'confirmed'} };
 	my @results;
 	foreach my $prog (@{ ref $compiled->{'programs'} eq 'ARRAY' ? $compiled->{'programs'} : [] }) {
 		next unless ref $prog eq 'HASH';
@@ -2810,9 +3086,12 @@ sub _jawncode_local_program_run {
 		my ($ok, $value) = (1, 'nil');
 		if ($gate) {
 			my %bound;
-			($ok, $value) = &_jawncode_local_program_steps($prog->{'steps'}, \%caps, \%bound, \@calls);
+			($ok, $value) = &_jawncode_local_program_steps($prog->{'steps'}, \%caps, \%bound, \@calls, $opts, \%allowed, \%confirmed);
 		}
-		return undef unless $ok;
+		unless ($ok) {
+			my $err = defined $value && !ref $value && length "$value" ? "$value" : 'program failed';
+			return { ok => 0, error => $err, service => 0 };
+		}
 		push @results, {
 			name        => $prog->{'name'} // '',
 			value       => defined $value ? "$value" : 'nil',
@@ -2825,10 +3104,10 @@ sub _jawncode_local_program_run {
 }
 
 sub _jawncode_local_program_steps {
-	my ($steps, $caps, $bound, $calls) = @_;
+	my ($steps, $caps, $bound, $calls, $opts, $allowed, $confirmed) = @_;
 	my $last = 'nil';
 	foreach my $step (@{ ref $steps eq 'ARRAY' ? $steps : [] }) {
-		my ($ok, $value) = &_jawncode_local_program_step($step, $caps, $bound, $calls);
+		my ($ok, $value) = &_jawncode_local_program_step($step, $caps, $bound, $calls, $opts, $allowed, $confirmed);
 		return (0, $value) unless $ok;
 		$last = $value;
 	}
@@ -2836,20 +3115,23 @@ sub _jawncode_local_program_steps {
 }
 
 sub _jawncode_local_program_step {
-	my ($step, $caps, $bound, $calls) = @_;
+	my ($step, $caps, $bound, $calls, $opts, $allowed, $confirmed) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$allowed = {} unless ref $allowed eq 'HASH';
+	$confirmed = {} unless ref $confirmed eq 'HASH';
 	return (0, 'bad_step') unless ref $step eq 'HASH';
 	my $kind = $step->{'kind'} // '';
 	if ($kind eq 'fallback') {
 		my $last = 'fallback had no branch';
 		foreach my $branch (@{ ref $step->{'steps'} eq 'ARRAY' ? $step->{'steps'} : [] }) {
-			my ($ok, $value) = &_jawncode_local_program_step($branch, $caps, $bound, $calls);
+			my ($ok, $value) = &_jawncode_local_program_step($branch, $caps, $bound, $calls, $opts, $allowed, $confirmed);
 			return (1, $value) if $ok;
 			$last = $value;
 		}
 		return (0, $last);
 	}
 	if ($kind eq 'optional') {
-		my ($ok, $value) = &_jawncode_local_program_step($step->{'step'}, $caps, $bound, $calls);
+		my ($ok, $value) = &_jawncode_local_program_step($step->{'step'}, $caps, $bound, $calls, $opts, $allowed, $confirmed);
 		return $ok ? (1, $value) : (1, 'nil');
 	}
 	if ($kind eq 'retry') {
@@ -2857,7 +3139,7 @@ sub _jawncode_local_program_step {
 		$attempts = 1 unless defined $attempts && !ref $attempts && $attempts =~ /^\d+$/ && $attempts >= 1;
 		my $last = 'retry exhausted';
 		for (1 .. $attempts) {
-			my ($ok, $value) = &_jawncode_local_program_step($step->{'step'}, $caps, $bound, $calls);
+			my ($ok, $value) = &_jawncode_local_program_step($step->{'step'}, $caps, $bound, $calls, $opts, $allowed, $confirmed);
 			return (1, $value) if $ok;
 			$last = $value;
 		}
@@ -2867,7 +3149,7 @@ sub _jawncode_local_program_step {
 	my $cap = !ref $cap_name ? $caps->{$cap_name} : undef;
 	return (0, "unknown_capability:$cap_name") unless ref $cap eq 'HASH';
 	my $args = ref $step->{'args'} eq 'HASH' ? $step->{'args'} : {};
-	my @resolved;
+	my (@resolved, %resolved_h);
 	foreach my $slot (sort keys %$args) {
 		my $arg = $args->{$slot};
 		my $value;
@@ -2881,30 +3163,88 @@ sub _jawncode_local_program_step {
 		}
 		$value = defined $value && !ref $value ? "$value" : '';
 		push @resolved, [ $slot, $value ];
+		$resolved_h{$slot} = $value;
+	}
+	my $effect = $cap->{'effect'} // $step->{'effect'} // 'read';
+	my $needs_confirm = ($effect eq 'write' || length($cap->{'confirm'} // '')) ? 1 : 0;
+	if ($effect ne 'read') {
+		return (0, "capability_not_allowed:$cap_name") unless $allowed->{$cap_name};
+		return (0, "confirmation_required:$cap_name") if $needs_confirm && !$confirmed->{$cap_name};
 	}
 	my $ir = JSON::PP->new->canonical->encode($cap);
+	my $value = $ir;
+	if ($effect ne 'read') {
+		my $sent = &jawncode_dispatch_write($cap_name, \%resolved_h, $opts, $cap);
+		return (0, ($sent->{'error'} // "write_dispatch_failed:$cap_name")) unless $sent->{'ok'};
+		$value = $sent->{'value'} if defined $sent->{'value'};
+	}
 	push @$calls, {
 		capability  => $cap_name,
-		effect      => $step->{'effect'} // 'read',
+		effect      => $step->{'effect'} // $effect,
 		group       => $step->{'group'} // 'records',
 		fingerprint => $step->{'fingerprint'} ? 1 : 0,
+		requires_confirmation => $needs_confirm,
 		bind        => (defined $step->{'bind'} && !ref $step->{'bind'} && length "$step->{'bind'}")
 			? "$step->{'bind'}" : undef,
 		args        => \@resolved,
 	};
 	if (defined $step->{'bind'} && !ref $step->{'bind'} && length "$step->{'bind'}") {
-		$bound->{$step->{'bind'}} = $ir;
+		$bound->{$step->{'bind'}} = $value;
 	}
-	return (1, $ir);
+	return (1, $value);
+}
+
+# Decode one wire cap_value_text string back to a plain argument.
+sub _jawncode_wire_value {
+	my ($text) = @_;
+	$text = '' unless defined $text && !ref $text;
+	if ($text =~ /^"(.*)"$/s) {
+		my $body = $1;
+		$body =~ s/\\(["\\n])/$1 eq 'n' ? "\n" : $1/ge;
+		return $body;
+	}
+	return $text;
+}
+
+# Dispatch the write calls a service program run reported through the existing
+# Perl app-route layer (the service only reads the capability row; the Perl
+# policy layer performs the confirmed write).
+sub _jawncode_dispatch_service_writes {
+	my ($service, $source, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return $service unless ref $service eq 'HASH' && ref $service->{'results'} eq 'ARRAY';
+	return $service if $opts->{'no_write_dispatch'};
+	foreach my $result (@{ $service->{'results'} }) {
+		next unless ref $result eq 'HASH' && ref $result->{'calls'} eq 'ARRAY';
+		foreach my $call (@{ $result->{'calls'} }) {
+			next unless ref $call eq 'HASH';
+			my $effect = $call->{'effect'} // 'read';
+			next if $effect eq 'read';
+			my %params;
+			foreach my $pair (@{ ref $call->{'args'} eq 'ARRAY' ? $call->{'args'} : [] }) {
+				next unless ref $pair eq 'ARRAY' && @$pair >= 2;
+				$params{ $pair->[0] } = &_jawncode_wire_value($pair->[1]);
+			}
+			my $cap_name = $call->{'capability'} // '';
+			my $sent = &jawncode_dispatch_write($cap_name, \%params, $opts, undef);
+			$call->{'dispatch'} = $sent;
+			$service->{'dispatch_error'} //= $sent->{'error'} unless $sent->{'ok'};
+		}
+	}
+	return $service;
 }
 
 # Program run entry point: Opcode::Jawncode op 3 over the socket, falling back
-# to the local compiled-program VM when the socket is absent or declines.
+# to the local compiled-program VM when the socket is absent or declines. A
+# service run dispatches its confirmed write calls through the Perl app-route
+# layer; the local VM does the same per call.
 sub jawncode_index_program {
 	my ($source, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $service = &jawncode_service_program($source, $opts);
-	return $service if ref $service eq 'HASH';
+	if (ref $service eq 'HASH') {
+		return &_jawncode_dispatch_service_writes($service, $source, $opts);
+	}
 	return &_jawncode_local_program_run($source, $opts);
 }
 

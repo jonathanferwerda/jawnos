@@ -2448,7 +2448,12 @@ sub guide_capability_read {
 }
 
 # The Guide/voice program call site (slice 13): Opcode::Jawncode op 3 over
-# the configured socket, falling back to the local compiled-program VM.
+# the configured socket, falling back to the local compiled-program VM. The
+# Perl policy layer decides the write allow/confirm lists from the existing
+# sources (%CAPABILITY_POLICY, Guide/Coding confirmation decisions, the
+# __president guide_confirm setting and waived per-app rules) and dispatches
+# any confirmed write capability through the existing Perl app-route layer
+# (Manager::app_action_execute); the crate stays a closed allow-list.
 sub guide_capability_program {
 	my ($source, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';

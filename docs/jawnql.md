@@ -618,9 +618,8 @@ allow-list/confirmation dispatch, v0.1.8346 (job 00001041) resolved the
 lowered FTS plans over the native FTS/vector index, and the Perl wire ops
 and bridge landed under jobs 00001028/00001037. Verified with
 `cargo test -p jawnql-service -p jawnql-jawncode` (91 + 29 tests) and the
-`t/jawnql-service.t` / `t/jawnql-jawncode.t` pins. Child complete; parent
-00000723 remains open for the Perl policy/confirm call sites and write app
-routes.
+`t/jawnql-service.t` / `t/jawnql-jawncode.t` pins. Child complete; the Perl policy/confirm call sites and write app routes
+landed under job 00001085 (the parent 00000723 stays open).
 
 **Slice 10 service IrQuery executor (2026-12-31, job 00001046; branch
 `agent/jawnql-s13-program`).** `engine/crates/jawnql-service/src/ir_query.rs`
@@ -705,6 +704,33 @@ records). `lib/JawnOS/Domain/Guide.pm` exposes `guide_capability_read` and
 pins the read/program wire bytes/codecs and socket round-trips;
 `t/jawnql-jawncode.t` pins the socket calls, the local read and program
 fallbacks and both Guide entries.
+
+**Slice 13 Perl policy/confirm call sites (2026-12-31, job 00001085).**
+`lib/JawnOS/Domain/AgentTools.pm` now feeds the service's closed
+`CapabilityPolicy` from the existing Perl sources: `jawncode_policy_index`
+reads `help::capability_policy()` (`%CAPABILITY_POLICY`), the app-action
+registry and the guide-tool rows; `jawncode_policy_lists` compiles the program
+source locally and derives the wire op-3 `allowed`/`confirmed` lists from each
+capability's declared effect/confirm/surfaces plus the caller's confirmation
+decision (`$opts->{confirmed}` / `resume` / `auto_confirm`), the
+`__president/guide_confirm` setting `off` and a waived per-app rule
+(`guide_rule_confirmation_waived`), keeping a write off an undeclared surface.
+`jawncode_dispatch_write` sends a confirmed write capability through the
+existing Perl app-route layer (a caller `dispatch` coderef or
+`Manager::app_action_execute` for its declared app action) for both the service
+result's calls (`jawncode_index_program` -> `_jawncode_dispatch_service_writes`)
+and the local compiled-program VM fallback, which also enforces
+`capability_not_allowed:<name>` / `confirmation_required:<name>` and reports
+`requires_confirmation` per call. The Rust `CapabilityPolicy` stays a closed
+allow-list with no write route in the crate. `lib/DBD/JawnQL.pm` op 3 now
+encodes the optional `allowed`/`confirmed` lists (flags `0b0100`/`0b1000`) and
+the reply's `requires_confirmation` byte from `jawncode_wire.rs`.
+`lib/JawnOS/Domain/Loader.pm` maps the new subs; `Guide.pm`'s
+`guide_capability_program` documents the policy source and forwards the opts.
+Tests: `t/jawnql-jawncode.t` (policy index/lists from the policy sources,
+confirmation decisions, surface policy, local enforcement and dispatch, service
+wire lists and dispatch, service refusal) and `t/jawnql-dbd-skeleton.t`
+(allowed/confirmed flags, `requires_confirmation` round-trip).
 
 **Slice 11 Guide/voice retrieval migration (2026-12-30, job 00000889).**
 The Perl Guide/voice retrieval call sites now read through the retrieval

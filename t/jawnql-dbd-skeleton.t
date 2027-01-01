@@ -176,14 +176,35 @@ if ($pid == 0) {
                 if ($flags & 1) { $now = (unpack('q<', substr($body, $readAt, 8)))[0]; $readAt += 8; }
                 my $place = '';
                 if ($flags & 2) { my ($s, $p) = $u16->($readAt); $place = $s; $readAt = $p; }
+                my @allowed;
+                if ($flags & 4) {
+                    my ($n) = unpack('v', substr($body, $readAt, 2)); $readAt += 2;
+                    for (1 .. $n) { my ($s, $p) = $u16->($readAt); push @allowed, $s; $readAt = $p; }
+                }
+                my @confirmed;
+                if ($flags & 8) {
+                    my ($n) = unpack('v', substr($body, $readAt, 2)); $readAt += 2;
+                    for (1 .. $n) { my ($s, $p) = $u16->($readAt); push @confirmed, $s; $readAt = $p; }
+                }
                 if ($ver == 1 && $q =~ /\(program p /
                     && defined $now && $now == 1700000000000 && $place eq 'home') {
                     my $call = $send_u16->('a') . $send_u16->('read')
-                        . $send_u16->('records') . pack('C', 0) . pack('C', 1)
+                        . $send_u16->('records') . pack('C', 0) . pack('C', 1) . pack('C', 1)
                         . $send_u16->('x') . pack('V', 1)
                         . $send_u16->('folder') . $send_u16->('"inbox"');
                     $send->(6, $id, pack('V', 1) . $send_u16->('p')
                         . $send_u16->('value-text') . $send_u16->('read')
+                        . pack('C', 0) . pack('V', 1) . $call);
+                }
+                elsif ($ver == 1 && $q =~ /\(program q /
+                    && defined $now && $now == 1700000000000 && $place eq 'home'
+                    && join(',', @allowed) eq 'market_add_item'
+                    && join(',', @confirmed) eq 'market_add_item') {
+                    my $call = $send_u16->('market_add_item') . $send_u16->('write')
+                        . $send_u16->('records') . pack('C', 0) . pack('C', 1) . pack('C', 0)
+                        . pack('V', 0);
+                    $send->(6, $id, pack('V', 1) . $send_u16->('q')
+                        . $send_u16->('wrote') . $send_u16->('write')
                         . pack('C', 0) . pack('V', 1) . $call);
                 }
                 else {
@@ -354,6 +375,18 @@ my $prog_dec = DBD::JawnQL::_decode_jawncode_program($prog_enc);
 is($prog_dec->{source}, $prog_src, 'the program request source decodes');
 is($prog_dec->{now_ms}, 1700000000000, 'the program request now_ms decodes');
 is($prog_dec->{place}, 'home', 'the program request place decodes');
+my $prog_pol = DBD::JawnQL::_encode_jawncode_program({ source => $prog_src,
+    now_ms => 1700000000000, place => 'home', allowed => ['market_add_item'],
+    confirmed => [ 'market_add_item', 'page' ] });
+is($prog_pol, pack('C C', 1, 3) . pack('v', length $prog_src) . $prog_src
+    . pack('C', 15) . pack('q<', 1700000000000) . pack('v', 4) . 'home'
+    . pack('v', 1) . pack('v', 15) . 'market_add_item'
+    . pack('v', 2) . pack('v', 15) . 'market_add_item' . pack('v', 4) . 'page',
+    'the Jawncode program policy lists match jawncode_wire.rs');
+my $prog_pol_dec = DBD::JawnQL::_decode_jawncode_program($prog_pol);
+is_deeply($prog_pol_dec->{allowed}, ['market_add_item'], 'the program allowed list decodes');
+is_deeply($prog_pol_dec->{confirmed}, [ 'market_add_item', 'page' ],
+    'the program confirmed list decodes');
 my $prog_cut_bad = 0;
 for my $cut (0 .. length($prog_enc) - 1) {
     my $ok = eval { DBD::JawnQL::_decode_jawncode_program(substr($prog_enc, 0, $cut)); 1 };
@@ -363,12 +396,12 @@ is($prog_cut_bad, 0, 'every truncated Jawncode program request is refused SVC_BA
 my $prog_pad_ok = eval { DBD::JawnQL::_decode_jawncode_program($prog_enc . "\0"); 1 };
 ok(!$prog_pad_ok && $@ =~ /SVC_BAD_FRAME/, 'a padded Jawncode program request has trailing bytes');
 my $prog_bad_flags = DBD::JawnQL::_encode_jawncode_program({ source => 'q' });
-substr($prog_bad_flags, 5, 1) = chr(4);
+substr($prog_bad_flags, 5, 1) = chr(16);
 my $prog_flags_ok = eval { DBD::JawnQL::_decode_jawncode_program($prog_bad_flags); 1 };
 ok(!$prog_flags_ok && $@ =~ /SVC_BAD_FRAME/, 'unknown Jawncode program flags are refused');
 my $prog_results = [ { name => 'p', value => 'value-text', effect => 'read',
     fingerprint => 0, calls => [ { capability => 'a', effect => 'read',
-        group => 'records', fingerprint => 0, bind => 'x',
+        group => 'records', fingerprint => 0, requires_confirmation => 1, bind => 'x',
         args => [ [ 'folder', '"inbox"' ] ] } ] } ];
 my $prog_reply = DBD::JawnQL::_encode_jawncode_program_reply($prog_results);
 is_deeply(DBD::JawnQL::_decode_jawncode_program_reply($prog_reply), $prog_results,
@@ -393,8 +426,18 @@ is($pr_live->[0]{name}, 'p', 'the program op returns the program name');
 is($pr_live->[0]{value}, 'value-text', 'the program op returns the value text');
 is($pr_live->[0]{calls}[0]{capability}, 'a', 'the program op carries the call record');
 is($pr_live->[0]{calls}[0]{bind}, 'x', 'the program op carries the let binding');
+is($pr_live->[0]{calls}[0]{requires_confirmation}, 1,
+    'the program op carries requires_confirmation');
 is_deeply($pr_live->[0]{calls}[0]{args}, [ [ 'folder', '"inbox"' ] ],
     'the program op carries the resolved args');
+my $pq_live = $dbh->func({ source => '(program q (call "market_add_item"))',
+    now_ms => 1700000000000, place => 'home', allowed => ['market_add_item'],
+    confirmed => ['market_add_item'] }, 'jawnql_jawncode_program');
+ok(ref $pq_live eq 'ARRAY' && @$pq_live == 1,
+    'the Jawncode program op carries the allowed/confirmed lists');
+is($pq_live->[0]{name}, 'q', 'the policy program op returns the program name');
+is($pq_live->[0]{calls}[0]{requires_confirmation}, 1,
+    'the policy program call reports requires_confirmation');
 $dbh->disconnect;
 
 # --- DBD::JawnQL::Backend (the JawnOS::DB run_ir seam) --------------------

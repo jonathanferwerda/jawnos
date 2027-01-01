@@ -283,6 +283,29 @@ both dispatch it through `Manager::guide_verb_execute`; a held program is a
 `kind => 'program'` row in the same pending store, so the next "yes" (voice) or
 the Guide's Confirm card (screen) resumes it.
 
+### Compiled program policy and write dispatch (jawnql-service)
+
+A compiled jawncode program that runs through the service boundary
+(`guide_capability_program` -> `AgentTools::jawncode_index_program` ->
+`Opcode::Jawncode` op 3) keeps its write gate in Perl. `jawncode_policy_lists`
+derives the allow/confirm capability-name lists the wire op 3 carries from the
+existing policy sources: the capability's declared effect/confirm/surfaces,
+`help::capability_policy()` (`%CAPABILITY_POLICY` in `perl/help.pl`), the
+app-action and guide-tool registry rows, the caller's confirmation decision
+(`$opts->{confirmed}` / `resume` / `auto_confirm`), the `__president/guide_confirm`
+setting `off` and a waived per-app rule (`guide_rule_confirmation_waived`).
+Reads always run; a write is allowed only when a confirmation decision covers
+it (confirmed only when it was actually confirmed), and the capability's
+declared surfaces gate the requested surface. The Rust `CapabilityPolicy` stays
+a closed allow-list with no write route in the crate. Confirmed write calls are
+dispatched through the existing Perl app-route layer: a caller-supplied
+`$opts->{dispatch}` coderef or `Manager::app_action_execute` for the
+capability's declared app action, for both a service result's calls and the
+local compiled-program VM fallback. The Perl `DBD::JawnQL` op-3 codec carries
+the optional `allowed`/`confirmed` lists (flags `0b0100`/`0b1000`) and the
+reply's `requires_confirmation` byte from `jawncode_wire.rs`. Pinned by
+`t/jawnql-jawncode.t` and `t/jawnql-dbd-skeleton.t`.
+
 ## Conditions and schedules
 
 A capability or a program may say *when* it should run. The two clauses are
