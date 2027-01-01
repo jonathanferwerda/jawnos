@@ -29,6 +29,21 @@ pub struct ColumnInfo {
     pub rowid_alias: bool,
 }
 
+/// One view from `sqlite_master` (`type = 'view'`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewSchema {
+    pub name: String,
+    pub sql: String,
+}
+
+/// One index from `sqlite_master` (`type = 'index'`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexSchema {
+    pub name: String,
+    pub table: String,
+    pub sql: String,
+}
+
 /// One table from `sqlite_master`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableSchema {
@@ -81,6 +96,8 @@ pub struct SqliteReader {
     usable: usize,
     encoding: u32,
     tables: BTreeMap<String, TableSchema>,
+    views: BTreeMap<String, ViewSchema>,
+    indexes: BTreeMap<String, IndexSchema>,
 }
 
 fn read_u16_be(bytes: &[u8], at: usize) -> Option<u16> {
@@ -437,6 +454,8 @@ impl SqliteReader {
             usable: 4096,
             encoding: 1,
             tables: BTreeMap::new(),
+            views: BTreeMap::new(),
+            indexes: BTreeMap::new(),
         };
         let mut header = [0u8; 100];
         reader
@@ -471,7 +490,7 @@ impl SqliteReader {
                 Some(Cell::Text(value)) => value.as_str(),
                 _ => continue,
             };
-            if kind != "table" {
+            if !matches!(kind, "table" | "view" | "index") {
                 continue;
             }
             let name = match cells.get(1) {
@@ -481,6 +500,10 @@ impl SqliteReader {
             if name.starts_with("sqlite_") {
                 continue;
             }
+            let table_name = match cells.get(2) {
+                Some(Cell::Text(value)) => value.clone(),
+                _ => String::new(),
+            };
             let root_page = match cells.get(3) {
                 Some(Cell::Int(value)) => *value as u32,
                 _ => 0,
@@ -489,22 +512,43 @@ impl SqliteReader {
                 Some(Cell::Text(value)) => value.clone(),
                 _ => String::new(),
             };
-            let virtual_table = sql.to_ascii_lowercase().starts_with("create virtual ");
-            let columns = if virtual_table {
-                Vec::new()
-            } else {
-                parse_columns(&sql).unwrap_or_default()
-            };
-            reader.tables.insert(
-                name.clone(),
-                TableSchema {
-                    name,
-                    root_page,
-                    columns,
-                    virtual_table,
-                    sql,
-                },
-            );
+            match kind {
+                "table" => {
+                    let virtual_table = sql.to_ascii_lowercase().starts_with("create virtual ");
+                    let columns = if virtual_table {
+                        Vec::new()
+                    } else {
+                        parse_columns(&sql).unwrap_or_default()
+                    };
+                    reader.tables.insert(
+                        name.clone(),
+                        TableSchema {
+                            name,
+                            root_page,
+                            columns,
+                            virtual_table,
+                            sql,
+                        },
+                    );
+                }
+                "view" => {
+                    reader.views.insert(name.clone(), ViewSchema { name, sql });
+                }
+                "index" => {
+                    if sql.is_empty() {
+                        continue;
+                    }
+                    reader.indexes.insert(
+                        name.clone(),
+                        IndexSchema {
+                            name,
+                            table: table_name,
+                            sql,
+                        },
+                    );
+                }
+                _ => {}
+            }
         }
         Ok(reader)
     }
@@ -512,6 +556,16 @@ impl SqliteReader {
     /// The parsed `sqlite_master` tables.
     pub fn tables(&self) -> &BTreeMap<String, TableSchema> {
         &self.tables
+    }
+
+    /// The parsed `sqlite_master` views.
+    pub fn views(&self) -> &BTreeMap<String, ViewSchema> {
+        &self.views
+    }
+
+    /// The parsed `sqlite_master` indexes.
+    pub fn indexes(&self) -> &BTreeMap<String, IndexSchema> {
+        &self.indexes
     }
 
     pub fn table(&self, name: &str) -> Option<&TableSchema> {
@@ -926,16 +980,38 @@ mod tests {
     fn reads_sqlite_master_and_table_rows() {
         let master = leaf_page(
             1,
-            &[(
-                1,
-                vec![
-                    Cell::Text("table".to_string()),
-                    Cell::Text("items".to_string()),
-                    Cell::Text("items".to_string()),
-                    Cell::Int(2),
-                    Cell::Text("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, note VARCHAR(50))".to_string()),
-                ],
-            )],
+            &[
+                (
+                    1,
+                    vec![
+                        Cell::Text("table".to_string()),
+                        Cell::Text("items".to_string()),
+                        Cell::Text("items".to_string()),
+                        Cell::Int(2),
+                        Cell::Text("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, note VARCHAR(50))".to_string()),
+                    ],
+                ),
+                (
+                    2,
+                    vec![
+                        Cell::Text("index".to_string()),
+                        Cell::Text("idx_items_name".to_string()),
+                        Cell::Text("items".to_string()),
+                        Cell::Int(0),
+                        Cell::Text("CREATE INDEX idx_items_name ON items (name)".to_string()),
+                    ],
+                ),
+                (
+                    3,
+                    vec![
+                        Cell::Text("view".to_string()),
+                        Cell::Text("items_view".to_string()),
+                        Cell::Text("items_view".to_string()),
+                        Cell::Int(0),
+                        Cell::Text("CREATE VIEW items_view AS SELECT id, name FROM items".to_string()),
+                    ],
+                ),
+            ],
         );
         let table = leaf_page(
             2,
@@ -946,6 +1022,14 @@ mod tests {
         );
         let path = temp_db("rows", &[master, table]);
         let mut reader = SqliteReader::open(&path).unwrap();
+        assert_eq!(
+            reader.views().get("items_view").map(|view| view.sql.as_str()),
+            Some("CREATE VIEW items_view AS SELECT id, name FROM items")
+        );
+        assert_eq!(
+            reader.indexes().get("idx_items_name").map(|index| index.table.as_str()),
+            Some("items")
+        );
         let schema = reader.table("items").unwrap();
         assert_eq!(schema.root_page, 2);
         assert_eq!(

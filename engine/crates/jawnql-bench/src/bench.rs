@@ -932,7 +932,12 @@ fn load_fts_content(
     }
 }
 
-fn build_catalog(tables: &[Table], schemas: &BTreeMap<String, crate::sqlite::TableSchema>) -> Result<Catalog, String> {
+fn build_catalog(
+    tables: &[Table],
+    schemas: &BTreeMap<String, crate::sqlite::TableSchema>,
+    views: &BTreeMap<String, crate::sqlite::ViewSchema>,
+    indexes: &BTreeMap<String, crate::sqlite::IndexSchema>,
+) -> Result<Catalog, String> {
     let mut catalog = Catalog::new();
     let mut loaded: BTreeSet<String> = BTreeSet::new();
     for table in tables {
@@ -997,6 +1002,21 @@ fn build_catalog(tables: &[Table], schemas: &BTreeMap<String, crate::sqlite::Tab
             })
             .map_err(|e| format!("planner catalog: {e}"))?;
     }
+    // Register indexes and views from sqlite_master (job 00001173) so
+    // pragma_index_list and view-backed fixtures see the full schema. Each
+    // DDL is applied best-effort: an index on a skipped virtual table or a
+    // view whose body the planner cannot lower is left out instead of
+    // failing the bench.
+    for index in indexes.values() {
+        if let Ok(statement) = parse_statement(&index.sql) {
+            let _ = jawnql_planner::lowering::apply_ddl(&mut catalog, &statement);
+        }
+    }
+    for view in views.values() {
+        if let Ok(statement) = parse_statement(&view.sql) {
+            let _ = jawnql_planner::lowering::apply_ddl(&mut catalog, &statement);
+        }
+    }
     Ok(catalog)
 }
 
@@ -1011,6 +1031,8 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
     let mut reader = SqliteReader::open(&db)?;
     let startup_ms = startup_start.elapsed().as_secs_f64() * 1000.0;
     let schemas: BTreeMap<String, crate::sqlite::TableSchema> = reader.tables().clone();
+    let views = reader.views().clone();
+    let indexes = reader.indexes().clone();
 
     // Pass 1: which tables and columns the fixture touches.
     let mut table_words: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -1104,7 +1126,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         tables.push(table);
     }
 
-    let catalog = build_catalog(&tables, &schemas)?;
+    let catalog = build_catalog(&tables, &schemas, &views, &indexes)?;
 
     // Run the fixture queries.
     let mut query_results = Map::new();
@@ -1623,9 +1645,26 @@ mod tests {
                 ],
             },
         );
+        let mut views = BTreeMap::new();
+        views.insert(
+            "appointment_names".to_string(),
+            crate::sqlite::ViewSchema {
+                name: "appointment_names".to_string(),
+                sql: "CREATE VIEW appointment_names AS SELECT uuid FROM appointments".to_string(),
+            },
+        );
+        let mut indexes = BTreeMap::new();
+        indexes.insert(
+            "idx_appointments_timestamp".to_string(),
+            crate::sqlite::IndexSchema {
+                name: "idx_appointments_timestamp".to_string(),
+                table: "appointments".to_string(),
+                sql: "CREATE INDEX idx_appointments_timestamp ON appointments (timestamp)".to_string(),
+            },
+        );
         // No fixture-referenced tables loaded: the schema probes still see the
         // SQLite copy's full catalog instead of returning 0 rows.
-        let catalog = build_catalog(&[], &schemas).unwrap();
+        let catalog = build_catalog(&[], &schemas, &views, &indexes).unwrap();
         let tables: Vec<Table> = Vec::new();
         let run = |sql: &str| -> Vec<Vec<Value>> {
             let statement = parse_statement(sql).unwrap();
@@ -1634,7 +1673,17 @@ mod tests {
             execute(&compiled.plan, &tables).unwrap()
         };
         let master = run("select count(*) from sqlite_master");
-        assert_eq!(master[0][0], Value::Int(1));
+        assert_eq!(master[0][0], Value::Int(3), "table + index + view");
+        let index_names = run("select name from pragma_index_list('appointments')");
+        assert_eq!(
+            index_names,
+            vec![vec![Value::Text("idx_appointments_timestamp".to_string())]]
+        );
+        let view_rows = run("select name from sqlite_master where type = 'view'");
+        assert_eq!(
+            view_rows,
+            vec![vec![Value::Text("appointment_names".to_string())]]
+        );
         let columns = run("select name from pragma_table_info('appointments') order by cid");
         let names: Vec<String> = columns
             .iter()

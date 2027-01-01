@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8475 - jawnql-bench schema map includes views and indexes (job 00001173) - engine/crates/jawnql-bench/src/sqlite.rs: SqliteReader::open reads sqlite_master type='view' and type='index' rows (ViewSchema/IndexSchema, views()/indexes(), sqlite_* auto indexes skipped). - engine/crates/jawnql-bench/src/bench.rs: build_catalog parses each view/index DDL with parse_statement and applies it best-effort via jawnql_planner::lowering::apply_ddl so pragma_index_list and sqlite_master rows include indexes and lowerable views; tests register an index and view and assert sqlite_master count 3, pragma_index_list and view rows; sqlite reader fixture covers view/index rows. - docs/jawnql-scorecard.md note. Tests: cargo test -p jawnql-bench 20 passed; t/jawnql-bench.t ok; docs_gate pass. Jawn-Job: 00001173
 - v0.1.8474 - J parallel slice 3b: device-capability grant table (j-grant)
 - v0.1.8473 - jawn-web screensaver idle: timed settle cadence and a cheaper canvas frame
 - v0.1.8472 - Design slice 15: tube sweeps, assembly tree, envelope checks and Tier-1 route motion
