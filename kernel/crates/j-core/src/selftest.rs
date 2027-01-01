@@ -60,8 +60,8 @@ pub fn run_all() {
 	let mut report = Report::new();
 	report.record("frame", test_frame());
 	report.record("paging", test_paging());
-	report.record("priority", test_priority());
-	report.record("sched_policy", test_sched_policy());
+	report.record("priority", priority::selftest_policy());
+	report.record("sched_policy", sched::selftest_policy());
 	report.record("ipc", test_ipc());
 	report.record("elf", test_elf());
 	report.record("preempt", test_preempt());

@@ -841,9 +841,10 @@ sub process_jpn_class_for {
 	return 'rt' if $name =~ /(?:^|\/)(?:jawn-audio|pipewire|pulseaudio)\b/i;
 	return 'deferred' if $name =~ /\b(?:maintenance|retention|compact|vacuum|audit|reindex)\b/i;
 	return 'idle' if $name =~ /\b(?:idle|kworker|ksoftirqd|watchdog)\b/i;
-	return 'agents' if $name =~ /(?:coding|guide|agent|model|llama|whisper|transcrib|coder)/i;
+	return 'agents' if $name =~ /(?:coding|guide|agent|model|llama|whisper|transcrib|coder|pen\.pl|evaluation)/i;
 	return 'batch' if $name =~ /\b(?:sync|backup|minion|worker|import|migration|scanner)\b/i;
-	return 'visible' if $name =~ /(?:^|\/)(?:jawnos-desktop|jawnos-compositor|jawnos-session|sway|jawn|teletype\.pl|Manager\.pl|Websocket\.pl|pen\.pl|Music\.pl|Alarm\.pl)\b/i;
+	return 'house' if $name =~ /(?:^|\/)(?:teletype\.pl|Manager\.pl|Websocket\.pl|Music\.pl|Alarm\.pl)\b/i;
+	return 'visible' if $name =~ /(?:^|\/)(?:jawnos-desktop|jawnos-compositor|jawnos-session|sway|jawn)\b/i;
 	return 'batch';
 }
 

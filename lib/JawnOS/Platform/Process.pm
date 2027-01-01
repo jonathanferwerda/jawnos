@@ -1217,32 +1217,37 @@ sub reset_cache {
 # ---- J priority numbers (JPN): the one shared userland policy -------------
 #
 # J slice 9 gives every thread a JPN 0-99 (band + grade) and a weighted fair
-# CPU share from the band weight; the kernel scheduler and this userland
-# mapping use the same table. These subs are the single source of the numbers:
+# CPU share from the band weight; the kernel scheduler (kernel/crates/j-core
+# src/priority.rs) and this userland mapping use the same table
+# (docs/j-kernel.md section 6). These subs are the single source of the numbers:
 # the Domain mapping, Process Monitor's payload and its JavaScript all consume
 # them instead of carrying their own copy.
 #
-# Bands: Real-time 0-9, User touch 10-19, Visible 20-39, Agents 40-59,
-# Batch 60-74, Deferred 75-84, Idle 85-99. Grade 0 in a band (the lowest JPN)
-# gets the full band weight; the last grade gets half the band weight.
-# nice = -20 + floor(jpn * 39 / 99); cgroup cpu.weight is the band weight.
-# A touch lease raises the process into 10-19 (Real-time stays Real-time),
+# Bands: Mechanism / RT 0-9 (16384), Touch 10-19 (4096), Visible 20-29 (2048),
+# House 30-39 (1024), Agents 40-49 (256), Batch 50-59 (64), Idle 60-69 (16),
+# Deferred 70-79 (4); 80-99 reserved. Weight = base * (10 - grade) / 10, at
+# least 1, so a band-10 thread carries 4x a band-30 thread, 16x a band-40
+# agent and 64x a band-50 batch worker. nice = -20 + floor(jpn * 39 / 99);
+# cgroup cpu.weight is the band weight.
+# A touch lease raises the process into 10-19 (Mechanism / RT stays RT),
 # holds it to the deadline and decays linearly back to the base JPN over
 # JPN_DECAY_MS after the lease expires.
-our $JPN_TOUCH_LEASE_MS = 1_500;
+our $JPN_TOUCH_LEASE_MS = 2_000;
 our $JPN_DECAY_MS = 1_000;
 our @JPN_BANDS = (
-	{ name => 'rt',       label => 'Real-time',  start => 0,  end => 9,  base_weight => 8192, priority => 0 },
-	{ name => 'touch',    label => 'User touch', start => 10, end => 19, base_weight => 4096, priority => 1 },
-	{ name => 'visible',  label => 'Visible',    start => 20, end => 39, base_weight => 2048, priority => 2 },
-	{ name => 'agents',   label => 'Agents',     start => 40, end => 59, base_weight => 1024, priority => 3 },
-	{ name => 'batch',    label => 'Batch',      start => 60, end => 74, base_weight => 512,  priority => 4 },
-	{ name => 'deferred', label => 'Deferred',   start => 75, end => 84, base_weight => 256,  priority => 5 },
-	{ name => 'idle',     label => 'Idle',       start => 85, end => 99, base_weight => 128,  priority => 6 },
+	{ name => 'rt',       label => 'Mechanism / RT', start => 0,  end => 9,  base_weight => 16384, priority => 0 },
+	{ name => 'touch',    label => 'Touch',          start => 10, end => 19, base_weight => 4096,  priority => 1 },
+	{ name => 'visible',  label => 'Visible',        start => 20, end => 29, base_weight => 2048,  priority => 2 },
+	{ name => 'house',    label => 'House',          start => 30, end => 39, base_weight => 1024,  priority => 3 },
+	{ name => 'agents',   label => 'Agents',         start => 40, end => 49, base_weight => 256,   priority => 4 },
+	{ name => 'batch',    label => 'Batch',          start => 50, end => 59, base_weight => 64,    priority => 5 },
+	{ name => 'idle',     label => 'Idle',           start => 60, end => 69, base_weight => 16,    priority => 6 },
+	{ name => 'deferred', label => 'Deferred',       start => 70, end => 79, base_weight => 4,     priority => 7 },
+	{ name => 'reserved', label => 'Reserved',       start => 80, end => 99, base_weight => 1,     priority => 8 },
 );
 our %JPN_CLASS_BASE = (
-	rt => 5, touch => 15, visible => 30, agents => 50,
-	batch => 68, deferred => 80, idle => 92,
+	rt => 5, touch => 15, visible => 25, house => 35, agents => 45,
+	batch => 55, idle => 65, deferred => 75,
 );
 
 sub jpn_policy {
@@ -1284,9 +1289,10 @@ sub jpn_band_weight {
 	my ($jpn) = @_;
 	my $band = &jpn_band($jpn);
 	return undef unless $band;
-	my $span = $band->{'end'} - $band->{'start'} + 1;
-	my $grade = $jpn - $band->{'start'};
-	my $weight = $band->{'base_weight'} - int($band->{'base_weight'} * $grade / (2 * ($span - 1 || 1)));
+	# Same formula as weight() in kernel/crates/j-core/src/priority.rs:
+	# base(band) * (10 - grade) / 10, at least 1.
+	my $grade = $jpn % 10;
+	my $weight = int($band->{'base_weight'} * (10 - $grade) / 10);
 	return $weight < 1 ? 1 : $weight;
 }
 

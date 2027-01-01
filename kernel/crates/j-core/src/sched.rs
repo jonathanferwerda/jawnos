@@ -234,6 +234,56 @@ impl Sched {
 		true
 	}
 
+	/// `j_sched_set_priority`: set thread `id`'s base priority under the
+	/// `PRIORITY_GRANT` rule. A holder of `CAP_PRIORITY_GRANT` may set any JPN
+	/// 0–99; a process without it may only lower its own priority (a larger
+	/// JPN), never raise itself. Returns the accepted JPN.
+	pub fn set_priority(&mut self, caps: u32, id: usize, priority: u8) -> Result<u8, priority::PriorityError> {
+		if id >= MAX_THREADS || self.threads[id].state == ThreadState::Empty {
+			return Err(priority::PriorityError::NotFound);
+		}
+		let current = self.threads[id].base_priority;
+		let accepted = priority::check_priority_request(caps, current, priority)?;
+		let now = self.now;
+		let t = &mut self.threads[id];
+		t.base_priority = accepted;
+		t.effective_priority = t.lease.effective(t.base_priority, now);
+		t.weight = priority::weight(t.effective_priority);
+		Ok(accepted)
+	}
+
+	/// The syscall entry `j_sched_set_priority`: same policy as
+	/// `set_priority`, named for the ring-3 dispatch table.
+	pub fn sys_sched_set_priority(&mut self, caps: u32, id: usize, priority: u8) -> Result<u8, priority::PriorityError> {
+		self.set_priority(caps, id, priority)
+	}
+
+	/// Grant a touch lease only to a `PRIORITY_GRANT` holder, and only at a
+	/// JPN inside the Touch band (10–19).
+	pub fn grant_touch_with_caps(&mut self, caps: u32, id: usize, priority: u8, duration: u64) -> Result<(), priority::PriorityError> {
+		if id >= MAX_THREADS || self.threads[id].state == ThreadState::Empty {
+			return Err(priority::PriorityError::NotFound);
+		}
+		if caps & priority::CAP_PRIORITY_GRANT == 0 {
+			return Err(priority::PriorityError::NoCapability);
+		}
+		if priority > priority::MAX_PRIORITY || priority::band(priority) != priority::BAND_TOUCH {
+			return Err(priority::PriorityError::OutOfRange);
+		}
+		if self.grant_touch(id, priority, duration) {
+			Ok(())
+		}
+		else {
+			Err(priority::PriorityError::NotFound)
+		}
+	}
+
+	/// The proc-like weighted CPU load query per band, for the kernel console
+	/// and Process Monitor: the summary line plus one line per band.
+	pub fn query_load(&self, out: &mut dyn core::fmt::Write) -> core::fmt::Result {
+		priority::write_load_query(&self.snapshot(), self.cpus, out)
+	}
+
 	/// Minimum virtual runtime among runnable threads that would actually be
 	/// dispatched right now (shed threads excluded), for wake normalisation.
 	fn min_eligible_vruntime(&self, exclude: usize) -> u64 {
@@ -528,6 +578,209 @@ pub fn now_tick() -> u64 {
 /// Wake a thread by slot index.
 pub fn wake(id: usize) -> bool {
 	sched().wake(id)
+}
+
+/// The slice-9 scheduler-policy selftest (run by `selftest.rs` in QEMU):
+/// weighted fair share, RT ahead of weighted work, bottom-up shedding, the
+/// touch lease raise and linear decay on the timer tick, `PRIORITY_GRANT`
+/// authority for `j_sched_set_priority` and the per-band load query.
+pub fn selftest_policy() -> Result<(), &'static str> {
+	fn sim_ticks(s: &mut Sched, ticks: u64) {
+		let mut dummy: u64 = 0;
+		let frame = &mut dummy as *mut u64;
+		for _ in 0..ticks {
+			let _ = s.on_tick(frame);
+		}
+	}
+	fn sim_entry() {}
+
+	// Weighted fair share: Touch (4096) vs House (1024) = 4:1.
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let touch = s
+		.spawn_simulated(sim_entry, priority::PRIO_TOUCH, 1)
+		.ok_or("sim spawn touch")?;
+	sim_ticks(&mut s, 100);
+	let main_ticks = s.threads[0].cpu_ticks;
+	let touch_ticks = s.threads[touch].cpu_ticks;
+	if main_ticks + touch_ticks != 100 {
+		return Err("tick accounting");
+	}
+	if touch_ticks < 60 || main_ticks == 0 || touch_ticks <= main_ticks * 2 {
+		return Err("weighted share touch/house");
+	}
+
+	// RT band runs ahead of weighted work.
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let rt = s
+		.spawn_simulated(sim_entry, priority::PRIO_MEDIA_RT, 1)
+		.ok_or("sim spawn rt")?;
+	let house = s
+		.spawn_simulated(sim_entry, priority::PRIO_HOUSE, 2)
+		.ok_or("sim spawn house")?;
+	sim_ticks(&mut s, 20);
+	if s.threads[rt].cpu_ticks < 18 {
+		return Err("rt not ahead");
+	}
+	if s.threads[house].cpu_ticks != 0 {
+		return Err("weighted thread ran during rt");
+	}
+
+	// Interactive demand sheds Agents/Batch/Idle/Deferred bottom-up.
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let touch = s
+		.spawn_simulated(sim_entry, priority::PRIO_TOUCH, 1)
+		.ok_or("sim spawn touch")?;
+	let agent = s
+		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 2)
+		.ok_or("sim spawn agent")?;
+	let batch = s
+		.spawn_simulated(sim_entry, priority::PRIO_BATCH, 3)
+		.ok_or("sim spawn batch")?;
+	let idle = s
+		.spawn_simulated(sim_entry, priority::PRIO_IDLE, 4)
+		.ok_or("sim spawn idle")?;
+	let deferred = s
+		.spawn_simulated(sim_entry, priority::PRIO_DEFERRED, 5)
+		.ok_or("sim spawn deferred")?;
+	sim_ticks(&mut s, 100);
+	if s.threads[touch].cpu_ticks == 0 {
+		return Err("touch starved");
+	}
+	if s.threads[agent].cpu_ticks != 0
+		|| s.threads[batch].cpu_ticks != 0
+		|| s.threads[idle].cpu_ticks != 0
+		|| s.threads[deferred].cpu_ticks != 0
+	{
+		return Err("background not shed under touch load");
+	}
+
+	// Quiet box: background gets weighted share (Agent 256 vs Batch 64).
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_AGENT);
+	let agent2 = s
+		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 2)
+		.ok_or("sim spawn agent2")?;
+	let batch = s
+		.spawn_simulated(sim_entry, priority::PRIO_BATCH, 3)
+		.ok_or("sim spawn batch")?;
+	sim_ticks(&mut s, 100);
+	let agent_ticks = s.threads[agent2].cpu_ticks;
+	let batch_ticks = s.threads[batch].cpu_ticks;
+	if agent_ticks == 0 || batch_ticks == 0 || agent_ticks <= batch_ticks {
+		return Err("background share");
+	}
+
+	// A touch lease raises an agent to Touch on the timer tick, then decays
+	// linearly back to its base band over 100 ticks (1 s at 100 Hz).
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let agent = s
+		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 1)
+		.ok_or("sim spawn agent")?;
+	if !s.grant_touch(agent, priority::PRIO_TOUCH, 10) {
+		return Err("grant touch");
+	}
+	if s.threads[agent].effective_priority != priority::PRIO_TOUCH
+		|| s.threads[agent].weight != 4096
+	{
+		return Err("lease raise");
+	}
+	sim_ticks(&mut s, 10);
+	if s.threads[agent].effective_priority != priority::PRIO_TOUCH {
+		return Err("lease expired early");
+	}
+	sim_ticks(&mut s, 50);
+	if s.threads[agent].effective_priority != 25 || s.threads[agent].weight != 1024 {
+		return Err("lease decay midpoint");
+	}
+	sim_ticks(&mut s, 50);
+	if s.threads[agent].effective_priority != priority::PRIO_AGENT
+		|| s.threads[agent].weight != 256
+	{
+		return Err("lease decay end");
+	}
+
+	// j_sched_set_priority: a process may lower itself, never raise itself;
+	// the PRIORITY_GRANT holder may raise.
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let worker = s
+		.spawn_simulated(sim_entry, priority::PRIO_AGENT, 1)
+		.ok_or("sim spawn worker")?;
+	if s.set_priority(0, worker, priority::PRIO_TOUCH) != Err(priority::PriorityError::NoCapability) {
+		return Err("self raise allowed");
+	}
+	if s.threads[worker].base_priority != priority::PRIO_AGENT {
+		return Err("refused raise changed base");
+	}
+	if s.sys_sched_set_priority(0, worker, priority::PRIO_BATCH) != Ok(priority::PRIO_BATCH) {
+		return Err("self lower refused");
+	}
+	if s.threads[worker].base_priority != priority::PRIO_BATCH || s.threads[worker].weight != 64 {
+		return Err("self lower not applied");
+	}
+	if s.sys_sched_set_priority(priority::CAP_PRIORITY_GRANT, worker, priority::PRIO_TOUCH)
+		!= Ok(priority::PRIO_TOUCH)
+	{
+		return Err("grant raise refused");
+	}
+	if s.threads[worker].base_priority != priority::PRIO_TOUCH || s.threads[worker].weight != 4096 {
+		return Err("grant raise not applied");
+	}
+	if s.set_priority(priority::CAP_PRIORITY_GRANT, worker, 100) != Err(priority::PriorityError::OutOfRange) {
+		return Err("out of range accepted");
+	}
+	if s.set_priority(priority::CAP_PRIORITY_GRANT, MAX_THREADS + 1, priority::PRIO_HOUSE)
+		!= Err(priority::PriorityError::NotFound)
+	{
+		return Err("missing thread accepted");
+	}
+
+	// A touch lease needs PRIORITY_GRANT and must sit in the Touch band.
+	if s.set_priority(priority::CAP_PRIORITY_GRANT, worker, priority::PRIO_AGENT) != Ok(priority::PRIO_AGENT) {
+		return Err("reset base priority");
+	}
+	if s.grant_touch_with_caps(0, worker, priority::PRIO_TOUCH, 10)
+		!= Err(priority::PriorityError::NoCapability)
+	{
+		return Err("ungranted lease accepted");
+	}
+	if s.grant_touch_with_caps(priority::CAP_PRIORITY_GRANT, worker, priority::PRIO_HOUSE, 10)
+		!= Err(priority::PriorityError::OutOfRange)
+	{
+		return Err("lease outside touch band accepted");
+	}
+	if s.grant_touch_with_caps(priority::CAP_PRIORITY_GRANT, worker, 15, priority::TOUCH_LEASE_TICKS).is_err() {
+		return Err("granted lease refused");
+	}
+	if s.threads[worker].effective_priority != 15 || s.threads[worker].weight != priority::weight(15) {
+		return Err("granted lease not applied");
+	}
+
+	// The proc-like weighted load query reports every band.
+	let mut s = Sched::new();
+	s.init_main(priority::PRIO_HOUSE);
+	let _ = s.spawn_simulated(sim_entry, priority::PRIO_TOUCH, 1).ok_or("sim spawn load touch")?;
+	let _ = s.spawn_simulated(sim_entry, priority::PRIO_AGENT, 2).ok_or("sim spawn load agent")?;
+	let mut buf = [0u8; 512];
+	let mut out = priority::Buf::new(&mut buf);
+	if s.query_load(&mut out).is_err() {
+		return Err("load query write");
+	}
+	let text = core::str::from_utf8(out.as_bytes()).map_err(|_| "load query utf8")?;
+	if !text.contains("J: load total=5376 load_milli=5250 cpus=1 interactive=5120 background=256") {
+		return Err("load query summary");
+	}
+	if !text.contains("J: load band=10 name=touch weight=4096 share_milli=4000") {
+		return Err("load query touch band");
+	}
+	if !text.contains("J: load band=40 name=agents weight=256 share_milli=250") {
+		return Err("load query agents band");
+	}
+	Ok(())
 }
 
 /// Mark the current thread Done.

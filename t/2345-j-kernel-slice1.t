@@ -60,11 +60,22 @@ like($priority, qr/BAND_AGENT: u8 = 4/, 'the agent band exists');
 like($priority, qr/pub struct TouchLease/, 'touch leases are time limited');
 like($priority, qr/pub fn should_shed\(/, 'bottom-up shedding is a pure rule');
 like($priority, qr/pub struct LoadSnapshot/, 'weighted CPU load is reported per band');
+like($priority, qr/pub const CAP_PRIORITY_GRANT: u32 = 0x0001_0000;/, 'PRIORITY_GRANT gates priority raises and touch leases');
+like($priority, qr/pub const DECAY_TICKS: u64 = 100;/, 'a touch lease decays linearly for 1 s after expiry');
+like($priority, qr/pub fn touch_raise\(/, 'the touch raise maps a base JPN into the Touch band');
+like($priority, qr/pub fn check_priority_request\(/, 'the priority authority rule is a pure check');
+like($priority, qr/pub fn sys_sched_set_priority\(/, 'the j_sched_set_priority policy entry exists');
+like($priority, qr/pub fn write_load_query\(/, 'the per-band weighted load query is formatted');
+like($priority, qr/pub fn selftest_policy\(/, 'the priority policy selftest lives in priority.rs');
 
 my $sched = read_file("$root/kernel/crates/j-core/src/sched.rs");
 like($sched, qr/pub struct Sched/, 'the scheduler is a fixed thread table');
 like($sched, qr/pub fn pick_next\(/, 'with a JPN-weighted picker');
 like($sched, qr/pub fn grant_touch\(/, 'and a touch lease grant');
+like($sched, qr/pub fn sys_sched_set_priority\(/, 'and the j_sched_set_priority scheduler entry');
+like($sched, qr/pub fn grant_touch_with_caps\(/, 'touch leases require PRIORITY_GRANT and the Touch band');
+like($sched, qr/pub fn query_load\(/, 'the scheduler reports per-band weighted load');
+like($sched, qr/pub fn selftest_policy\(/, 'and carries its scheduler policy selftest');
 like($sched, qr/FRAME_QWORDS: usize = 20/, 'a kernel context frame is 20 qwords (15 GPRs + 5 CPU words)');
 like($sched, qr/read_volatile/, 'sleep waits read scheduler state with a volatile load');
 
@@ -95,6 +106,8 @@ like($selftest, qr/J: selftest done passed=/, 'the selftest reports a summary');
 like($selftest, qr/fn test_preempt\(/, 'including a real timer-preemption test');
 like($selftest, qr/fn test_ipc\(/, 'and a capability IPC test');
 like($selftest, qr/fn test_elf\(/, 'and an ELF loader test');
+like($selftest, qr/report\.record\("priority", priority::selftest_policy\(\)\)/, 'the priority policy selftest is delegated to priority.rs');
+like($selftest, qr/report\.record\("sched_policy", sched::selftest_policy\(\)\)/, 'the scheduler policy selftest is delegated to sched.rs');
 
 my $doc = read_file("$root/docs/j-kernel.md");
 like($doc, qr/## 6\. Priority-based CPU load and user-touch classes/, 'the priority design is in the roadmap doc');
