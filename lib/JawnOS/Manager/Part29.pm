@@ -40,7 +40,7 @@ use POSIX ();
 use Fcntl qw(:flock O_CREAT O_EXCL O_WRONLY);
 use Number::Format qw/:subs/;
 use SQL::Abstract;
-use Mojo::SQLite;
+
 use Mojo::IOLoop;
 
 use Mojolicious::Sessions;
@@ -4678,9 +4678,9 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		return 'the live database was not found at ' . $db unless -f $db;
 		my $dbh = eval {
-			require DBI;
-			DBI->connect("dbi:SQLite:dbname=$db", '', '',
-				{ RaiseError => 1, PrintError => 0, ReadOnly => 1 });
+			require JawnOS::DB;
+			# The adapter owns the handle; PRAGMA query_only keeps it read-only.
+			JawnOS::DB->new(dbfile => $db)->dbh;
 		};
 		if (!$dbh) {
 			my $why = $@ || 'unknown error';

@@ -160,7 +160,13 @@ subtest 'live inventory is internally consistent and the doc/fixture carry its s
 	# adapter dbh, leaving 158 direct files. Job 00001088 moved sixteen more
 	# scripts onto the adapter, leaving 144 direct files. Job 00001094 moved
 	# agent_write_mcp.pl onto the adapter helper, leaving 143 direct files.
-	ok($s->{direct_total} >= 143, 'at least the slice-9 call-site baseline of 143 direct files remains covered');
+	# Job 00001104 (Elara) moved the Coding sql tool's Part29 DBI open onto the
+	# adapter and dropped the 106 unused `use Mojo::SQLite;` imports in lib
+	# (70 Controller, 35 Manager parts including Part29, Manager.pm; Part05
+	# keeps its import until the pre-existing t/440-completed-stop-row.t
+	# failure is fixed), leaving 37 direct files (lib 24, scripts 8, perl 4,
+	# desktop 1).
+	ok($s->{direct_total} >= 37, 'at least the job-00001104 baseline of 37 direct files remains covered');
 	ok($helper, 'database_grabber file flagged helper');
 	is(scalar(@{ $live->{cli} }), $s->{cli_sites}, 'cli_sites equals cli records');
 	ok(scalar(@{ $live->{cli} }) > 0, 'sqlite3 CLI sites found');

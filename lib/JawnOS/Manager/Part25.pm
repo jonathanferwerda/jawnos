@@ -38,7 +38,7 @@ use POSIX ();
 use Fcntl qw(:flock O_CREAT O_EXCL O_WRONLY);
 use Number::Format qw/:subs/;
 use SQL::Abstract;
-use Mojo::SQLite;
+
 use Mojo::IOLoop;
 use Mojolicious::Sessions;
 use Mojo::Server::Daemon;

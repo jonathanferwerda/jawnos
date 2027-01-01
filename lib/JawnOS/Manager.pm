@@ -92,7 +92,7 @@ use POSIX ();
 use Fcntl qw(:flock O_CREAT O_EXCL O_WRONLY);
 use Number::Format qw/:subs/;
 use SQL::Abstract;
-use Mojo::SQLite;
+
 use Mojo::IOLoop;
 
 # A prefork worker is forked after this file is loaded, and the manager that

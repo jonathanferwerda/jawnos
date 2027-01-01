@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl scripts/cache_clean.pl scripts/cards_spread_files.pl scripts/model_duplicates.pl scripts/notifications_dedupe.pl scripts/relational_sc_clean.pl scripts/settings_orphans.pl scripts/coding_tools_audit.pl scripts/coding_transcript_migrate.pl scripts/signatorial_audit.pl scripts/settings_image_files.pl scripts/thumbs_hidden.pl scripts/find_fts_backfill.pl scripts/media_digest_backfill.pl scripts/ledger_retention.pl scripts/power_log_retention.pl scripts/jawn_utility_audit.pl scripts/house_ca.pl scripts/remote_machine.pl scripts/offline_check.pl scripts/privacy_filter.pl scripts/where_audit.pl scripts/accessibility_linux.pl scripts/agent_timing_audit.pl scripts/guide_completion_audit.pl scripts/guide_learn_bench.pl scripts/settings_prune.pl scripts/notifications_retention.pl scripts/factory_seed.pl scripts/jawnos_setup.pl scripts/guide_audit.pl scripts/where.pl scripts/app_displayer.pl scripts/agent_write_mcp.pl scripts/worktree_seed.pl
+# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Doctor.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Manager/Part17.pm scripts/data_plan_audit.pl scripts/guide_legacy_audit.pl scripts/persona_audit.pl scripts/data_questions_eval.pl scripts/settings_audit.pl scripts/settings_time_repair.pl scripts/appointments_time_repair.pl scripts/cache_clean.pl scripts/cards_spread_files.pl scripts/model_duplicates.pl scripts/notifications_dedupe.pl scripts/relational_sc_clean.pl scripts/settings_orphans.pl scripts/coding_tools_audit.pl scripts/coding_transcript_migrate.pl scripts/signatorial_audit.pl scripts/settings_image_files.pl scripts/thumbs_hidden.pl scripts/find_fts_backfill.pl scripts/media_digest_backfill.pl scripts/ledger_retention.pl scripts/power_log_retention.pl scripts/jawn_utility_audit.pl scripts/house_ca.pl scripts/remote_machine.pl scripts/offline_check.pl scripts/privacy_filter.pl scripts/where_audit.pl scripts/accessibility_linux.pl scripts/agent_timing_audit.pl scripts/guide_completion_audit.pl scripts/guide_learn_bench.pl scripts/settings_prune.pl scripts/notifications_retention.pl scripts/factory_seed.pl scripts/jawnos_setup.pl scripts/guide_audit.pl scripts/where.pl scripts/app_displayer.pl scripts/agent_write_mcp.pl scripts/worktree_seed.pl
 # covers:    jawnql S9 (job 00000954 remainder, 00001036): sesh_check.pm and the
 #            remaining direct Mojo::SQLite callers (manager_configure5, Backup,
 #            Doctor, Records2, Manager/Part17) open and probe their SQLite
@@ -10,6 +10,7 @@ use warnings;
 use utf8;
 
 use FindBin;
+use File::Find ();
 use File::Temp qw(tempdir);
 use lib "$FindBin::Bin/../lib";
 use Test::More;
@@ -44,6 +45,8 @@ my @migrated = (
 		'Records2 opens the recovered snapshot through the adapter' ],
 	[ 'lib/JawnOS/Manager/Part17.pm', qr/JawnOS::DB->new\(dbfile => \$temporary_file\)/, 1,
 		'Manager/Part17 probes a merge snapshot through the adapter' ],
+	[ 'lib/JawnOS/Manager/Part29.pm', qr/JawnOS::DB->new\(dbfile => \$db\)/, 1,
+		'Manager/Part29 opens the Coding sql database through the adapter' ],
 );
 
 for my $entry (@migrated) {
@@ -207,6 +210,29 @@ for my $entry (@migrated_dbi_scripts_batch3) {
 	my $open = () = $src =~ /JawnOS::DB->new\(dbfile => \$db\)/g;
 	is($open, 1, 'worktree_seed opens the test database through the adapter');
 }
+
+subtest 'lib keeps no unused Mojo::SQLite type import' => sub {
+	my %keep = (
+		'lib/JawnOS/Manager/Part05.pm' => 'kept until the pre-existing t/440-completed-stop-row.t trunk failure is fixed (it claims Part05.pm)',
+	);
+	my @imported;
+	File::Find::find({
+		wanted => sub {
+			return unless -f && /\.pm$/;
+			open my $fh, '<:encoding(UTF-8)', $_ or return;
+			local $/;
+			my $src = <$fh>;
+			close $fh;
+			return unless defined $src && $src =~ /^use Mojo::SQLite;/m;
+			my $rel = "$File::Find::name";
+			$rel =~ s{^\Q$FindBin::Bin/..\E/}{};
+			push @imported, $rel unless $keep{$rel};
+		},
+		no_chdir => 1,
+	}, "$FindBin::Bin/../lib");
+	is(scalar(@imported), 0, 'lib imports Mojo::SQLite only where explicitly kept (the adapter seam owns it)');
+	diag("still importing: " . join(', ', @imported)) if @imported;
+};
 
 subtest 'JawnOS::DB adapter surface used by the migrated callers' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
