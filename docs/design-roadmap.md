@@ -372,6 +372,15 @@ only as undoable ops, and cannot write a computed value.
 
 **Estimate:** 5d
 
+**Status:** built — `lib/JawnOS/Domain/Design/Pack/Board.pm` (through-hole footprint
+library: resistor, capacitor, diode, LED, DIP IC, header, jack, switch, relay, terminal;
+board outline and 2-layer profile; placement with rotation/side/nets; traces and vias;
+connectivity from copper with net grouping and ratsnest; DRC rules min_trace_width,
+min_space, min_drill, pad_to_edge, unrouted_nets; BOM; snap) and
+`public/js/manager/design/packs/board.js` (registers the `board` pack, Board size/Part/
+Trace/Via/Board select/DRC/Delete tools, board/pad/trace/via/ratsnest drawing).
+`POST /manager/design/board` (action_44898). Tests: `t/2339-design-board.t`.
+
 - **Board model:** outline/edge cuts, copper top, copper bottom, silkscreen, drill; board
   layer stack-up profile (starter: 2-layer fabricator rule profile).
 - **Library and placement:** through-hole-first footprint library (resistor, capacitor,

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8413 - Design board pack and PCB editor (slice 10): Board.pm, packs/board.js, board route, DRC
 - v0.1.8412 - jawnql slice 10 cutover closeout: record the SQLite runtime entries kept by design (rollback/test engine + maintenance VACUUM) and close 00001111/00001105/00000957
 - v0.1.8411 - jawnql slice 13 follow-up: leaf/hub capability index split (job 00001102)
 - v0.1.8410 - docs: QA-box after-number for the v0.1.8401 start-menu JS cut — dispatch 3.36 s (was 3.66 s), click-to-frame 3414 ms, menu opens, 2 eval timeouts persist (job 00001110 / 00001039)

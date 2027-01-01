@@ -276,4 +276,43 @@ sub action_44897 {
 	$c->render(json => $out);
 }
 
+# POST /manager/design/board
+# The board pack dispatcher (slice 10): the request is a JSON object (param
+# 'request', or individual params) with op => schema | footprints | normalise |
+# add_board | add_footprint | set_footprint | add_trace | add_via | delete |
+# connectivity | drc | bom | snap, the Design document (entities) and the op's
+# own fields. The model, footprint library, connectivity and DRC live in
+# lib/JawnOS/Domain/Design/Pack/Board.pm.
+sub action_44898 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op id type ref side layer net width_mm drill_mm diameter_mm x y rotation width_mm height_mm min_trace_mm min_space_mm min_drill_mm edge_clearance_mm grid radius)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	$req->{'height_mm'} = $c->param('height_mm') if !defined $req->{'height_mm'} && defined $c->param('height_mm');
+	my $document = $c->param('document');
+	if (defined $document && !ref $document && length $document) {
+		my $decoded = eval { decode_json $document };
+		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $document eq 'HASH') { $req->{'document'} = $document; }
+	for my $k (qw(points nets)) {
+		next if defined $req->{$k} && ( ref $req->{$k} || $k eq 'nets' );
+		my $v = $c->param($k);
+		next unless defined $v && !ref $v && length $v;
+		my $decoded = eval { decode_json $v };
+		$req->{$k} = $decoded if ref $decoded eq 'ARRAY' || ref $decoded eq 'HASH';
+	}
+	my $out = eval { &subs::design_board_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'board_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;
