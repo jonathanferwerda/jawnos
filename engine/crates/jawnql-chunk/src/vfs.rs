@@ -199,6 +199,8 @@ pub enum VfsError {
     Chunk(ChunkError),
     /// A leaf read needed a chunk the leaf does not hold while offline.
     Offline(String),
+    /// The leaf outbox is full (its entry limit would be exceeded).
+    OutboxFull(usize),
 }
 
 impl VfsError {
@@ -212,6 +214,7 @@ impl VfsError {
             VfsError::IsDirectory(_) => "VFS_IS_DIRECTORY",
             VfsError::Chunk(_) => "VFS_CHUNK",
             VfsError::Offline(_) => "VFS_OFFLINE",
+            VfsError::OutboxFull(_) => "VFS_OUTBOX_FULL",
         }
     }
 }
@@ -226,6 +229,7 @@ impl fmt::Display for VfsError {
             VfsError::IsDirectory(path) => write!(f, "VFS path is a directory: {}", path),
             VfsError::Chunk(err) => write!(f, "VFS chunk error: {}", err),
             VfsError::Offline(detail) => write!(f, "VFS offline: {}", detail),
+            VfsError::OutboxFull(limit) => write!(f, "VFS outbox is full ({} entries)", limit),
         }
     }
 }
@@ -843,16 +847,30 @@ impl PooledVfs {
                 if node.content_hash == Some(new_hash) {
                     return Ok(CommitOutcome::NoOp { node });
                 }
-                let dir = parent_of(&canonical);
-                let name = name_of(&canonical);
                 let machine = conflict_machine.trim();
                 let machine = if machine.is_empty() { "machine" } else { machine };
-                let conflict_name = format!("{} (conflict {} {})", name, machine, conflict_mtime_ms);
-                let conflict_path = if dir == "/" {
-                    format!("/{}", conflict_name)
-                } else {
-                    format!("{}/{}", dir, conflict_name)
+                let dir = parent_of(&canonical);
+                let name = name_of(&canonical);
+                let mut suffix: Option<u32> = None;
+                let (conflict_path, conflict_name) = loop {
+                    let conflict_name = match suffix {
+                        None => format!("{} (conflict {} {})", name, machine, conflict_mtime_ms),
+                        Some(n) => format!(
+                            "{} (conflict {} {} {})",
+                            name, machine, conflict_mtime_ms, n
+                        ),
+                    };
+                    let conflict_path = if dir == "/" {
+                        format!("/{}", conflict_name)
+                    } else {
+                        format!("{}/{}", dir, conflict_name)
+                    };
+                    if self.resolve(&conflict_path).is_none() {
+                        break (conflict_path, conflict_name);
+                    }
+                    suffix = Some(suffix.unwrap_or(1) + 1);
                 };
+                let _ = conflict_name;
                 let written = self.put_file(&conflict_path, data, attrs)?;
                 Ok(CommitOutcome::Conflict {
                     conflict_path,

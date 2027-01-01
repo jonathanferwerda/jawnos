@@ -39,6 +39,7 @@ use crate::{
     assign_role, maintenance_decision, rank_hubs, select_hub, ChunkId, HubCandidate,
     MaintenanceDecision, NodeFacts, NodeRole, Placement, PlacementPolicy, PowerFacts,
 };
+use std::collections::BTreeMap;
 
 /// A machine advertising capacity for pooled chunks: an `archive_dir` holder,
 /// a hub/server, or a member with free space. A leaf is never a provider.
@@ -296,6 +297,11 @@ impl LeafPolicy {
         phone_recording_floor_bytes(storage_bytes)
     }
 
+    /// An outbox that enforces this policy's `max_outbox_entries` limit.
+    pub fn outbox(&self) -> VfsOutbox {
+        VfsOutbox::with_max_entries(self.max_outbox_entries)
+    }
+
     /// Enforce the recording floor before a camera/video start, evicting
     /// cold chunks and keeping recent/pinned/outbox chunks.
     pub fn reserve_recording_floor(
@@ -388,18 +394,46 @@ pub struct SyncReport {
     pub remaining: usize,
     /// Conflict-copy paths created on the hub.
     pub conflict_paths: Vec<String>,
+    /// Hub node revision per synced path (`Written` and `NoOp`), to pass as
+    /// the `parent_revision` of the next leaf edit to that path.
+    pub hub_revisions: BTreeMap<String, u64>,
 }
 
 /// Durable leaf outbox of `local_only` writes awaiting sync.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct VfsOutbox {
     entries: Vec<OutboxEntry>,
+    max_entries: usize,
+}
+
+impl Default for VfsOutbox {
+    fn default() -> Self {
+        VfsOutbox {
+            entries: Vec::new(),
+            max_entries: 4096,
+        }
+    }
 }
 
 impl VfsOutbox {
-    /// An empty outbox.
+    /// An empty outbox with the default 4,096-entry limit.
     pub fn new() -> Self {
         VfsOutbox::default()
+    }
+
+    /// An empty outbox that refuses a new path past `max_entries`
+    /// ([`VfsError::OutboxFull`]). Re-recording an already queued path
+    /// replaces its entry and does not count against the limit.
+    pub fn with_max_entries(max_entries: usize) -> Self {
+        VfsOutbox {
+            entries: Vec::new(),
+            max_entries,
+        }
+    }
+
+    /// Configured entry limit.
+    pub fn max_entries(&self) -> usize {
+        self.max_entries
     }
 
     /// Queued entries in arrival order.
@@ -436,6 +470,11 @@ impl VfsOutbox {
         machine: &str,
     ) -> Result<OutboxEntry, VfsError> {
         let canonical = canonical_path(path)?;
+        if !self.entries.iter().any(|queued| queued.path == canonical)
+            && self.entries.len() >= self.max_entries
+        {
+            return Err(VfsError::OutboxFull(self.max_entries));
+        }
         let local_attrs = NodeAttrs {
             local_only: true,
             ..attrs.clone()
@@ -492,8 +531,8 @@ impl VfsOutbox {
             due: true,
             ..SyncReport::default()
         };
-        let entries = std::mem::take(&mut self.entries);
-        for entry in entries {
+        while !self.entries.is_empty() {
+            let entry = self.entries[0].clone();
             let data = local.read_file(&entry.path)?;
             let outcome = hub.put_file_cas(
                 &entry.path,
@@ -504,19 +543,29 @@ impl VfsOutbox {
                 entry.attrs.mtime_ms,
             )?;
             match outcome {
-                CommitOutcome::Written(_) => {
+                CommitOutcome::Written(put) => {
                     report.synced += 1;
+                    report
+                        .hub_revisions
+                        .insert(entry.path.clone(), put.node.revision);
                     local.set_node_flags(&entry.path, false, entry.attrs.pinned_until)?;
                 }
-                CommitOutcome::NoOp { .. } => {
+                CommitOutcome::NoOp { node } => {
                     report.no_ops += 1;
+                    report
+                        .hub_revisions
+                        .insert(entry.path.clone(), node.revision);
                     local.set_node_flags(&entry.path, false, entry.attrs.pinned_until)?;
                 }
                 CommitOutcome::Conflict { conflict_path, .. } => {
                     report.conflicts += 1;
                     report.conflict_paths.push(conflict_path);
+                    // The content is durably on the hub as the conflict copy;
+                    // the leaf is no longer a pending outbox write.
+                    local.set_node_flags(&entry.path, false, entry.attrs.pinned_until)?;
                 }
             }
+            self.entries.remove(0);
         }
         report.remaining = self.entries.len();
         Ok(report)
@@ -672,6 +721,23 @@ mod tests {
             "the original node keeps its revision; only the conflict copy advances"
         );
         assert_eq!(vfs.read_file(&conflict_path).unwrap(), third);
+
+        // A second stale conflict with the same mtime/revision must not
+        // overwrite the first conflict copy: it gets a collision suffix.
+        let fourth = pseudo_random(4, 48 * 1024);
+        let second_conflict = vfs
+            .put_file_cas("/media/photo.jpg", &fourth, &attrs, base_revision, "phone", attrs.mtime_ms)
+            .unwrap();
+        let second_path = match second_conflict {
+            CommitOutcome::Conflict { conflict_path, .. } => conflict_path,
+            other => panic!("expected Conflict, got {:?}", other),
+        };
+        assert_eq!(
+            second_path,
+            "/media/photo.jpg (conflict phone 1700000000000 2)"
+        );
+        assert_eq!(vfs.read_file(&conflict_path).unwrap(), third);
+        assert_eq!(vfs.read_file(&second_path).unwrap(), fourth);
 
         assert!(matches!(
             vfs.put_file_cas("/media/missing.jpg", &third, &attrs, 9, "phone", 1),
@@ -892,6 +958,18 @@ mod tests {
                 .unwrap(),
             leaf_edit
         );
+        assert!(
+            !leaf.node("/media/clip.mp4").unwrap().local_only,
+            "a conflict copy on the hub clears the leaf local_only flag"
+        );
+        assert!(!outbox.pending_commit("/media/clip.mp4"));
+        assert!(
+            LeafPolicy::new(DEFAULT_RECENT_WINDOW_MS)
+                .classify(&leaf, attrs.mtime_ms)
+                .outbox
+                .is_empty(),
+            "the conflict entry is no longer classified as outbox"
+        );
 
         // Another leaf write already matching the hub content is a no-op.
         let current = hub.node("/media/clip.mp4").unwrap().revision;
@@ -909,5 +987,110 @@ mod tests {
         assert_eq!(noop.no_ops, 1);
         assert_eq!(noop.conflicts, 0);
         assert!(outbox.is_empty());
+    }
+
+    #[test]
+    fn outbox_error_keeps_remaining_entries_queued() {
+        let attrs = NodeAttrs::file("house", 1_798_773_107_209);
+        let mut leaf = PooledVfs::new();
+        let mut hub = PooledVfs::new();
+        let mut outbox = VfsOutbox::new();
+        let ok = pseudo_random(41, 16 * 1024);
+        let gone = pseudo_random(42, 16 * 1024);
+        outbox
+            .record(&mut leaf, "/media/ok.bin", &ok, &attrs, 0, "phone")
+            .unwrap();
+        outbox
+            .record(&mut leaf, "/media/gone.bin", &gone, &attrs, 0, "phone")
+            .unwrap();
+        leaf.tombstone("/media/gone.bin").unwrap();
+        let ready = SyncConditions {
+            online: true,
+            on_mains: true,
+            on_wifi: true,
+            ..SyncConditions::default()
+        };
+        let err = outbox.sync(&mut leaf, &mut hub, &ready).unwrap_err();
+        assert!(matches!(err, VfsError::NotFound(_)));
+        assert_eq!(
+            outbox.len(),
+            1,
+            "the failed entry (and anything after it) stays queued"
+        );
+        assert!(outbox.pending_commit("/media/gone.bin"));
+        assert_eq!(hub.read_file("/media/ok.bin").unwrap(), ok);
+        assert!(hub.resolve("/media/gone.bin").is_none());
+    }
+
+    #[test]
+    fn outbox_sync_tracks_hub_revision_for_sequential_edits() {
+        let attrs = NodeAttrs::file("house", 1_798_773_107_209);
+        let mut leaf = PooledVfs::new();
+        let mut hub = PooledVfs::new();
+        let mut outbox = VfsOutbox::new();
+        let ready = SyncConditions {
+            online: true,
+            on_mains: true,
+            on_wifi: true,
+            ..SyncConditions::default()
+        };
+        let first = pseudo_random(51, 32 * 1024);
+        outbox
+            .record(&mut leaf, "/media/doc.txt", &first, &attrs, 0, "phone")
+            .unwrap();
+        let r1 = outbox.sync(&mut leaf, &mut hub, &ready).unwrap();
+        assert_eq!(r1.synced, 1);
+        let rev1 = *r1
+            .hub_revisions
+            .get("/media/doc.txt")
+            .expect("first sync returns the hub revision");
+        let second = pseudo_random(52, 32 * 1024);
+        outbox
+            .record(
+                &mut leaf,
+                "/media/doc.txt",
+                &second,
+                &attrs,
+                rev1,
+                "phone",
+            )
+            .unwrap();
+        let r2 = outbox.sync(&mut leaf, &mut hub, &ready).unwrap();
+        assert_eq!(r2.synced, 1, "a second clean edit based on the hub revision writes in place");
+        assert_eq!(r2.conflicts, 0);
+        assert_eq!(hub.read_file("/media/doc.txt").unwrap(), second);
+        let rev2 = *r2
+            .hub_revisions
+            .get("/media/doc.txt")
+            .expect("second sync returns the new hub revision");
+        assert!(rev2 > rev1);
+    }
+
+    #[test]
+    fn outbox_enforces_max_entries() {
+        let attrs = NodeAttrs::file("house", 1_798_773_107_209);
+        let mut leaf = PooledVfs::new();
+        let mut outbox = LeafPolicy {
+            recent_window_ms: DEFAULT_RECENT_WINDOW_MS,
+            max_outbox_entries: 1,
+        }
+        .outbox();
+        assert_eq!(outbox.max_entries(), 1);
+        let a = pseudo_random(61, 8 * 1024);
+        let b = pseudo_random(62, 8 * 1024);
+        outbox
+            .record(&mut leaf, "/outbox/a.bin", &a, &attrs, 0, "phone")
+            .unwrap();
+        let err = outbox
+            .record(&mut leaf, "/outbox/b.bin", &b, &attrs, 0, "phone")
+            .unwrap_err();
+        assert!(matches!(err, VfsError::OutboxFull(1)));
+        assert_eq!(outbox.len(), 1);
+        assert!(!outbox.pending_commit("/outbox/b.bin"));
+        let a2 = pseudo_random(63, 8 * 1024);
+        outbox
+            .record(&mut leaf, "/outbox/a.bin", &a2, &attrs, 0, "phone")
+            .unwrap();
+        assert_eq!(outbox.len(), 1, "re-recording a queued path replaces it at the limit");
     }
 }

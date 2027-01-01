@@ -351,6 +351,13 @@ The phone-space guarantee is the same `min(10% storage, 20 GiB)` floor now enfor
 `lib/JawnOS/Domain/Archive.pm` and `File.pm` are unchanged; FUSE projection stays phase 3.
 Pins: `t/jawnql-vfs.t` and `cargo test -p jawnql-chunk`.
 
+Review fixes (job 00001147): `VfsOutbox::sync` keeps the failing entry and the rest queued on error;
+a clean CAS conflict clears the leaf's `local_only` flag (`LeafRetention::classify` no longer keeps it
+as outbox); `SyncReport::hub_revisions` carries each synced path's hub revision for the next edit;
+`VfsOutbox::with_max_entries` enforces `LeafPolicy::max_outbox_entries` with `VFS_OUTBOX_FULL`; a
+second conflict with the same mtime/revision gets a `<name> (conflict <machine> <mtime> 2)` copy
+instead of overwriting the first. No measured numbers changed.
+
 ## Per-slice scorecard rows
 
 Every slice adds a row with `--slice <n> --record` (the harness replaces the row with the

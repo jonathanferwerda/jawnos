@@ -121,4 +121,19 @@ like($scorecard, qr/^## Pooled VFS phase-2 measurement \(decision 25, job 000011
 like($scorecard, qr/3 synced, 0 conflicts; hub 3 files, 1\.500 MiB stored/, 'the scorecard records the phase-2 sync measurement');
 like($scorecard, qr/12\.800 GiB = min\(10%, 20 GiB\); 78 chunks evicted, 384\.0 KiB freed, 127 protected, met/, 'the scorecard records the phase-2 phone floor');
 
+# --- phase-2 review fixes (job 00001147) -------------------------------------------------
+like($vfs_rs, qr/OutboxFull\(usize\)/, 'the outbox-full error variant is declared');
+like($vfs_rs, qr/"VFS_OUTBOX_FULL"/, 'the outbox-full error code is stable');
+like($vfs_rs, qr/conflict \{\} \{\} \{\}/, 'a conflict collision suffix is formatted');
+like($vfs_pool_rs, qr/pub fn with_max_entries/, 'the outbox limit constructor is public');
+like($vfs_pool_rs, qr/pub fn max_entries/, 'the outbox limit is readable');
+like($vfs_pool_rs, qr/pub fn outbox\(&self\) -> VfsOutbox/, 'LeafPolicy builds a limited outbox');
+like($vfs_pool_rs, qr/pub hub_revisions: BTreeMap<String, u64>/, 'SyncReport carries synced hub revisions');
+like($vfs_pool_rs, qr/fn outbox_error_keeps_remaining_entries_queued/, 'the outbox error-retention test exists');
+like($vfs_pool_rs, qr/fn outbox_sync_tracks_hub_revision_for_sequential_edits/, 'the hub-revision two-edit test exists');
+like($vfs_pool_rs, qr/fn outbox_enforces_max_entries/, 'the outbox limit test exists');
+like($vfs_pool_rs, qr/conflict phone 1700000000000 2/, 'the conflict collision test exists');
+like($doc, qr/Pooled virtual filesystem phase 2 review fixes \(2026-12-31, job 00001147/, 'the implementation note records the review fixes');
+like($scorecard, qr/Review fixes \(job 00001147\)/, 'the scorecard records the review fixes');
+
 done_testing;
