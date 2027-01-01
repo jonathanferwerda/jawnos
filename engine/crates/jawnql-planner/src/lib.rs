@@ -205,6 +205,16 @@ pub enum Plan {
         kind: JoinKind,
         on: Expr,
     },
+    /// Correlated table-valued `json_each(value[, path])` lateral source:
+    /// for each `input` row, expands the JSON value into one row per array
+    /// element/object member with SQLite's `key`, `value`, `type`, `atom`,
+    /// `id`, `parent`, `fullkey` and `path` columns.
+    JsonEach {
+        input: Box<Plan>,
+        value: Expr,
+        path: Option<Expr>,
+        alias: String,
+    },
     Aggregate {
         input: Box<Plan>,
         group_by: Vec<Expr>,

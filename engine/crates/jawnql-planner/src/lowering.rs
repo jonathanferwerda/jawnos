@@ -1388,14 +1388,28 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     if select.from.is_empty() {
         return lower_constant_select(select, ctes);
     }
-    if select.from.len() != 1 {
-        return Err(unsupported("SELECT requires exactly one FROM source"));
-    }
     let from = &select.from[0];
     if from.indexed_by.is_some() {
         return Err(unsupported("INDEXED BY"));
     }
+    let extra_from = &select.from[1..];
+    let joined = !extra_from.is_empty() || !from.joins.is_empty();
+    let mut sources = Vec::new();
     let (base_table, mut plan) = match &from.source {
+        SqlTableSource::TableFunction { name, args } if name.eq_ignore_ascii_case("json_each") => {
+            let (value, path) = lower_json_each_arguments(args, &sources, joined)?;
+            let alias = from.alias.clone().unwrap_or_else(|| "json_each".to_string());
+            let plan = Plan::JsonEach {
+                input: Box::new(Plan::Values {
+                    columns: Vec::new(),
+                    rows: vec![Vec::new()],
+                }),
+                value,
+                path,
+                alias: alias.clone(),
+            };
+            (alias, plan)
+        }
         SqlTableSource::TableFunction { name, args } => {
             let plan = lower_pragma_table_function(name, args)?;
             let name_text = from.alias.clone().unwrap_or_else(|| name.clone());
@@ -1407,9 +1421,7 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
             (base_table, plan)
         }
     };
-    let mut sources = Vec::new();
     let base = push_source(&mut sources, base_table, from.alias.clone());
-    let joined = !from.joins.is_empty();
     for join in &from.joins {
         if join.natural || !join.using.is_empty() || join.indexed_by.is_some() {
             return Err(unsupported("NATURAL/USING/INDEXED BY join"));
@@ -1435,6 +1447,73 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
             kind,
             on,
         };
+    }
+    // Comma-separated FROM entries are cross joins; a `json_each(...)` entry is
+    // a correlated lateral source expanded over the rows built so far.
+    for extra in extra_from {
+        if extra.indexed_by.is_some() {
+            return Err(unsupported("INDEXED BY"));
+        }
+        match &extra.source {
+            SqlTableSource::TableFunction { name, args } if name.eq_ignore_ascii_case("json_each") => {
+                let (value, path) = lower_json_each_arguments(args, &sources, true)?;
+                let alias = extra.alias.clone().unwrap_or_else(|| "json_each".to_string());
+                push_source(&mut sources, alias.clone(), extra.alias.clone());
+                plan = Plan::JsonEach {
+                    input: Box::new(plan),
+                    value,
+                    path,
+                    alias,
+                };
+            }
+            SqlTableSource::TableFunction { name, args } => {
+                let right = lower_pragma_table_function(name, args)?;
+                let name_text = extra.alias.clone().unwrap_or_else(|| name.clone());
+                push_source(&mut sources, name_text, extra.alias.clone());
+                plan = Plan::Join {
+                    left: Box::new(plan),
+                    right: Box::new(right),
+                    kind: JoinKind::Cross,
+                    on: Expr::Literal(Value::Bool(true)),
+                };
+            }
+            other => {
+                let right_table = table_source(other, "FROM")?;
+                push_source(&mut sources, right_table.clone(), extra.alias.clone());
+                plan = Plan::Join {
+                    left: Box::new(plan),
+                    right: Box::new(Plan::scan(&right_table)),
+                    kind: JoinKind::Cross,
+                    on: Expr::Literal(Value::Bool(true)),
+                };
+            }
+        }
+        for join in &extra.joins {
+            if join.natural || !join.using.is_empty() || join.indexed_by.is_some() {
+                return Err(unsupported("NATURAL/USING/INDEXED BY join"));
+            }
+            let kind = match join.kind {
+                SqlJoinKind::Inner => JoinKind::Inner,
+                SqlJoinKind::Left | SqlJoinKind::LeftOuter => JoinKind::Left,
+                SqlJoinKind::Cross => JoinKind::Cross,
+                SqlJoinKind::Right | SqlJoinKind::Full => {
+                    return Err(unsupported("RIGHT/FULL JOIN"));
+                }
+            };
+            let right_table = table_source(&join.source, "JOIN")?;
+            push_source(&mut sources, right_table.clone(), join.alias.clone());
+            let on = match &join.on {
+                Some(expr) => lower_expr_ctx(expr, &sources, true)?,
+                None if kind == JoinKind::Cross => Expr::Literal(Value::Bool(true)),
+                None => return Err(unsupported("JOIN without ON")),
+            };
+            plan = Plan::Join {
+                left: Box::new(plan),
+                right: Box::new(Plan::scan(&right_table)),
+                kind,
+                on,
+            };
+        }
     }
     if let Some(predicate) = &select.where_clause {
         let lowered = lower_expr_ctx(predicate, &sources, joined)?;
@@ -1564,6 +1643,23 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
         };
     }
     Ok(plan)
+}
+
+fn lower_json_each_arguments(
+    args: &[SqlExpr],
+    sources: &[FromSource],
+    joined: bool,
+) -> Result<(Expr, Option<Expr>), LowerError> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(unsupported("json_each takes one or two arguments"));
+    }
+    let value = lower_expr_ctx(&args[0], sources, joined)?;
+    let path = if args.len() == 2 {
+        Some(lower_expr_ctx(&args[1], sources, joined)?)
+    } else {
+        None
+    };
+    Ok((value, path))
 }
 
 fn lower_pragma_argument(expr: &SqlExpr) -> Result<Expr, LowerError> {
@@ -2438,8 +2534,58 @@ mod tests {
 
     #[test]
     fn unsupported_shapes_are_errors() {
-        let statement = parse_statement("select a from items, users").unwrap();
+        let statement = parse_statement(
+            "select a from items right join users on items.id = users.id",
+        )
+        .unwrap();
         assert!(lower_statement(&statement).is_err());
+    }
+
+    #[test]
+    fn comma_from_lowers_to_cross_join_and_json_each_lateral_source() {
+        let statement = parse_statement("select a.id, b.name from items a, users b").unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, input } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert_eq!(
+            columns,
+            vec![
+                Expr::Column("items.id".to_string()),
+                Expr::Column("users.name".to_string()),
+            ]
+        );
+        let Plan::Join { kind, .. } = *input else {
+            panic!("expected Join, got {input:?}");
+        };
+        assert_eq!(kind, JoinKind::Cross);
+
+        let statement =
+            parse_statement("select a.id, j.value from items a, json_each(a.measures) j").unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, input } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert_eq!(
+            columns,
+            vec![
+                Expr::Column("items.id".to_string()),
+                Expr::Column("j.value".to_string()),
+            ]
+        );
+        let Plan::JsonEach {
+            input,
+            value,
+            path,
+            alias,
+        } = *input
+        else {
+            panic!("expected JsonEach, got {input:?}");
+        };
+        assert_eq!(alias, "j");
+        assert_eq!(value, Expr::Column("items.measures".to_string()));
+        assert!(path.is_none());
+        assert!(matches!(*input, Plan::Scan { .. }));
     }
 
     #[test]

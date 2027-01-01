@@ -176,6 +176,12 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
             kind,
             on,
         } => compile_join(left, right, *kind, on, ctx),
+        PlanNode::JsonEach {
+            input,
+            value,
+            path,
+            alias,
+        } => compile_json_each(input, value, path.as_ref(), alias, ctx),
         PlanNode::Aggregate {
             input,
             group_by,
@@ -807,6 +813,13 @@ fn plan_uses_fts_aux(plan: &PlanNode) -> bool {
         PlanNode::Join { left, right, on, .. } => {
             plan_uses_fts_aux(left) || plan_uses_fts_aux(right) || expr_uses_fts_aux(on)
         }
+        PlanNode::JsonEach {
+            input, value, path, ..
+        } => {
+            plan_uses_fts_aux(input)
+                || expr_uses_fts_aux(value)
+                || path.as_ref().map(expr_uses_fts_aux).unwrap_or(false)
+        }
         PlanNode::Aggregate { input, group_by, aggs } => {
             plan_uses_fts_aux(input)
                 || group_by.iter().any(expr_uses_fts_aux)
@@ -1003,6 +1016,40 @@ fn compile_index_lookup(
         columns: layout,
         computed: Vec::new(),
         qualified: false,
+    })
+}
+
+fn compile_json_each(
+    input: &PlanNode,
+    value: &PlanExpr,
+    path: Option<&PlanExpr>,
+    alias: &str,
+    ctx: &CompileCtx,
+) -> Result<CompiledNode, ExecError> {
+    let mut inner = compile_node(input, ctx)?;
+    if !inner.columns.is_empty() {
+        let mut taken = used_prefixes(&inner.columns);
+        qualify_source(input, &mut inner, &mut taken)?;
+    }
+    let value_expr = compile_expr_in(value, &inner.scope(), ctx)?;
+    let path_expr = path
+        .map(|expr| compile_expr_in(expr, &inner.scope(), ctx))
+        .transpose()?;
+    let mut columns = inner.columns.clone();
+    for name in [
+        "key", "value", "type", "atom", "id", "parent", "fullkey", "path",
+    ] {
+        columns.push(Some(format!("{alias}.{name}")));
+    }
+    Ok(CompiledNode {
+        plan: Plan::JsonEach {
+            input: Box::new(inner.plan),
+            value: value_expr,
+            path: path_expr,
+        },
+        columns,
+        computed: Vec::new(),
+        qualified: true,
     })
 }
 
@@ -1736,6 +1783,7 @@ fn source_table_name(node: &PlanNode) -> Option<&str> {
     match node {
         PlanNode::Scan { table, .. } => Some(table.as_str()),
         PlanNode::IndexLookup { table, .. } => Some(table.as_str()),
+        PlanNode::JsonEach { alias, .. } => Some(alias.as_str()),
         PlanNode::Search { input, .. } => source_table_name(input),
         PlanNode::Filter { input, .. } => source_table_name(input),
         _ => None,
@@ -1881,6 +1929,7 @@ fn plan_node_name(plan: &PlanNode) -> &'static str {
         PlanNode::Project { .. } => "project",
         PlanNode::PathExtract { .. } => "path extract",
         PlanNode::Join { .. } => "join",
+        PlanNode::JsonEach { .. } => "json_each",
         PlanNode::Aggregate { .. } => "aggregate",
         PlanNode::Distinct { .. } => "distinct",
         PlanNode::Order { .. } => "order",

@@ -513,6 +513,17 @@ pub enum Plan {
         /// Join predicate (TRUE matches; NULL/0 does not).
         predicate: Expr,
     },
+    /// Correlated table-valued `json_each(value[, path])`: for each input row,
+    /// evaluate the JSON value and emit one row per array element/object
+    /// member with key, value, type, atom, id, parent, fullkey and path columns.
+    JsonEach {
+        /// Input rows that supply the JSON value expression.
+        input: Box<Plan>,
+        /// JSON value expression evaluated per input row.
+        value: Expr,
+        /// Optional path expression (defaults to `$`).
+        path: Option<Expr>,
+    },
     /// Group-by aggregation over typed group and argument expressions.
     AggregateRows {
         /// Input plan.
@@ -1910,6 +1921,53 @@ fn execute_inner(
                 }
             }
             Ok((out, left_width + right_width))
+        }
+        Plan::JsonEach {
+            input,
+            value,
+            path,
+        } => {
+            let (rows, width) = execute_inner(input, tables, bindings, outer)?;
+            let mut out = Vec::new();
+            for row in &rows {
+                let doc = eval_expr_ctx(value, row, tables, bindings, outer)?;
+                if doc.is_null() {
+                    continue;
+                }
+                let path_text = match path {
+                    Some(expr) => match eval_expr_ctx(expr, row, tables, bindings, outer)? {
+                        Value::Text(text) => text,
+                        Value::Null => continue,
+                        _ => {
+                            return Err(ExecError::UnsupportedValue(
+                                "json_each path must be text".to_string(),
+                            ))
+                        }
+                    },
+                    None => "$".to_string(),
+                };
+                let each = jawnql_functions::json_doc::json_each_sql(&doc, &path_text)
+                    .map_err(ExecError::Function)?;
+                for (index, entry) in each.into_iter().enumerate() {
+                    let mut joined = row.clone();
+                    joined.push(jawnql_functions::json_doc::doc_to_sql(&entry.key));
+                    joined.push(jawnql_functions::json_doc::doc_to_sql(&entry.value));
+                    joined.push(Value::Text(entry.type_name.to_string()));
+                    joined.push(
+                        entry
+                            .atom
+                            .as_ref()
+                            .map(jawnql_functions::json_doc::doc_to_sql)
+                            .unwrap_or(Value::Null),
+                    );
+                    joined.push(Value::Int(index as i64));
+                    joined.push(Value::Null);
+                    joined.push(Value::Text(entry.fullkey));
+                    joined.push(Value::Text(entry.path));
+                    out.push(joined);
+                }
+            }
+            Ok((out, width + 8))
         }
         Plan::JoinLoop {
             left,
