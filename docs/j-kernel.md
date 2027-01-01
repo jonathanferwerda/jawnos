@@ -196,6 +196,18 @@ Exit: `perl scripts/tests_for.pl --staged --run` passes and `t/2347-jpn-userland
 Exit: QEMU boots from a seed image, mounts it read-only, opens the state partition and survives a
 simulated power cut without losing committed state.
 
+### Parallel slice — Device-capability grant table (3b)
+
+**Estimate:** 1w
+
+**Status:** built 2027-01-01 — `kernel/crates/j-grant`: allocation-free bounded grant table for Mmio/Dma windows, Irq, Clock and Power with grant/check/revoke/revoke_service, overlap and duplicate refusal, full-table refusal and deterministic slot-order iteration; host tests `cargo test -p j-grant` and `t/2354-j-grant.t`. Feeds slice 3 HAL device grants and slice 6 media device grants.
+
+- **Grant kinds:** MMIO and DMA windows (base + length), IRQ number, clock id and power id.
+- **Checks:** overlapping MMIO/DMA windows refused; a second grant of the same IRQ/clock/power refused; a zero-length window refused; revoking a service frees every grant it holds; a full table refuses cleanly.
+- **Tests:** `t/2354-j-grant.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-grant` passes and `t/2354-j-grant.t` passes.
+
 ### Parallel slice — PCI config-space enumerator (3a)
 
 **Estimate:** 1w

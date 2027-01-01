@@ -1,0 +1,10 @@
+[package]
+name = "j-grant"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J device-capability grant table: bounded grants for MMIO/DMA windows, IRQs, clocks and power domains"
+
+[lib]
+name = "j_grant"
+crate-type = ["rlib"]

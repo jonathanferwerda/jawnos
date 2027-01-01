@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8474 - J parallel slice 3b: device-capability grant table (j-grant)
 - v0.1.8473 - jawn-web screensaver idle: timed settle cadence and a cheaper canvas frame
 - v0.1.8472 - Design slice 15: tube sweeps, assembly tree, envelope checks and Tier-1 route motion
 - v0.1.8471 - jawn-web start menu: view/listify remaining DOM churn cut natively
