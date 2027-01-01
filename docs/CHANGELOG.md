@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8434 - jawnql pooled VFS access-control design (job 00001144)
 - v0.1.8433 - jawnql pooled VFS phase 2: pooled placement, leaf retention/outbox policy, offline sync and CAS conflict policy (job 00001134)
 - v0.1.8432 - A9 accessibility: re-verify live AT-SPI on box and close Manager ARIA gaps (job 00000313 partial)
 - v0.1.8431 - docs(j-kernel): rename the JawnOS kernel roadmap to J (J means kernel) Rename docs/jawnkernel-architecture.md to docs/j-kernel.md, name the kernel J, retitle the crates/paths to j-* and update the docs/roadmap.md rows. Board jobs 00001122 and 00001123-00001131 retitled/retasked to j-kernel and docs/j-kernel.md.

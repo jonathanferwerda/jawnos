@@ -1263,6 +1263,60 @@ real-video spot-check remains a phase-3 acceptance item. Pinned by
   `openDocument` returning a pipe-backed `ParcelFileDescriptor` that range-reads chunks (write
   mode stages + commits on close); no root FUSE.
 
+### VFS access control (decision 25, job 00001144)
+
+Dated design increment (2026-12-31, job 00001144, Shatner). Settles the Access control bullet of the
+VFS design above; the phase-1 `vfs_node`/`vfs_chunk_ref` columns stay unchanged.
+
+- **Ownership and app/collection scope.** Each `vfs_node` carries the House `owner` (person/device
+  identity) and POSIX `mode` already in the phase-1 schema; app/collection ownership is carried by a
+  declared namespace root `vfs_root(path_id, owner_app, collection, visibility)` added with the
+  phase-3 implementation, and every node inherits its root's app/collection and visibility. A root
+  that is not declared is House-private and unlisted (owner-only) until declared. Create, rename,
+  unlink, chmod/mtime and commit require the node's `owner` (or the root's owner app acting for
+  that owner) and the mode write bits; metadata-only changes are CAS/LWW revision changes like
+  other renames.
+- **Visibility.** Namespace listing (`readdir`), `resolve`/`stat`, `read` and the retrieval seam
+  apply the existing private/sealed visibility rules: private-app rows are hidden from other apps
+  and guests; sealed records are never named; tombstones never list; `local_only` paths are not
+  pooled and not visible to another machine. A hidden or private node returns `ENOENT` to a
+  non-owner (existence is not leaked) and `EACCES` on a denied write; retrieval reads the live
+  `vfs_node` back through the same check (decision 20), so stale index pointers cannot name hidden,
+  private, sealed or tombstoned nodes.
+- **Keys and chunks.** Keys stay per-device wrapped (`EnvelopeWrap`) and per-collection: one chunk
+  DEK per collection (media, archive, each app), wrapped to the authorised devices with the slice-8
+  `ChunkStore` envelope operations (wrap, revoke, whole-set rotation/rekey). Chunk ids are keyed
+  (`jawnql-chunk::keyed_chunk_id`) so a device without the collection's DEK cannot address or read
+  its chunks; reading a manifest requires the node read check, and fetching a chunk requires the
+  caller's collection envelope. A missing or revoked envelope returns `EACCES` and no chunk bytes.
+- **Shun enforcement (decision 21).** A shunned device loses chunk/envelope access and its outbox
+  commits are refused until cleared with proof: (a) `jawnqld` peer connections and local socket
+  ops refuse the shunned identity (`SVC_SHUNNED`, the existing `--shun-file` snapshot re-read per
+  peer frame, and `--auth-token-file` gating `Hello`/ops); (b) the hub refuses chunk serves/puts,
+  metadata sync and key-share release/envelope wraps for a shunned identity (the existing
+  decision-21 gates); (c) `commit(handle)` checks the caller identity against the shun snapshot and
+  the write/owner check before accepting chunks or the revision CAS — a shunned caller gets
+  `SVC_SHUNNED`, no chunk put and no revision, and its queued outbox commits stay withheld until
+  clear; (d) clearing the shun (proved in the house UI) lets the device reconcile by the normal
+  HLC/LWW/CAS merge. What a shunned device can still do is read its own already-local cached or
+  `local_only` copy — the honest limit of decision 21; `stolen` escalation revokes wraps and rotates
+  the collection/house keys so that offline copy is not decryptable after rotation.
+- **Enforcement points and stable errors.** Metadata (`path_id`/`name`, `vfs_node`,
+  `vfs_chunk_ref`) is gated by jawnqld socket/peer identity plus the visibility check before results
+  are materialised; manifests by the node read check; chunk bytes by the per-collection envelope;
+  the retrieval seam by the live-node visibility read-back; outbox commits by the shun + write
+  check. Stable refusals: `SVC_SHUNNED` (shunned identity over the socket/peer), `EACCES` (denied
+  write, missing/revoked envelope, shunned local op), `ENOENT` (hidden/private node to a non-owner,
+  `local_only` on another machine), `ENOTSUP` (unsupported xattr namespace), `EXDEV` (hardlink).
+- **Verification plan.** Crate tests: visibility filter over `PooledVfs` (private/sealed/tombstone/
+  `local_only` excluded from `children`/`stat`/`read` and retrieval read-back), owner/mode write
+  check, manifest read refused for a hidden node, chunk access refused after envelope revoke/
+  rotate. Service tests: `jawnqld` socket identity + `--shun-file` refuse a shunned caller's
+  metadata read, chunk fetch and outbox commit (`SVC_SHUNNED`), and a cleared shun passes;
+  `--auth-token-file` gates `Hello`/ops. Perl: extend `t/jawnql-device-shun.t` with VFS outbox
+  commit refusal and post-clear reconciliation and `t/jawnql-vfs.t` with the design/columns; a
+  house-copy shun drill shows the withheld outbox commit reconciling after clear. Fixtures only.
+
 ### SQLite comparison scorecard
 
 The measurement is a board-visible artifact from slice 0 onward. `scripts/jawnql_scorecard.pl` runs
