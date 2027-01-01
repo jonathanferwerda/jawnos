@@ -175,21 +175,33 @@ function printerBackgroundDblClick() {
 	nowResetter();
 }
 
+// The cursor last written to the .background elements: a mousemove that stays
+// in the same hover state used to rewrite the inline cursor style on every
+// move (a DOM attribute write per move; job 00000981).
+var printerBackgroundCursor = null;
+
 function printerBackgroundMouseMove(e) {
 	var scroll = $(document).scrollTop();
-	var x = e.clientX - numeral($(this).css('left')).value();
+	var left = parseFloat($(this).css('left'));
+	var x = e.clientX - (isNaN(left) ? 0 : left);
 	var y = (e.clientY + scroll);
 	var hovering = 0;
-	$.each(appPosition, function(i,o) {
+	for (var i = 0, n = appPosition.length; i < n; i++) {
+		var o = appPosition[i];
 		if (o[0] < x && o[2] > x &&
 			o[1] < y && o[3] > y) {
 			hovering = 1;
+			break;
 		}
-	});
+	}
 	// an inline `auto` here outranks the body's cursor-set rule, so a pointer
 	// resting on the timeline (or any printer canvas) fell back to the system
 	// arrow. Both branches ask the set: the hand over an item, the desk's own
-	// arrow over the rest of the canvas.
+	// arrow over the rest of the canvas. Only write the style when the cursor
+	// actually changes (job 00000981).
+	var wanted = hovering == 1 ? 'pointer' : 'default';
+	if (wanted === printerBackgroundCursor) { return; }
+	printerBackgroundCursor = wanted;
 	if (hovering == 1) {
 		$('.background').css({'cursor': 'var(--jawnos-cursor-pointer, pointer)'});
 	}
