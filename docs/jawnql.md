@@ -1406,6 +1406,7 @@ frames, unknown path refuses, shunned identity reports `SVC_SHUNNED`). Still ope
 typed transport `VfsClient` wrapper over the socket/pipe (raw `Client::vfs` body method landed),
 the real FUSE session ring loop and live laptop measurement, syncing the `xattrs` document
 through storage, and the Backup/IDE app paths (photo/video already on VFS).
+**Phase 3 remainder part 3 (2027-01-01, job 00001193).** `engine/crates/jawnql-service/src/vfs.rs` adds the typed transport `VfsClient` wrapper `VfsTransportClient<S>` over the local jawnqld socket/pipe: it owns the authenticated session (session id + token) and the generic transport `Client`, encodes one `VfsRequest` and decodes the `VfsResponse` reply (new `VfsResponse::decode`) over `Opcode::Vfs`, and maps service refusals back to stable `VfsRefusal` codes through `VfsTransportError` (`Transport`/`Refusal`/`Decode`), with typed resolve/readdir/open/read/write/commit/release/mkdir/unlink/rename/get/list/set/removexattr/statfs/link/symlink/readlink methods and `connect(path, client_name)`. `engine/crates/jawnql-storage/src/xattrs.rs` adds the storage-backed synced `xattrs` document `XattrDocument` (node path-id hex -> `user.jawnos.<key>` name -> value bytes, names <=255 bytes, total <=64 KiB) stored as one durable JDoc document through `Store::put_xattrs_document`/`Store::read_xattrs_document`; `VfsService` snapshots it with `xattrs_document`, restores it with `restore_xattrs_document`, syncs/loads it explicitly with `sync_xattrs_to_store`/`load_xattrs_from_store`, and keeps it in step durably on every `SetXattr`/`RemoveXattr` once `attach_xattr_store(store, page)` is attached (`xattrs_page` returns the document page). Service tests: `cargo test -p jawnql-service --lib vfs::` 7 passed (adding the response wire round-trip, typed transport socket round-trip and storage-synced xattrs survive-a-service-restart); storage tests: `cargo test -p jawnql-storage --lib xattrs` 2 passed. Still open on 00001183: the real FUSE session ring loop and live laptop measurement, and the Backup/IDE app paths.
 **Migration design (2026-12-31, job 00001142).** Design only; the implementation is a later slice.
 
 - **Scanner input.** The scanner walks (a) every machine whose `remote_machines.archive_dir` is set
@@ -2638,6 +2639,13 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   authenticated Core path and SVC_SHUNNED; 4 service vfs tests pass. Remainder: typed transport
   VfsClient wrapper, real FUSE session ring/live measurement, storage-synced xattrs, Backup/IDE
   paths.
+  **Pooled virtual filesystem phase 3 remainder part 3 (2027-01-01, job 00001193, Tom Paris).**
+  Adds the typed transport `VfsTransportClient<S>` wrapper in `jawnql-service/src/vfs.rs`
+  (`VfsResponse::decode`, typed ops, `VfsTransportError` refusals, `connect`), and the
+  storage-backed synced `xattrs` document `XattrDocument` in `jawnql-storage/src/xattrs.rs`
+  (`put_xattrs_document`/`read_xattrs_document`); `VfsService` snapshots/restores it and keeps it
+  durable per xattr mutation when a store is attached; 7 service vfs tests and 2 storage xattrs
+  tests pass. Remainder: real FUSE session ring/live measurement, Backup/IDE paths.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);

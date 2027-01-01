@@ -46,6 +46,7 @@ pub mod docstore;
 pub mod row;
 pub mod segment;
 pub mod table;
+pub mod xattrs;
 pub use jawnql_page::PageType;
 pub use segment::PlacedSegment;
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8511 - jawnql(vfs): typed transport VfsClient wrapper + storage-synced xattrs document (job 00001193)
 - v0.1.8510 - budget: same-day date-only reconcile lines keep the recording time
 - v0.1.8509 - Design route guard: pin kernel and geometry live routes reach Loader-mapped handlers (t/2347) The direct-call fix in action_44894/action_44897 is already on working (309fb56ab). Add the missing behavioural regression test: - Domain Loader maps design_kernel_handle and design_geometry_handle and the   AUTOLOAD path loads each module and answers its registry - POST /manager/design/kernel (action_44894) and /manager/design/geometry   (action_44897) return handler JSON ok => 1, not a dead-route error - source pins: direct &subs:: calls, no defined-& guard, no *_unavailable error Jawn-Job: 1153
 - v0.1.8508 - jawnql-bench: load every subquery/EXISTS and comma-FROM table, expand views

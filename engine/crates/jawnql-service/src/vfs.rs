@@ -13,9 +13,12 @@
 //! `EEXIST`). The handler wraps `jawnql_chunk::vfs_client::VfsClient` so the
 //! same access, shun and CAS rules apply as the in-process projection seam.
 //!
-//! Remainder (honest): registering `Opcode::Vfs = 17` in the daemon `Core`
-//! handle loop and the storage-backed `xattrs` document sync are follow-ups;
-//! this module settles the framing, identity/shun/access checks and tests.
+//! Landed follow-ups (job 00001183): `Opcode::Vfs = 17` is registered in the
+//! daemon `Core` handle loop and raw `Client::vfs(session, token, body)`
+//! carries one body. Job 00001193 adds the typed transport
+//! [`VfsTransportClient`] over the socket/pipe (encodes [`VfsRequest`],
+//! decodes [`VfsResponse`]) and the storage-synced `xattrs` document
+//! (`jawnql_storage::xattrs`), keyed by node path-id hex.
 
 use jawnql_chunk::vfs::{CommitOutcome, PooledVfs};
 use jawnql_chunk::vfs_client::{
@@ -438,6 +441,67 @@ impl VfsResponse {
         }
         out
     }
+
+    /// Decode one reply body from the local jawnqld socket.
+    pub fn decode(input: &[u8]) -> Result<Self, String> {
+        if input.is_empty() {
+            return Err("empty VFS response".to_string());
+        }
+        let tag = input[0];
+        let mut at = 1usize;
+        let response = match tag {
+            1 => VfsResponse::Attr {
+                path_id: unhex(&get_str(input, &mut at)?)?,
+                kind: get_str(input, &mut at)?,
+                mode: get_u32(input, &mut at)?,
+                size: get_u64(input, &mut at)?,
+                mtime_ms: get_u64(input, &mut at)? as i64,
+                owner: get_str(input, &mut at)?,
+                revision: get_u64(input, &mut at)?,
+            },
+            2 => {
+                let count = get_u32(input, &mut at)? as usize;
+                let mut entries = Vec::with_capacity(count.min(4096));
+                for _ in 0..count {
+                    let name = get_str(input, &mut at)?;
+                    let kind = get_str(input, &mut at)?;
+                    entries.push((name, kind));
+                }
+                VfsResponse::Entries(entries)
+            }
+            3 => VfsResponse::Opened(get_u64(input, &mut at)?),
+            4 => VfsResponse::Data(get_bytes(input, &mut at)?),
+            5 => VfsResponse::Written(get_u64(input, &mut at)?),
+            6 => VfsResponse::Committed {
+                outcome: get_str(input, &mut at)?,
+                revision: get_u64(input, &mut at)?,
+                conflict_path: get_str(input, &mut at)?,
+            },
+            7 => {
+                let count = get_u32(input, &mut at)? as usize;
+                let mut names = Vec::with_capacity(count.min(4096));
+                for _ in 0..count {
+                    names.push(get_str(input, &mut at)?);
+                }
+                VfsResponse::Names(names)
+            }
+            8 => VfsResponse::Statfs {
+                files: get_u64(input, &mut at)?,
+                live_files: get_u64(input, &mut at)?,
+                dirs: get_u64(input, &mut at)?,
+                logical_bytes: get_u64(input, &mut at)?,
+                stored_bytes: get_u64(input, &mut at)?,
+                unique_chunks: get_u64(input, &mut at)?,
+            },
+            9 => VfsResponse::Link(get_str(input, &mut at)?),
+            10 => VfsResponse::Empty,
+            _ => return Err(format!("unknown VFS response tag {}", tag)),
+        };
+        if at != input.len() {
+            return Err("trailing bytes in VFS response".to_string());
+        }
+        Ok(response)
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -446,6 +510,20 @@ fn hex(bytes: &[u8]) -> String {
         out.push_str(&format!("{:02x}", byte));
     }
     out
+}
+
+fn unhex(text: &str) -> Result<Vec<u8>, String> {
+    if text.len() % 2 != 0 {
+        return Err("odd-length hex".to_string());
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks(2) {
+        let high = (pair[0] as char).to_digit(16).ok_or_else(|| "bad hex digit".to_string())?;
+        let low = (pair[1] as char).to_digit(16).ok_or_else(|| "bad hex digit".to_string())?;
+        out.push(((high << 4) | low) as u8);
+    }
+    Ok(out)
 }
 
 /// Why a VFS service request was refused (stable code + message).
@@ -469,6 +547,18 @@ impl VfsRefusal {
 /// runs the same access/shun/CAS rules as the in-process projection.
 pub struct VfsService {
     client: VfsClient,
+    /// Durable sync of the namespace's synced `xattrs` document through one
+    /// jawnql-storage store (attached with `attach_xattr_store`).
+    #[cfg(feature = "service")]
+    xattr_sync: Option<XattrSync>,
+}
+
+/// Durable sync of the namespace's synced `xattrs` document through one
+/// jawnql-storage `Store`: `page` is the document's current root page.
+#[cfg(feature = "service")]
+struct XattrSync {
+    store: jawnql_storage::Store,
+    page: u64,
 }
 
 impl Default for VfsService {
@@ -480,7 +570,11 @@ impl Default for VfsService {
 impl VfsService {
     /// A new empty VFS service (house identity, no roots).
     pub fn new() -> Self {
-        VfsService { client: VfsClient::new(PooledVfs::new()) }
+        VfsService {
+            client: VfsClient::new(PooledVfs::new()),
+            #[cfg(feature = "service")]
+            xattr_sync: None,
+        }
     }
 
     /// Set the caller identity (auth-token session + `--shun-file` snapshot).
@@ -594,16 +688,22 @@ impl VfsService {
                 .listxattr(&path)
                 .map(VfsResponse::Names)
                 .map_err(VfsRefusal::from_client),
-            VfsRequest::SetXattr { path, name, value } => self
-                .client
-                .setxattr(&path, &name, &value)
-                .map(|_| VfsResponse::Empty)
-                .map_err(VfsRefusal::from_client),
-            VfsRequest::RemoveXattr { path, name } => self
-                .client
-                .removexattr(&path, &name)
-                .map(|_| VfsResponse::Empty)
-                .map_err(VfsRefusal::from_client),
+            VfsRequest::SetXattr { path, name, value } => {
+                self.client
+                    .setxattr(&path, &name, &value)
+                    .map_err(VfsRefusal::from_client)?;
+                #[cfg(feature = "service")]
+                self.persist_xattrs()?;
+                Ok(VfsResponse::Empty)
+            }
+            VfsRequest::RemoveXattr { path, name } => {
+                self.client
+                    .removexattr(&path, &name)
+                    .map_err(VfsRefusal::from_client)?;
+                #[cfg(feature = "service")]
+                self.persist_xattrs()?;
+                Ok(VfsResponse::Empty)
+            }
             VfsRequest::Statfs { path } => self
                 .client
                 .statfs(&path)
@@ -637,6 +737,140 @@ impl VfsService {
     fn resolve(&self, path: &str) -> Result<VfsResponse, VfsRefusal> {
         self.client.resolve(path).map(|node| node_response(&node)).map_err(VfsRefusal::from_client)
     }
+
+    /// Snapshot the namespace's synced `user.jawnos.<key>` xattrs as one
+    /// durable xattrs document keyed by node path-id hex (every live node).
+    #[cfg(feature = "service")]
+    pub fn xattrs_document(&self) -> jawnql_storage::xattrs::XattrDocument {
+        let vfs = self.client.vfs();
+        let mut document = jawnql_storage::xattrs::XattrDocument::new();
+        for (path, id) in vfs.paths() {
+            if vfs.resolve(path).is_none() {
+                continue;
+            }
+            let node_hex = hex(id);
+            for name in vfs.list_xattr(path).unwrap_or_default() {
+                if let Ok(Some(value)) = vfs.get_xattr(path, &name) {
+                    let _ = document.set(&node_hex, &name, &value);
+                }
+            }
+        }
+        document
+    }
+
+    /// Restore synced xattrs from a document into the current namespace: each
+    /// node id hex resolves to the live node of that path-id (`path_id` is the
+    /// path hash) and every value goes through the seam's `setxattr` access
+    /// checks. Returns how many values were applied; entries for nodes absent
+    /// from this namespace are skipped.
+    #[cfg(feature = "service")]
+    pub fn restore_xattrs_document(
+        &mut self,
+        document: &jawnql_storage::xattrs::XattrDocument,
+    ) -> Result<usize, VfsRefusal> {
+        let mut targets: Vec<(String, String)> = Vec::new();
+        for (path, id) in self.client.vfs().paths() {
+            if self.client.vfs().resolve(path).is_none() {
+                continue;
+            }
+            let node_hex = hex(id);
+            if !document.list(&node_hex).is_empty() {
+                targets.push((path.clone(), node_hex));
+            }
+        }
+        let mut applied = 0usize;
+        for (path, node_hex) in targets {
+            for name in document.list(&node_hex) {
+                if let Some(value) = document.get(&node_hex, &name) {
+                    self.client
+                        .setxattr(&path, &name, value)
+                        .map_err(VfsRefusal::from_client)?;
+                    applied += 1;
+                }
+            }
+        }
+        Ok(applied)
+    }
+
+    /// Write the namespace's synced xattrs document durably to `store` (put +
+    /// commit) and return its root page.
+    #[cfg(feature = "service")]
+    pub fn sync_xattrs_to_store(
+        &mut self,
+        store: &mut jawnql_storage::Store,
+    ) -> Result<u64, VfsRefusal> {
+        let document = self.xattrs_document();
+        let page = store.put_xattrs_document(&document).map_err(storage_refusal)?;
+        store.commit().map_err(storage_refusal)?;
+        Ok(page)
+    }
+
+    /// Load the synced xattrs document at `page` from `store` and restore it
+    /// into this namespace.
+    #[cfg(feature = "service")]
+    pub fn load_xattrs_from_store(
+        &mut self,
+        store: &jawnql_storage::Store,
+        page: u64,
+    ) -> Result<usize, VfsRefusal> {
+        let document = store.read_xattrs_document(page).map_err(storage_refusal)?;
+        self.restore_xattrs_document(&document)
+    }
+
+    /// Attach a durable xattrs store to the service: restore the document at
+    /// `page` (when given) into the namespace, then keep the document in step
+    /// on every `SetXattr`/`RemoveXattr`; returns the current document page.
+    #[cfg(feature = "service")]
+    pub fn attach_xattr_store(
+        &mut self,
+        store: jawnql_storage::Store,
+        page: Option<u64>,
+    ) -> Result<u64, VfsRefusal> {
+        let mut sync = XattrSync { store, page: page.unwrap_or(0) };
+        if let Some(page) = page {
+            let document = sync.store.read_xattrs_document(page).map_err(storage_refusal)?;
+            self.restore_xattrs_document(&document)?;
+        }
+        let current = self.sync_xattrs_to_store(&mut sync.store)?;
+        sync.page = current;
+        self.xattr_sync = Some(sync);
+        Ok(current)
+    }
+
+    /// The attached xattrs document's current root page, if a store is
+    /// attached.
+    #[cfg(feature = "service")]
+    pub fn xattrs_page(&self) -> Option<u64> {
+        self.xattr_sync.as_ref().map(|sync| sync.page)
+    }
+
+    /// Checkpoint the attached xattrs store (flush its WAL to durable pages).
+    #[cfg(feature = "service")]
+    pub fn checkpoint_xattr_store(&mut self) -> Result<(), VfsRefusal> {
+        if let Some(sync) = self.xattr_sync.as_mut() {
+            sync.store.checkpoint().map_err(storage_refusal)?;
+        }
+        Ok(())
+    }
+
+    /// Persist the namespace's synced xattrs document after one mutation.
+    #[cfg(feature = "service")]
+    fn persist_xattrs(&mut self) -> Result<(), VfsRefusal> {
+        if self.xattr_sync.is_none() {
+            return Ok(());
+        }
+        let document = self.xattrs_document();
+        let sync = self.xattr_sync.as_mut().expect("checked above");
+        let page = sync.store.put_xattrs_document(&document).map_err(storage_refusal)?;
+        sync.store.commit().map_err(storage_refusal)?;
+        sync.page = page;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "service")]
+fn storage_refusal(error: jawnql_storage::StorageError) -> VfsRefusal {
+    VfsRefusal { code: "EIO".to_string(), detail: error.to_string() }
 }
 
 fn node_response(node: &jawnql_chunk::vfs::VfsNode) -> VfsResponse {
@@ -699,6 +933,286 @@ fn commit_response(outcome: CommitOutcome) -> VfsResponse {
     }
 }
 
+/// Why a typed transport VFS request failed.
+#[cfg(feature = "service")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VfsTransportError {
+    /// The local transport failed (socket I/O or a non-VFS remote error).
+    Transport(crate::transport::TransportError),
+    /// The service refused the request with a stable VFS code (`ENOENT`,
+    /// `SVC_SHUNNED`, ...).
+    Refusal(VfsRefusal),
+    /// The reply body did not decode as a [`VfsResponse`].
+    Decode(String),
+}
+
+#[cfg(feature = "service")]
+impl VfsTransportError {
+    /// Stable machine-readable code.
+    pub fn code(&self) -> String {
+        match self {
+            VfsTransportError::Transport(error) => error.code().to_string(),
+            VfsTransportError::Refusal(refusal) => refusal.code.clone(),
+            VfsTransportError::Decode(_) => "SVC_BAD_VFS_REPLY".to_string(),
+        }
+    }
+}
+
+#[cfg(feature = "service")]
+impl std::fmt::Display for VfsTransportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VfsTransportError::Transport(error) => write!(f, "{}", error),
+            VfsTransportError::Refusal(refusal) => {
+                write!(f, "{}: {}", refusal.code, refusal.detail)
+            }
+            VfsTransportError::Decode(detail) => write!(f, "bad VFS reply: {}", detail),
+        }
+    }
+}
+
+#[cfg(feature = "service")]
+impl std::error::Error for VfsTransportError {}
+
+/// Split a remote error message `"<code>: <rest>"` into its two parts.
+#[cfg(feature = "service")]
+fn split_remote_code(message: &str) -> (&str, &str) {
+    match message.find(": ") {
+        Some(at) => (&message[..at], &message[at + 2..]),
+        None => (message, ""),
+    }
+}
+
+/// Typed transport `VfsClient` wrapper over the local jawnqld socket/pipe
+/// (job 00001193): owns an authenticated process session (`session`/`token`)
+/// and the generic [`crate::transport::Client`]; each typed method encodes one
+/// [`VfsRequest`] and decodes the [`VfsResponse`] reply over `Opcode::Vfs`
+/// (raw `Client::vfs`), surfacing service refusals as
+/// [`VfsTransportError::Refusal`].
+#[cfg(feature = "service")]
+pub struct VfsTransportClient<S: std::io::Read + std::io::Write> {
+    client: crate::transport::Client<S>,
+    session: u64,
+    token: [u8; crate::TOKEN_LEN],
+}
+
+#[cfg(feature = "service")]
+impl<S: std::io::Read + std::io::Write> VfsTransportClient<S> {
+    /// Wrap an already-authenticated transport client and process session.
+    pub fn from_parts(
+        client: crate::transport::Client<S>,
+        session: u64,
+        token: [u8; crate::TOKEN_LEN],
+    ) -> Self {
+        VfsTransportClient { client, session, token }
+    }
+
+    /// The authenticated session id.
+    pub fn session(&self) -> u64 {
+        self.session
+    }
+
+    /// Borrow the underlying transport client.
+    pub fn transport(&self) -> &crate::transport::Client<S> {
+        &self.client
+    }
+
+    /// Mutably borrow the underlying transport client.
+    pub fn transport_mut(&mut self) -> &mut crate::transport::Client<S> {
+        &mut self.client
+    }
+
+    /// Send one typed VFS request over `Opcode::Vfs` and decode the reply.
+    pub fn request(&mut self, request: &VfsRequest) -> Result<VfsResponse, VfsTransportError> {
+        let body = request.encode();
+        let reply = self
+            .client
+            .vfs(self.session, &self.token, &body)
+            .map_err(Self::map_transport_error)?;
+        VfsResponse::decode(&reply).map_err(VfsTransportError::Decode)
+    }
+
+    fn map_transport_error(error: crate::transport::TransportError) -> VfsTransportError {
+        if let crate::transport::TransportError::Remote(message) = &error {
+            let (frame_code, rest) = split_remote_code(message);
+            if frame_code == "SVC_SHUNNED" {
+                return VfsTransportError::Refusal(VfsRefusal {
+                    code: "SVC_SHUNNED".to_string(),
+                    detail: rest.to_string(),
+                });
+            }
+            if frame_code == "SVC_HANDLER_ERROR" {
+                let rest = rest.strip_prefix("handler error: ").unwrap_or(rest);
+                let (code, detail) = split_remote_code(rest);
+                if !code.is_empty() {
+                    return VfsTransportError::Refusal(VfsRefusal {
+                        code: code.to_string(),
+                        detail: detail.to_string(),
+                    });
+                }
+            }
+        }
+        VfsTransportError::Transport(error)
+    }
+
+    /// `resolve(path)` — node attributes (`VfsResponse::Attr`).
+    pub fn resolve(&mut self, path: &str) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Resolve { path: path.to_string() })
+    }
+
+    /// `readdir(path)` — directory entries (`VfsResponse::Entries`).
+    pub fn readdir(&mut self, path: &str) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Readdir { path: path.to_string() })
+    }
+
+    /// `open(path, write, create)` — opened handle (`VfsResponse::Opened`).
+    pub fn open(
+        &mut self,
+        path: &str,
+        write: bool,
+        create: bool,
+    ) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Open { path: path.to_string(), write, create })
+    }
+
+    /// `read(handle, offset, len)` — byte data (`VfsResponse::Data`).
+    pub fn read(
+        &mut self,
+        handle: u64,
+        offset: u64,
+        len: u32,
+    ) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Read { handle, offset, len })
+    }
+
+    /// `write(handle, offset, data)` — staged bytes (`VfsResponse::Written`).
+    pub fn write(
+        &mut self,
+        handle: u64,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Write { handle, offset, data: data.to_vec() })
+    }
+
+    /// `commit(handle, now_ms)` — CAS outcome (`VfsResponse::Committed`).
+    pub fn commit(&mut self, handle: u64, now_ms: i64) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Commit { handle, now_ms })
+    }
+
+    /// `release(handle)` — `VfsResponse::Empty`.
+    pub fn release(&mut self, handle: u64) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Release { handle })
+    }
+
+    /// `mkdir(path, mode, now_ms)` — created node attributes.
+    pub fn mkdir(
+        &mut self,
+        path: &str,
+        mode: u32,
+        now_ms: i64,
+    ) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Mkdir { path: path.to_string(), mode, now_ms })
+    }
+
+    /// `unlink(path)` — tombstoned node attributes.
+    pub fn unlink(&mut self, path: &str) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Unlink { path: path.to_string() })
+    }
+
+    /// `rename(from, to, now_ms)` — `VfsResponse::Empty`.
+    pub fn rename(
+        &mut self,
+        from: &str,
+        to: &str,
+        now_ms: i64,
+    ) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Rename {
+            from: from.to_string(),
+            to: to.to_string(),
+            now_ms,
+        })
+    }
+
+    /// `getxattr(path, name)` — value bytes (`VfsResponse::Data`).
+    pub fn getxattr(&mut self, path: &str, name: &str) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::GetXattr {
+            path: path.to_string(),
+            name: name.to_string(),
+        })
+    }
+
+    /// `listxattr(path)` — xattr names (`VfsResponse::Names`).
+    pub fn listxattr(&mut self, path: &str) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::ListXattr { path: path.to_string() })
+    }
+
+    /// `setxattr(path, name, value)` — `VfsResponse::Empty`.
+    pub fn setxattr(
+        &mut self,
+        path: &str,
+        name: &str,
+        value: &[u8],
+    ) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::SetXattr {
+            path: path.to_string(),
+            name: name.to_string(),
+            value: value.to_vec(),
+        })
+    }
+
+    /// `removexattr(path, name)` — `VfsResponse::Empty`.
+    pub fn removexattr(&mut self, path: &str, name: &str) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::RemoveXattr {
+            path: path.to_string(),
+            name: name.to_string(),
+        })
+    }
+
+    /// `statfs(path)` — namespace size summary.
+    pub fn statfs(&mut self, path: &str) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Statfs { path: path.to_string() })
+    }
+
+    /// `link(from, to)` — refused EXDEV.
+    pub fn link(&mut self, from: &str, to: &str) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Link { from: from.to_string(), to: to.to_string() })
+    }
+
+    /// `symlink(path, target, now_ms)` — created symlink attributes.
+    pub fn symlink(
+        &mut self,
+        path: &str,
+        target: &str,
+        now_ms: i64,
+    ) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Symlink {
+            path: path.to_string(),
+            target: target.to_string(),
+            now_ms,
+        })
+    }
+
+    /// `readlink(path)` — symlink target (`VfsResponse::Link`).
+    pub fn readlink(&mut self, path: &str) -> Result<VfsResponse, VfsTransportError> {
+        self.request(&VfsRequest::Readlink { path: path.to_string() })
+    }
+}
+
+#[cfg(feature = "service")]
+impl VfsTransportClient<crate::transport::LocalStream> {
+    /// Connect to the local jawnqld socket/pipe and authenticate a process
+    /// session (`Hello`).
+    pub fn connect(
+        path: &std::path::Path,
+        client_name: &str,
+    ) -> Result<Self, VfsTransportError> {
+        let mut client = crate::transport::connect(path).map_err(VfsTransportError::Transport)?;
+        let (session, token) = client.hello(client_name).map_err(VfsTransportError::Transport)?;
+        Ok(Self::from_parts(client, session, token))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,6 +1232,48 @@ mod tests {
         s.set_identity(photos_identity());
         s.declare_root("/apps/photos", "photos", "media", Visibility::Private).unwrap();
         s
+    }
+
+    #[test]
+    fn vfs_response_wire_round_trips_every_variant() {
+        let responses = vec![
+            VfsResponse::Attr {
+                path_id: vec![1, 2, 3, 0xab, 0xff],
+                kind: "file".to_string(),
+                mode: 0o644,
+                size: 5,
+                mtime_ms: 1_700_000_000_000,
+                owner: "alice".to_string(),
+                revision: 3,
+            },
+            VfsResponse::Entries(vec![("a.jpg".to_string(), "file".to_string())]),
+            VfsResponse::Opened(9),
+            VfsResponse::Data(b"photo".to_vec()),
+            VfsResponse::Written(5),
+            VfsResponse::Committed {
+                outcome: "written".to_string(),
+                revision: 2,
+                conflict_path: String::new(),
+            },
+            VfsResponse::Names(vec!["user.jawnos.camera".to_string()]),
+            VfsResponse::Statfs {
+                files: 1,
+                live_files: 1,
+                dirs: 1,
+                logical_bytes: 5,
+                stored_bytes: 5,
+                unique_chunks: 1,
+            },
+            VfsResponse::Link("a.jpg".to_string()),
+            VfsResponse::Empty,
+        ];
+        for response in responses {
+            let encoded = response.encode();
+            let decoded = VfsResponse::decode(&encoded).unwrap();
+            assert_eq!(decoded, response, "wire round-trip failed for {:?}", response);
+        }
+        assert!(VfsResponse::decode(&[]).is_err());
+        assert!(VfsResponse::decode(&[99]).is_err());
     }
 
     #[test]
@@ -771,6 +1327,183 @@ mod tests {
         assert!(VfsRequest::decode(&[99]).is_err());
         assert_eq!(VFS_OPCODE_TAG, 17);
         assert_eq!(VFS_WIRE_VERSION, 1);
+    }
+
+    #[cfg(feature = "service")]
+    #[test]
+    fn typed_transport_vfs_client_round_trips_over_the_local_socket() {
+        let dir = std::env::temp_dir().join(format!(concat!(
+            "jawnos-vfs-transport-",
+            "{}"
+        ), std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("jawnqld.sock");
+        let server = crate::transport::LocalServer::bind(&sock).unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut core = crate::ServiceCore::new(service(), 41);
+            server.serve_n(&mut core, 1).unwrap();
+        });
+        let mut client = VfsTransportClient::connect(&sock, "vfs-transport-test").unwrap();
+        assert!(client.session() > 0);
+
+        match client.mkdir("/apps/photos/d", 0o755, 10).unwrap() {
+            VfsResponse::Attr { kind, .. } => assert_eq!(kind, "dir"),
+            other => panic!("expected Attr, got {:?}", other),
+        }
+        let file_handle = match client.open("/apps/photos/a.jpg", true, true).unwrap() {
+            VfsResponse::Opened(handle) => handle,
+            other => panic!("expected Opened, got {:?}", other),
+        };
+        assert_eq!(
+            client.write(file_handle, 0, b"photo").unwrap(),
+            VfsResponse::Written(5)
+        );
+        match client.commit(file_handle, 1_000).unwrap() {
+            VfsResponse::Committed { outcome, revision, .. } => {
+                assert_eq!(outcome, "written");
+                assert!(revision >= 1);
+            }
+            other => panic!("expected Committed, got {:?}", other),
+        }
+        assert_eq!(
+            client
+                .setxattr("/apps/photos/a.jpg", "user.jawnos.camera", b"phone")
+                .unwrap(),
+            VfsResponse::Empty
+        );
+        assert_eq!(
+            client.getxattr("/apps/photos/a.jpg", "user.jawnos.camera").unwrap(),
+            VfsResponse::Data(b"phone".to_vec())
+        );
+        assert_eq!(
+            client.listxattr("/apps/photos/a.jpg").unwrap(),
+            VfsResponse::Names(vec!["user.jawnos.camera".to_string()])
+        );
+        match client.resolve("/apps/photos/a.jpg").unwrap() {
+            VfsResponse::Attr { kind, size, .. } => {
+                assert_eq!(kind, "file");
+                assert_eq!(size, 5);
+            }
+            other => panic!("expected Attr, got {:?}", other),
+        }
+        match client.statfs("/apps/photos").unwrap() {
+            VfsResponse::Statfs { live_files, .. } => assert_eq!(live_files, 1),
+            other => panic!("expected Statfs, got {:?}", other),
+        }
+        // Refusals travel as typed refusals carrying the stable VFS code.
+        let refusal = client.resolve("/apps/photos/nope.jpg").unwrap_err();
+        assert_eq!(refusal.code(), "ENOENT");
+        assert!(matches!(refusal, VfsTransportError::Refusal(_)));
+        let refusal = client
+            .setxattr("/apps/photos/a.jpg", "security.selinux", b"x")
+            .unwrap_err();
+        assert_eq!(refusal.code(), "ENOTSUP");
+        client.removexattr("/apps/photos/a.jpg", "user.jawnos.camera").unwrap();
+        assert_eq!(
+            client.listxattr("/apps/photos/a.jpg").unwrap(),
+            VfsResponse::Names(vec![])
+        );
+
+        drop(client);
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "service")]
+    #[test]
+    fn storage_synced_xattrs_document_survives_service_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "jawnos-vfs-xattr-sync-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("house.jawnql");
+        let key = [9u8; 32];
+
+        // First service session: create a file, attach a durable xattr store
+        // and set an xattr; the set is written to the xattrs document.
+        let (page, node_hex) = {
+            let mut s = service();
+            let file_handle = match s
+                .handle(VfsRequest::Open {
+                    path: "/apps/photos/a.jpg".to_string(),
+                    write: true,
+                    create: true,
+                })
+                .unwrap()
+            {
+                VfsResponse::Opened(handle) => handle,
+                other => panic!("expected Opened, got {:?}", other),
+            };
+            s.handle(VfsRequest::Write {
+                handle: file_handle,
+                offset: 0,
+                data: b"photo".to_vec(),
+            })
+            .unwrap();
+            s.handle(VfsRequest::Commit { handle: file_handle, now_ms: 1_000 }).unwrap();
+            let node_hex = hex(&s.client().resolve("/apps/photos/a.jpg").unwrap().path_id);
+            let store = jawnql_storage::Store::create(
+                &db,
+                &key,
+                0,
+                jawnql_storage::StoreOptions::default(),
+            )
+            .unwrap();
+            let page = s.attach_xattr_store(store, None).unwrap();
+            assert_ne!(page, 0, "attach writes the initial document");
+            s.handle(VfsRequest::SetXattr {
+                path: "/apps/photos/a.jpg".to_string(),
+                name: "user.jawnos.camera".to_string(),
+                value: b"phone".to_vec(),
+            })
+            .unwrap();
+            let page = s.xattrs_page().unwrap();
+            assert_ne!(page, 0);
+            s.checkpoint_xattr_store().unwrap();
+            (page, node_hex)
+        };
+
+        // Reopen the store: the document reads back from the reopened file.
+        let store = jawnql_storage::Store::open(&db, &key).unwrap();
+        let document = store.read_xattrs_document(page).unwrap();
+        assert_eq!(document.get(&node_hex, "user.jawnos.camera"), Some(&b"phone"[..]));
+
+        // A fresh service session with the same path restores the xattrs from
+        // the durable document through the seam.
+        let mut fresh = service();
+        let file_handle = match fresh
+            .handle(VfsRequest::Open {
+                path: "/apps/photos/a.jpg".to_string(),
+                write: true,
+                create: true,
+            })
+            .unwrap()
+        {
+            VfsResponse::Opened(handle) => handle,
+            other => panic!("expected Opened, got {:?}", other),
+        };
+        fresh.handle(VfsRequest::Commit { handle: file_handle, now_ms: 1_000 }).unwrap();
+        assert_eq!(
+            hex(&fresh.client().resolve("/apps/photos/a.jpg").unwrap().path_id),
+            node_hex,
+            "path_id is the canonical path hash"
+        );
+        assert_eq!(fresh.load_xattrs_from_store(&store, page).unwrap(), 1);
+        match fresh
+            .handle(VfsRequest::GetXattr {
+                path: "/apps/photos/a.jpg".to_string(),
+                name: "user.jawnos.camera".to_string(),
+            })
+            .unwrap()
+        {
+            VfsResponse::Data(value) => assert_eq!(value, b"phone"),
+            other => panic!("expected xattr Data, got {:?}", other),
+        }
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

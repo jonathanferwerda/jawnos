@@ -1,4 +1,4 @@
-# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-service/src/vfs.rs engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/transport.rs engine/crates/jawnql-service/Cargo.toml scripts/jawnos-vfsd.pl engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs
+# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/src/vfs_client.rs engine/crates/jawnql-chunk/src/vfs_fuse.rs engine/crates/jawnql-chunk/src/lib.rs engine/crates/jawnql-chunk/Cargo.toml engine/crates/jawnql-service/src/vfs.rs engine/crates/jawnql-service/src/lib.rs engine/crates/jawnql-service/src/transport.rs engine/crates/jawnql-service/Cargo.toml scripts/jawnos-vfsd.pl engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs engine/crates/jawnql-storage/src/xattrs.rs engine/crates/jawnql-storage/src/lib.rs
 # covers:    the pooled virtual filesystem design (decision 25, job 00001082) and
 #            phase-1 prototype (job 00001132): namespace, vfs_node/vfs_chunk_ref
 #            schema, slice-8 chunk-store reuse, pooled placement and leaf eviction,
@@ -36,6 +36,8 @@ my $vfs_service_rs = slurp('engine/crates/jawnql-service/src/vfs.rs');
 my $service_lib_rs = slurp('engine/crates/jawnql-service/src/lib.rs');
 my $service_transport_rs = slurp('engine/crates/jawnql-service/src/transport.rs');
 my $vfsd = slurp('scripts/jawnos-vfsd.pl');
+my $storage_lib_rs = slurp('engine/crates/jawnql-storage/src/lib.rs');
+my $xattrs_rs = slurp('engine/crates/jawnql-storage/src/xattrs.rs');
 
 like($doc, qr/^25\. \*\*Pooled virtual filesystem \(VFS\) over jawnql chunks/m,
 	'decision 25 records the pooled VFS');
@@ -251,5 +253,35 @@ like($doc, qr/VfsClient seam/, 'the doc names the VfsClient seam');
 like($doc, qr/vfs_root\(path_id, owner_app, collection, visibility\)/, 'the doc names the vfs_root schema');
 like($facts, qr/Phase 3 implementation \(job 00001148\)/, 'the facts summary carries phase 3');
 like($scorecard, qr/VFS phase 3 seam, FUSE dispatcher and media path \(job 00001148\)/, 'the scorecard records the phase-3 seam row');
+
+# --- phase 3 remainder part 3 (job 00001193): typed transport VfsClient + synced xattrs ----
+like($vfs_service_rs, qr/pub fn decode\(input: &\[u8\]\)/, 'the VFS response body decodes');
+like($vfs_service_rs, qr/pub struct VfsTransportClient/, 'the typed transport VfsClient wrapper is public');
+like($vfs_service_rs, qr/pub enum VfsTransportError/, 'the typed transport error is public');
+like($vfs_service_rs, qr/pub fn from_parts\(/, 'the wrapper wraps an authenticated transport client');
+like($vfs_service_rs, qr/pub fn request\(&mut self, request: &VfsRequest\)/, 'the wrapper encodes requests and decodes replies');
+like($vfs_service_rs, qr/VfsTransportClient<crate::transport::LocalStream>/, 'the wrapper connects over the local stream');
+like($vfs_service_rs, qr/pub fn resolve\(&mut self, path: &str\)/, 'typed resolve is on the transport wrapper');
+like($vfs_service_rs, qr/pub fn setxattr\(/, 'typed setxattr is on the transport wrapper');
+like($vfs_service_rs, qr/pub fn statfs\(/, 'typed statfs is on the transport wrapper');
+like($vfs_service_rs, qr/fn vfs_response_wire_round_trips_every_variant/, 'the response round-trip test exists');
+like($vfs_service_rs, qr/fn typed_transport_vfs_client_round_trips_over_the_local_socket/, 'the socket transport round-trip test exists');
+like($vfs_service_rs, qr/fn storage_synced_xattrs_document_survives_service_restart/, 'the synced xattrs restart test exists');
+like($vfs_service_rs, qr/pub fn xattrs_document\(/, 'the service snapshots the xattrs document');
+like($vfs_service_rs, qr/pub fn restore_xattrs_document\(/, 'the service restores the xattrs document');
+like($vfs_service_rs, qr/pub fn sync_xattrs_to_store\(/, 'the service syncs the document to a store');
+like($vfs_service_rs, qr/pub fn load_xattrs_from_store\(/, 'the service loads the document from a store');
+like($vfs_service_rs, qr/pub fn attach_xattr_store\(/, 'the service keeps the document in step durably');
+like($storage_lib_rs, qr/pub mod xattrs;/, 'jawnql-storage declares the xattrs module');
+like($xattrs_rs, qr/pub struct XattrDocument/, 'the synced xattrs document is public');
+like($xattrs_rs, qr/pub const XATTR_DOCUMENT_MAX: usize = 64 \* 1024/, 'the document size cap matches the VFS seam');
+like($xattrs_rs, qr/pub fn put_xattrs_document\(/, 'the storage stores the xattrs document');
+like($xattrs_rs, qr/pub fn read_xattrs_document\(/, 'the storage reads the xattrs document');
+like($xattrs_rs, qr/fn xattrs_document_survives_checkpoint_and_reopen/, 'the xattrs document survives reopen');
+like($doc, qr/Phase 3 remainder part 3 \(2027-01-01, job 00001193\)/, 'the phase-3 remainder part 3 note is recorded');
+like($doc, qr/VfsTransportClient/, 'the doc names the typed transport wrapper');
+like($doc, qr/XattrDocument/, 'the doc names the synced xattrs document');
+like($facts, qr/Phase 3 remainder part 3 \(job 00001193\)/, 'the facts summary carries the phase-3 remainder part 3');
+like($scorecard, qr/VFS phase 3 remainder part 3 \(job 00001193\)/, 'the scorecard records the phase-3 remainder part 3');
 
 done_testing;
