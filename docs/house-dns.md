@@ -36,6 +36,9 @@ answering on the VPN interface and loopback, with no WAN dependency.
 | DNSSEC? | **Out of scope** for v1: the answers are roster facts the house already trusts; signing answers with the house CA or a zone key is a later slice, and never a hand-rolled primitive. |
 | Split horizon? | Yes: the roster says which of a peer's addresses is reachable on the path the query came from (LAN address on LAN, VPN address over the VPN), the same rule `docs/blackout.md` uses. |
 | Chicken and egg | The VPN and the roster are reached by **address/literal or LAN beacon** first (the existing order), never by a name. Names must never be on the path that brings the VPN up. |
+| Zone | **Dedicated house zone**: `house.internal` (hosts `<host>.house.internal`), agreed 2027-01-01 — do **not** serve `*.jonferwerda.com` names on the VPN. |
+| Blackout public names | A WAN blackout fails public/out-of-house names **cleanly** (no stale-cache answers); the client moves to direct IP resolves. |
+| Guests | **No DNS**: the resolver refuses non-roster clients entirely; a guest learns the IP out of band. |
 | Public DNS | The public zone stays where it is (certbot DNS-01, `docs/infrastructure-roadmap.md`); the house resolver does not take over the public apex. |
 
 ## 3. Architecture
@@ -52,18 +55,20 @@ peer / phone / service
         j-dns codec (header · QNAME with compression · A/AAAA/PTR/SRV/TXT/OPT · bounded errors)
 ```
 
-- **Zone shape:** `<host>.house.<domain>` and the existing `*.jonferwerda.com` names from `fqdn`, one A
-  (and AAAA when the roster has one) per address the querying path can reach, PTR for the VPN prefix
-  (so `ip → name` works in logs and in `ip neigh`-style panels), SRV/TXT for house services
-  (`_jawnos._tcp`, `_http._tcp`), and a leader name for the hub/exit node.
+- **Zone shape:** `<host>.house.internal` for every roster row (dedicated house zone; no
+  `*.jonferwerda.com` names on the VPN), one A (and AAAA when the roster has one) per address the
+  querying path can reach, PTR for the VPN prefix (so `ip → name` works in logs and in `ip neigh`-style
+  panels), SRV/TXT for house services (`_jawnos._tcp`, `_http._tcp`), and a leader name for the
+  hub/exit node. A query from a non-roster client is refused.
 - **Answers are roster facts:** a name that is not in the roster is not answered authoritatively — it goes
   upstream like any other query, so a retired machine cannot stay resolvable from cache.
 - **Name rules:** the `docs/AGENTS-translation.md` "names accept every printable character" rule applies to
   the labels a person sets; DNS labels are validated/punycode-encoded through the existing house helpers.
 - **Cache:** TTL from the roster row's freshness (not a fixed 300 s); a roster change invalidates the name,
   so a re-published address is visible immediately — the failure MagicDNS refreshes solved.
-- **Blackout:** with the WAN down the authoritative zone and the cache still answer; only forwarded
-  (out-of-house) names fail, and the service says so with a named refusal rather than a timeout.
+- **Blackout:** with the WAN down the authoritative house zone and its cache still answer; public/
+  out-of-house names fail cleanly (no stale-cache answers) and the service returns a named refusal
+  rather than a timeout, so the client moves to direct IP resolves.
 
 ## 4. Kernel integration (J)
 
@@ -78,7 +83,8 @@ peer / phone / service
 ## 5. Clients
 
 - `resolv.conf`/systemd-resolved gets the VPN interface as the first resolver while the house VPN is up,
-  loopback otherwise; the phone's `VpnService` client sets the DNS server for its VPN interface.
+  loopback otherwise; the phone's `VpnService` client sets the DNS server for its VPN interface. A WAN
+  blackout fails public names cleanly and the client resolves peers by IP; non-roster clients are refused.
 - A Manager surface: `/manager/network/status` reports the resolver (which zone, how many names, upstream,
   cache hits), the `network` help topic describes it, and the Configure → Network page can show the zone.
 - `scripts/jawnos_network.pl` stays the Linux status reader; the daemon answers it (the same pattern the
@@ -106,11 +112,11 @@ Under umbrella **00001313** (task `vpn-engine`):
   `network` help topic.
 - Kernel endpoint — the `j-socket` port-53 capability path once slice 4 lands.
 
-## 8. Open questions for the owner
+## 8. Owner decisions (2027-01-01)
 
-1. Zone names: keep `*.jonferwerda.com` for house machines on the VPN, or move to a dedicated
-   `*.house`-style zone under the house domain?
-2. Should the resolver also answer for **public** names when the WAN is down (a stale cache is better than
-   nothing), or refuse cleanly?
-3. Do we want the house resolver to serve DNS to **guests/residents** over a ticket, or only to owned
-   machines?
+1. **Zone name:** a **dedicated house zone**, `house.internal` (hosts `<host>.house.internal`) — do not
+   keep `*.jonferwerda.com` names on the VPN.
+2. **Blackout:** public names fail **cleanly** (no stale-cache answers); the client moves to direct IP
+   resolves.
+3. **Guests:** no DNS at all — non-roster clients are refused by the resolver and must know the IP
+   through the address book / out of band.

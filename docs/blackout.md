@@ -30,6 +30,9 @@ The laptop is the LAN manager the devices talk to, and each machine runs its own
 own database. The panel and the app do not need ks5: the app opens loopback
 (`loopback_manager`) and the laptop already maps its own domain to loopback.
 
+The replacement engine's inventory of every tailnet name, address and relay consumer, with the cutover
+order and risks, is `docs/tailnet-parity.md` (job 00001314).
+
 ## What carries the LAN
 
 The peer rail has an explicit no-VPN path (`lib/JawnOS/Domain/House.pm`, "Peer addressing without

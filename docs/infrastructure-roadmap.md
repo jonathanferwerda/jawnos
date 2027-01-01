@@ -534,6 +534,10 @@ route into the house LAN, and it held none of the house SSH keys. Both are fixed
       `cloud` is not an exit node in Headscale either.
 - **Exit:** ks5 offers the exit node and the bridge, the laptop uses neither by default, and the VPS
       is quiet.
+- **Replacement pointer (2027-01-01):** the house VPN engine's parity inventory — every consumer of
+  tailnet names, addresses and DERP, with its cutover step and risk — is `docs/tailnet-parity.md`
+  (job 00001314). The exit node, Headscale and the tailnet stay in service until that parity gate is
+  green.
 
 ### P5 — Move Headscale (the cutover) — DONE 2026-11-02
 

@@ -8,8 +8,10 @@ and the crypto trait seams; no cipher implemented yet.
 interface, the Linux/Android clients, and the migration off Tailscale.
 **Read with:** `docs/j-kernel.md` (kernel slices 1/4 and the padding crates 4a–4d), `docs/crypto-profile.md`
 (standard primitives, algorithm ids, hybrid migration), `docs/house-dns.md` (the MagicDNS replacement),
-`docs/infrastructure-roadmap.md` (Headscale CT 102, exit node, DERP), `docs/blackout.md` (what has to
-work with the WAN down), `perl/tunnel.pl` and `lib/JawnOS/Domain/Tunnel.pm` (the existing tunnel system).
+`docs/tailnet-parity.md` (the parity matrix: every consumer of tailnet names, addresses and DERP, with
+cutover and risk), `docs/infrastructure-roadmap.md` (Headscale CT 102, exit node, DERP), `docs/blackout.md`
+(what has to work with the WAN down), `perl/tunnel.pl` and `lib/JawnOS/Domain/Tunnel.pm` (the existing
+tunnel system).
 
 ---
 
@@ -27,13 +29,13 @@ plane, a data plane, a name service and a mobile client. So "replace Tailscale" 
 |---|---|---|
 | Control plane | Headscale v0.29.5, CT 102 on ks5, `https://headscale.jonferwerda.com` | the house roster (`remote_machines`) + the Tunnel hub; no separate coordination server |
 | Data plane | WireGuard over UDP, DERP relay when NAT blocks, exit node on ks5 | house VPN protocol (`j-vpn`) over the Tunnel signed websocket relay, with direct UDP hole punching and relay fallback |
-| Name service | MagicDNS (`*.jonferwerda.com` resolves through the tailnet) | own Rust resolver + zone (`docs/house-dns.md`) |
+| Name service | MagicDNS (`*.jonferwerda.com` resolves through the tailnet) | own Rust resolver + dedicated house zone (`house.internal` proposed; `docs/house-dns.md`) |
 | Client | `tailscaled` + pinned Tailscale 1.106.6 in the image; Android `libtailscale.aar` (64 MB) | Linux TUN daemon + Android `VpnService` client sharing the `j-vpn` protocol core |
 
 ## 2. What Tailscale does today (the bar it must clear)
 
-Every consumer is a row the replacement must answer. The parity inventory is job **00001314**; this is the
-reading that produced it.
+Every consumer is a row the replacement must answer. The parity matrix is `docs/tailnet-parity.md`
+(job **00001314**); this section is the short reading that produced it.
 
 | Consumer | How it uses the tailnet | Source |
 |---|---|---|
@@ -84,7 +86,7 @@ new identity system:
 | Kernel boundary | Kernel owns mechanism: encapsulation, route lookup, nonce window, capability-gated delivery. **Key agreement lives in a service** and installs keys through a capability — no "kernel reads everything", no codec or policy in Ring 0. |
 | Kernel interface | A capability-gated **L3 VPN interface** registered in `j-route`: one interface, a prefix per peer, an optional default route through the exit peer. |
 | Working client before J boots | A Linux **TUN daemon** (Rust, shared protocol core) and an **Android `VpnService` client** replacing `libtailscale.aar` behind the same `JawnVpnBridge` surface. |
-| Names | Own Rust resolver and zone (`docs/house-dns.md`), served over the VPN interface and loopback, unicast DNS as today. |
+| Names | Own Rust resolver and zone (`docs/house-dns.md`), served over the VPN interface and loopback, unicast DNS as today. **Owner decisions (2027-01-01):** a dedicated house zone (`house.internal` proposed, recorded in `docs/house-dns.md`) — no `*.jonferwerda.com` names on the VPN; in a WAN blackout public names fail cleanly (no stale-cache answers) and the client moves to direct IP resolves; guests get no DNS — non-roster clients are refused and use an out-of-band IP. |
 | Migration | Tailscale stays installed and the Network UI entry stays until the parity table (00001314) is green. `tailnet_ip` stays as a legacy address column; no rewrite until parity is proven. Rollback is re-enabling Tailscale. |
 
 ## 5. Architecture
@@ -209,8 +211,9 @@ says so in its body (job 00001317).
 3. Linux daemon on dev, then hub/ks5/laptop.
 4. Phone client.
 5. Kernel interface when slice 4 lands.
-6. DNS replacement (`docs/house-dns.md`).
-7. Retire the Tailscale pin and Headscale only when the parity table is green.
+6. DNS replacement (`docs/house-dns.md`): dedicated house zone (`house.internal` proposed), public names fail cleanly in a blackout, guests refused.
+7. Retire the Tailscale pin and Headscale only when the parity table is green (the gate table in
+   `docs/tailnet-parity.md`).
 
 Along the way these docs move with the code: `docs/infrastructure-roadmap.md` P4/P5 (Headscale, DERP, exit
 node), `docs/blackout.md` (the name and route order), `docs/android-perf.md` (the tailnet retry ladder),
