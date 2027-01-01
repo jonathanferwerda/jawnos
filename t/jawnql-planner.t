@@ -52,6 +52,7 @@ like(slurp("$crate/src/catalog.rs"), qr/pub fn rename_column\(/, 'RENAME COLUMN 
 like(slurp("$crate/src/catalog.rs"), qr/pub fn drop_column\(/, 'DROP COLUMN removes metadata with SQLite refusals');
 like(slurp("$crate/src/lowering.rs"), qr/fn lower_table_constraint\(/, 'DDL lowering covers table constraints');
 like(slurp("$crate/src/lowering.rs"), qr/lowers_ddl_options_and_column_and_table_constraints/, 'the DDL constraint lowering test is pinned');
+like(slurp("$crate/src/lowering.rs"), qr/mixed_wildcard_result_columns_lower_in_place/, 'mixed wildcard result columns are pinned');
 like(slurp("$crate/src/lowering.rs"), qr/ddl_refuses_invalid_constraint_shapes_like_sqlite/, 'the SQLite refusal test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/renames_and_drops_columns_with_dependent_metadata/, 'the ALTER RENAME/DROP COLUMN lowering test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/lowers_fts_match_to_a_search_node/, 'the FTS5 MATCH lowering test is pinned');

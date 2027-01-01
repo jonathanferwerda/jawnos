@@ -117,6 +117,36 @@ struct Scope<'a> {
     computed: &'a [(PlanExpr, usize)],
 }
 
+/// Compile a Project's result expressions and output column names, expanding a
+/// `*` placeholder in place to the declared columns of the input layout
+/// (SQLite expands `*` at its position in the SELECT list). Hidden layout
+/// columns (the implicit rowid and FTS auxiliary columns, named with a leading
+/// `\0`) are never part of `*`.
+fn compile_project_columns(
+    columns: &[PlanExpr],
+    inner: &CompiledNode,
+    ctx: &CompileCtx,
+) -> Result<(Vec<Expr>, Vec<Option<String>>), ExecError> {
+    let mut exprs = Vec::with_capacity(columns.len());
+    let mut names = Vec::with_capacity(columns.len());
+    let scope = inner.scope();
+    for expr in columns {
+        if matches!(expr, PlanExpr::Wildcard) {
+            for (idx, column) in inner.columns.iter().enumerate() {
+                if column.as_deref().is_some_and(|name| name.contains('\0')) {
+                    continue;
+                }
+                exprs.push(Expr::Column(idx));
+                names.push(column.clone());
+            }
+            continue;
+        }
+        exprs.push(compile_expr_in(expr, &scope, ctx)?);
+        names.push(output_name(expr));
+    }
+    Ok((exprs, names))
+}
+
 fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecError> {
     match plan {
         PlanNode::Scan { table, columns } => compile_scan(table, columns, ctx),
@@ -155,11 +185,7 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
         }
         PlanNode::Project { input, columns } => {
             let inner = compile_node(input, ctx)?;
-            let exprs = columns
-                .iter()
-                .map(|expr| compile_expr_in(expr, &inner.scope(), ctx))
-                .collect::<Result<Vec<_>, _>>()?;
-            let names = columns.iter().map(output_name).collect();
+            let (exprs, names) = compile_project_columns(columns, &inner, ctx)?;
             Ok(CompiledNode {
                 plan: Plan::Project {
                     input: Box::new(inner.plan),
@@ -923,7 +949,7 @@ fn expr_uses_rowid(expr: &PlanExpr) -> bool {
         }
         PlanExpr::Exists { plan } => plan_uses_rowid(plan),
         PlanExpr::ScalarSubquery(plan) => plan_uses_rowid(plan),
-        PlanExpr::Literal(_) | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
+        PlanExpr::Literal(_) | PlanExpr::Wildcard | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
     }
 }
 
@@ -1192,13 +1218,9 @@ fn compile_order(
     } = input
     {
         if let Ok(src) = compile_node(source, ctx) {
-            let project_exprs = columns
-                .iter()
-                .map(|expr| compile_expr_in(expr, &src.scope(), ctx))
-                .collect::<Result<Vec<_>, _>>();
-            if let Ok(exprs) = project_exprs {
+            let compiled_columns = compile_project_columns(columns, &src, ctx);
+            if let Ok((exprs, names)) = compiled_columns {
                 if let Ok((sorted, _extra)) = sort_with_keys(src, keys, ctx) {
-                    let names = columns.iter().map(output_name).collect();
                     return Ok(CompiledNode {
                         plan: Plan::Project {
                             input: Box::new(sorted),
@@ -1553,6 +1575,9 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
         PlanExpr::Search { .. } => Err(ExecError::UnsupportedPlan(
             "search expression".to_string(),
         )),
+        PlanExpr::Wildcard => Err(ExecError::UnsupportedPlan(
+            "wildcard outside a result column".to_string(),
+        )),
     }
 }
 
@@ -1734,7 +1759,7 @@ fn contains_plan_aggregate(expr: &PlanExpr) -> bool {
         }
         PlanExpr::Cast { expr, .. } => contains_plan_aggregate(expr),
         PlanExpr::Function { args, .. } => args.iter().any(contains_plan_aggregate),
-        PlanExpr::Literal(_) | PlanExpr::Column(_) | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
+        PlanExpr::Literal(_) | PlanExpr::Column(_) | PlanExpr::Wildcard | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
         PlanExpr::Exists { plan } | PlanExpr::ScalarSubquery(plan) => plan_contains_aggregate(plan),
         PlanExpr::InSubquery { expr, plan, .. } => {
             contains_plan_aggregate(expr) || plan_contains_aggregate(plan)
@@ -2637,6 +2662,41 @@ mod tests {
         assert_eq!(
             compile_plan(&ungrouped, &catalog).unwrap_err().code(),
             "EXEC_UNKNOWN_COLUMN"
+        );
+    }
+
+    #[test]
+    fn mixed_wildcard_result_columns_expand_in_place() {
+        let catalog = catalog();
+        // `rowid as _rowid, *` expands the wildcard after the expression and
+        // never repeats the hidden implicit rowid column.
+        let rows = run_sql(
+            "select rowid as _rowid, * from users order by id limit 2",
+            &catalog,
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![Value::Int(1), Value::Int(1), t("amy"), Value::Int(34), t("lyon")],
+                vec![Value::Int(2), Value::Int(2), t("bo"), Value::Int(17), t("lyon")],
+            ]
+        );
+        // A wildcard in the middle of the list keeps its position.
+        let rows = run_sql("select name, * from users where id = 2", &catalog, &[users()]);
+        assert_eq!(
+            rows,
+            vec![vec![t("bo"), Value::Int(2), t("bo"), Value::Int(17), t("lyon")]]
+        );
+        // ORDER BY over a projected wildcard still sorts on the source row.
+        let rows = run_sql(
+            "select id, * from users order by age desc limit 1",
+            &catalog,
+            &[users()],
+        );
+        assert_eq!(
+            rows,
+            vec![vec![Value::Int(3), Value::Int(3), t("cy"), Value::Int(52), t("oslo")]]
         );
     }
 

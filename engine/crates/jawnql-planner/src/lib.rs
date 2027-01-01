@@ -120,6 +120,11 @@ pub enum Expr {
         negated: bool,
     },
     Column(String),
+    /// A `*` result-column placeholder in a mixed SELECT list
+    /// (`rowid as _rowid, *`). The executor compiler expands it in place to
+    /// the input layout's declared columns, so lowering needs no catalog
+    /// column list.
+    Wildcard,
     /// `doc -> 'a.b'` JSON/JDoc path extraction (native operator, decisions 22/23).
     PathExtract { doc: Box<Expr>, path: String },
     Binary { op: BinOp, left: Box<Expr>, right: Box<Expr> },

@@ -1027,7 +1027,7 @@ fn contains_aggregate(expr: &Expr) -> bool {
         Expr::PathExtract { doc, .. } => contains_aggregate(doc),
         Expr::InSubquery { expr, .. } => contains_aggregate(expr),
         Expr::RowInSubquery { exprs, .. } => exprs.iter().any(contains_aggregate),
-        Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } | Expr::Param(_) | Expr::OuterColumn(_) => false,
+        Expr::Literal(_) | Expr::Column(_) | Expr::Wildcard | Expr::Search { .. } | Expr::Param(_) | Expr::OuterColumn(_) => false,
         Expr::Exists { .. } | Expr::ScalarSubquery(_) => false,
     }
 }
@@ -1059,7 +1059,7 @@ fn collect_aggregates(expr: &Expr, out: &mut Vec<Expr>) {
                 collect_aggregates(arg, out);
             }
         }
-        Expr::PathExtract { .. } | Expr::Literal(_) | Expr::Column(_) | Expr::Search { .. } | Expr::Param(_) | Expr::OuterColumn(_) => {}
+        Expr::PathExtract { .. } | Expr::Literal(_) | Expr::Column(_) | Expr::Wildcard | Expr::Search { .. } | Expr::Param(_) | Expr::OuterColumn(_) => {}
         Expr::InSubquery { expr, .. } => collect_aggregates(expr, out),
         Expr::RowInSubquery { exprs, .. } => {
             for expr in exprs {
@@ -1631,7 +1631,10 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     let mut aliases: Vec<(String, Expr)> = Vec::new();
     for item in &select.columns {
         match item {
-            SqlSelectItem::Wildcard => wildcard = true,
+            SqlSelectItem::Wildcard => {
+                wildcard = true;
+                project.push(Expr::Wildcard);
+            }
             SqlSelectItem::TableWildcard(qualifier) => {
                 if joined {
                     return Err(unsupported("qualified wildcard over a join"));
@@ -1640,11 +1643,9 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
                     return Err(unsupported("unknown table wildcard"));
                 }
                 wildcard = true;
+                project.push(Expr::Wildcard);
             }
             SqlSelectItem::Expr { expr, alias } => {
-                if wildcard {
-                    return Err(unsupported("mixed wildcard and expression result columns"));
-                }
                 let lowered = lower_expr_ctx(expr, &sources, joined)?;
                 if let Some(alias) = alias {
                     aliases.push((alias.clone(), lowered.clone()));
@@ -1653,9 +1654,13 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
             }
         }
     }
-    if wildcard && !project.is_empty() {
-        return Err(unsupported("mixed wildcard and expression result columns"));
+    // A lone wildcard (`SELECT *`, `SELECT t.*`) is the plain scan layout and
+    // needs no projection; a wildcard mixed with expressions (or repeated) is
+    // kept as a placeholder the executor compiler expands in place.
+    if wildcard && project.len() == 1 {
+        project.clear();
     }
+    let wildcard_columns = project.iter().any(|expr| matches!(expr, Expr::Wildcard));
 
     let mut group_by = Vec::with_capacity(select.group_by.len());
     for expr in &select.group_by {
@@ -1690,6 +1695,9 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     }
     for key in &order_keys {
         collect_aggregates(&key.expr, &mut aggs);
+    }
+    if wildcard_columns && (!group_by.is_empty() || having.is_some() || !aggs.is_empty()) {
+        return Err(unsupported("wildcard with GROUP BY/aggregate result columns"));
     }
     if !group_by.is_empty() || having.is_some() || !aggs.is_empty() {
         plan = Plan::Aggregate {
@@ -2731,6 +2739,37 @@ mod tests {
         assert!(
             !outer_pred.contains("json_valid"),
             "the base-row guard moved below the JsonEach: {debug}"
+        );
+    }
+
+    #[test]
+    fn mixed_wildcard_result_columns_lower_in_place() {
+        let statement = parse_statement("select rowid as _rowid, * from guide_turn").unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, .. } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert_eq!(
+            columns,
+            vec![Expr::Column("rowid".to_string()), Expr::Wildcard]
+        );
+
+        // A lone wildcard keeps the plain scan layout with no projection.
+        for sql in ["select * from guide_turn", "select g.* from guide_turn g"] {
+            let statement = parse_statement(sql).unwrap();
+            let plan = lower_statement(&statement).unwrap();
+            assert!(
+                matches!(plan, Plan::Scan { .. }),
+                "{sql} keeps the scan layout, got {plan:?}"
+            );
+        }
+
+        // A wildcard beside aggregate/grouped result columns stays refused.
+        let aggregate = parse_statement("select sum(id), * from guide_turn").unwrap();
+        let error = lower_statement(&aggregate).unwrap_err();
+        assert!(
+            format!("{error}").contains("wildcard with GROUP BY/aggregate"),
+            "unexpected error: {error}"
         );
     }
 

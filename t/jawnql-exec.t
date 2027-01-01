@@ -90,6 +90,8 @@ like(slurp("$crate/src/planner.rs"), qr/fn compile_with\(/, 'WITH CTEs compile i
 like(slurp("$crate/src/planner.rs"), qr/fn compile_pragma\(/, 'PRAGMA table_info/table_list shims compile');
 like(slurp("$crate/src/planner.rs"), qr/sqlite_master_rows/, 'the sqlite_master shim reads the catalog');
 like(slurp("$crate/src/planner.rs"), qr/fn compile_values\(/, 'constant metadata rows compile to Values');
+like(slurp("$crate/src/planner.rs"), qr/fn compile_project_columns\(/, 'project compilation expands a wildcard in place');
+like(slurp("$crate/src/planner.rs"), qr/mixed_wildcard_result_columns_expand_in_place/, 'mixed wildcard result columns are pinned');
 like(slurp("$crate/src/planner.rs"), qr/cte_lowers_and_executes_with_column_aliases/, 'the CTE execution test is pinned');
 like(slurp("$crate/src/planner.rs"), qr/views_lower_execute_and_refuse_recursion/, 'the view execution test is pinned');
 like(slurp("$crate/src/planner.rs"), qr/sqlite_master_shim_lists_tables_indexes_and_views/, 'the sqlite_master test is pinned');
