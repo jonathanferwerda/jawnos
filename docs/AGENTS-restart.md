@@ -12,8 +12,17 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   Android SDK/NDK, node, go, cmake, ninja, `~/.local/bin`, `~/perl5` — so a service unit,
   a desktop launch or an SSH-launched editor starts agents with the same tools as a login
   shell (the Coding agent's `run`/`terminal` verbs and the MCP `jawnos_run`).
-- **Log:** `~/manager.log`. **DB:** `./database/jawnos.db` (SQLite, WAL) — the live house
-  DB; query that one, never another file that looks like a database.
+- **Log:** `~/manager.log`. Every worker and the master append through `JawnOS::Log`
+  (`lib/JawnOS/Log.pm`), not a bare `Mojo::Log`: its `append` takes the log file's flock
+  non-blocking (`LOCK_EX|LOCK_NB`) and flushes each line, so one worker stuck in a write
+  cannot wedge the others. `Mojo::Log`'s blocking `LOCK_EX` did exactly that on 2027-01-01:
+  one stuck worker held the lock, every other worker and the master queued on it
+  (`locks_lock_inode_wait`), dev's Manager :3001 backed up 2500 connections and the
+  laptop's Claims panel timed out at 30s. Recovery, if `locks_lock_inode_wait` shows up
+  again: find the holder in `/proc/locks` (the first pid on the `~/manager.log` inode) and
+  `kill -9` that one worker; the master respawns it and the lock frees. **DB:**
+  `./database/jawnos.db` (SQLite, WAL) — the live house DB; query that one, never another
+  file that looks like a database.
 - **Restart:** `perl scripts/restart.pl --reason "v<version> - <summary>"` — it asks the master over
   `~/.president/control` and **waits for the verdict**: exit 0 accepted (and verified), 1 refused with the
   report naming the file, 2 no master / no answer, 3 asked through the status file with no verdict.

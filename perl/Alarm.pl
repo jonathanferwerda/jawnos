@@ -24,6 +24,7 @@ BEGIN {
 	unshift @INC, "$dir/../lib" if $dir && -d "$dir/../lib";
 }
 use JawnOS::Transport ();
+use JawnOS::Log;
 require "./perl/gb.pl";
 require "./perl/subroutines.pl";
 require "./perl/Manager.pl"; 
@@ -36,7 +37,7 @@ my $config_file = read_file(&subs::config_path());
 my $config = decode_json $config_file;
 our $logfile = &subs::home($config->{'logfile'});
 write_file($logfile, '') if not -e $logfile;
-our $log = Mojo::Log->new(path => $logfile);
+our $log = JawnOS::Log->new(path => $logfile);
 my $device = &subs::device_setter();
 my $last_moment = &subs::rightNow();
 my $last_paper_moment = &subs::rightNow();

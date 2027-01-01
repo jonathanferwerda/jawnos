@@ -17,7 +17,7 @@ use warnings;
 use lib './lib';
 use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
-use Mojo::Log;
+use JawnOS::Log;
 use File::Slurp qw(read_file);
 
 require './perl/subroutines.pl';
@@ -26,7 +26,7 @@ require JawnOS::Sco::Render;
 require JawnOS::Sco::Reconnect;
 
 my $config = -e &subs::config_path() ? eval { decode_json(read_file(&subs::config_path())) } : {};
-my $log = Mojo::Log->new(path => &subs::home(($config && $config->{'logfile'}) || '~/manager.log'));
+my $log = JawnOS::Log->new(path => &subs::home(($config && $config->{'logfile'}) || '~/manager.log'));
 my $raw_machines = eval { &subs::phone_ivr_grab('ivr_machines') } || '';
 my $ivr_list = length $raw_machines ? eval { decode_json($raw_machines) } : undef;
 my $has_list = ref $ivr_list eq 'ARRAY' ? 1 : 0;

@@ -59,6 +59,7 @@ use POSIX ();
 use IO::Socket::INET ();
 require JawnOS::Platform;
 use JawnOS::Transport ();
+use JawnOS::Log;
 use JawnOS::Platform::Ports ();
 
 no warnings 'uninitialized'; 
@@ -96,7 +97,7 @@ if (-e $logfile) {
 #	`shred -u $logfile`;
 }
 write_file($logfile, '') if not -e $logfile;
-our $log = Mojo::Log->new(path => $logfile);
+our $log = JawnOS::Log->new(path => $logfile);
 
 # The tree's stop channel. Windows cannot signal a child cleanly (the runner's
 # stop is TerminateProcess), so the master asks here and the ask becomes the

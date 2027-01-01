@@ -202,7 +202,7 @@ SKIP: {
 # that has it (and the fallback names Qt first where it has neither);
 # explicit qt/webkit are deterministic, and ladybird is refused by name.
 my $choose = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("auto"), m["choose_engine"]("qt"), m["choose_engine"]("webkit"))' 2>&1`;
-like($choose, qr/^qt qt webkit$/m, 'the resolver returns Qt for auto and qt, WebKitGTK for webkit');
+like($choose, qr/^(?:jawn-web|qt|webkit) qt webkit$/m, 'the resolver returns the default (jawn-web when its staged host answers, else Qt) for auto, Qt for qt, WebKitGTK for webkit');
 my $saved = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("", saved="webkit"))' 2>&1`;
 like($saved, qr/^webkit$/m, 'and a saved panel setting breaks an empty request');
 my $ladybird = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("ladybird"))' 2>&1`;

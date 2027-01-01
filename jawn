@@ -36,6 +36,7 @@ BEGIN {
 	}
 }
 use JawnOS::Transport;
+use JawnOS::Log;
 use JawnOS::Platform::Ports ();
 use JawnOS::Platform::Process ();
 use JawnOS::Platform::Paths ();
@@ -405,7 +406,7 @@ if (not -e $logfile) {
 	open(my $log_fh, '>>', $logfile) or die "open $logfile: $!";
 	close $log_fh;
 }
-our $log = Mojo::Log->new(path => $logfile);
+our $log = JawnOS::Log->new(path => $logfile);
 
 # The transport rendezvous: the master owns the base and the token. A client
 # (restart.pl, a worker, the error watch) reads the same two files.

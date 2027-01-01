@@ -28,7 +28,8 @@ my $config = decode_json $config_file;
 my $device = &subs::device_setter();
 our $logfile = &subs::home($config->{'logfile'});
 write_file($logfile, '') if not -e $logfile;
-our $log = Mojo::Log->new(path => $logfile);
+require JawnOS::Log;
+our $log = JawnOS::Log->new(path => $logfile);
 &remote_input::set_log($log);
 
 

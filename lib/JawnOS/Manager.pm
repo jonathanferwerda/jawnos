@@ -65,7 +65,7 @@ use Clone qw(clone);
 use feature 'signatures';
 
 use Mojolicious::Static;
-use Mojo::Log;
+use JawnOS::Log;
 use Mojo::Transaction::WebSocket;
 use Mojo::Parameters;
 use Mojo::DOM;
@@ -264,7 +264,7 @@ our $config_file = read_file(JawnOS::Platform::Paths::config_path());
 our $config = decode_json $config_file;
 our $logfile = &subs::home($config->{'logfile'});
 write_file($logfile, '') if not -e $logfile;
-our $log = Mojo::Log->new(path => $logfile);
+our $log = JawnOS::Log->new(path => $logfile);
 &remote_input::set_log($log);
 our $environment = $config->{'environment'};
 our $random_caching_string = &subs::jawn_version();

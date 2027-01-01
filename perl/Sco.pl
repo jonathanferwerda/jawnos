@@ -38,7 +38,7 @@ use warnings;
 use lib './lib';
 use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
-use Mojo::Log;
+use JawnOS::Log;
 use File::Path qw(make_path);
 use File::Slurp qw(read_file);
 
@@ -49,7 +49,7 @@ require JawnOS::Sco::Render;
 my $config_file = &subs::config_path();
 my $config = -e $config_file ? eval { decode_json(read_file($config_file)) } : {};
 my $logfile = &subs::home(($config && $config->{'logfile'}) || '~/manager.log');
-my $log = Mojo::Log->new(path => $logfile);
+my $log = JawnOS::Log->new(path => $logfile);
 
 my $dir = &subs::home('~/.president/sco');
 make_path($dir) unless -d $dir;

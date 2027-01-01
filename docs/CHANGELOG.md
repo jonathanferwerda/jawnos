@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8502 - v0.1.xxxx - logging: JawnOS::Log non-blocking append (no manager.log flock deadlock)
 - v0.1.8501 - Design slice 17: pack contract pinned, example pack and authoring guide
 - v0.1.8500 - Device capabilities gate App, Dev and Embedded panel actions - templates/appointment_wrapper.html.ep: filter camera and scan media machines by device_supports_action (camera/scan) and hide the camera/scan rows when no capable machine is present. - templates/appointment_details.html.ep: gate the detail camera and scan buttons on the active remote machines' capabilities. - templates/configure/device_lister/body.html.ep: show the printer ink readout only when the device supports the printer action. - templates/embedded/body.html.ep: hide the IR remotes panel when the board advertises abilities without IR; unknown devices keep it. - perl/help/topics_configure.pl and perl/help/topics_web.pl: describe the capability-gated actions. - docs/roadmap-handoff.md: mark the panel gating landed and keep the optional Embedded pin-app mapping note. - t/2172-device-capability-panels.t: pin the capability helper gate, App camera/scan filtering, Embedded IR hide and Dev printer gate. - scripts/docs_gate_accepted.json: accepted reasons for appointment_details and embedded/body docs inventories. Jawn-Job: 00000150
 - v0.1.8499 - jawn-web: revert the native-jQuery skip that crashes a fresh host with a stack overflow (job 00001165 partial)

@@ -16,6 +16,7 @@ use utf8;
 
 use Unicode::Normalize qw(NFC);
 use JawnOS::Platform::Paths ();
+use JawnOS::Log;
 use Encode qw(encode_utf8);
 # This file used to pull in Mojolicious::Lite, whose import built an app object
 # and monkey-patched the DSL into package subs. It is a library: load Mojolicious
@@ -80,7 +81,7 @@ our $config = decode_json $config_file;
 our $logfile = &subs::home($config->{'logfile'});
 our $resolve_when_residual = '';   # what resolve_when could not read as a date (see date_leftover)
 write_file($logfile, '') if not -e $logfile;
-our $log = Mojo::Log->new(path => $logfile);
+our $log = JawnOS::Log->new(path => $logfile);
 our $universal_splitter = $gb::universal_splitter;
 
 our $device = &device_setter();

@@ -27,6 +27,9 @@ template and script calls.
 - `lib/JawnOS/Routes.pm` + `lib/JawnOS/Routes/*.pm` — the route table. Registration order is the
   original line number, so first-match-wins is unchanged. `@NAMES` is the list; a new route group
   needs an entry there and a matching Controller and Routes module.
+- `lib/JawnOS/Log.pm` — `JawnOS::Log`, the `Mojo::Log` subclass every logger is built from:
+  append takes the log file's `flock` non-blocking and flushes the line, so a stuck worker
+  cannot hold up the server (`docs/AGENTS-restart.md`, Log).
 - `lib/JawnOS/Manager.pm` — the old body without routes: config, state, helpers-that-stay, the hooks,
   and the two eager `require`s of the **Core** parts. The three `$ENV{PURPOSE}` blocks a worker runs at
   load (websocket sockets, sessions/secrets) live in `Manager/Core2_worker_boot.pm`; **they must stay
