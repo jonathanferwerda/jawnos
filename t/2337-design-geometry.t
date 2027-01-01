@@ -203,6 +203,39 @@ SKIP: {
 	is( $?, 0, 'node --check passes on the viewport part' ) or diag($err);
 }
 
+# Geometry view cache: a repeat view returns the same mesh bytes without a rebuild.
+subs::_g_cache_clear();
+my $hit_doc = fixture_doc();
+my $v1 = subs::design_geometry_handle({ op => 'view', document => $hit_doc });
+my $v2 = subs::design_geometry_handle({ op => 'view', document => $hit_doc });
+is( $v1->{cache}, 'miss', 'the first view builds the mesh (cache miss)' );
+is( $v2->{cache}, 'hit', 'a repeat view of the same document is a cache hit' );
+is( $v2->{mesh}{triangle_count}, $v1->{mesh}{triangle_count}, 'the cached view keeps the triangle count' );
+is_deeply( $v2->{mesh}{vertices}, $v1->{mesh}{vertices}, 'the cached view returns identical vertex bytes' );
+is_deeply( $v2->{mesh}{triangles}, $v1->{mesh}{triangles}, 'the cached view returns identical triangle bytes' );
+approx( $v2->{mesh}{volume_mm3}, $v1->{mesh}{volume_mm3}, 1e-12, 'the cached view matches the volume' );
+my $other_doc = fixture_doc();
+$other_doc->{features} = [ { id => 'box', kind => 'extrude', entities => [ 'l1' ], height => 30, op => 'add' } ];
+my $v3 = subs::design_geometry_handle({ op => 'view', document => $other_doc });
+is( $v3->{cache}, 'miss', 'a changed document misses the cache' );
+approx( $v3->{mesh}{volume_mm3}, 150000, 1e-3, 'the changed document builds its own mesh (100 x 50 x 30 mm)' );
+my $v4 = subs::design_geometry_handle({ op => 'view', document => $hit_doc });
+is( $v4->{cache}, 'hit', 'the original document is still cached' );
+is_deeply( $v4->{mesh}{triangles}, $v1->{mesh}{triangles}, 'the cache does not cross-contaminate documents' );
+
+# The viewport part fixes: local clipping, dispose on replace, resize, rAF coalescing.
+like( $part, qr/localClippingEnabled\s*=\s*true/, 'the renderer enables local clipping so section/dollhouse planes apply' );
+like( $part, qr/function designV3DisposeObject/, 'the part has a geometry/material dispose helper' );
+like( $part, qr/\.dispose\(\)/, 'the part calls dispose on old geometry/materials' );
+like( $part, qr/designV3DisposeObject\(designV3\.solid\)/, 'a rebuilt mesh disposes the replaced group' );
+like( $part, qr/function designView3dDispose/, 'the part has a dispose path when the view closes' );
+like( $part, qr/ResizeObserver/, 'the part observes the host size for renderer/camera resize' );
+like( $part, qr/camera\.aspect\s*=/, 'a resize updates the camera aspect' );
+like( $part, qr/requestAnimationFrame/, 'orbit/pan/wheel renders are coalesced with requestAnimationFrame' );
+like( $part, qr/function designV3ApplyClipping/, 'section/dollhouse toggles update clipping planes instead of rebuilding' );
+unlike( $part, qr/design_v3_section[\s\S]{0,200}designV3DrawMesh/, 'the section toggle no longer rebuilds the mesh' );
+unlike( $part, qr/design_v3_dollhouse[\s\S]{0,200}designV3DrawMesh/, 'the dollhouse toggle no longer rebuilds the mesh' );
+
 done_testing();
 
 sub approx {

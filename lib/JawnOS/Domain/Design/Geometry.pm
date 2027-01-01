@@ -13,6 +13,8 @@ use warnings;
 use utf8;
 use POSIX qw(floor ceil);
 use Digest::SHA qw(sha256_hex);
+use JSON::PP ();
+use Storable ();
 
 my $EPS = 1e-6;
 my $CIRCLE_SEGMENTS = 24;
@@ -794,6 +796,48 @@ sub design_geometry_export {
 
 # POST /manager/design/geometry: { op, session|document, ... } answers
 # JSON-ready. ops: registry, loops, mesh, view, export (format stl|obj|glb).
+# The view/mesh op is pure: the same document and feature list always build the
+# same mesh bytes. Cache the last computed meshes by a canonical digest of the
+# document so a repeat view (Section/Dollhouse toggles, a second client, a
+# refresh with no edit) skips the whole CSG build. The cache is bounded, and
+# every hit returns a fresh copy so callers can attach their own document.
+my %GEOMETRY_MESH_CACHE;
+my @GEOMETRY_MESH_CACHE_ORDER;
+my $GEOMETRY_MESH_CACHE_MAX = 16;
+
+sub _g_cache_key {
+	my ($doc, $opt) = @_;
+	my $features = ref $opt eq 'HASH' && ref $opt->{'features'} eq 'ARRAY' ? $opt->{'features'} : undef;
+	my $blob = eval { JSON::PP->new->canonical(1)->allow_nonref(1)->encode([ $doc, $features ]) };
+	return undef unless defined $blob;
+	return sha256_hex($blob);
+}
+
+sub _g_cache_get {
+	my ($key) = @_;
+	return undef unless defined $key && exists $GEOMETRY_MESH_CACHE{$key};
+	return Storable::dclone($GEOMETRY_MESH_CACHE{$key});
+}
+
+sub _g_cache_put {
+	my ($key, $value) = @_;
+	return unless defined $key;
+	my $fresh = !exists $GEOMETRY_MESH_CACHE{$key};
+	$GEOMETRY_MESH_CACHE{$key} = Storable::dclone($value);
+	push @GEOMETRY_MESH_CACHE_ORDER, $key if $fresh;
+	while (@GEOMETRY_MESH_CACHE_ORDER > $GEOMETRY_MESH_CACHE_MAX) {
+		my $old = shift @GEOMETRY_MESH_CACHE_ORDER;
+		delete $GEOMETRY_MESH_CACHE{$old} if defined $old && $old ne $key;
+	}
+	return;
+}
+
+sub _g_cache_clear {
+	%GEOMETRY_MESH_CACHE = ();
+	@GEOMETRY_MESH_CACHE_ORDER = ();
+	return;
+}
+
 sub design_geometry_handle {
 	my ($req) = @_;
 	require MIME::Base64;
@@ -829,7 +873,20 @@ sub design_geometry_handle {
 		return $res;
 	}
 	if ($op eq 'mesh' || $op eq 'view') {
+		my $key = _g_cache_key($doc, \%opt);
+		my $cached = _g_cache_get($key);
+		if (ref $cached eq 'HASH') {
+			$cached->{'cache'} = 'hit';
+			$cached->{'document'} = $doc;
+			return $cached;
+		}
 		my $res = design_geometry_mesh($doc, %opt);
+		if ($res->{'ok'}) {
+			my %payload = %{$res};
+			delete $payload{'document'};
+			_g_cache_put($key, \%payload);
+		}
+		$res->{'cache'} = 'miss';
 		$res->{'document'} = $doc;
 		return $res;
 	}

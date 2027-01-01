@@ -21,7 +21,13 @@ var designV3 = {
 	target: [0, 0, 0],
 	dragging: false,
 	mode: 'orbit',
-	last: [0, 0]
+	last: [0, 0],
+	raf: 0,
+	size: null,
+	resizeObs: null,
+	mouseBound: false,
+	windowBound: false,
+	observer: null
 };
 
 function designV3Panel() {
@@ -129,6 +135,104 @@ function designV3BoundsCenter(mesh) {
 	return { centre: centre, size: size };
 }
 
+function designV3DisposeObject(object) {
+	if (!object || typeof object.traverse !== 'function') { return; }
+	object.traverse(function (node) {
+		if (node.geometry && typeof node.geometry.dispose === 'function') { node.geometry.dispose(); }
+		if (node.material) {
+			var mats = Array.isArray(node.material) ? node.material : [ node.material ];
+			mats.forEach(function (m) { if (m && typeof m.dispose === 'function') { m.dispose(); } });
+		}
+	});
+}
+
+// Coalesce orbit/pan/wheel input to one render per animation frame.
+function designV3RequestRender() {
+	if (designV3.raf) { return; }
+	var raf = typeof window.requestAnimationFrame === 'function'
+		? window.requestAnimationFrame.bind(window)
+		: function (cb) { return setTimeout(cb, 16); };
+	designV3.raf = raf(function () {
+		designV3.raf = 0;
+		designV3Render();
+	}) || 1;
+}
+
+function designV3ResizeNow() {
+	var host = document.getElementById('design_v3_canvas');
+	if (!host || !designV3.renderer || !designV3.camera) { return; }
+	var width = host.clientWidth || 640;
+	var height = host.clientHeight || 420;
+	if (designV3.size && designV3.size[0] === width && designV3.size[1] === height) { return; }
+	designV3.size = [ width, height ];
+	designV3.renderer.setSize(width, height);
+	designV3.camera.aspect = width / height;
+	designV3.camera.updateProjectionMatrix();
+	designV3RequestRender();
+}
+
+function designV3BindResize(host) {
+	if (typeof ResizeObserver === 'function' && !designV3.resizeObs) {
+		designV3.resizeObs = new ResizeObserver(function () { designV3ResizeNow(); });
+		designV3.resizeObs.observe(host);
+	}
+	if (!designV3.windowBound) {
+		designV3.windowBound = true;
+		window.addEventListener('resize', function () { designV3ResizeNow(); });
+	}
+	if (typeof MutationObserver === 'function' && !designV3.observer) {
+		var panel = designV3Panel() || host;
+		designV3.observer = new MutationObserver(function () {
+			if (panel.style.display === 'none') { designView3dDispose(); }
+		});
+		designV3.observer.observe(panel, { attributes: true, attributeFilter: [ 'style', 'class' ] });
+	}
+}
+
+// Release the GPU buffers and renderer when the 3D view is hidden/closed.
+function designView3dDispose() {
+	if (designV3.solid) {
+		if (designV3.scene) { designV3.scene.remove(designV3.solid); }
+		designV3DisposeObject(designV3.solid);
+		designV3.solid = null;
+	}
+	if (designV3.raf && typeof window.cancelAnimationFrame === 'function') {
+		window.cancelAnimationFrame(designV3.raf);
+		designV3.raf = 0;
+	}
+	if (designV3.renderer) {
+		if (typeof designV3.renderer.dispose === 'function') { designV3.renderer.dispose(); }
+		var canvas = designV3.renderer.domElement;
+		if (canvas && canvas.parentNode) { canvas.parentNode.removeChild(canvas); }
+		designV3.renderer = null;
+	}
+	if (designV3.resizeObs) { designV3.resizeObs.disconnect(); designV3.resizeObs = null; }
+	if (designV3.observer) { designV3.observer.disconnect(); designV3.observer = null; }
+	designV3.scene = null;
+	designV3.camera = null;
+	designV3.size = null;
+	designV3.built = false;
+}
+
+// Section/dollhouse toggles only update the material clipping planes instead
+// of rebuilding the whole mesh.
+function designV3ApplyClipping() {
+	if (!designV3.solid) { return; }
+	var plane = designV3.clipping ? [ designV3ClipPlane() ] : [];
+	designV3.solid.traverse(function (node) {
+		if (!node.material) { return; }
+		var mats = Array.isArray(node.material) ? node.material : [ node.material ];
+		mats.forEach(function (m) {
+			if (!m || !m.isMeshStandardMaterial) { return; }
+			m.clippingPlanes = plane;
+			m.transparent = !!designV3.clipping;
+			m.opacity = designV3.clipping ? 0.86 : 1;
+			m.needsUpdate = true;
+		});
+	});
+	designV3RequestRender();
+}
+
 function designV3DrawMesh(mesh) {
 	var host = document.getElementById('design_v3_canvas');
 	if (!host) { return; }
@@ -139,20 +243,31 @@ function designV3DrawMesh(mesh) {
 	var THREE = window.THREE;
 	var box = designV3BoundsCenter(mesh);
 	if (!designV3.renderer) {
+		var initWidth = host.clientWidth || 640;
+		var initHeight = host.clientHeight || 420;
 		designV3.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-		designV3.renderer.setSize(host.clientWidth || 640, host.clientHeight || 420);
+		// Material clippingPlanes (section/dollhouse) only take effect when
+		// local clipping is enabled on the renderer.
+		designV3.renderer.localClippingEnabled = true;
+		if (typeof designV3.renderer.setPixelRatio === 'function' && window.devicePixelRatio) {
+			designV3.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+		}
+		designV3.renderer.setSize(initWidth, initHeight);
+		designV3.size = [ initWidth, initHeight ];
 		host.innerHTML = '';
 		host.appendChild(designV3.renderer.domElement);
 		designV3.scene = new THREE.Scene();
-		designV3.camera = new THREE.PerspectiveCamera(45, (host.clientWidth || 640) / (host.clientHeight || 420), 0.1, 100000);
+		designV3.camera = new THREE.PerspectiveCamera(45, initWidth / initHeight, 0.1, 100000);
 		var light = new THREE.DirectionalLight(0xffffff, 0.9);
 		light.position.set(1, 1.4, 1);
 		designV3.scene.add(light);
 		designV3.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
 		designV3BindMouse(host);
+		designV3BindResize(host);
 	}
 	if (designV3.solid) {
 		designV3.scene.remove(designV3.solid);
+		designV3DisposeObject(designV3.solid);
 		designV3.solid = null;
 	}
 	var group = new THREE.Group();
@@ -221,26 +336,29 @@ function designV3BindMouse(host) {
 		designV3.mode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
 		designV3.last = [ e.clientX, e.clientY ];
 	});
-	window.addEventListener('mouseup', function () { designV3.dragging = false; });
-	window.addEventListener('mousemove', function (e) {
-		if (!designV3.dragging) { return; }
-		var dx = e.clientX - designV3.last[0];
-		var dy = e.clientY - designV3.last[1];
-		designV3.last = [ e.clientX, e.clientY ];
-		if (designV3.mode === 'orbit') {
-			designV3.theta -= dx * 0.008;
-			designV3.phi = Math.max(-1.45, Math.min(1.45, designV3.phi + dy * 0.008));
-		}
-		else {
-			designV3.target[0] -= dx * designV3.radius * 0.0015;
-			designV3.target[1] += dy * designV3.radius * 0.0015;
-		}
-		designV3Render();
-	});
+	if (!designV3.mouseBound) {
+		designV3.mouseBound = true;
+		window.addEventListener('mouseup', function () { designV3.dragging = false; });
+		window.addEventListener('mousemove', function (e) {
+			if (!designV3.dragging) { return; }
+			var dx = e.clientX - designV3.last[0];
+			var dy = e.clientY - designV3.last[1];
+			designV3.last = [ e.clientX, e.clientY ];
+			if (designV3.mode === 'orbit') {
+				designV3.theta -= dx * 0.008;
+				designV3.phi = Math.max(-1.45, Math.min(1.45, designV3.phi + dy * 0.008));
+			}
+			else {
+				designV3.target[0] -= dx * designV3.radius * 0.0015;
+				designV3.target[1] += dy * designV3.radius * 0.0015;
+			}
+			designV3RequestRender();
+		});
+	}
 	canvas.addEventListener('wheel', function (e) {
 		e.preventDefault();
 		designV3.radius = Math.max(2, designV3.radius * (e.deltaY > 0 ? 1.1 : 0.9));
-		designV3Render();
+		designV3RequestRender();
 	});
 }
 
@@ -293,11 +411,11 @@ $(document).on('click', '.design_v3_export', function () { designV3Export($(this
 $(document).on('click', '.design_v3_section', function () {
 	designV3.clipping = !designV3.clipping;
 	$(this).toggleClass('selected', designV3.clipping);
-	if (designV3.mesh) { designV3DrawMesh(designV3.mesh); }
+	designV3ApplyClipping();
 });
 $(document).on('click', '.design_v3_dollhouse', function () {
 	designV3.dollhouse = !designV3.dollhouse;
 	designV3.clipping = designV3.dollhouse || designV3.clipping;
 	$(this).toggleClass('selected', designV3.dollhouse);
-	if (designV3.mesh) { designV3DrawMesh(designV3.mesh); }
+	designV3ApplyClipping();
 });
