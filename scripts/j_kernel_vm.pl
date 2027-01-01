@@ -6,7 +6,7 @@
 # the ks5 Proxmox host (VM 104, j-kernel-test). This runner:
 #   1. resolves the VM's vmbr1 address from ks5's `qm config <vmid>`
 #      (ipconfig0 ip=<addr>/<bits>,gw=<gw>) unless --address is given,
-#   2. syncs kernel/Cargo.toml, kernel/Cargo.lock, kernel/crates and
+#   2. syncs kernel/Cargo.toml, kernel/Cargo.lock, kernel/crates, services and
 #      scripts/j_kernel.pl to the VM over ssh (ProxyJump <host>),
 #   3. uploads any local scenario image (--blk-image FILE, --handoff FILE)
 #      into <remote-dir>/j-input, and
@@ -190,7 +190,7 @@ my $target = "$opt{'vmuser'}\@$address";
 
 my @tar = (
 	'tar', '-C', $root, '--exclude=kernel/target', '-cf', '-',
-	'kernel/Cargo.toml', 'kernel/Cargo.lock', 'kernel/crates', 'scripts/j_kernel.pl',
+	'kernel/Cargo.toml', 'kernel/Cargo.lock', 'kernel/crates', 'services', 'scripts/j_kernel.pl',
 );
 my $sink_cmd = "mkdir -p $rd && tar -C $rd -xf -";
 my $upload_sink = "mkdir -p $rd/$remote_input_dir && tar -C $rd/$remote_input_dir -xf -";
@@ -272,7 +272,7 @@ sub remote_cmd_for {
 if ($opt{'dry_run'}) {
 	if ($resolve_note) { print "resolve:$resolve_note\n"; }
 	if ($opt{'sync'}) {
-		print "sync: tar -C '$root' --exclude=kernel/target -cf - kernel/Cargo.toml kernel/Cargo.lock kernel/crates scripts/j_kernel.pl"
+		print "sync: tar -C '$root' --exclude=kernel/target -cf - kernel/Cargo.toml kernel/Cargo.lock kernel/crates services scripts/j_kernel.pl"
 			. " | $ssh_display '$target' '$sink_cmd'\n";
 	}
 	for my $upload (@uploads) {
@@ -394,8 +394,8 @@ j_kernel_vm.pl - run the J kernel QEMU tests in the ks5 test VM
   --help           this text
 
 The runner resolves the VM's vmbr1 address from `qm config <vmid>`
-(ipconfig0), syncs kernel/Cargo.toml, kernel/Cargo.lock, kernel/crates and
-scripts/j_kernel.pl over ssh (ProxyJump <host>), uploads any local scenario
+(ipconfig0), syncs kernel/Cargo.toml, kernel/Cargo.lock, kernel/crates,
+services and scripts/j_kernel.pl over ssh (ProxyJump <host>), uploads any local scenario
 image into <remote-dir>/j-input, then runs scripts/j_kernel.pl in the VM with
 its rustup toolchain. Names, addresses and image paths are validated strictly,
 every flag forwarded to j_kernel.pl is checked, and tar/ssh run list-form (no

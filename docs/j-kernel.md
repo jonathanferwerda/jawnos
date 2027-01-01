@@ -193,7 +193,8 @@ real JawnOS image build comes later.
 
 From dev, `scripts/j_kernel_vm.pl` resolves the VM's address from the host's
 `qm config 104` (`ipconfig0`), syncs `kernel/Cargo.toml`, `kernel/Cargo.lock`,
-`kernel/crates` and `scripts/j_kernel.pl` to the VM over ssh (`ProxyJump ks5`), uploads any
+`kernel/crates`, `services` (the net service asm `j-core` embeds) and `scripts/j_kernel.pl`
+to the VM over ssh (`ProxyJump ks5`), uploads any
 scenario image (`--blk-image FILE`, `--handoff FILE`) into `<remote-dir>/j-input`, and runs
 `j_kernel.pl` there with the VM's toolchain:
 

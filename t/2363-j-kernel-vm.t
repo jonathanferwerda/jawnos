@@ -46,7 +46,7 @@ isnt($? >> 8, 0, 'an unknown option fails');
 my $dry = `'$perl' '$script' --dry-run --address 198.51.100.10 2>&1`;
 is($? >> 8, 0, 'dry-run with --address exits 0') or diag($dry);
 like($dry, qr/^resolve: .*qm config 104/s, 'dry-run prints the resolve command without connecting', ) if $dry !~ /\Q198.51.100.10\E/;
-like($dry, qr/^sync: .*tar .*kernel\/crates scripts\/j_kernel\.pl.* \| ssh .*ProxyJump=ks5.*jawn\@198\.51\.100\.10/s, 'dry-run prints the sync command');
+like($dry, qr/^sync: .*tar .*kernel\/crates services scripts\/j_kernel\.pl.* \| ssh .*ProxyJump=ks5.*jawn\@198\.51\.100\.10/s, 'dry-run prints the sync command');
 like($dry, qr/^run: ssh .*ProxyJump=ks5.*jawn\@198\.51\.100\.10.*cd jawnos.*CARGO_TARGET_DIR=.*j_kernel\.pl --selftest/sm, 'dry-run prints the selftest run command');
 
 my $dry_run = `'$perl' '$script' --dry-run --address 198.51.100.10 --run --timeout 30 --no-sync --remote-dir jtest 2>&1`;
@@ -76,6 +76,7 @@ like($doc, qr/validates `--host`, `--vmuser`, `--address` and `--remote-dir` str
 like($doc, qr/runs tar and ssh list-form, never through a shell/, 'the docs record the list-form exec');
 
 like($src, qr/valid_token/, 'the runner validates plain host/user/dir names');
+like($src, qr/'kernel\/crates', 'services', 'scripts\/j_kernel\.pl'/, 'the sync carries kernel/crates, services (the net-service asm) and the runner');
 like($src, qr/valid_address/, 'the runner validates addresses');
 like($src, qr/exec \{ \$tar_argv->\[0\] \} \@\$tar_argv/, 'tar runs list-form in the sync and uploads');
 unlike($src, qr/'sh',\s*'-c'/, 'the sync does not use sh -c shell interpolation');
