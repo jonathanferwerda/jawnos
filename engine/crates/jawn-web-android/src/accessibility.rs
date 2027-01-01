@@ -118,6 +118,13 @@ pub struct AndroidAccessibilityNode {
     pub disabled: bool,
     pub checkable: bool,
     pub checked: bool,
+    pub selected: bool,
+    /// `aria-expanded` (`Some` when the node is expandable).
+    pub expanded: Option<bool>,
+    /// `aria-busy` on live regions.
+    pub busy: bool,
+    /// `aria-live` level ("polite"/"assertive") when set.
+    pub live: Option<String>,
     pub clickable: bool,
     pub editable: bool,
     /// The node is a scroll container (Android `setScrollable` + scroll actions).
@@ -340,6 +347,10 @@ fn push_android_node(
         disabled: node.disabled,
         checkable: is_checkable(node.role),
         checked: node.checked.unwrap_or(false),
+        selected: node.selected.unwrap_or(false),
+        expanded: node.expanded,
+        busy: node.busy,
+        live: node.live.clone(),
         clickable: is_clickable(node.role) && !node.disabled,
         editable: is_editable(node.role) && !node.disabled && !node.readonly,
         scrollable,
@@ -565,8 +576,9 @@ pub fn node_json(node: &AndroidAccessibilityNode) -> String {
         None => "null".to_string(),
     };
     let value = node.value.as_deref().map(json_escape).unwrap_or_default();
+    let live = node.live.as_deref().map(json_escape).unwrap_or_default();
     format!(
-        "{{\"id\":{},\"parent\":{},\"role\":\"{}\",\"class\":\"{}\",\"name\":\"{}\",\"description\":\"{}\",\"value\":\"{}\",\"level\":{},\"left\":{},\"top\":{},\"right\":{},\"bottom\":{},\"focusable\":{},\"focused\":{},\"disabled\":{},\"checkable\":{},\"checked\":{},\"clickable\":{},\"editable\":{},\"scrollable\":{},\"visible\":{},\"children\":[{}]}}",
+        "{{\"id\":{},\"parent\":{},\"role\":\"{}\",\"class\":\"{}\",\"name\":\"{}\",\"description\":\"{}\",\"value\":\"{}\",\"level\":{},\"left\":{},\"top\":{},\"right\":{},\"bottom\":{},\"focusable\":{},\"focused\":{},\"disabled\":{},\"checkable\":{},\"checked\":{},\"selected\":{},\"expandable\":{},\"expanded\":{},\"busy\":{},\"live\":\"{}\",\"clickable\":{},\"editable\":{},\"scrollable\":{},\"visible\":{},\"children\":[{}]}}",
         node.id,
         node.parent,
         json_escape(node.role),
@@ -584,6 +596,11 @@ pub fn node_json(node: &AndroidAccessibilityNode) -> String {
         node.disabled,
         node.checkable,
         node.checked,
+        node.selected,
+        node.expanded.is_some(),
+        node.expanded.unwrap_or(false),
+        node.busy,
+        live,
         node.clickable,
         node.editable,
         node.scrollable,
@@ -633,9 +650,35 @@ mod android_a11y_contract_tests {
         assert!(json.contains("\"level\":1"), "json={json}");
         assert!(json.contains("\"children\":["), "json={json}");
         assert!(json.contains("\"scrollable\":false"), "json={json}");
+        assert!(json.contains("\"selected\":"), "json={json}");
+        assert!(json.contains("\"expandable\":"), "json={json}");
+        assert!(json.contains("\"expanded\":"), "json={json}");
+        assert!(json.contains("\"busy\":"), "json={json}");
+        assert!(json.contains("\"live\":\""), "json={json}");
         assert!(json.starts_with('[') && json.ends_with(']'));
         assert_eq!(json.matches("\"id\":").count(), nodes.len());
         assert_eq!(json.matches("\"class\":").count(), nodes.len());
+    }
+
+    #[test]
+    fn snapshot_json_carries_selected_expanded_busy_and_live() {
+        let page = Page::parse(
+            "<html><body><div role=\"tab\" aria-selected=\"true\">One</div>\
+             <button aria-expanded=\"false\">Menu</button>\
+             <div role=\"status\" aria-live=\"polite\" aria-busy=\"true\">Saving</div>\
+             </body></html>",
+        );
+        let nodes = snapshot(&page);
+        let json = snapshot_json(&nodes);
+        assert!(json.contains("\"selected\":true"), "json={json}");
+        assert!(json.contains("\"expandable\":true,\"expanded\":false"), "json={json}");
+        assert!(json.contains("\"busy\":true"), "json={json}");
+        assert!(json.contains("\"live\":\"polite\""), "json={json}");
+        let menu = nodes.iter().find(|node| node.name == "Menu").expect("menu node");
+        assert_eq!(menu.expanded, Some(false));
+        let status = nodes.iter().find(|node| node.role == "Status").expect("status node");
+        assert!(status.busy);
+        assert_eq!(status.live.as_deref(), Some("polite"));
     }
 
     #[test]

@@ -3361,7 +3361,7 @@ for the shimmed part with the shim name recorded.
 | Office vendor code | legacy content view (Office pages stay there) | the remaining legacy-view candidate; Office parse runs on `jawnos.spawn` under jawn-web |
 | Manager's own screens | house UI protocol screens (`Ui*` modules, 40 today) | no WebUI fallback once the screen has a `Ui*` port; 32 template apps still lack one (job 00000328) |
 | JS runtime | `jawnjs` for first-party pages; `NullRuntime`/`none` reported cleanly on an offline build | `webengine-interface.md` §4 degradation; v8 reserved, never built |
-| Accessibility (live AT-SPI / Android bridge) | legacy engine's accessibility until A9.2 (job 00000325) connects the model to the Android device; the Linux A9.1 session-bus bridge is live and verified on box and laptop (2026-12-26) | Android accessibility bridge still the model only |
+| Accessibility (live AT-SPI / Android bridge) | legacy engine's accessibility until A9.2 (job 00000325) connects the model to the Android device; the Linux A9.1 session-bus bridge is live and verified on box and laptop (2026-12-26) and re-verified on box 2026-12-31 with Manager ARIA gaps closed (aria-selected tabs/rows/cells, expandable/collapsed, busy, live, has-popup, active, fieldset legend and SVG title names) | Android accessibility bridge still the model only |
 | Untrusted web content | default-deny house policy; `jawn-web` only for first-party origins until A6 live isolation ships (jobs 00000316–00000319) | no untrusted content while the sandbox is the model only |
 
 The per-row evidence is the harness table in
@@ -6674,6 +6674,14 @@ companion animation on the laptop ~99% of one core and 864 MB PSS — the known
 companion/first-paint cost, job 00000294); the phone live-view row is the
 Android host run there (~108,634 kB PSS, 38 CPU ticks / 10 s), while the
 phone idle/battery baseline remains A8.4 (job 00000323).
+
+### A9.1 box re-verify and Manager ARIA gap coverage (2026-12-31 22:30 EST, job 00000313)
+
+- **Live AT-SPI re-verified on box at origin/working f02448025 (v0.1.8424):** `examples/jawn_web_atspi serve --embed --seconds 12` connected through the session bus and `org.a11y.Bus.GetAddress`, printed `ready bus=:1.39 embedded=true entries=9`; the probe listed the app in the registry (`registry_apps=1`, `registry_contains_app=true`), walked 11 nodes with entry/button state `0x02000900`, `summary activated=1 focused=2`, and the server logged `focused handle=8 ok=true`, `activated handle=9 ok=true`, `focused handle=9 ok=true`. Laptop stays the 2026-12-26 live run.
+- **Manager-page ARIA gap audit:** scanning `templates/`, `public/js` and `public/css` found 152 `aria-expanded`, 129 `aria-live`, 109 `aria-selected`, 54 `aria-controls`, 17 `aria-disabled`, 12 `aria-haspopup`, 12 `aria-checked`, 10 `aria-valuenow` and 6 `aria-busy` uses. The tree modeled `expanded` only for `true`, kept `aria-selected` only on `Role::Option` (dropping tab/row/cell/treeitem selection), had no `busy`/`haspopup` fields, and named neither `fieldset` legend nor `svg` title.
+- **Closed in `engine/crates/jawn-web-a11y/src/accessibility.rs` and `engine/crates/jawn-web-android/src/accessibility.rs`:** `aria-selected` now applies to tabs, rows, cells and tree items; `aria-busy` and `aria-haspopup` are modeled; AT-SPI states add `selectable`/`expandable`/`collapsed`/`active`/`live`/`busy`/`has-popup`; Android snapshots and the Android flat node JSON add `selected`/`expandable`/`expanded`/`busy`/`live`/`haspopup`; name computation now reads a fieldset's legend and an SVG's `<title>`.
+- **Tests:** `manager_aria_gaps_selected_expanded_busy_and_names_are_covered` (jawn-web-a11y), `manager_page_aria_states_selected_expanded_busy_and_names_reach_snapshots` (tests/a9_accessibility_exit.rs) and `snapshot_json_carries_selected_expanded_busy_and_live` (jawn-web-android). Verify: `cargo test --offline -p jawn-web-a11y` (16 passed), `cargo test --offline -p jawn-web --features jawnjs --test a9_accessibility_exit --test a9_atspi_bridge` (5 + 3 passed), `cargo test --offline -p jawn-web-android --lib` (4 passed), `perl scripts/run_tests.pl t/2211-jawn-web-a9-atspi-bridge.t`.
+- **Android device row stays the dated gap** (jobs 00000812, 00000325, 00000918): the app-side `AccessibilityNodeProvider` lives in the external `~/jawnos-app` repo and needs a device window; no device pass is claimed.
 
 ### A9.2 host-side accessibility bridge verified on box; device row gap dated (2026-12-30 19:34 EST, job 00000325)
 

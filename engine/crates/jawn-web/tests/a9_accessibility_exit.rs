@@ -118,6 +118,55 @@ fn android_snapshot_and_focus_navigation_follow_the_page() {
     assert_ne!(second.name, "Off");
 }
 
+const MANAGER_ARIA_PAGE: &str = "<html><head><title>Manager</title></head><body>\
+     <div role=\"tablist\" aria-label=\"Views\">\
+       <div role=\"tab\" aria-selected=\"true\">Summary</div>\
+       <div role=\"tab\" aria-selected=\"false\">Details</div>\
+     </div>\
+     <button aria-haspopup=\"menu\" aria-expanded=\"false\">File</button>\
+     <div role=\"status\" aria-live=\"polite\" aria-busy=\"true\">Saving</div>\
+     <a href=\"/\" aria-current=\"page\">Home</a>\
+     <fieldset><legend>Shipping address</legend><input aria-label=\"Street\"></fieldset>\
+     <svg width=\"10\" height=\"10\"><title>Status icon</title></svg>\
+     </body></html>";
+
+#[test]
+fn manager_page_aria_states_selected_expanded_busy_and_names_reach_snapshots() {
+    let page = jawn_web::Page::parse(MANAGER_ARIA_PAGE);
+    let tree = page.accessibility_tree();
+    assert_eq!(tree.find_role(Role::Tab).unwrap().selected, Some(true));
+    let button = tree.find_role(Role::Button).unwrap();
+    assert_eq!(button.expanded, Some(false));
+    assert!(button.haspopup);
+    let status = tree.find_role(Role::Status).unwrap();
+    assert!(status.busy);
+    assert_eq!(status.live.as_deref(), Some("polite"));
+    assert_eq!(tree.find_role(Role::Link).unwrap().current.as_deref(), Some("page"));
+    assert_eq!(tree.find_role(Role::Group).unwrap().name, "Shipping address");
+    assert_eq!(tree.find_role(Role::Image).unwrap().name, "Status icon");
+    let snapshot = tree.atspi_snapshot_json();
+    for needle in [
+        "\"expandable\",\"collapsed\"",
+        "\"has-popup\"",
+        "\"busy\"",
+        "\"active\"",
+        "\"live\"",
+        "\"selectable\",\"selected\"",
+    ] {
+        assert!(snapshot.contains(needle), "atspi snapshot misses {needle}: {snapshot}");
+    }
+    let android = tree.android_snapshot_json();
+    for needle in [
+        "\"expandable\":true,\"expanded\":false",
+        "\"busy\":true",
+        "\"haspopup\":true",
+        "\"live\":\"polite\"",
+        "\"selected\":true",
+    ] {
+        assert!(android.contains(needle), "android snapshot misses {needle}: {android}");
+    }
+}
+
 #[test]
 fn module_helpers_focus_and_activate_a_parsed_tree() {
     let mut dom = jawn_web::Dom::parse(FORM_PAGE);

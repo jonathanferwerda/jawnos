@@ -96,6 +96,10 @@ pub struct AccessibilityNode {
     pub live: Option<String>,
     /// `aria-multiselectable` on lists and listboxes.
     pub multiselectable: bool,
+    /// `aria-busy` (a live region is still updating).
+    pub busy: bool,
+    /// `aria-haspopup` (the control opens a popup).
+    pub haspopup: bool,
     pub disabled: bool,
     pub required: bool,
     pub readonly: bool,
@@ -200,6 +204,8 @@ pub fn build_accessibility_tree(dom: &Dom) -> AccessibilityNode {
         current: None,
         live: None,
         multiselectable: false,
+        busy: false,
+        haspopup: false,
         disabled: false,
         required: false,
         readonly: false,
@@ -261,6 +267,8 @@ fn push_node(
                     current: None,
                     live: None,
                     multiselectable: false,
+                    busy: false,
+                    haspopup: false,
                     disabled: false,
                     required: false,
                     readonly: false,
@@ -341,6 +349,8 @@ fn push_node(
     };
     let selected = if role == Role::Option {
         Some(option_selected(dom, id))
+    } else if matches!(role, Role::Tab | Role::Row | Role::Cell | Role::TreeItem) {
+        dom.attr(id, "aria-selected").and_then(parse_bool_attr)
     } else {
         None
     };
@@ -380,6 +390,14 @@ fn push_node(
             _ => None,
         });
     let multiselectable = bool_attr(dom, id, "aria-multiselectable");
+    let busy = bool_attr(dom, id, "aria-busy");
+    let haspopup = dom
+        .attr(id, "aria-haspopup")
+        .map(|value| {
+            let lower = value.trim().to_ascii_lowercase();
+            !lower.is_empty() && lower != "false"
+        })
+        .unwrap_or(false);
     let disabled = dom.is_disabled(id) || bool_attr(dom, id, "aria-disabled");
     let required = dom.has_attr(id, "required") || bool_attr(dom, id, "aria-required");
     let readonly = dom.has_attr(id, "readonly") || bool_attr(dom, id, "aria-readonly");
@@ -403,6 +421,8 @@ fn push_node(
         current,
         live,
         multiselectable,
+        busy,
+        haspopup,
         disabled,
         required,
         readonly,
@@ -709,9 +729,29 @@ fn accessible_name(dom: &Dom, id: NodeId, role: Role) -> String {
         return label;
     }
     let tag = dom.tag(id).unwrap_or("");
+    if tag == "fieldset" {
+        for &child in dom.children(id) {
+            if dom.tag(child) == Some("legend") {
+                let text = collapse_whitespace(&dom.text_content(child));
+                if !text.is_empty() {
+                    return text;
+                }
+            }
+        }
+    }
     if tag == "img" || tag == "area" {
         if let Some(alt) = dom.attr(id, "alt") {
             return collapse_whitespace(alt);
+        }
+    }
+    if tag == "svg" {
+        for &child in dom.children(id) {
+            if dom.tag(child) == Some("title") {
+                let text = collapse_whitespace(&dom.text_content(child));
+                if !text.is_empty() {
+                    return text;
+                }
+            }
         }
     }
     if tag == "input" {
@@ -980,11 +1020,20 @@ fn atspi_states(node: &AccessibilityNode) -> Vec<&'static str> {
     if node.checked == Some(true) {
         states.push("checked");
     }
+    if node.selected.is_some() {
+        states.push("selectable");
+    }
     if node.selected == Some(true) {
         states.push("selected");
     }
+    if node.expanded.is_some() {
+        states.push("expandable");
+    }
     if node.expanded == Some(true) {
         states.push("expanded");
+    }
+    if node.expanded == Some(false) {
+        states.push("collapsed");
     }
     if node.pressed == Some(true) {
         states.push("pressed");
@@ -997,6 +1046,18 @@ fn atspi_states(node: &AccessibilityNode) -> Vec<&'static str> {
     }
     if node.readonly {
         states.push("read-only");
+    }
+    if node.current.is_some() {
+        states.push("active");
+    }
+    if node.live.is_some() {
+        states.push("live");
+    }
+    if node.busy {
+        states.push("busy");
+    }
+    if node.haspopup {
+        states.push("has-popup");
     }
     states.push("showing");
     states
@@ -1077,7 +1138,7 @@ impl AccessibilityNode {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "{{\"className\":{},\"text\":{},\"contentDescription\":{},\"clickable\":{},\"editable\":{},\"checkable\":{},\"checked\":{},\"enabled\":{},\"focusable\":{},\"focused\":{},\"selected\":{},\"scrollable\":{},\"children\":[{children}]}}",
+            "{{\"className\":{},\"text\":{},\"contentDescription\":{},\"clickable\":{},\"editable\":{},\"checkable\":{},\"checked\":{},\"enabled\":{},\"focusable\":{},\"focused\":{},\"selected\":{},\"expandable\":{},\"expanded\":{},\"busy\":{},\"haspopup\":{},\"live\":{},\"scrollable\":{},\"children\":[{children}]}}",
             snapshot_quote(self.role.android_class_name()),
             snapshot_quote(&text),
             snapshot_quote(&self.description),
@@ -1089,6 +1150,11 @@ impl AccessibilityNode {
             self.focusable,
             self.focused,
             self.selected.unwrap_or(false),
+            self.expanded.is_some(),
+            self.expanded.unwrap_or(false),
+            self.busy,
+            self.haspopup,
+            snapshot_quote(self.live.as_deref().unwrap_or("")),
             scrollable,
         )
     }
@@ -1644,6 +1710,76 @@ mod tests {
         let off = Dom::parse("<html><body><button disabled>Off</button></body></html>");
         let off_json = build_accessibility_tree(&off).android_snapshot_json();
         assert!(off_json.contains("\"enabled\":false"), "{off_json}");
+    }
+
+    #[test]
+    fn manager_aria_gaps_selected_expanded_busy_and_names_are_covered() {
+        let dom = Dom::parse(
+            "<html><body>\
+             <div role=\"tablist\" aria-label=\"Views\">\
+               <div role=\"tab\" id=\"on\" aria-selected=\"true\">Summary</div>\
+               <div role=\"tab\" id=\"off\" aria-selected=\"false\">Details</div>\
+             </div>\
+             <button id=\"menu\" aria-haspopup=\"menu\" aria-expanded=\"true\">File</button>\
+             <button id=\"more\" aria-haspopup=\"true\" aria-expanded=\"false\">More</button>\
+             <div role=\"status\" id=\"save\" aria-live=\"polite\" aria-busy=\"true\">Saving</div>\
+             <a href=\"/\" id=\"now\" aria-current=\"page\">Home</a>\
+             <div role=\"listbox\"><div role=\"option\" id=\"opt\" aria-selected=\"true\">A</div></div>\
+             <div role=\"row\" id=\"row\" aria-selected=\"true\">\
+               <div role=\"gridcell\" id=\"cell\" aria-selected=\"true\">c</div></div>\
+             <fieldset><legend>Shipping address</legend><input aria-label=\"Street\"></fieldset>\
+             <svg width=\"10\" height=\"10\"><title>Status icon</title><rect width=\"10\" height=\"10\"/></svg>\
+             </body></html>",
+        );
+        let tree = build_accessibility_tree(&dom);
+        let flat = tree.flatten();
+        let by_id = |name: &str| {
+            let id = dom.get_element_by_id(name).unwrap();
+            flat.iter()
+                .copied()
+                .find(|node| node.node == Some(id))
+                .unwrap()
+        };
+        assert_eq!(by_id("on").selected, Some(true));
+        assert_eq!(by_id("off").selected, Some(false));
+        assert_eq!(by_id("opt").selected, Some(true));
+        assert_eq!(by_id("row").selected, Some(true));
+        assert_eq!(by_id("cell").selected, Some(true));
+        let menu = by_id("menu");
+        assert_eq!(menu.expanded, Some(true));
+        assert!(menu.haspopup);
+        let more = by_id("more");
+        assert_eq!(more.expanded, Some(false));
+        assert!(more.haspopup);
+        let save = by_id("save");
+        assert!(save.busy);
+        assert_eq!(save.live.as_deref(), Some("polite"));
+        assert_eq!(by_id("now").current.as_deref(), Some("page"));
+        assert_eq!(tree.find_role(Role::Group).unwrap().name, "Shipping address");
+        assert_eq!(tree.find_role(Role::Image).unwrap().name, "Status icon");
+
+        let snapshot = tree.atspi_snapshot_json();
+        for needle in [
+            "\"expandable\",\"expanded\"",
+            "\"expandable\",\"collapsed\"",
+            "\"busy\"",
+            "\"live\"",
+            "\"active\"",
+            "\"has-popup\"",
+            "\"selectable\",\"selected\"",
+        ] {
+            assert!(snapshot.contains(needle), "atspi snapshot misses {needle}: {snapshot}");
+        }
+        let android = tree.android_snapshot_json();
+        for needle in [
+            "\"selected\":true",
+            "\"expandable\":true,\"expanded\":false",
+            "\"busy\":true",
+            "\"haspopup\":true",
+            "\"live\":\"polite\"",
+        ] {
+            assert!(android.contains(needle), "android snapshot misses {needle}: {android}");
+        }
     }
 
     #[test]
