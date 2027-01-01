@@ -2657,6 +2657,23 @@ Windows, Android, docs and help.
 
 **Slice 10 live dual-read re-verification on v0.1.8374 (2026-12-31, job 00000957).** Re-ran the live shadow dual-read on a fresh `sqlite_backup_to_file` snapshot of the live `database/jawnos.db` with the staged `jawnql` 0.1.8374 binary (which includes the FTS5 MATCH wiring, job 00001047): `perl scripts/jawnql_dualread.pl --sqlite-db COPY --queries t/fixtures/jawnql-dualread-queries.sql --live --jawnql-bin perl/jawnql/jawnql --json` exited 0 with **10/10 typed-row match** (0 pending, 0 mismatch, 0 sqlite/jawnql errors); the tested rollback drill (`--rollback-drill`) also exited 0 with `data_intact: true` and all three steps served by SQLite on the copy, source untouched. Default still stays SQLite: the remaining cutover gates are the scorecard search/retrieval budgets (jobs 00001095 FTS scan latency + search gate and 00001096 native retrieval scorecard row), the default flip and the runtime SQLite removal checklist in `docs/install.md`.
 
+**Slice 10 default engine flip (2026-12-31, job 00001105).** `JawnOS::DB->engine_for`
+now prefers jawnql when no explicit engine is given and a `run_ir` backend or a
+`jawnql_socket` is configured; `JawnOS::DB->house_connection` keeps the SQLite
+fallback whenever no backend connects (absent or unreachable daemon), and an
+explicit `JAWNOS_DATABASE_ENGINE=sqlite` (or `engine => 'sqlite'` /
+`database_engine => 'sqlite'`) is the opt-out and wins over a configured
+socket/backend. `subs::database_grabber` already passes `JAWNOS_DATABASE_ENGINE`
+and `JAWNOS_JAWNQL_SOCKET` to `house_connection`, so with `JAWNOS_JAWNQL_SOCKET`
+set and the daemon reachable the house uses jawnql; without it the default stays
+SQLite. Tests: `t/jawnos-db.t`, `t/jawnql-db-adapter.t`, `t/jawnql-dualread.t`
+(default prefers jawnql with a connected backend, SQLite fallback on an
+unreachable socket, explicit sqlite wins). The runtime SQLite removal checklist
+in `docs/install.md` stays gated: the scorecard budgets are still in flight
+(jobs 00001100/00001101/00001103) and the SQLite fallback still requires
+`Mojo::SQLite`/`DBD::SQLite`, so the runtime packages stay installed and
+`00000957` stays open for the removal.
+
 - **Slice 2/3 WAL-LSN recycle fix (702 remainder, branch `agent/jawnql-wal`):**
   `jawnql-storage` open now floors the reopened WAL append counter at
   `max(scanned_lsn, superblock.checkpoint_lsn)`. After a checkpoint truncates the

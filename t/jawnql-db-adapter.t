@@ -44,6 +44,10 @@ is(JawnOS::DB->engine_for(database_engine => 'sqlite'), 'sqlite', 'database_engi
 is(JawnOS::DB->engine_for(database_engine => 'JAWNQL'), 'jawnql', 'database_engine=jawnql is the opt-in');
 is(JawnOS::DB->engine_for(engine => 'jawnql'), 'jawnql', 'engine => jawnql is the opt-in');
 is(JawnOS::DB->engine_for(engine => 'sqlite', database_engine => 'jawnql'), 'sqlite', 'an explicit engine wins');
+is(JawnOS::DB->engine_for(jawnql_socket => '/tmp/jawnqld.sock'), 'jawnql',
+	'the default prefers jawnql when a jawnql socket is configured');
+is(JawnOS::DB->engine_for(database_engine => 'sqlite', jawnql_socket => '/tmp/jawnqld.sock'), 'sqlite',
+	'an explicit database_engine=sqlite opt-out wins over a configured jawnql socket');
 {
 	my $ok = eval { JawnOS::DB->new(engine => 'wat') };
 	ok(!$ok, 'an unknown engine is refused');

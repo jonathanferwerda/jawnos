@@ -11,11 +11,13 @@ package JawnOS::DB;
 #   select($table, $cols, $where, ...) -> results
 # plus dbh()/db()/sqlite() for the SQLite handle paths.
 #
-# Engine selection keeps SQLite the default and jawnql an explicit opt-in:
-#   engine => 'jawnql' or database_engine => 'jawnql'  -> the jawnql IR path
-#   anything else / absent                             -> Mojo::SQLite delegate
-# (JawnOS::Platform / Domain::Key.pm decide which wins from the
-# database_engine setting; engine_for() is the pure selection rule.)
+# Engine selection (slice 10 default flip): an explicit engine/database_engine
+# wins - database_engine => 'sqlite' is the opt-out and an unknown engine is
+# refused. With no explicit engine, jawnql is preferred when a run_ir backend
+# or a jawnql_socket is configured (and house_connection still falls back to
+# SQLite when that socket is absent or unreachable); otherwise SQLite is the
+# engine. (JawnOS::Platform / Domain::Key.pm decide which wins from the
+# environment; engine_for() is the pure selection rule.)
 #
 # On the jawnql engine every statement lowers to the typed logical query IR
 # that engine/crates/jawnql-planner defines (Plan/Expr in
@@ -51,10 +53,21 @@ sub engine_for {
 	shift @args if @args && defined $args[0] && !ref $args[0] && $args[0] eq __PACKAGE__;
 	my %opt = @args;
 	my $engine = exists $opt{'engine'} ? $opt{'engine'} : $opt{'database_engine'};
-	$engine = 'sqlite' unless defined $engine;
-	$engine = lc "$engine";
+	$engine = defined $engine ? lc "$engine" : '';
 	$engine =~ s/^\s+|\s+$//g;
-	return 'sqlite' unless length $engine;
+	if (!length $engine) {
+		# Slice 10 default flip: with no explicit engine, prefer jawnql when a
+		# run_ir backend or a jawnql socket is configured; house_connection still
+		# falls back to SQLite when the socket is unreachable. An explicit
+		# database_engine=sqlite is the opt-out and wins over a configured socket.
+		my $backend = $opt{'backend'};
+		my $configured = 0;
+		$configured = 1 if ref $backend eq 'CODE';
+		$configured = 1 if !$configured && ref $backend && eval { $backend->can('run_ir') };
+		$configured = 1 if !$configured && defined $opt{'jawnql_socket'}
+			&& !ref $opt{'jawnql_socket'} && length "$opt{'jawnql_socket'}";
+		return $configured ? 'jawnql' : 'sqlite';
+	}
 	croak "JawnOS::DB: unknown database engine '$engine' (expected sqlite or jawnql)"
 		unless $engine eq 'sqlite' || $engine eq 'jawnql';
 	return $engine;
@@ -113,13 +126,14 @@ sub _sqlite_db {
 
 # ---------------------------------------------------------------- public surface
 
-# Build the live house connection adapter: the requested engine is used only
-# when it has a run_ir backend; otherwise the SQLite fallback stays behind the
-# same JawnOS::DB surface (slice 9 call-site integration, slice 10 cutover).
-# With engine => 'jawnql' and no explicit backend, jawnql_socket (or
-# host/port) constructs the DBD::JawnQL::Backend over the local jawnqld;
-# a daemon that cannot be reached falls back to SQLite exactly like a
-# missing backend, so opting in before the service executor lands is safe.
+# Build the live house connection adapter (slice 10 default flip): an explicit
+# engine wins (database_engine => 'sqlite' is the opt-out); with no engine,
+# jawnql is preferred when a run_ir backend or jawnql_socket is configured and
+# connects, and SQLite stays the fallback whenever no run_ir backend is
+# available (absent or unreachable daemon). With engine => 'jawnql' and no
+# explicit backend, jawnql_socket (or host/port) constructs the
+# DBD::JawnQL::Backend over the local jawnqld; a daemon that cannot be reached
+# falls back to SQLite exactly like a missing backend.
 sub house_connection {
 	my ($class, %opt) = @_;
 	my $engine = &engine_for(%opt);

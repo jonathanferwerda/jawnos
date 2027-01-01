@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8394 - jawnql slice 10: default engine flip - prefer jawnql when a run_ir backend or JAWNOS_JAWNQL_SOCKET is configured and connects (job 00001105, partial: runtime SQLite removal still gated)
 - v0.1.8393 - jawnql #698 root closeout audit: slice statuses, tracked gaps and final status (job 00001106)
 - v0.1.8392 - jawnql slice 11: durable retrieval_index import drops per-Put manifest rewrite (job 00001100)
 - v0.1.8391 - docs: QA-box live after-number for heap-cap fix v0.1.8386 — start-menu click opens (no cap stop, GET /manager/start_menu 200), Music settle 90,647 objects under the cap (was 2M stop, maxrss 986 MB -> 359 MB), baseline maxrss 310 MB; v0.1.8390 first-mousemove after screensaver 25.3 ms -> 3.4 ms

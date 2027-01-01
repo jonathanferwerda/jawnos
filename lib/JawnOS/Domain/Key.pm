@@ -759,9 +759,10 @@ sub database_grabber {
 		# database_grabber hands callers a JawnOS::DB adapter over the same
 		# connection so every db_query/db_insert/db_update/db_delete and direct
 		# CRUD path goes through the one adapter seam. The adapter opens the
-		# SQLite handle from the database path itself; SQLite stays the fallback
-		# until the slice-10 cutover: JAWNOS_DATABASE_ENGINE=jawnql is honoured only
-		# when the adapter has a run_ir backend.
+		# SQLite handle from the database path itself. Slice 10 default flip:
+		# with JAWNOS_JAWNQL_SOCKET configured and the daemon reachable the adapter
+		# prefers jawnql; JAWNOS_DATABASE_ENGINE=sqlite is the explicit opt-out,
+		# and an absent or unreachable daemon keeps the SQLite fallback.
 		require JawnOS::DB;
 		my $adapter = eval {
 			JawnOS::DB->house_connection(

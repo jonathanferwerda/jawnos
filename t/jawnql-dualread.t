@@ -1,4 +1,4 @@
-# tests-for: scripts/jawnql_dualread.pl scripts/jawnql_dualread_adapter.pl t/fixtures/jawnql-dualread-queries.sql
+# tests-for: scripts/jawnql_dualread.pl scripts/jawnql_dualread_adapter.pl t/fixtures/jawnql-dualread-queries.sql lib/JawnOS/DB.pm
 use strict;
 use warnings;
 use utf8;
@@ -358,6 +358,34 @@ is($j11->{results}[0]{pending_code}, 'ENGINE_UNAVAILABLE', 'missing binary names
 	my $drill_src = <$dfh>;
 	unlike($drill_src, qr/Mojo::SQLite->new/, 'rollback drill does not construct a Mojo::SQLite handle itself');
 	like($drill_src, qr/house_connection\(\s*dbfile => \$copy, engine => 'jawnql'/, 'rollback drill asks house_connection with dbfile alone');
+}
+
+# 13b. slice 10 default flip (job 00001105): with no explicit engine,
+#      house_connection prefers jawnql when a run_ir backend connects and
+#      falls back to SQLite when the configured jawnql socket is unreachable;
+#      the explicit database_engine=sqlite opt-out wins over a configured backend.
+{
+	my $flip = "$dir/flip.pl";
+	open my $flh, '>', $flip or die $!;
+	print {$flh} <<'FLIP';
+use strict;
+use warnings;
+use JawnOS::DB;
+{
+	package FlipBackend;
+	sub new { bless {}, shift }
+	sub run_ir { return { rows => [] } }
+}
+my $f = shift;
+print 'default_backend=', JawnOS::DB->house_connection(dbfile => $f, backend => FlipBackend->new)->engine, "\n";
+print 'default_unreachable=', JawnOS::DB->house_connection(dbfile => $f, jawnql_socket => '/nonexistent/jawnqld.sock')->engine, "\n";
+print 'optout=', JawnOS::DB->house_connection(dbfile => $f, engine => 'sqlite', backend => FlipBackend->new)->engine, "\n";
+FLIP
+	close $flh;
+	my $out = `$^X -I$FindBin::Bin/../lib $flip $db`;
+	like($out, qr/^default_backend=jawnql$/m, 'default prefers jawnql when a run_ir backend connects');
+	like($out, qr/^default_unreachable=sqlite$/m, 'default falls back to SQLite when the jawnql socket is unreachable');
+	like($out, qr/^optout=sqlite$/m, 'database_engine=sqlite opt-out wins over a configured jawnql backend');
 }
 
 done_testing();

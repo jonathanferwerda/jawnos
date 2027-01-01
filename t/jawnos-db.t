@@ -206,6 +206,26 @@ is($cdb->plan_cache_stats->{generation}, 2, 'the new generation is recorded');
 		dbfile => $file, sqlite => $sdb->sqlite, engine => 'jawnql',
 		jawnql_socket => '/nonexistent/jawnqld.sock')->engine,
 		'sqlite', 'house_connection falls back to SQLite when the jawnql socket is unreachable');
+		is(JawnOS::DB->engine_for(), 'sqlite', 'with no jawnql backend or socket the default stays SQLite');
+		is(JawnOS::DB->engine_for(jawnql_socket => '/tmp/jawnqld.sock'), 'jawnql',
+			'the default prefers jawnql when a jawnql socket is configured');
+		is(JawnOS::DB->engine_for(backend => ParityBackend->new(next => [])), 'jawnql',
+			'the default prefers jawnql when a run_ir backend is configured');
+		is(JawnOS::DB->engine_for(engine => 'sqlite', jawnql_socket => '/tmp/jawnqld.sock'), 'sqlite',
+			'an explicit sqlite opt-out wins over a configured jawnql socket');
+		my $def_jawnql = JawnOS::DB->house_connection(
+			dbfile => $file, sqlite => $sdb->sqlite,
+			backend => ParityBackend->new(next => []),
+		);
+		is($def_jawnql->engine, 'jawnql', 'house_connection defaults to jawnql when a run_ir backend connects');
+		is(JawnOS::DB->house_connection(
+			dbfile => $file, sqlite => $sdb->sqlite,
+			jawnql_socket => '/nonexistent/jawnqld.sock')->engine,
+			'sqlite', 'the default falls back to SQLite when the configured jawnql socket is unreachable');
+		is(JawnOS::DB->house_connection(
+			dbfile => $file, sqlite => $sdb->sqlite, engine => 'sqlite',
+			backend => ParityBackend->new(next => []))->engine,
+			'sqlite', 'an explicit sqlite opt-out wins over a configured jawnql backend');
 		my $opened = JawnOS::DB->house_connection(dbfile => $file);
 		is($opened->engine, 'sqlite', 'house_connection opens the SQLite fallback from dbfile alone');
 		ok($opened->sqlite && $opened->dbh, 'house_connection creates the SQLite handle and dbh itself');
