@@ -262,6 +262,11 @@ like($companion, qr/thejawnCompanionFocused\(n\)/, 'a focused text field becomes
 like($companion, qr/soft: obstacles\.soft/, 'the avoidance carries the soft tier');
 unlike($companion, qr/thejawnCompanionActivityAt|thejawnCompanionActivityBump|thejawnCompanionActivityDecay/, 'the avoid spot no longer reads the pointer-activity grid');
 like($companion, qr/thejawnCompanionObstaclesCache = \{ at: 0, controls: \[\], soft: \[\] \}/, 'a focus change clears the obstacle cache');
+like($companion, qr/^function thejawnCompanionObstacleRoots\s*\(/m, 'the obstacle scan collects non-window roots');
+like($companion, qr/kid\.querySelector\('\.wind, \.assistant_view'\)/, 'window subtrees are skipped before the selector query');
+like($companion, qr/var roots = thejawnCompanionObstacleRoots\(\);/, 'the obstacle reader queries those roots');
+like($companion, qr/now - thejawnCompanionObstaclesCache\.at < 1500/, 'the obstacle cache spans more than one avoidance tick');
+like($companion, qr/if \(typeof document !== 'undefined' && document\.hidden\) \{ return; \}/, 'a hidden page skips the avoidance tick');
 like($companion, qr/thejawnCompanionWeekMs/, 'the ranking counts the drops in the last week');
 like($companion, qr/var target = plan\.spot;/, 'the chooser supplies the target');
 like($companion, qr/^function thejawnCompanionHomeTarget\s*\(/m, 'the manual-versus-ranking chooser is top-level');
@@ -965,6 +970,45 @@ sandbox.thejawnCompanionLog('hello');
 check(sandbox.thejawnCompanionLogLines.length === 1
 	&& sandbox.thejawnCompanionLogLines[0] === '[thejawn] hello',
 	'a move log line is prefixed and kept on the window ring');
+
+/* obstacle roots: windows, the start menu and his face are skipped before the
+   selector query, so the Claims board's window is never scanned node by node */
+function fakeEl(id, cls, kids) {
+	var e = { id: id || '', className: cls || '', children: kids || [] };
+	e.matches = function (sel) {
+		return sel.split(',').some(function (part) {
+			part = part.replace(/^\s+|\s+$/g, '');
+			if (part.charAt(0) === '#') { return e.id === part.slice(1); }
+			if (part.charAt(0) === '.') { return (' ' + e.className + ' ').indexOf(' ' + part.slice(1) + ' ') >= 0; }
+			return false;
+		});
+	};
+	e.querySelector = function (sel) {
+		if (e.matches(sel)) { return e; }
+		for (var i = 0; i < e.children.length; i++) {
+			if (e.children[i].querySelector && e.children[i].querySelector(sel)) { return e.children[i]; }
+		}
+		return null;
+	};
+	return e;
+}
+var taskbarBtn = fakeEl('', 'taskbar_widget');
+var taskbar = fakeEl('taskbar', '', [taskbarBtn]);
+var inWindow = fakeEl('', 'claim_button');
+var wind = fakeEl('', 'wind', [inWindow]);
+var browser = fakeEl('browser', '', [wind]);
+var everything = fakeEl('everything', '', [taskbar, browser]);
+var startBtn = fakeEl('', 'start_menu_item');
+var startMenu = fakeEl('start_menu', '', [startBtn]);
+var companionEl = fakeEl('thejawn_companion', '', [fakeEl('', 'thejawn_bubble')]);
+sandbox.document.body = { children: [everything, startMenu, companionEl] };
+var obstacleRoots = sandbox.thejawnCompanionObstacleRoots();
+check(obstacleRoots.indexOf(taskbar) >= 0, 'the taskbar is an obstacle root');
+check(obstacleRoots.indexOf(taskbarBtn) < 0, 'a control is reached through its root, not repeated as a root');
+check(obstacleRoots.indexOf(wind) < 0, 'a window is never an obstacle root');
+check(obstacleRoots.indexOf(inWindow) < 0, 'a control inside a window is not read as a desktop obstacle');
+check(obstacleRoots.indexOf(startMenu) < 0, 'the start menu sheet is skipped as a whole');
+check(obstacleRoots.indexOf(companionEl) < 0, 'his own face is skipped');
 
 if (bad.length) {
 	console.log(bad.join('\n'));

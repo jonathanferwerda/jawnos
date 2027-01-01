@@ -997,6 +997,29 @@ var thejawnCompanionClickSelector = 'button, a[href], summary, select, [role="bu
 var thejawnCompanionInputSelector = 'input, textarea, select, [contenteditable="true"], [role="textbox"]';
 var thejawnCompanionSoftSelector = 'p, h1, h2, h3, h4, h5, h6, img, picture, figure, canvas, video';
 var thejawnCompanionObstaclesCache = { at: 0, controls: [], soft: [] };
+var thejawnCompanionObstacleSkipSelector = '.wind, .assistant_view, #start_menu, #thejawn_companion, .thejawn_bubble, .thejawn_companion_menu';
+
+/* The windows, the start menu and his own face are covered as whole boxes by
+   thejawnCompanionWindows; every node inside them was matched and then thrown
+   away. On a page holding the Claims board (thousands of nodes) that scan was
+   most of the once-a-second avoidance tick. Collect the DOM roots outside
+   those subtrees and query only them. */
+function thejawnCompanionObstacleRoots() {
+	var out = [];
+	if (typeof document === 'undefined' || !document.body || !document.body.children) { return out; }
+	var walk = function (parent) {
+		var kids = parent.children;
+		for (var i = 0; i < kids.length; i++) {
+			var kid = kids[i];
+			if (!kid || !kid.matches) { continue; }
+			if (kid.matches(thejawnCompanionObstacleSkipSelector)) { continue; }
+			if (kid.querySelector && kid.querySelector('.wind, .assistant_view')) { walk(kid); continue; }
+			out.push(kid);
+		}
+	};
+	walk(document.body);
+	return out;
+}
 
 function thejawnCompanionFocused(n) {
 	var a = (typeof document !== 'undefined') ? document.activeElement : null;
@@ -1015,14 +1038,21 @@ function thejawnCompanionSearchOpen() {
 
 function thejawnCompanionObstacles(force) {
 	var now = Date.now();
-	if (!force && now - thejawnCompanionObstaclesCache.at < 700) {
+	if (!force && now - thejawnCompanionObstaclesCache.at < 1500) {
 		return thejawnCompanionObstaclesCache;
 	}
 	var controls = [], soft = [];
 	if (typeof document !== 'undefined' && document.querySelectorAll) {
 		var v = thejawnCompanionViewport();
 		var selector = thejawnCompanionClickSelector + ', ' + thejawnCompanionInputSelector + ', ' + thejawnCompanionSoftSelector;
-		var nodes = document.querySelectorAll(selector);
+		var nodes = [];
+		var roots = thejawnCompanionObstacleRoots();
+		for (var ri = 0; ri < roots.length; ri++) {
+			var root = roots[ri];
+			if (root.matches && root.matches(selector)) { nodes.push(root); }
+			var found = root.querySelectorAll ? root.querySelectorAll(selector) : [];
+			for (var ni = 0; ni < found.length; ni++) { nodes.push(found[ni]); }
+		}
 		for (var i = 0; i < nodes.length; i++) {
 			var n = nodes[i];
 			if (!n || !n.getBoundingClientRect) { continue; }
@@ -1263,6 +1293,7 @@ function thejawnCompanionFollowApp(force) {
 }
 
 function thejawnCompanionAvoidTick() {
+	if (typeof document !== 'undefined' && document.hidden) { return; }
 	if (thejawnCompanionGazeIdle(Date.now(), thejawnCompanionLastMoveAt, thejawnCompanionGazeIdleMs)) {
 		var el = thejawnCompanionEl();
 		var svg = el.length ? el.find('svg')[0] : null;

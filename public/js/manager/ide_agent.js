@@ -2878,6 +2878,7 @@ function ideClaimsPushed(signature) {
 // the message list move without waiting for the fallback poll.
 function jawnosAgentMessagePushed(msg) {
 	if (typeof ideClaimsPushed === 'function') { ideClaimsPushed(''); }
+	if (typeof ideClaimMessagePushed === 'function') { ideClaimMessagePushed(); }
 }
 
 // ---- Roadmap job detail drawer ---------------------------------------------
@@ -3653,8 +3654,23 @@ var ideClaimMessageSentTimer = null;
 function ideClaimMessageAutoGrow(area) {
 	var el = area && area[0];
 	if (!el) { return; }
-	el.style.height = 'auto';
-	el.style.height = el.scrollHeight + 'px';
+	/* Keep the box's own height: setting 'auto' first collapses it, forces a
+	   layout of the whole window on every call and makes the modal jitter. */
+	if (area.val() === '') { area.height(30); return; }
+	var overflow = el.scrollHeight - el.clientHeight;
+	if (overflow <= 1) { return; }
+	var style = window.getComputedStyle(el);
+	var pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+	var target;
+	if (style.boxSizing == 'border-box') {
+		target = el.getBoundingClientRect().height + overflow;
+	}
+	else {
+		target = (parseFloat(style.height) || (el.clientHeight - pad)) + overflow;
+	}
+	var max = parseFloat(style.maxHeight);
+	if (!isNaN(max) && max > 0) { target = Math.min(target, max); }
+	el.style.height = target + 'px';
 }
 function ideClaimMessageResetSend(btn) {
 	if (ideClaimMessageSentTimer) { clearTimeout(ideClaimMessageSentTimer); ideClaimMessageSentTimer = null; }
@@ -3898,8 +3914,12 @@ function ideClaimMessageMarkSeen(box, data) {
 		}
 	});
 }
-// One poll at a time: when the board host is slow (congestion), the 3s
-// interval must not stack overlapping loads behind it (job 00001000).
+// One poll at a time: when the board host is slow (congestion), the fallback
+// interval must not stack overlapping loads behind it (job 00001000). The
+// websocket agent_message push refreshes an open Message modal at once; the
+// 15s poll is only the fallback beside it, so an open modal does not pay a
+// 1s relay round trip every 3s.
+var THEJAWN_CLAIM_MESSAGE_POLL_MS = 15000;
 var ideClaimMessageLoadBusy = false;
 function ideClaimMessageLoad(box, opts) {
 	opts = opts || {};
@@ -3913,16 +3933,33 @@ function ideClaimMessageLoad(box, opts) {
 		cache: false,
 		success: function (r) {
 			if (!r || !r.ok) { return; }
-			ideClaimMessageLogPaint(box, {
-				messages: (r.messages || []),
-				name: r.name || '',
-				unread: r.unread || 0,
-				keepScroll: !!opts.keepScroll
-			});
+			if (box.attr('hidden')) { return; }
+			var messages = (r.messages || []);
+			var key = String(r.last_id || '') + '|' + String(r.last_incoming_id || '')
+				+ '|' + messages.length + '|' + (r.unread || 0) + '|' + String(r.name || '');
+			var same = !!opts.keepScroll && box.attr('data-message-key') === key;
+			if (!same) {
+				box.attr('data-message-key', key);
+				ideClaimMessageLogPaint(box, {
+					messages: messages,
+					name: r.name || '',
+					unread: r.unread || 0,
+					keepScroll: !!opts.keepScroll
+				});
+			}
 			if ((r.unread || 0) > 0) { ideClaimMessageMarkSeen(box, r); }
 		},
 		complete: function () { ideClaimMessageLoadBusy = false; }
 	});
+}
+var ideClaimMessagePushedAt = 0;
+function ideClaimMessagePushed() {
+	var box = ideClaimMessageBox();
+	if (!box.length || box.attr('hidden')) { return; }
+	var now = Date.now();
+	if (now - ideClaimMessagePushedAt < 1000) { return; }
+	ideClaimMessagePushedAt = now;
+	ideClaimMessageLoad(box, { keepScroll: true });
 }
 function ideClaimMessageOpen(win) {
 	var box = ideClaimMessageBox(win);
@@ -3942,7 +3979,7 @@ function ideClaimMessageOpen(win) {
 			return;
 		}
 		ideClaimMessageLoad(b, { keepScroll: true });
-	}, 3000);
+	}, THEJAWN_CLAIM_MESSAGE_POLL_MS);
 	var text = box.find('textarea[name="text"]');
 	if (text.length) { ideClaimMessageAutoGrow(text); text.trigger('focus'); }
 }
@@ -4052,9 +4089,6 @@ $(document).on('submit', '#ide_claim_message .ide_claim_message_reply_form', fun
 $(document).on('submit', '#ide_claim_message form.ide_claim_message_form', function (e) {
 	e.preventDefault();
 	ideClaimMessageSubmit(this);
-});
-$(document).on('input', '#ide_claim_message textarea[name="text"]', function () {
-	ideClaimMessageAutoGrow($(this));
 });
 $(document).on('keydown', '#ide_claim_message', function (e) {
 	if (e.key === 'Escape') { e.preventDefault(); ideClaimMessageClose($(this).closest('.wind')); }

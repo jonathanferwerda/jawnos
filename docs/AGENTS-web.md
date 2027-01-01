@@ -43,6 +43,18 @@ Read this when a change is visible in the WebUI.
   are cached per window, a MutationObserver marks the cache stale when its content
   changes, and a 500 ms floor bounds rescans. The dead `.transaction_autocomplete`
   `:visible` check is gone too. Pinned by `t/1613-window-visual-pause.t`.
+- **Companion obstacle roots.** `thejawnCompanionObstacles`
+  (`public/js/manager/thejawn_companion/02_speech_bubble.js`) collects DOM roots outside
+  `.wind`/`.assistant_view`/`#start_menu`/its own bubble and queries only those, with a
+  1.5 s cache; the old whole-document query matched every node inside the Claims board
+  only to skip it. The once-a-second avoidance tick returns early while the page is
+  hidden. Pinned by `t/777-thejawn-companion.t`.
+- **Message modal poll.** `public/js/manager/ide_agent.js` refreshes an open Message modal
+  on the websocket `agent_message` push (`ideClaimMessagePushed`) with a 15 s fallback
+  poll, skips the chat log repaint when `last_id`/`last_incoming_id`/count/unread/name are
+  unchanged, and drops the duplicate `input` auto-grow binding (the shared
+  `textarea, .text-editor` handler grows the field; `ideClaimMessageAutoGrow` keeps the
+  overflow-safe math). Pinned by `t/2248-person-messages.t`.
 - Log in with a ticket URL: `https://127.0.0.1:3000/box_office/<uuid>?s=<token>`. The live token is in
   `.shots/ticket.txt` (gitignored, a real credential).
 - It mints the `president` session cookie and redirects to
