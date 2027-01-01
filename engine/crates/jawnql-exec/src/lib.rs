@@ -36,7 +36,7 @@ use std::sync::Arc;
 use jawnql_cold::ColdError;
 use jawnql_functions::{
     affinity_from_declared, apply_affinity, cast_value, cmp_values, compare_affine, eval_aggregate,
-    eval_scalar, fts_snippet, values_equal, Affinity, FuncError, Value,
+    eval_scalar, fts_snippet, values_equal, Affinity, DistinctCounter, FuncError, Value,
 };
 use jawnql_fts::fts_scan::{Fts5Schema, FtsScanIndex, FtsScanRow};
 use jawnql_storage::StorageError;
@@ -1456,6 +1456,38 @@ fn collect_seek_comparisons<'a>(
     }
 }
 
+/// Collect a pure OR tree of `column = literal` equality comparisons on one
+/// column — the expression shape an `IN (...)` list lowers to (job 00001249).
+/// Returns false when any leaf is something else or the columns differ, so
+/// callers only use the result as a superset seek.
+fn in_list_equalities<'a>(
+    predicate: &'a Expr,
+    col: &mut Option<usize>,
+    values: &mut Vec<&'a Value>,
+) -> bool {
+    match predicate {
+        Expr::Binary(left, BinOp::Or, right) => {
+            in_list_equalities(left, col, values) && in_list_equalities(right, col, values)
+        }
+        Expr::Binary(left, BinOp::Eq, right) => match (left.as_ref(), right.as_ref()) {
+            (Expr::Column(idx), Expr::Literal(value))
+            | (Expr::Literal(value), Expr::Column(idx)) => {
+                if let Some(existing) = *col {
+                    if existing != *idx {
+                        return false;
+                    }
+                } else {
+                    *col = Some(*idx);
+                }
+                values.push(value);
+                true
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Resolve a scan predicate to a seek subset of row indexes via a cached
 /// sorted single-column index, when the predicate contains a seekable
 /// column-vs-literal comparison (equality preferred, else a range
@@ -1475,6 +1507,42 @@ fn seek_subset(
     let Some(predicate) = predicate else {
         return Ok(None);
     };
+    // IN-list predicate (an OR tree of `column = literal` equalities on one
+    // column): the union of the equality seeks is a complete superset of the
+    // matching rows and avoids a full scan (job 00001249).
+    if matches!(predicate, Expr::Binary(_, BinOp::Or, _)) {
+        let mut in_col = None;
+        let mut in_values: Vec<&Value> = Vec::new();
+        if in_list_equalities(predicate, &mut in_col, &mut in_values) {
+            if let Some(col) = in_col {
+                let entries = column_seek_index(table, col)?;
+                let mut subset: Vec<usize> = Vec::new();
+                for literal in in_values {
+                    if literal.is_null() {
+                        continue;
+                    }
+                    let coerced = if table.column_affinities.is_empty() {
+                        literal.clone()
+                    } else {
+                        apply_affinity(table.column_affinity(col), literal)
+                    };
+                    let lower =
+                        entries.partition_point(|e| cmp_values(&e.0, &coerced) == Ordering::Less);
+                    let upper =
+                        entries.partition_point(|e| cmp_values(&e.0, &coerced) != Ordering::Greater);
+                    subset.extend(entries[lower..upper].iter().map(|e| e.1));
+                }
+                subset.sort_unstable();
+                subset.dedup();
+                if ordered && subset.len() * 2 > table.rows.len() {
+                    // A majority of rows is cheaper to scan than to restore
+                    // row order over the seek result.
+                    return Ok(None);
+                }
+                return Ok(Some(subset));
+            }
+        }
+    }
     let mut comparisons: Vec<(usize, BinOp, SeekKey<'_>)> = Vec::new();
     collect_seek_comparisons(predicate, &mut comparisons);
     let Some((col, op, key)) = comparisons
@@ -1587,6 +1655,15 @@ fn eval_scan_predicate(
         Expr::Binary(left, BinOp::And, right) => {
             if !eval_scan_predicate(left, row, table, tables, bindings, outer)? {
                 return Ok(false);
+            }
+            eval_scan_predicate(right, row, table, tables, bindings, outer)
+        }
+        Expr::Binary(left, BinOp::Or, right) => {
+            // WHERE truthiness: a row passes when either side is TRUE (NULL
+            // and FALSE both reject), so short-circuit the OR the same way
+            // the AND arm does above.
+            if eval_scan_predicate(left, row, table, tables, bindings, outer)? {
+                return Ok(true);
             }
             eval_scan_predicate(right, row, table, tables, bindings, outer)
         }
@@ -1961,7 +2038,22 @@ where
         key: Vec<Value>,
         counts: Vec<i64>,
         values: Vec<Vec<Value>>,
+        // count(distinct expr) accumulators: one canonical hash set per
+        // group instead of buffering every input value (job 00001249).
+        distincts: Vec<Option<DistinctCounter>>,
     }
+    let new_distincts = || -> Vec<Option<DistinctCounter>> {
+        funcs
+            .iter()
+            .map(|func| {
+                if func.eq_ignore_ascii_case("count_distinct") {
+                    Some(DistinctCounter::new())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
     let mut groups: Vec<Group> = Vec::new();
     // Encoded-key index: an O(1) lookup per row instead of re-encoding every
     // existing group's key on each row (O(rows x groups) on big group counts).
@@ -1984,6 +2076,7 @@ where
                     key,
                     counts: vec![0; funcs.len()],
                     values: vec![Vec::new(); funcs.len()],
+                    distincts: new_distincts(),
                 });
                 group_index.insert(encoded, pos);
                 pos
@@ -1991,6 +2084,9 @@ where
             for (i, is_star) in is_count_star.iter().enumerate() {
                 if *is_star {
                     groups[pos].counts[i] += 1;
+                } else if let Some(counter) = groups[pos].distincts[i].as_mut() {
+                    let value = arg_of(row, i)?;
+                    counter.insert(&value);
                 } else {
                     let value = arg_of(row, i)?;
                     groups[pos].values[i].push(value);
@@ -2016,6 +2112,7 @@ where
             key: Vec::new(),
             counts: vec![0; funcs.len()],
             values: vec![Vec::new(); funcs.len()],
+            distincts: new_distincts(),
         });
     }
     // SQLite returns GROUP BY groups sorted by the group key (its grouping
@@ -2028,6 +2125,8 @@ where
         for (i, func) in funcs.iter().enumerate() {
             row.push(if is_count_star[i] {
                 Value::Int(group.counts[i])
+            } else if let Some(counter) = group.distincts[i].as_ref() {
+                Value::Int(counter.len() as i64)
             } else {
                 eval_aggregate(func, &group.values[i]).map_err(ExecError::Function)?
             });
@@ -2316,6 +2415,42 @@ fn execute_inner(
                     })
                     .collect();
                 let candidates = seek_subset(table, predicate, !group_by.is_empty(), outer)?;
+                // Single count(distinct column) over a plain scan: feed the
+                // borrowed column value straight into the distinct counter,
+                // with no per-row Value clone through the aggregate closures
+                // (job 00001249).
+                if group_by.is_empty()
+                    && aggregates.len() == 1
+                    && aggregates[0].func.eq_ignore_ascii_case("count_distinct")
+                {
+                    if let Some(Expr::Column(col)) = aggregates[0].arg.as_ref() {
+                        let col = *col;
+                        let mut counter = DistinctCounter::new();
+                        let mut visit = |row: &[Value]| -> Result<(), ExecError> {
+                            if let Some(predicate) = predicate {
+                                if !eval_scan_predicate(predicate, row, table, tables, bindings, outer)? {
+                                    return Ok(());
+                                }
+                            }
+                            let value = row.get(col).ok_or(ExecError::ColumnOutOfRange(col))?;
+                            counter.insert(value);
+                            Ok(())
+                        };
+                        match candidates.as_deref() {
+                            Some(idxs) => {
+                                for idx in idxs {
+                                    visit(&table.rows[*idx])?;
+                                }
+                            }
+                            None => {
+                                for row in &table.rows {
+                                    visit(row)?;
+                                }
+                            }
+                        }
+                        return Ok((vec![vec![Value::Int(counter.len() as i64)]], 1));
+                    }
+                }
                 if group_by.is_empty() && is_count_star.iter().all(|is_star| *is_star) {
                     let out = vec![vec![Value::Int(whole_scan_count(
                         table,
@@ -3390,6 +3525,105 @@ mod tests {
             0,
             "HAVING over aggregate output applies no base-table affinity"
         );
+    }
+
+    #[test]
+    fn count_distinct_streams_a_hash_set_and_in_list_seeks() {
+        // job 00001249: count(distinct expr) accumulates canonical values in a
+        // per-group hash set (not a Vec of every value), and an IN-list (OR of
+        // equalities on one column) seeks candidates from the column index.
+        let mut tbl = Table::new(
+            "apps",
+            &["id", "app", "n"],
+            vec![
+                vec![Value::Int(1), t("a"), Value::Int(1)],
+                vec![Value::Int(2), t("b"), Value::Int(1)],
+                vec![Value::Int(3), t("a"), Value::Int(2)],
+                vec![Value::Int(4), Value::Null, Value::Int(1)],
+                vec![Value::Int(5), t("c"), Value::Int(2)],
+                vec![Value::Int(6), t("b"), Value::Real(1.0)],
+            ],
+        )
+        .unwrap();
+        tbl.set_column_affinities(vec![Affinity::Integer, Affinity::Text, Affinity::Integer]);
+        let tables = vec![tbl];
+
+        // Whole-table count(distinct app): a, b, c = 3 (NULL excluded).
+        let all = Plan::AggregateRows {
+            input: Box::new(Plan::Scan("apps".to_string())),
+            group_by: vec![],
+            aggregates: vec![AggArg {
+                func: "count_distinct".to_string(),
+                arg: Some(col(1)),
+            }],
+        };
+        assert_eq!(execute(&all, &tables).unwrap(), vec![vec![Value::Int(3)]]);
+
+        // Grouped count(distinct app) per n: n=1 -> a,b (2), n=2 -> a,c (2);
+        // the integer 1 and real 1.0 group keys unify like SQLite.
+        let grouped = Plan::AggregateRows {
+            input: Box::new(Plan::Scan("apps".to_string())),
+            group_by: vec![col(2)],
+            aggregates: vec![AggArg {
+                func: "count_distinct".to_string(),
+                arg: Some(col(1)),
+            }],
+        };
+        assert_eq!(
+            execute(&grouped, &tables).unwrap(),
+            vec![
+                vec![Value::Int(1), Value::Int(2)],
+                vec![Value::Int(2), Value::Int(2)],
+            ]
+        );
+
+        // IN-list predicate (OR of equalities on app): seeks the union of the
+        // equality subsets, then count(distinct app) = 2 (a, c).
+        let in_list = Plan::AggregateRows {
+            input: Box::new(Plan::Filter {
+                input: Box::new(Plan::Scan("apps".to_string())),
+                predicate: Expr::Binary(
+                    Box::new(bin(col(1), BinOp::Eq, lit(t("a")))),
+                    BinOp::Or,
+                    Box::new(Expr::Binary(
+                        Box::new(bin(col(1), BinOp::Eq, lit(t("c")))),
+                        BinOp::Or,
+                        Box::new(bin(col(1), BinOp::Eq, lit(t("z")))),
+                    )),
+                ),
+            }),
+            group_by: vec![],
+            aggregates: vec![
+                AggArg {
+                    func: "count".to_string(),
+                    arg: None,
+                },
+                AggArg {
+                    func: "count_distinct".to_string(),
+                    arg: Some(col(1)),
+                },
+            ],
+        };
+        assert_eq!(
+            execute(&in_list, &tables).unwrap(),
+            vec![vec![Value::Int(3), Value::Int(2)]],
+            "IN-list seek: 3 matching rows (a, a, c), 2 distinct apps"
+        );
+        // The IN-list filter alone returns rows 1, 3 and 5 in row order.
+        let filtered = Plan::Filter {
+            input: Box::new(Plan::Scan("apps".to_string())),
+            predicate: Expr::Binary(
+                Box::new(bin(col(1), BinOp::Eq, lit(t("a")))),
+                BinOp::Or,
+                Box::new(bin(col(1), BinOp::Eq, lit(t("c")))),
+            ),
+        };
+        let ids: Vec<Value> = execute(&filtered, &tables)
+            .unwrap()
+            .into_iter()
+            .map(|row| row[0].clone())
+            .collect();
+        assert_eq!(ids, vec![Value::Int(1), Value::Int(3), Value::Int(5)]);
     }
 
     #[test]

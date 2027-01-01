@@ -2027,42 +2027,152 @@ pub fn aggregate_group_concat(values: &[Value], separator: &str) -> Value {
     }
 }
 
-/// Map one value to a hashable key under SQLite DISTINCT equality: NULL is
-/// never distinct-counted, integer and integral real spellings unify, and
-/// text/blob keys keep their type so `'1'` and `1` stay distinct.
-fn distinct_value_key(value: &Value) -> Option<String> {
+/// Canonical hashable key for `COUNT(DISTINCT ...)` under SQLite DISTINCT
+/// equality: NULL is never distinct-counted, integer and integral real
+/// spellings unify, and text/blob keys keep their type so `'1'` and `1`
+/// stay distinct. The enum avoids formatting a String per value (job 00001249).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DistinctKey {
+    /// An integer (or an integral REAL unified onto the integer).
+    Int(i64),
+    /// A non-integral REAL, keyed by its bit pattern.
+    Real(u64),
+    /// Text, kept distinct from numeric spellings.
+    Text(String),
+    /// Blob bytes, kept distinct from text.
+    Blob(Vec<u8>),
+}
+
+/// Map one value to its DISTINCT key, or `None` for NULL/NaN (never counted).
+pub fn distinct_value_key(value: &Value) -> Option<DistinctKey> {
     match value {
         Value::Null => None,
-        Value::Int(v) => Some(format!("n:{v}")),
+        Value::Int(v) => Some(DistinctKey::Int(*v)),
         Value::Real(v) => {
             if v.is_nan() {
                 None
             } else if v.fract() == 0.0 && *v >= i64::MIN as f64 && *v <= i64::MAX as f64 {
-                Some(format!("n:{}", *v as i64))
+                Some(DistinctKey::Int(*v as i64))
             } else {
-                Some(format!("f:{:016x}", v.to_bits()))
+                Some(DistinctKey::Real(v.to_bits()))
             }
         }
-        Value::Text(s) => Some(format!("t:{}:{}", s.len(), s)),
+        Value::Text(s) => Some(DistinctKey::Text(s.clone())),
+        Value::Blob(bytes) => Some(DistinctKey::Blob(bytes.clone())),
+    }
+}
+
+/// FNV-1a 64-bit hash over a canonical byte encoding of a value: shared by
+/// the DISTINCT bucket index so repeated text/blob values never allocate a
+/// key (job 00001249).
+fn distinct_value_hash(value: &Value) -> Option<u64> {
+    const OFFSET: u64 = 0xcbf29ce484222325;
+    const PRIME: u64 = 0x100000001b3;
+    let mut hash = OFFSET;
+    let mut mix = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(PRIME);
+        }
+    };
+    match value {
+        Value::Null => return None,
+        Value::Int(v) => {
+            mix(&[b'i']);
+            mix(&v.to_le_bytes());
+        }
+        Value::Real(v) => {
+            if v.is_nan() {
+                return None;
+            }
+            if v.fract() == 0.0 && *v >= i64::MIN as f64 && *v <= i64::MAX as f64 {
+                mix(&[b'i']);
+                mix(&(*v as i64).to_le_bytes());
+            } else {
+                mix(&[b'f']);
+                mix(&v.to_bits().to_le_bytes());
+            }
+        }
+        Value::Text(s) => {
+            mix(&[b't']);
+            mix(s.as_bytes());
+        }
         Value::Blob(bytes) => {
-            let mut key = format!("b:{}:", bytes.len());
-            for byte in bytes {
-                key.push_str(&format!("{:02x}", byte));
-            }
-            Some(key)
+            mix(&[b'b']);
+            mix(bytes);
         }
+    }
+    Some(hash)
+}
+
+/// Whether a stored DISTINCT key equals a value under the same canonical
+/// equality [`distinct_value_key`] applies (used to check a hash bucket
+/// without building a key first).
+fn distinct_key_matches_value(key: &DistinctKey, value: &Value) -> bool {
+    match (key, value) {
+        (DistinctKey::Int(k), Value::Int(v)) => k == v,
+        (DistinctKey::Int(k), Value::Real(v)) => {
+            !v.is_nan()
+                && v.fract() == 0.0
+                && *v >= i64::MIN as f64
+                && *v <= i64::MAX as f64
+                && *k == *v as i64
+        }
+        (DistinctKey::Real(k), Value::Real(v)) => !v.is_nan() && *k == v.to_bits(),
+        (DistinctKey::Text(k), Value::Text(s)) => k == s,
+        (DistinctKey::Blob(k), Value::Blob(b)) => k == b,
+        _ => false,
+    }
+}
+
+/// Incremental `COUNT(DISTINCT expr)` accumulator: a hash-bucketed canonical
+/// set fed row by row so a streaming group-by never buffers every value in a
+/// Vec and repeated values cost no allocation (job 00001249).
+#[derive(Debug, Default)]
+pub struct DistinctCounter {
+    buckets: std::collections::HashMap<u64, Vec<DistinctKey>>,
+    count: usize,
+}
+
+impl DistinctCounter {
+    /// An empty counter.
+    pub fn new() -> Self {
+        DistinctCounter::default()
+    }
+
+    /// Add one value (NULL and NaN are ignored, like SQLite COUNT(DISTINCT)).
+    pub fn insert(&mut self, value: &Value) {
+        let Some(hash) = distinct_value_hash(value) else {
+            return;
+        };
+        let bucket = self.buckets.entry(hash).or_default();
+        if bucket.iter().any(|key| distinct_key_matches_value(key, value)) {
+            return;
+        }
+        if let Some(key) = distinct_value_key(value) {
+            bucket.push(key);
+            self.count += 1;
+        }
+    }
+
+    /// How many distinct non-null values were seen.
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    /// True when no non-null value was seen.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
     }
 }
 
 /// `count(DISTINCT expr)`: count of distinct non-null values.
 pub fn aggregate_count_distinct(values: &[Value]) -> Value {
-    let mut seen = std::collections::HashSet::new();
+    let mut counter = DistinctCounter::new();
     for value in values {
-        if let Some(key) = distinct_value_key(value) {
-            seen.insert(key);
-        }
+        counter.insert(value);
     }
-    Value::Int(seen.len() as i64)
+    Value::Int(counter.len() as i64)
 }
 
 /// Evaluate a named aggregate over a group's values. `count` counts
@@ -2094,6 +2204,28 @@ mod tests {
         assert_eq!(CRATE_NAME, "jawnql-functions");
         assert!(!VERSION.is_empty());
         assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    }
+
+    #[test]
+    fn distinct_counter_matches_aggregate_and_unifies_numeric_spellings() {
+        let values = [
+            Value::Int(1),
+            Value::Real(1.0),
+            Value::Text("1".to_string()),
+            Value::Null,
+            Value::Real(1.5),
+            Value::Blob(vec![1, 2]),
+            Value::Text("1".to_string()),
+        ];
+        let mut counter = DistinctCounter::new();
+        for value in &values {
+            counter.insert(value);
+        }
+        // 1 == 1.0 (one), text '1' separate, 1.5, blob: 4 distinct.
+        assert_eq!(counter.len(), 4);
+        assert_eq!(aggregate_count_distinct(&values), Value::Int(4));
+        assert!(DistinctCounter::new().is_empty());
+        assert_eq!(distinct_value_key(&Value::Real(f64::NAN)), None);
     }
 
     #[test]

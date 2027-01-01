@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8547 - jawnql: COUNT(DISTINCT) fast path and IN-list seek (job 00001249)
 - v0.1.8546 - edit: refresh the money mirror vendor when a transaction's vendor is edited
 - v0.1.8545 - jawnql: final sampled benchmark verification and closeout (job 00001146)
 - v0.1.8544 - Design Guide read GET aliases + project route security hardening
