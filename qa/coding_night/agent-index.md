@@ -132,7 +132,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - persona (15): uuid, version, status, name, self_description, temperament, axes, examples, charter, agenda, created, created_by, promoted_by, server_time, ost
 - power_bucket (40): uuid, device, device_name, kind, version, tier, bucket_start, bucket_end, samples, battery_start, battery_end, battery_min, battery_max, battery_avg, span_hours, drop_pct, discharge_hours, charge_hours, ac_hours, screen_on_hours, webui_on_hours, discharge_screen_on, discharge_screen_off, discharge_webui_on, discharge_webui_off, drop_screen_on, drop_screen_off, drop_webui_on, drop_webui_off, cpu_avg, cpu_max, mem_avg, plan_seconds, source_seconds, latency_ms, latency_max, latency_n, latency_kinds, server_time, ost
 - power_sample (32): uuid, device, device_name, kind, version, at, source, pct, status, temp_c, voltage, current_ma, power_w, cpu_pct, cpu_scope, mem_pct, cores, screen_on, webui_visible, battery_saver, thermal_status, power_source, power_plan, plan_limit, plan_boost, governor, epp, firmware_profile, cpu_temp_c, fan_rpm, server_time, ost
-- remote_machines (43): uuid, ip, mac, timestamp, server_time, connected, status, log, port, buttons, manager, data, signatorial, cookie, connection, nic, deletions, ws_port, fqdn, ws_auth, manager_file, additions, edits, device, ost, hostname, tunnel, mirrors, network, tailnet_ip, pseudonyms, dock_port, archive_dir, archive, backup_quota, version, sync_cursor, pubkey, privilege, grant_scope, grant_expires, crest_uuid, crest_cosig
+- remote_machines (45): uuid, ip, mac, timestamp, server_time, connected, status, log, port, buttons, manager, data, signatorial, cookie, connection, nic, deletions, ws_port, fqdn, ws_auth, manager_file, additions, edits, device, ost, hostname, tunnel, mirrors, network, tailnet_ip, pseudonyms, dock_port, archive_dir, archive, backup_quota, version, sync_cursor, pubkey, privilege, grant_scope, grant_expires, crest_uuid, crest_cosig, pubkey_kind, pubkey_ml_dsa
 - roles (7): uuid, name, department, permissions, builtin, server_time, ost
 - routers (11): uuid, ip, mac, nic, name, model, manager, last_seen, timestamp, server_time, ost
 - security (7): level, credential, server_time, timestamp, database, uuid, ost
@@ -181,7 +181,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 849 Manager helpers across 39 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-7557 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+7562 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

@@ -163,12 +163,25 @@ like(source('scripts/security_audit.pl'), qr/perl\.shell\.double_quoted/,
 	my $msg_file = "$dir/message";
 	write_file($msg_file, subs::peer_sign_message($req->method, $req->url->path_query, $ts, $nonce, $body_sha, $audience));
 	my $sig_file = "$dir/signature";
-	write_file($sig_file, MIME::Base64::decode_base64($sig // ''));
+	my $sig_raw = MIME::Base64::decode_base64($sig // '');
+	my $kind = $req->headers->header('X-Peer-Key-Kind') // 'ed25519';
+	my $ed_len = 64;
+	write_file($sig_file, substr($sig_raw, 0, $ed_len));
 	my $key_file = "$dir/pubkey";
 	write_file($key_file, MIME::Base64::decode_base64($key // ''));
 	is(system('openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', $key_file,
 		'-rawin', '-in', $msg_file, '-sigfile', $sig_file), 0,
-		'the signature peer_verify reads verifies');
+		'the Ed25519 half peer_verify reads verifies');
+	if ($kind eq 'ed25519+ml-dsa-65') {
+		my $md_key = $req->headers->header('X-Peer-Key-MLDSA') // '';
+		my $md_file = "$dir/pubkey_mldsa";
+		my $md_sig = "$dir/signature_mldsa";
+		write_file($md_file, MIME::Base64::decode_base64($md_key));
+		write_file($md_sig, substr($sig_raw, $ed_len));
+		is(system('openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', $md_file,
+			'-rawin', '-in', $msg_file, '-sigfile', $md_sig), 0,
+			'the ML-DSA-65 half peer_verify reads verifies');
+	}
 }
 
 # A backtick command completed by concatenation after its closing backtick is
