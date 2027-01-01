@@ -321,6 +321,7 @@ function designRenderSheet() {
 }
 
 function designRenderGraph() {
+	if (typeof designGraphShow === 'function') { designGraphShow(); return; }
 	var panel = document.getElementById('design_graph');
 	if (!panel) { return; }
 	var doc = designDoc();

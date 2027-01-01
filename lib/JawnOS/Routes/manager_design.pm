@@ -14,6 +14,8 @@ our @routes = (
 	[44897, 'post', '/manager/design/geometry', 'action_44897'],
 	[44898, 'post', '/manager/design/board', 'action_44898'],
 	[44899, 'post', '/manager/design/sewing', 'action_44899'],
+	[44900, 'post', '/manager/design/network', 'action_44900'],
+	[44902, 'post', '/manager/design/graph', 'action_44902'],
 );
 
 sub routes { return @routes; }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8445 - Design slice 12: graph view and network pack (devices, links, VLANs, subnets, rules, packet)
 - v0.1.8444 - docs(engine-a): QA-box live after-number on v0.1.8432 — DOM-changing click dispatch/prepaint, click/scroll/dblclick, fresh-host idle CPU/PSS (jobs 00001038, 00000996) - Manjaro QA box 3f2b80862 v0.1.8432 fresh traced host 1366x738: DOM-changing click dispatch_us=3,200,814 prepaint_us=64,535 click-to-frame_ms=3,846.8, 16 scripts 0 failures, 0 heap stops, 0 xhr-not-callable, 382,683 px before/after; scroll/dblclick dispatched (158,041 / 76,718 us) but no visible change; idle 101.60% one core PSS 337,220 kB RSS 340,488 kB 3 threads. Jawn-Job: 00001038
 - v0.1.8443 - A11 seam: capability/degradation report from the real jawn-web build + rollback verification (job 00000315 partial)
 - v0.1.8442 - VFS phase-2 review fixes: outbox error retention, conflict leaf state, hub revision tracking, outbox limit, conflict collision (job 00001147)

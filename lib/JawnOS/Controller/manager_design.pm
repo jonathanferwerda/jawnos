@@ -144,8 +144,9 @@ sub action_44893 {
 # object (param 'request', or individual params) with op => registry | params |
 # param_set | run | recompute | stale | derived_write | rules | variant | summary
 # and session => <uuid>; subs::design_kernel_handle answers JSON-ready. The
-# handler is called through a name so this shell does not depend on the kernel
-# slice's module being loaded.
+# call is direct (&subs::design_kernel_handle) so the Domain Loader AUTOLOAD
+# loads Analysis.pm; a defined-& dynamic guard never triggers AUTOLOAD and
+# always answered that it was unavailable on the live page.
 sub action_44894 {
 	my $c = shift;
 	my $raw = $c->param('request');
@@ -158,12 +159,7 @@ sub action_44894 {
 	for my $k (qw(op session)) {
 		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
 	}
-	my $handler = 'subs::design_kernel_handle';
-	my $out = eval {
-		no strict 'refs';
-		return { ok => 0, error => 'kernel_unavailable' } unless defined &{$handler};
-		return &{$handler}($req);
-	};
+	my $out = eval { &subs::design_kernel_handle($req) };
 	my $err = $@;
 	$out = { ok => 0, error => 'kernel_failed', detail => "$err" } unless ref $out eq 'HASH';
 	$c->render(json => $out);
@@ -265,12 +261,7 @@ sub action_44897 {
 	for my $k (qw(op session format)) {
 		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
 	}
-	my $handler = 'subs::design_geometry_handle';
-	my $out = eval {
-		no strict 'refs';
-		return { ok => 0, error => 'geometry_unavailable' } unless defined &{$handler};
-		return &{$handler}($req);
-	};
+	my $out = eval { &subs::design_geometry_handle($req) };
 	my $err = $@;
 	$out = { ok => 0, error => 'geometry_failed', detail => "$err" } unless ref $out eq 'HASH';
 	$c->render(json => $out);
@@ -350,6 +341,88 @@ sub action_44899 {
 	my $out = eval { &subs::design_sewing_handle($req) };
 	my $err = $@;
 	$out = { ok => 0, error => 'sewing_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# POST /manager/design/network
+# The network pack dispatcher (slice 12): the request is a JSON object (param
+# 'request', or individual params) with op => schema | devices | normalise |
+# add_device | set_device | add_interface | add_link | add_vlan | add_subnet |
+# add_address | add_dhcp_range | add_route | add_room | add_rack | add_port |
+# delete | rules | ip_plan | cabling | config | packet | topology, the Design
+# document (entities) and the op's own fields. The model, advisory rules and
+# generators live in lib/JawnOS/Domain/Design/Pack/Network.pm.
+sub action_44900 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op id name kind vendor model from to vlan vlan_id cidr gateway dhcp ip subnet host start end destination via metric room rack port mode speed_mbps length_m run_path from_interface to_interface type device interface x y height_u size purpose)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	for my $k (qw(vlans)) {
+		next if defined $req->{$k} && ref $req->{$k};
+		my $v = $c->param($k);
+		next unless defined $v && !ref $v && length $v;
+		if ($v =~ /\A\s*\[/) {
+			my $decoded = eval { decode_json $v };
+			$req->{$k} = $decoded if ref $decoded eq 'ARRAY';
+		}
+		else {
+			my @list = grep { length } split /[,\s]+/, $v;
+			$req->{$k} = \@list if @list;
+		}
+	}
+	my $document = $c->param('document');
+	if (defined $document && !ref $document && length $document) {
+		my $decoded = eval { decode_json $document };
+		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $document eq 'HASH') { $req->{'document'} = $document; }
+	my $out = eval { &subs::design_network_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'network_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# POST /manager/design/graph
+# The Graph view dispatcher (slice 12): the request is a JSON object (param
+# 'request') with op => data | layout | svg | pdf and the Design document
+# (entities), or op => move with id, x and y to store a dragged node
+# position on its entity. subs::design_graph_handle lives in
+# lib/JawnOS/Domain/Design/Graph.pm.
+sub action_44902 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op id x y size name)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	my $document = $c->param('document');
+	if (defined $document && !ref $document && length $document) {
+		my $decoded = eval { decode_json $document };
+		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $document eq 'HASH') { $req->{'document'} = $document; }
+	if (($req->{'op'} // '') eq 'move') {
+		my $out = eval { &subs::design_graph_move( $req->{'document'}, $req->{'id'}, $req->{'x'}, $req->{'y'} ) };
+		my $err = $@;
+		$out = { ok => 0, error => 'graph_failed', detail => "$err" } unless ref $out eq 'HASH';
+		$c->render(json => $out);
+		return;
+	}
+	my $out = eval { &subs::design_graph_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'graph_failed', detail => "$err" } unless ref $out eq 'HASH';
 	$c->render(json => $out);
 }
 

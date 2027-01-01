@@ -6,6 +6,9 @@
                     view is opened.
      01_sketch.js - the 2D sketch editor: tools, snap, constraints, undo/redo
                     and dimensions shown in the design unit.
+     02_graph.js  - the graph view: the entity graph as nodes and edges with a
+                    deterministic layered layout, manual drag, a node detail
+                    pane and SVG/PDF diagram export.
      03_view3d.js - the 2.5D solid viewport: lazy three.js, orbit/pan/zoom,
                     section and dollhouse, extrude add/cut, STL/OBJ/GLB export.
      04_analysis.js - the analysis, rules and variants panel

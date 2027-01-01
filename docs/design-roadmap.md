@@ -429,6 +429,27 @@ a 3D-printable enclosure fitted to the board and its ports.
 
 **Estimate:** 4d
 
+**Status:** built — `lib/JawnOS/Domain/Design/Graph.pm` (design_graph_data:
+entities as nodes, connector entities and relations as edges;
+design_graph_layout: deterministic breadth-first layering; design_graph_svg
+and design_graph_pdf: the diagram as SVG and as a PDF through
+JawnOS::PDF; design_graph_move: a dragged node's x/y stored on the entity;
+POST /manager/design/graph action_44902) and
+`lib/JawnOS/Domain/Design/Pack/Network.pm` (network pack declaration;
+device/interface/link/VLAN/subnet/address/DHCP range/route/room/rack/port
+entities with the blank device library; advisory rules subnet_overlap,
+duplicate_address, gateway_outside_subnet, link_missing_device,
+vlan_consistency, loop_spof, port_capacity, link_vlan_mismatch and
+link_speed_mismatch; the IP plan and cabling schedule with CSV and PDF, a
+config template per vendor type and the packet; POST /manager/design/network
+action_44900). `public/js/manager/design/02_graph.js` is the Graph view
+(canvas nodes and edges, deterministic layout, drag to move, node detail
+pane, Export SVG/PDF) and `public/js/manager/design/packs/network.js` the
+Network pack (Device, Link, VLAN, Subnet, Address, DHCP range, Route, Rules,
+IP plan, Cabling, Config, Packet, Delete tools; sketch canvas devices and
+links). Graph view, help topic and docs/design-roadmap.md slice 12 status /
+Tests: `t/2344-design-network.t`.
+
 - **Graph view:** the kernel's entity graph rendered as nodes and edges with automatic layout
   and manual drag; selections and detail panes shared with the table view; export to SVG/PDF
   diagram.
@@ -560,7 +581,7 @@ is fixed.
 | Numerics (after 1, parallel with UI) | 5 → 6 | `public/js/manager/design/04_analysis.js`, `05_library.js`, `lib/JawnOS/Domain/Design/Analysis.pm`, `lib/JawnOS/Domain/Design/Parts.pm`, `database/schema.sql` (`parts`) |
 | Pack: house | 7 → 8 | `public/js/manager/design/packs/house.js`, `lib/JawnOS/Domain/Design/Pack/House.pm` |
 | Pack: PCB + enclosure | 10 → 11 | `public/js/manager/design/packs/board.js`, `lib/JawnOS/Domain/Design/Pack/Board.pm` |
-| Pack: network | 12 | `public/js/manager/design/graph.js`, `public/js/manager/design/packs/network.js`, `lib/JawnOS/Domain/Design/Pack/Network.pm` |
+| Pack: network | 12 | `public/js/manager/design/02_graph.js`, `public/js/manager/design/packs/network.js`, `lib/JawnOS/Domain/Design/Pack/Network.pm`, `lib/JawnOS/Domain/Design/Graph.pm` |
 | Pack: sewing | 13 → 14 | `public/js/manager/design/packs/sewing.js`, `lib/JawnOS/Domain/Design/Pack/Sewing.pm` |
 | Pack: vehicle | 15 → 16 | `public/js/manager/design/packs/vehicle.js`, `lib/JawnOS/Domain/Design/Pack/Vehicle.pm`, `engine/crates/jawn-geom` |
 | Consultant | 9 | `public/js/manager/design/06_consultant.js`, `lib/JawnOS/Domain/Design/Consultant.pm` |
