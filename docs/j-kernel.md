@@ -519,6 +519,19 @@ Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-net` passes a
 
 Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-socket` passes and `t/2360-j-socket-endpoint.t` passes.
 
+### Parallel slice — ARP cache and IPv4 route table (4c)
+
+**Estimate:** 1w
+
+**Status:** built 2027-01-01 — `kernel/crates/j-route` (no_std, no dependencies, allocation-free) over caller buffers: `encode_arp`/`decode_arp` code an ARP packet (Ethernet hardware type 1, IPv4 protocol 0x0800, hlen 6, plen 4, op 1 request / 2 reply, sender/target MAC+IP, 28 bytes) and refuse a wrong hardware/protocol type or address length (`WrongType`), an unknown op (`UnsupportedOp`), a truncated buffer (`Truncated`) and a zero sender IP (`ZeroSender`); `encode_eth_header`/`parse_eth_header` handle the 14-byte Ethernet header and `build_arp_frame`/`parse_arp_frame` pair it with the ARP payload under ethertype 0x0806 (a non-ARP ethertype is refused). `ArpCache` is bounded (`MAX_ENTRIES` 64, `MAX_PENDING` 64): `insert` updates an existing IP in place or refuses a full table (`Full`), `lookup`/`touch` refresh a live entry and drop an expired one, `expire(now_ms)` removes all entries past `updated_ms + ttl_ms` (default `DEFAULT_ARP_TTL_MS` 60 s), `entries()` iterates in deterministic insertion order and `pending_add`/`pending_remove`/`pending_contains`/`pending` keep the unresolved next-hop queue. `RouteTable` holds up to `MAX_INTERFACES` 8 interfaces (IP, prefix length, MTU; refuses a prefix over 32, a zero address, a zero MTU and a full table), a default `gateway` reached through one interface, and `lookup(dest)` returns the longest-prefix-match `Route` (`next_hop`, `interface_index`, `on_link`, `prefix_len`) where an on-link destination resolves to itself and an unmatched one to the gateway, with `NoInterface`/`NoRoute`/`InvalidAddress`/`NoInterface` refusals; `Route::arp_target()` names the address ARP must resolve. Host tests `cargo test --offline --manifest-path kernel/Cargo.toml -p j-route` (7 tests: ARP request/reply round trip, malformed ARP refusals, Ethernet header + ARP frame round trip and wrong ethertype, cache insert/lookup/touch/expiry boundary, full table + pending list, longest-prefix on-link and gateway match, invalid prefix/zero interfaces/missing gateway interface) and `t/2369-j-route-arp.t`. Slice 4 integrates it with the j-net IPv4/UDP codec and the j-socket endpoint.
+
+- **ARP codec:** Ethernet/IPv4 header fields, request/reply, 14-byte Ethernet header and 28-byte payload; wrong type/length/op, truncation and zero sender IP refused.
+- **ARP cache:** 64 entries with insert/update, lookup, touch, expiry by `now_ms`, pending request list and deterministic order; a full table refuses new entries.
+- **IPv4 routes:** bounded interfaces (prefix length, MTU), default gateway, longest-prefix lookup returning the next hop and outgoing interface, on-link vs gateway, `NoRoute` and `InvalidPrefix` refusals, ARP target for the next hop.
+- **Tests:** `t/2369-j-route-arp.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-route` passes and `t/2369-j-route-arp.t` passes: ARP codec/refusals, cache lifetime/full refusal and route longest-prefix/on-link/gateway/no-route are covered.
+
 ### Slice 5 — Display, input and the compositor port
 
 **Estimate:** 6w

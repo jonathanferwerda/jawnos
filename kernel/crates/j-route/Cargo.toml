@@ -1,0 +1,10 @@
+[package]
+name = "j-route"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J network routing helpers: allocation-free ARP packet and Ethernet header codec, bounded ARP cache with expiry and pending requests, bounded IPv4 longest-prefix route table"
+
+[lib]
+name = "j_route"
+crate-type = ["rlib"]
