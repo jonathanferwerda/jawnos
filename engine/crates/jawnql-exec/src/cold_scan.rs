@@ -204,4 +204,106 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn window_events_cold_rows_run_through_sql_parser_planner_and_executor() {
+        let schema = schema_from_declared(&[
+            ("uuid", "TEXT"),
+            ("app", "TEXT"),
+            ("event", "TEXT"),
+            ("timestamp", "epoch_ms"),
+            ("hostname", "TEXT"),
+            ("window_id", "TEXT"),
+        ])
+        .unwrap();
+        let mut table = ColdTable::new(&schema);
+        let rows = vec![
+            vec![
+                ColumnValue::Text("w1".to_string()),
+                ColumnValue::Text("settings".to_string()),
+                ColumnValue::Text("focus".to_string()),
+                ColumnValue::Int(1000),
+                ColumnValue::Text("dev-box".to_string()),
+                ColumnValue::Text("42".to_string()),
+            ],
+            vec![
+                ColumnValue::Text("w2".to_string()),
+                ColumnValue::Text("appointments".to_string()),
+                ColumnValue::Text("blur".to_string()),
+                ColumnValue::Int(2000),
+                ColumnValue::Null,
+                ColumnValue::Text("7".to_string()),
+            ],
+            vec![
+                ColumnValue::Text("w3".to_string()),
+                ColumnValue::Text("settings".to_string()),
+                ColumnValue::Text("focus".to_string()),
+                ColumnValue::Int(3000),
+                ColumnValue::Text("dev-box".to_string()),
+                ColumnValue::Text("43".to_string()),
+            ],
+        ];
+        table.append_batched(&rows, 2).unwrap();
+        let mut catalog = Catalog::new();
+        catalog
+            .create_table(PlanTableDef {
+                name: "window_events".to_string(),
+                columns: vec![
+                    PlanColumnDef {
+                        name: "uuid".to_string(),
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "app".to_string(),
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "event".to_string(),
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "timestamp".to_string(),
+                        ty: "INTEGER".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "hostname".to_string(),
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "window_id".to_string(),
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    },
+                ],
+            })
+            .unwrap();
+        let statement =
+            jawnql_sql_parser::parse_statement(
+                "select uuid, app, event from window_events where timestamp >= 1500 and app = 'settings' order by timestamp desc",
+            )
+            .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let compiled = compile_plan(&plan, &catalog).unwrap();
+        let cold_rows = execute_over_cold(
+            &compiled.plan,
+            &[ColdSource {
+                name: "window_events",
+                table: &table,
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            cold_rows,
+            vec![vec![
+                Value::Text("w3".to_string()),
+                Value::Text("settings".to_string()),
+                Value::Text("focus".to_string()),
+            ]]
+        );
+    }
 }

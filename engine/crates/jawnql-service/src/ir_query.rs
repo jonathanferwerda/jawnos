@@ -650,7 +650,7 @@ fn row_matches(predicate: &Option<Expr>, row: &Json) -> bool {
 }
 
 /// Whether the live cold columnar registry (slice 8b) enables this
-/// collection. Currently exactly `power_bucket` (`ColdEnablement::live()`).
+/// collection. Currently `power_bucket` and `window_events` (`ColdEnablement::live()`).
 pub fn cold_live_enabled(table: &str) -> bool {
     jawnql_cold::ColdEnablement::live().is_enabled(table)
 }
@@ -1205,5 +1205,29 @@ mod tests {
         };
         let err = execute_ir_body(&bad_version, scan_people).unwrap_err();
         assert_eq!(err.code(), "SVC_UNSUPPORTED");
+    }
+
+    #[test]
+    fn cold_live_enabled_covers_power_bucket_and_window_events() {
+        assert!(cold_live_enabled("power_bucket"));
+        assert!(cold_live_enabled("window_events"));
+        assert!(!cold_live_enabled("continent"));
+        assert!(!cold_live_enabled("mcp_calls"));
+        let rows = vec![(
+            "w1".to_string(),
+            serde_json::to_vec(&json!({
+                "uuid": "w1",
+                "app": "settings",
+                "event": "focus",
+                "timestamp": 1000
+            }))
+            .unwrap(),
+        )];
+        let read_back = maybe_cold_rows("window_events", rows);
+        assert_eq!(read_back.len(), 1);
+        assert_eq!(read_back[0].0, "w1");
+        let stored: Json = serde_json::from_slice(&read_back[0].1).unwrap();
+        assert_eq!(stored["app"], json!("settings"));
+        assert_eq!(stored["timestamp"], json!(1000));
     }
 }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8470 - jawnql cold live enablement window_events (job 00001164)
 - v0.1.8469 - jawnql VFS migration part B remainder: resolver *_location auto-read, remote_machines columns fix, real-tree measurement (job 00001171)
 - v0.1.8468 - J parallel slice 9b: JPN priority band and userland Process Monitor mapping
 - v0.1.8467 - Chat: Messages home for non-person SMS threads - templates/apps/chat.html.ep: add the Messages rail group and menu pill for non-person SMS conversations (kind sms, no contact uuid), with rows that open the phone or group thread. - public/js/manager/chat/01_lorawan.js: know the Messages view in menu mode and wire its pill beside Recent and People. - public/js/manager/chat.js: note that a non-person SMS row sends phone/thread, never a contact. - perl/help/topics_mail.pl and docs/roadmap-handoff.md: document the Messages home and mark the slice landed. - t/2171-chat-messages-home.t + t/chat-menu-pills.t: pin the non-person row selection and menu view. - scripts/docs_gate_accepted.json: accepted reason for 01_lorawan.js (engine-a Clipboard mention only). Jawn-Job: 00000143
