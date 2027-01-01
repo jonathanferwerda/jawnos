@@ -145,4 +145,60 @@ like($js, qr/document\.querySelector\('\.wind\.jawnos_effect_travel'\)/, 'the sw
 like($js, qr/!document\.querySelector\('\.wind'\)\) \{ return; \}/, 'and skips the jQuery each on an empty desk');
 like($js, qr/document\.querySelectorAll\('\.wind\[view="left"\], \.wind\[view="right"\]'\)/, 'the background adjuster reads edge windows natively');
 
+# --- the move recorder does not scan every node on every event -------------
+# The wheel/touch/click/key/change .wind handler used to ask jQuery for the
+# computed overflow of every div and span on every event; on the Claims board
+# that pegged a core while scrolling or typing. The scrollable elements are
+# cached on the window and refreshed on a DOM mutation.
+like($js, qr/var jawnosWindowScrollableNodes = function\(wind\)/, 'the window keeps a scrollable-element cache helper');
+like($js, qr/var scrollNodes = jawnosWindowScrollableNodes\(wind\);/, 'the move recorder reads the cached scrollable nodes');
+unlike($js, qr/wind\.find\('div,span'\)\.each/, 'the move recorder no longer scans every div and span per event');
+unlike($js, qr/if \(ac\.is\(':visible'\)\)/, 'the dead :visible check is gone from the move recorder');
+like($js, qr/entry\.observer\.observe\(el, \{ childList: true, subtree: true \}\)/, 'a window DOM change marks the scrollable cache stale');
+like($js, qr/now - entry\.at < 500/, 'a churning window rescans at most twice a second');
+
+SKIP: {
+	skip 'node is needed to play the scrollable-node cache', 6 unless $node;
+	my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh <<'JS';
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const m = src.match(/var jawnosWindowScrollableNodes = function\(wind\) \{[\s\S]*?\n\};/);
+if (!m) { console.log('FAIL missing helper'); process.exit(1); }
+let bad = 0;
+function check(ok, name) { if (!ok) { bad++; console.log('FAIL ' + name); } }
+let scans = 0, styles = 0, now = 1000, observerCb = null;
+Date.now = function () { return now; };
+class FakeMO { constructor(cb) { observerCb = cb; } observe() {} }
+global.MutationObserver = FakeMO;
+global.window = { getComputedStyle: function (v) { styles++; return { overflow: v.overflow }; } };
+const scrollNode = { overflow: 'scroll' };
+const plainNode = { overflow: 'auto' };
+const el = {
+	querySelectorAll: function (sel) { scans++; check(sel === 'div,span', 'queries div and span'); return [scrollNode, plainNode]; }
+};
+eval(m[0]);
+const first = jawnosWindowScrollableNodes([el]);
+check(scans === 1, 'first call scans once');
+check(first.length === 1 && first[0] === scrollNode, 'keeps only overflow:scroll nodes');
+const before = styles;
+const second = jawnosWindowScrollableNodes([el]);
+check(scans === 1 && styles === before, 'a repeated event reuses the cached list');
+check(second.length === 1, 'the cached list holds the scroll node');
+observerCb();
+now += 600;
+jawnosWindowScrollableNodes([el]);
+check(scans === 2, 'a window DOM mutation rescans after the floor');
+observerCb();
+now += 100;
+jawnosWindowScrollableNodes([el]);
+check(scans === 2, 'a mutation inside the floor keeps the last list');
+console.log(bad ? 'bad' : 'ok');
+process.exit(bad ? 1 : 0);
+JS
+	close $fh;
+	my $out = `$node $harness $root/public/js/manager/windows/03_stack.js 2>&1`;
+	is($? >> 8, 0, 'the scrollable-element cache scans once per change, not once per event');
+}
+
 done_testing();

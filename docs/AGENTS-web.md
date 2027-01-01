@@ -35,6 +35,14 @@ Read this when a change is visible in the WebUI.
   `backgroundprinter.js`'s watchdog now samples pixels every 30 s and skips a hidden
   page. When measuring client CPU, focus the window before judging renderer cost: an
   unfocused Manager is meant to be near-idle now.
+- **Window move recorder scroll scan.** The `mousewheel touchmove click keyup change`
+  `.wind` handler in `public/js/manager/windows/03_stack.js` records scroll positions
+  for the window's `overflow: scroll` elements. It no longer reads the computed
+  overflow of every `div,span` on every event (thousands of style reads on the Claims
+  board, pegging a renderer core while scrolling or typing): the scrollable elements
+  are cached per window, a MutationObserver marks the cache stale when its content
+  changes, and a 500 ms floor bounds rescans. The dead `.transaction_autocomplete`
+  `:visible` check is gone too. Pinned by `t/1613-window-visual-pause.t`.
 - Log in with a ticket URL: `https://127.0.0.1:3000/box_office/<uuid>?s=<token>`. The live token is in
   `.shots/ticket.txt` (gitignored, a real credential).
 - It mints the `president` session cookie and redirects to

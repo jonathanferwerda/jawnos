@@ -607,6 +607,45 @@ function topLevelNow(win) {
 
 var everythingMoves = {};
 var forbidden = [ 'save_appointment', 'delete_app', 'edit_app_submit', 'task_admin_input', 'task_input', 'delete_task' ];
+
+/* The move recorder below runs on every wheel, touch, click, key and change
+   inside a window. It used to read $(v).css('overflow') for every div and
+   span in the window on every event; on the Claims board (thousands of
+   elements) that pegged a core while the person scrolled or typed. Cache the
+   scrollable elements on the window instead: a MutationObserver marks the
+   cache stale when its content changes, and a short floor keeps a churning
+   window from rescanning more than twice a second. */
+var jawnosWindowScrollableNodes = function(wind) {
+	var el = wind && wind[0];
+	if (!el) { return []; }
+	var entry = el.__jawnosScrollables;
+	if (!entry) {
+		entry = { at: 0, list: [], dirty: true, observer: null };
+		if (typeof MutationObserver === 'function') {
+			try {
+				entry.observer = new MutationObserver(function() { entry.dirty = true; });
+				entry.observer.observe(el, { childList: true, subtree: true });
+			} catch (err) { entry.observer = null; }
+		}
+		el.__jawnosScrollables = entry;
+	}
+	var now = Date.now();
+	if (!entry.dirty && now - entry.at < 5000) { return entry.list; }
+	if (entry.dirty && entry.at && now - entry.at < 500) { return entry.list; }
+	var list = [];
+	var nodes = el.querySelectorAll ? el.querySelectorAll('div,span') : [];
+	for (var i = 0; i < nodes.length; i++) {
+		var v = nodes[i];
+		var style = (typeof window !== 'undefined' && window.getComputedStyle)
+			? window.getComputedStyle(v) : null;
+		if (style && style.overflow === 'scroll') { list.push(v); }
+	}
+	entry.list = list;
+	entry.at = now;
+	entry.dirty = false;
+	return list;
+};
+
 $(document).on('mousewheel touchmove click keyup change','.wind',function(e) {
 	var wind = $(this);
 	var app = wind.attr('app');
@@ -619,32 +658,26 @@ $(document).on('mousewheel touchmove click keyup change','.wind',function(e) {
 	var offset = wind.offset();
 	var movement = e.type;
 	var contents = wind.find('.appointment_contents');
-	var appt_contents_scroll = contents.scrollTop();
-	var appointment = 0;
-	if (wind.find('.appointment_contents').length > 0) {
-		appointment = 1;
-		//scroll = appt_contents_scroll;
-	}
+	var appointment = contents.length > 0 ? 1 : 0;
+	var appt_contents_scroll = contents.length ? contents.scrollTop() : 0;
 	var scrolls = [];
-	wind.find('div,span').each(function(i,v) {
-   if ($(v).css('overflow') == 'scroll') {
-
-			var sclassList = [];
-			$.each($(v)[0].classList, function(i,v) {
-				sclassList.push(v);
-			});
-			var rsclassList = '';
-			$.each(sclassList, function(i,v) {
-				rsclassList += '.' + v;
-			});
-			var height = $(v).height();
-			var width = $(v).width();
-
-			var scrollTop = $(v).scrollTop();
-			var scrollPercent = scrollTop / height;
-      scrolls.push({ classList: rsclassList, scrollTop: scrollTop, scrollPercent: scrollPercent });
-   }
-	});;
+	var scrollNodes = jawnosWindowScrollableNodes(wind);
+	for (var sn = 0; sn < scrollNodes.length; sn++) {
+		var v = $(scrollNodes[sn]);
+		var sclassList = [];
+		$.each(v[0].classList, function(i,c) {
+			sclassList.push(c);
+		});
+		var rsclassList = '';
+		$.each(sclassList, function(i,c) {
+			rsclassList += '.' + c;
+		});
+		var height = v.height();
+		var width = v.width();
+		var scrollTop = v.scrollTop();
+		var scrollPercent = scrollTop / height;
+		scrolls.push({ classList: rsclassList, scrollTop: scrollTop, scrollPercent: scrollPercent });
+	}
 	var classList = [];
 	$.each(e.target.classList, function(i,v) {
 		classList.push(v);
@@ -696,10 +729,6 @@ $(document).on('mousewheel touchmove click keyup change','.wind',function(e) {
 			//});
 			ws[app].send(jdata);
 		},10);
-	}
-	var ac = wind.find('.transaction_autocomplete');
-	if (ac.is(':visible')) {
-		
 	}
 });
 
