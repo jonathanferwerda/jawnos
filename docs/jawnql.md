@@ -1618,7 +1618,7 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   constructs outside the slice-3/4 SQL target with each one's owner slice and job.
 - `scripts/jawnql_differential.pl` loads `database/schema.sql` into SQLite and runs 12 schema
   introspection probes (95 tables, 183 indexes, 3 views, 0 FTS triggers, 1 partial and 23
-  expression indexes, `appointments` columns/indexes/plan) plus the 53 cases and 5 error-parity
+  expression indexes, `appointments` columns/indexes/plan) plus the 63 cases and 5 error-parity
   cases in `t/fixtures/jawnql-dialect.sql` (JSON1 including `->`/`->>`, JSON TEXT vs SQLite
   JSONB parity, `json_set`/`json_insert`/`json_replace`/`json_remove`/`json_patch`,
   `json_valid`, `json_type`/`json_array_length`, nested/quoted keys,
@@ -1632,6 +1632,25 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   `{status, engine, total, passed, failed, ...}` for SQLite or jawnql, and
   `scripts/jawnql_scorecard.pl --differential-cmd CMD` runs the oracle and folds that report into
   the scorecard correctness cell and a `differential_oracle` gate.
+- Round-2/round-3 sampled shapes (2027-01-01, job 00001270). `t/fixtures/jawnql-dialect.sql`
+  adds ten cases (and their setup tables `probe_rank`, `probe_affinity`, `probe_floats`,
+  `probe_floats_cancel`, `probe_bytes`, `probe_outer`, `probe_inner`) for the shapes the
+  round-2/round-3 sampled benchmark runs fixed, so the oracle guards them: a mixed wildcard
+  result column (`select rowid as _rowid, * from items`, 00001253), ORDER BY an expression with
+  LIMIT (`select name from probe_rank order by cast(a as integer) desc limit 1`, 00001254),
+  TEXT-affinity literal coercion (`where text_col <= 0` and `= 0` on a VARCHAR holding text
+  numbers, 00001158), compensated float SUM (`0.1+0.2+0.3` and the cancelling
+  `1e100+1-1e100` over REAL tables, 00001198), `group_concat(rowid)` member order (00001198),
+  non-UTF-8 TEXT bytes round-trip through `CAST(X'41FF42' AS TEXT)` (00001256), and
+  correlated `NOT EXISTS` / `IN` subqueries over a second table (00001199). A fixture
+  statement may carry `-- @allow NAME` (`order_unspecified`, `order_ties` or
+  `group_concat_order`): the golden records the case's `allowances`, `--check` reports drifted
+  allowances, and `--engine jawnql` accepts a result-hash difference for an allowed case when
+  its column names and row count still agree (the same acceptance `scripts/jawnql_scorecard.pl`
+  applies to its order allowances), naming it under `accepted` in the `--report` JSON and on
+  the summary line; a column or row-count difference is still a mismatch. The golden was
+  regenerated with `--write-golden` (63 cases, 5 error-parity cases, 12 schema probes; 68
+  dialect checks) and `t/jawnql-differential.t` pins the new values and the allowance rules.
 - Unsupported constructs found in the wild and their owner slices (also in the corpus fixture's
   `unsupported` array): FTS5/virtual tables/MATCH/bm25/aux/vocab and FTS sync triggers -> slice 5
   `jawnql-5-fts-vectors`; JDoc `->`/`->>` path operators and paths -> slice 6b

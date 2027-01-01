@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8599 - jawnql differential oracle: round-2/round-3 sampled shapes in the dialect fixture and golden
 - v0.1.8598 - jawnql-exec: intersect IN-list seek conjuncts and seek IN (uncorrelated subquery) (job 00001279)
 - v0.1.8597 - jawn-web: regenerate the route catalogue for the landed Design Guide routes (trunk fix t/2109)
 - v0.1.8596 - crypto-profile S1: algorithm registry and agility tests

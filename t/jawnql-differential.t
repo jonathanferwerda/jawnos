@@ -65,7 +65,7 @@ is(ref $g, 'HASH', 'the computed golden is a JSON object') or diag("$@");
 
 is($g->{'schema_statements_ok'}, 195, 'the real schema loads all 195 statements (six FTS triggers removed; the parts table adds three)');
 is(scalar(keys %{ $g->{'schema_probes'} }), 12, 'all 12 schema probes ran');
-is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 53, 'all 53 dialect cases ran');
+is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 63, 'all 63 dialect cases ran');
 is(scalar(keys %{ $g->{'dialect'}{'errors'} }), 5, 'all 5 error-parity cases failed as expected');
 like($g->{'sqlite_version'}, qr/^\d+\.\d+/, 'the SQLite version is recorded');
 
@@ -185,6 +185,48 @@ like($g->{'sqlite_version'}, qr/^\d+\.\d+/, 'the SQLite version is recorded');
 	like($errs->{'json_malformed_extract'}{'message'}, qr/malformed JSON/, 'malformed JSON error parity for extraction');
 	like($errs->{'json_malformed_set'}{'message'}, qr/malformed JSON/, 'malformed JSON error parity for mutation');
 	like($errs->{'json_bad_path'}{'message'}, qr/bad JSON path/, 'bad JSON path error parity');
+
+	# round-2/round-3 sampled shapes (job 00001270)
+	my $mw = $cases->{'mixed_wildcard_rowid'};
+	is_deeply($mw->{'columns'}, [qw(_rowid id name grp score note tag)], 'the wildcard expands after the expression column');
+	is_deeply($mw->{'rows'}[0][0], ['integer', '1'], 'the _rowid column carries the rowid');
+	is_deeply($mw->{'rows'}[5][1], ['integer', '6'], 'and the wildcard keeps the full row');
+	is_deeply($mw->{'allowances'}, ['order_unspecified'], 'a scan without ORDER BY records its order allowance');
+
+	my $oc = $cases->{'order_by_cast_limit'};
+	is($oc->{'row_count'}, 1, 'ORDER BY an expression with LIMIT 1 returns one row');
+	is_deeply($oc->{'rows'}[0][0], ['text', 'two'], 'CAST sorts the text column numerically');
+	ok(!exists $oc->{'allowances'}, 'a LIMIT over a unique ordering key needs no allowance');
+
+	my $tl = $cases->{'text_affinity_literal_le'};
+	is($tl->{'row_count'}, 3, 'TEXT affinity compares the literal as text: 0, -1 and the empty string');
+	is_deeply([ map { $_->[0][1] } @{ $tl->{'rows'} } ], ['1', '2', '5'], 'and excludes the numeric-looking abc and 10');
+	my $te = $cases->{'text_affinity_literal_eq'};
+	is($te->{'row_count'}, 1, 'text_col = 0 matches only the text 0');
+	is_deeply($te->{'rows'}[0][0], ['integer', '1'], 'and not the empty string or abc');
+
+	my $fc = $cases->{'float_sum_compensated'};
+	is_deeply($fc->{'rows'}[0][0], ['real', '0.59999999999999998'], 'compensated SUM matches SQLite bits for 0.1+0.2+0.3');
+	is_deeply($fc->{'rows'}[0][2], ['real', '0.19999999999999998'], 'and AVG of the same rows');
+	my $fx = $cases->{'float_sum_cancel'};
+	is_deeply($fx->{'rows'}[0][0], ['real', '1'], 'compensated SUM keeps the middle term when 1e100 cancels');
+
+	my $gc = $cases->{'group_concat_rowid_order'};
+	is_deeply($gc->{'rows'}[1][1], ['text', '4,3'], 'group_concat follows SQLite covering-index scan order');
+	is_deeply($gc->{'allowances'}, ['group_concat_order'], 'and records the member-order allowance');
+
+	my $nb = $cases->{'non_utf8_text_roundtrip'};
+	is($nb->{'row_count'}, 3, 'non-UTF-8 TEXT rows round-trip');
+	is_deeply($nb->{'rows'}[0][1], ['text', 'text'], 'invalid UTF-8 bytes stay a TEXT value');
+	is_deeply($nb->{'rows'}[0][2], ['text', '41FF42'], 'and keep their exact bytes');
+	is_deeply($nb->{'rows'}[0][3], ['integer', '3'], 'length counts bytes');
+	is_deeply($nb->{'rows'}[1][2], ['text', '80'], 'a lone 0x80 byte survives too');
+
+	my $ne = $cases->{'correlated_not_exists'};
+	is_deeply([ map { $_->[0][1] } @{ $ne->{'rows'} } ], ['2', '3', '4'], 'correlated NOT EXISTS keeps the unmatched rows');
+	my $ci = $cases->{'correlated_in_subquery'};
+	is($ci->{'row_count'}, 1, 'correlated IN matches one outer row');
+	is_deeply($ci->{'rows'}[0][1], ['text', 'a'], 'and names the correlated key');
 }
 
 # coverage maps corpus features to fixture statements
@@ -214,12 +256,12 @@ my $tmp = tempdir(CLEANUP => 1);
 	is($r->{'schema'}, 'jawnql-differential-report/1', 'report schema');
 	is($r->{'engine'}, 'sqlite', 'report engine is sqlite');
 	is($r->{'status'}, 'pass', 'the SQLite baseline matches the golden');
-	is($r->{'total'}, 58, '58 dialect checks');
-	is($r->{'passed'}, 58, 'all passed');
+	is($r->{'total'}, 68, '68 dialect checks');
+	is($r->{'passed'}, 68, 'all passed');
 	is($r->{'failed'}, 0, 'none failed');
 	is($r->{'schema_matches'}, JSON::PP::true, 'schema matches the golden');
 	is($r->{'schema_probes_passed'}, 12, 'twelve schema probes passed');
-	is(scalar(keys %{ $r->{'cases'} || {} }), 58, 'every case has a verdict');
+	is(scalar(keys %{ $r->{'cases'} || {} }), 68, 'every case has a verdict');
 
 	my ($src, $sout, $serr) = run_differential('--report');
 	is($src, 0, '--report without a path prints the report');
@@ -248,6 +290,101 @@ my $tmp = tempdir(CLEANUP => 1);
 	($crc, $cout, $cerr) = run_differential('--corpus', $c2, '--check');
 	is($crc, 1, '--check also refuses an uncovered corpus feature');
 	like($cerr, qr/fake_feature/, 'and names it');
+}
+
+# --- -- @allow allowances -----------------------------------------------------
+{
+	my $allow_dialect = "$tmp/allow.sql";
+	write_text($allow_dialect, <<'SQL');
+-- @case plain
+SELECT 1 AS x;
+
+-- @case unordered
+-- @allow order_unspecified
+SELECT 2 AS y;
+SQL
+	my $allow_golden = "$tmp/allow-golden.json";
+	my ($arc, $aout, $aerr) = run_differential(
+		'--schema', "$root/database/schema.sql",
+		'--dialect', $allow_dialect,
+		'--golden', $allow_golden,
+		'--write-golden',
+	);
+	is($arc, 0, 'the allowance fixture records its own golden') or diag("$aout$aerr");
+	my $ag = eval { JSON::PP->new->utf8->decode(slurp($allow_golden)) };
+	is_deeply($ag->{'dialect'}{'cases'}{'unordered'}{'allowances'}, ['order_unspecified'], 'the golden records the case allowance');
+	ok(!exists $ag->{'dialect'}{'cases'}{'plain'}{'allowances'}, 'a case with no @allow records none');
+
+	my $allow_adapter = "$tmp/allow-adapter.pl";
+	write_text($allow_adapter, <<'PERL');
+use strict;
+use warnings;
+use JSON::PP;
+local $/;
+my $req = JSON::PP->new->utf8->decode(<STDIN>);
+my $sql = $req->{'sql'} // '';
+if ($sql =~ /^\s*SELECT 1 AS x\s*$/i) {
+	print JSON::PP->new->utf8->encode({ 'columns' => ['x'], 'rows' => [[['integer', '1']]] }), "\n";
+} else {
+	# same column names and row count, only the order-only value differs
+	print JSON::PP->new->utf8->encode({ 'columns' => ['y'], 'rows' => [[['integer', '9']]] }), "\n";
+}
+PERL
+	my $allow_report = "$tmp/allow-report.json";
+	my ($brc, $bout, $berr) = run_differential(
+		'--dialect', $allow_dialect,
+		'--golden', $allow_golden,
+		'--engine', 'jawnql',
+		'--jawnql-cmd', "$^X $allow_adapter",
+		'--report', $allow_report,
+	);
+	is($brc, 0, 'an allowance accepts a same-shape hash difference') or diag("$bout$berr");
+	like($bout, qr/1 accepted by allowance: unordered\(order_unspecified\)/, 'and names the accepted case');
+	my $ar = eval { JSON::PP->new->utf8->decode(slurp($allow_report)) };
+	is_deeply($ar->{'accepted'}, ['unordered(order_unspecified)'], 'the report lists the accepted case');
+	is($ar->{'passed'}, 2, 'the accepted case counts as passed');
+	is($ar->{'cases'}{'unordered'}, 'accepted order_unspecified', 'and its verdict names the allowance');
+
+	my $short_adapter = "$tmp/allow-short-adapter.pl";
+	write_text($short_adapter, <<'PERL');
+use strict;
+use warnings;
+use JSON::PP;
+local $/;
+my $req = JSON::PP->new->utf8->decode(<STDIN>);
+my $sql = $req->{'sql'} // '';
+if ($sql =~ /^\s*SELECT 1 AS x\s*$/i) {
+	print JSON::PP->new->utf8->encode({ 'columns' => ['x'], 'rows' => [[['integer', '1']]] }), "\n";
+} else {
+	print JSON::PP->new->utf8->encode({ 'columns' => ['y'], 'rows' => [] }), "\n";
+}
+PERL
+	my ($crc, $cout, $cerr) = run_differential(
+		'--dialect', $allow_dialect,
+		'--golden', $allow_golden,
+		'--engine', 'jawnql',
+		'--jawnql-cmd', "$^X $short_adapter",
+	);
+	is($crc, 1, 'an allowance never accepts a row-count difference');
+	like($cerr, qr/unordered: result hash differs/, 'the row-count difference is still reported');
+
+	my $bad_dialect = "$tmp/allow-bad.sql";
+	write_text($bad_dialect, "-- \@allow made_up\nSELECT 1 AS x;\n");
+	my ($drc, $dout, $derr) = run_differential('--dialect', $bad_dialect, '--golden', $allow_golden, '--check');
+	isnt($drc, 0, 'an unknown @allow name is refused');
+	like($derr, qr/unknown \@allow name\(s\) made_up/, 'and the refused name is reported');
+
+	my $stripped = eval { JSON::PP->new->utf8->decode(slurp($allow_golden)) };
+	delete $stripped->{'dialect'}{'cases'}{'unordered'}{'allowances'};
+	my $stripped_golden = "$tmp/allow-stripped.json";
+	write_text($stripped_golden, JSON::PP->new->utf8->canonical->pretty->encode($stripped));
+	my ($mrc, $mout, $merr) = run_differential(
+		'--dialect', $allow_dialect,
+		'--golden', $stripped_golden,
+		'--check',
+	);
+	is($mrc, 1, '--check fails when a recorded allowance was removed from the golden');
+	like($merr, qr/dialect\/unordered allowances drifted/, 'and names the drifted allowances');
 }
 
 # --- the jawnql adapter comparison ------------------------------------------

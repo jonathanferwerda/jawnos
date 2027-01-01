@@ -31,7 +31,14 @@
 # writes one JSON line on stdout: {"columns":[...],"rows":[[[type,value],...]]}
 # or {"error":"message"}. For each case the oracle compares the canonical
 # columns/rows with the SQLite golden (errors compare as error parity, not
-# message text) and exits 1 on any mismatch.
+# message text) and exits 1 on any mismatch. A case whose fixture statement
+# carries `-- @allow NAME` accepts a hash difference when the column names and
+# row count still agree with the golden (see %ALLOWANCES): SQL leaves that
+# ordering unspecified, so a jawnql result may legitimately differ.
+#
+# Fixture directives (only when a statement is not already open):
+#   -- @case NAME, -- @error NAME, -- @feature a,b, -- @allow a,b
+#   (@allow names: order_unspecified, order_ties, group_concat_order)
 #
 # Exit: 0 ok, 1 drift or mismatch, 2 bad arguments or a fixture/schema error.
 use strict;
@@ -113,6 +120,17 @@ sub slurp {
 
 # --- fixture parsing ---------------------------------------------------------
 
+# Allowances a case declares with "-- @allow NAME": SQL leaves the answer
+# unspecified here, so a jawnql result may differ from SQLite's hash and still
+# be a valid answer. compare_jawnql accepts such a difference when the column
+# names and the row count agree with the golden, the same acceptance
+# scripts/jawnql_scorecard.pl applies to order_unspecified/order_ties; a column
+# or row-count difference is still a mismatch.
+#   order_unspecified   no ORDER BY, or LIMIT without ORDER BY
+#   order_ties          rows tied on the ORDER BY keys
+#   group_concat_order  group_concat member order follows the scan/index plan (job 00001198)
+my %ALLOWANCES = map { $_ => 1 } qw(order_unspecified order_ties group_concat_order);
+
 # Directives only count when a statement is not already open. The fixture keeps
 # every statement on one line except multi-row INSERTs and CASE SELECTs, and a
 # trigger stays open until its END;.
@@ -120,6 +138,7 @@ sub parse_fixture {
 	my ($text) = @_;
 	my @items;
 	my @features;
+	my @allowances;
 	my ($mode, $name);
 	my $buf = '';
 	my $line_no = 0;
@@ -130,6 +149,13 @@ sub parse_fixture {
 			if ($line =~ /^\s*--\s*\@error\s+(\S+)\s*$/) { $mode = 'error'; $name = $1; next }
 			if ($line =~ /^\s*--\s*\@feature\s+(.+?)\s*$/) {
 				push @features, grep { length } split /[,\s]+/, $1;
+				next;
+			}
+			if ($line =~ /^\s*--\s*\@allow\s+(.+?)\s*$/) {
+				my @names = grep { length } split /[,\s]+/, $1;
+				my @bad = grep { !$ALLOWANCES{$_} } @names;
+				die "jawnql_differential: unknown \@allow name(s) " . join(', ', @bad) . " near line $line_no\n" if @bad;
+				push @allowances, @names;
 				next;
 			}
 			next if $line =~ /^\s*--/;   # comment or @note
@@ -146,18 +172,20 @@ sub parse_fixture {
 		$sql =~ s/;\s*\z//;
 		$sql =~ s/^\s+|\s+\z//g;
 		push @items, {
-			'kind'     => $mode // 'setup',
-			'name'     => $name,
-			'features' => [@features],
-			'sql'      => $sql,
-			'line'     => $line_no,
+			'kind'       => $mode // 'setup',
+			'name'       => $name,
+			'features'   => [@features],
+			'allowances' => [@allowances],
+			'sql'        => $sql,
+			'line'       => $line_no,
 		};
 		$buf = '';
 		@features = ();
+		@allowances = ();
 		($mode, $name) = (undef, undef);
 	}
 	die "jawnql_differential: unterminated statement in fixture near line $line_no\n" if $buf =~ /\S/;
-	die "jawnql_differential: \@feature or \@case without a following statement\n" if $mode || @features;
+	die "jawnql_differential: \@feature, \@allow or \@case without a following statement\n" if $mode || @features || @allowances;
 	return \@items;
 }
 
@@ -354,6 +382,7 @@ sub run_sqlite {
 				'rows'      => $res->{'rows'},
 				'sha256'    => result_sha($res),
 				'features'  => $it->{'features'},
+				(@{ $it->{'allowances'} } ? ('allowances' => $it->{'allowances'}) : ()),
 			};
 			print "  case $it->{'name'}: " . scalar(@{ $res->{'rows'} }) . " rows\n" if $verbose;
 		} else {
@@ -491,13 +520,27 @@ sub run_jawnql {
 	return $res;
 }
 
+sub accepted_allowance {
+	my ($want, $got) = @_;
+	my $allow = $want->{'allowances'};
+	return undef unless ref $allow eq 'ARRAY' && @$allow;
+	return undef unless scalar(@{ $got->{'rows'} || [] }) == (0 + ($want->{'row_count'} // -1));
+	my $cols = $got->{'columns'} || [];
+	my $want_cols = $want->{'columns'} || [];
+	return undef unless scalar(@$cols) == scalar(@$want_cols);
+	for my $i (0 .. $#$cols) {
+		return undef unless "$cols->[$i]" eq "$want_cols->[$i]";
+	}
+	return $allow->[0];
+}
+
 sub compare_jawnql {
 	my ($golden_path, $dialect_path, $cmd) = @_;
 	my $golden = eval { JSON::PP->new->utf8->decode(slurp($golden_path)) };
 	die "jawnql_differential: no readable golden $golden_path (run --write-golden first)\n"
 		unless ref $golden eq 'HASH' && ref $golden->{'dialect'}{'cases'} eq 'HASH';
 	my $items = parse_fixture(slurp($dialect_path));
-	my (%seen_case, %seen_error, %detail, @mismatches, @setup_failures);
+	my (%seen_case, %seen_error, %detail, @mismatches, @setup_failures, @accepted);
 	my ($total, $passed) = (0, 0);
 	my $gcase = $golden->{'dialect'}{'cases'};
 	my $gerr = $golden->{'dialect'}{'errors'} || {};
@@ -527,6 +570,14 @@ sub compare_jawnql {
 			}
 			my $got_sha = result_sha($res);
 			if ($got_sha ne $want->{'sha256'}) {
+				my $allow = accepted_allowance($want, $res);
+				if (defined $allow) {
+					$passed++;
+					$detail{$name} = "accepted $allow";
+					push @accepted, "$name($allow)";
+					print "  case $name: accepted $allow\n" if $verbose;
+					next;
+				}
 				push @mismatches, "$name: result hash differs (sqlite " . substr($want->{'sha256'}, 0, 12)
 					. ", jawnql " . substr($got_sha, 0, 12) . ')';
 				$detail{$name} = 'result differs';
@@ -577,6 +628,7 @@ sub compare_jawnql {
 		'failed'         => $failed,
 		'mismatches'     => \@mismatches,
 		'setup_failures' => \@setup_failures,
+		'accepted'       => \@accepted,
 		'cases'          => \%detail,
 	};
 	if (@setup_failures) {
@@ -588,7 +640,8 @@ sub compare_jawnql {
 		return (1, $report);
 	}
 	print "jawnql_differential: jawnql matches SQLite golden on " . scalar(keys %{ $golden->{'dialect'}{'cases'} })
-		. ' cases and ' . scalar(keys %{ $golden->{'dialect'}{'errors'} || {} }) . " error cases\n";
+		. ' cases and ' . scalar(keys %{ $golden->{'dialect'}{'errors'} || {} }) . " error cases"
+		. (@accepted ? ' (' . scalar(@accepted) . ' accepted by allowance: ' . join(', ', @accepted) . ')' : '') . "\n";
 	return (0, $report);
 }
 
@@ -696,6 +749,8 @@ if ($opt{'check'}) {
 				if (ref $want ne 'HASH') { push @drift, "dialect/$name missing"; next }
 				push @drift, "dialect/$name result drifted"
 					if ($want->{'sha256'} // '') ne $got->{'sha256'};
+				push @drift, "dialect/$name allowances drifted"
+					if join(',', @{ $want->{'allowances'} || [] }) ne join(',', @{ $got->{'allowances'} || [] });
 			}
 			for my $name (sort keys %{ $golden->{'dialect'}{'errors'} }) {
 				my $want = $have->{'dialect'}{'errors'}{$name};

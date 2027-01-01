@@ -1,30 +1,33 @@
 {
    "coverage" : {
       "aggregate" : [
-         "aggregate_group"
+         "aggregate_group",
+         "float_sum_cancel",
+         "float_sum_compensated",
+         "group_concat_rowid_order"
       ],
       "alter_add_column" : [
          "alter_add_column_query",
          "ddl_columns_after_alter",
-         "setup@62"
+         "setup@64"
       ],
       "alter_drop_column" : [
          "alter_drop_column_query",
-         "setup@70"
+         "setup@72"
       ],
       "alter_rename" : [
          "alter_rename_query",
-         "setup@66"
+         "setup@68"
       ],
       "analyze" : [
-         "setup@114"
+         "setup@116"
       ],
       "attach" : [
          "attach_query",
-         "setup@106"
+         "setup@108"
       ],
       "autoincrement" : [
-         "setup@26",
+         "setup@28",
          "types_affinity"
       ],
       "between" : [
@@ -34,7 +37,10 @@
          "distinct_case"
       ],
       "cast" : [
-         "cast_affinity"
+         "cast_affinity",
+         "non_utf8_text_roundtrip",
+         "order_by_cast_limit",
+         "text_affinity_literal_le"
       ],
       "coalesce_nullif" : [
          "coalesce_nullif"
@@ -55,48 +61,49 @@
       "ddl" : [
          "ddl_columns_after_alter",
          "pragma_table_info_query",
-         "setup@26",
-         "setup@42",
-         "setup@45",
-         "setup@48",
-         "setup@51",
-         "setup@56",
-         "setup@73",
+         "setup@28",
+         "setup@44",
+         "setup@47",
+         "setup@50",
+         "setup@53",
+         "setup@58",
+         "setup@75",
          "sqlite_master_query",
          "types_affinity"
       ],
       "default_value" : [
-         "setup@26",
+         "setup@28",
          "types_affinity"
       ],
       "delete" : [
          "delete_limit_state",
-         "setup@126"
+         "setup@128"
       ],
       "delete_limit" : [
          "delete_limit_state",
-         "setup@126"
+         "setup@128"
       ],
       "distinct" : [
          "distinct_case"
       ],
       "exists_clause" : [
+         "correlated_not_exists",
          "subquery_exists"
       ],
       "explain" : [
          "explain_query"
       ],
       "expression_index" : [
-         "setup@45"
+         "setup@47"
       ],
       "fts5_ddl" : [
          "fts_count_query",
          "fts_match_query",
-         "setup@78"
+         "setup@80"
       ],
       "fts_auxiliary" : [
          "fts_vocab_query",
-         "setup@81"
+         "setup@83"
       ],
       "fts_bm25" : [
          "fts_bm25_query"
@@ -108,26 +115,36 @@
       ],
       "fts_optimize" : [
          "fts_count_query",
-         "setup@83"
+         "setup@85"
       ],
       "group_by" : [
-         "aggregate_group"
+         "aggregate_group",
+         "group_concat_rowid_order"
       ],
       "group_concat" : [
-         "aggregate_group"
+         "aggregate_group",
+         "group_concat_rowid_order"
       ],
       "having" : [
          "aggregate_group"
       ],
       "in_list" : [
+         "correlated_in_subquery",
          "in_between"
       ],
       "insert" : [
-         "setup@33",
-         "setup@389"
+         "setup@35",
+         "setup@391",
+         "setup@448",
+         "setup@452",
+         "setup@456",
+         "setup@460",
+         "setup@464",
+         "setup@468",
+         "setup@472"
       ],
       "insert_select" : [
-         "setup@39"
+         "setup@41"
       ],
       "integrity_check" : [
          "integrity_check_ok"
@@ -176,6 +193,7 @@
          "like_escape"
       ],
       "limit" : [
+         "order_by_cast_limit",
          "select_order_limit"
       ],
       "math_function" : [
@@ -183,7 +201,7 @@
       ],
       "not_null" : [
          "not_null_violation",
-         "setup@26",
+         "setup@28",
          "types_affinity"
       ],
       "nulls_ordering" : [
@@ -193,15 +211,17 @@
          "select_order_limit"
       ],
       "order_by" : [
+         "group_concat_rowid_order",
          "nulls_ordering",
+         "order_by_cast_limit",
          "select_order_limit"
       ],
       "partial_index" : [
-         "setup@48"
+         "setup@50"
       ],
       "pragma" : [
          "pragma_query",
-         "setup@120"
+         "setup@122"
       ],
       "pragma_table_info" : [
          "alter_add_column_query",
@@ -210,24 +230,36 @@
       ],
       "primary_key" : [
          "rowid_query",
-         "setup@26",
+         "setup@28",
          "types_affinity"
       ],
       "reindex" : [
-         "setup@117"
+         "setup@119"
       ],
       "returning" : [
          "upsert_returning"
       ],
       "rowid" : [
+         "group_concat_rowid_order",
+         "mixed_wildcard_rowid",
          "rowid_query"
       ],
       "savepoint" : [
-         "setup@96",
+         "setup@98",
          "transaction_state"
       ],
       "select" : [
+         "correlated_in_subquery",
+         "correlated_not_exists",
+         "float_sum_cancel",
+         "float_sum_compensated",
+         "group_concat_rowid_order",
+         "mixed_wildcard_rowid",
+         "non_utf8_text_roundtrip",
+         "order_by_cast_limit",
          "select_order_limit",
+         "text_affinity_literal_eq",
+         "text_affinity_literal_le",
          "types_affinity"
       ],
       "sqlite_master" : [
@@ -236,21 +268,24 @@
       ],
       "string_function" : [
          "fts_snippet_query",
-         "math_string"
+         "math_string",
+         "non_utf8_text_roundtrip"
       ],
       "subquery" : [
+         "correlated_in_subquery",
+         "correlated_not_exists",
          "subquery_exists"
       ],
       "substr" : [
          "math_string"
       ],
       "transaction" : [
-         "setup@96",
+         "setup@98",
          "transaction_state"
       ],
       "trigger" : [
-         "setup@389",
-         "setup@56",
+         "setup@391",
+         "setup@58",
          "trigger_query"
       ],
       "union" : [
@@ -258,15 +293,15 @@
          "join_union"
       ],
       "unique_constraint" : [
-         "setup@26",
+         "setup@28",
          "types_affinity",
          "unique_violation"
       ],
       "update" : [
-         "setup@36"
+         "setup@38"
       ],
       "update_from" : [
-         "setup@130",
+         "setup@132",
          "update_from_state"
       ],
       "upsert" : [
@@ -274,24 +309,24 @@
          "upsert_state"
       ],
       "vacuum" : [
-         "setup@111"
+         "setup@113"
       ],
       "values_standalone" : [
          "values_list"
       ],
       "view" : [
          "join_union",
-         "setup@51",
+         "setup@53",
          "view_query"
       ],
       "virtual_table" : [
          "fts_match_query",
          "fts_vocab_query",
-         "setup@78",
-         "setup@81"
+         "setup@80",
+         "setup@83"
       ],
       "without_rowid" : [
-         "setup@73",
+         "setup@75",
          "without_rowid_query"
       ]
    },
@@ -657,6 +692,76 @@
             ],
             "sha256" : "c4a8d0d116d1ff768844852ff48e7daad40deaf31f97ffa201cc744ab8e26854"
          },
+         "correlated_in_subquery" : {
+            "columns" : [
+               "id",
+               "k"
+            ],
+            "features" : [
+               "select",
+               "subquery",
+               "in_list"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "text",
+                     "a"
+                  ]
+               ]
+            ],
+            "sha256" : "5a30d5f8512745022fc7d662ffb4d73597dd0361124f8bd45600730d9b1b3d96"
+         },
+         "correlated_not_exists" : {
+            "columns" : [
+               "id",
+               "k"
+            ],
+            "features" : [
+               "select",
+               "subquery",
+               "exists_clause"
+            ],
+            "row_count" : 3,
+            "rows" : [
+               [
+                  [
+                     "integer",
+                     "2"
+                  ],
+                  [
+                     "text",
+                     "b"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "3"
+                  ],
+                  [
+                     "text",
+                     "c"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "4"
+                  ],
+                  [
+                     "text",
+                     "d"
+                  ]
+               ]
+            ],
+            "sha256" : "bb8cb5f9e20f8eb4606cdb59e72519325c2f5d48c0a9215dc423e7575b7a5503"
+         },
          "cte_query" : {
             "columns" : [
                "grp",
@@ -903,6 +1008,59 @@
             ],
             "sha256" : "6113365fc2d74c2d04103c4ed6c579b6265d99484d07ca5909286a4ea40a9a6f"
          },
+         "float_sum_cancel" : {
+            "columns" : [
+               "s",
+               "t"
+            ],
+            "features" : [
+               "select",
+               "aggregate"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "real",
+                     "1"
+                  ],
+                  [
+                     "real",
+                     "1"
+                  ]
+               ]
+            ],
+            "sha256" : "44ae8f5da102c7c3fb8fe318138e524596da60b8128cf89cb28f42ece7a536e7"
+         },
+         "float_sum_compensated" : {
+            "columns" : [
+               "s",
+               "t",
+               "a"
+            ],
+            "features" : [
+               "select",
+               "aggregate"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "real",
+                     "0.59999999999999998"
+                  ],
+                  [
+                     "real",
+                     "0.59999999999999998"
+                  ],
+                  [
+                     "real",
+                     "0.19999999999999998"
+                  ]
+               ]
+            ],
+            "sha256" : "b9c2621bc9293c593d91c68bd9a12341d2ef4a1c276be1363f55e5c0575e52bb"
+         },
          "fts_bm25_query" : {
             "columns" : [
                "body",
@@ -1107,6 +1265,57 @@
                ]
             ],
             "sha256" : "2c92c833d0d22ef7d48d77de949cee6718205ed65114b009b243a6ded00d7d35"
+         },
+         "group_concat_rowid_order" : {
+            "allowances" : [
+               "group_concat_order"
+            ],
+            "columns" : [
+               "grp",
+               "ids"
+            ],
+            "features" : [
+               "select",
+               "aggregate",
+               "group_by",
+               "group_concat",
+               "order_by",
+               "rowid"
+            ],
+            "row_count" : 3,
+            "rows" : [
+               [
+                  [
+                     "text",
+                     "a"
+                  ],
+                  [
+                     "text",
+                     "1,2"
+                  ]
+               ],
+               [
+                  [
+                     "text",
+                     "b"
+                  ],
+                  [
+                     "text",
+                     "4,3"
+                  ]
+               ],
+               [
+                  [
+                     "text",
+                     "c"
+                  ],
+                  [
+                     "text",
+                     "5,6"
+                  ]
+               ]
+            ],
+            "sha256" : "f39b96004619164c13b10907fc4b69887cae4a45a1d153b3de6d00cc086fb1d9"
          },
          "in_between" : {
             "columns" : [
@@ -1896,6 +2105,305 @@
             ],
             "sha256" : "a6ea858bcaa4d3f09cbf49726c003566ace188d7c8634c3b8ab10ad2eed85dce"
          },
+         "mixed_wildcard_rowid" : {
+            "allowances" : [
+               "order_unspecified"
+            ],
+            "columns" : [
+               "_rowid",
+               "id",
+               "name",
+               "grp",
+               "score",
+               "note",
+               "tag"
+            ],
+            "features" : [
+               "select",
+               "rowid"
+            ],
+            "row_count" : 6,
+            "rows" : [
+               [
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "text",
+                     "alpha"
+                  ],
+                  [
+                     "text",
+                     "a"
+                  ],
+                  [
+                     "integer",
+                     "16"
+                  ],
+                  [
+                     "text",
+                     "n1"
+                  ],
+                  [
+                     "text",
+                     "x"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "2"
+                  ],
+                  [
+                     "integer",
+                     "2"
+                  ],
+                  [
+                     "text",
+                     "Beta"
+                  ],
+                  [
+                     "text",
+                     "a"
+                  ],
+                  [
+                     "integer",
+                     "20"
+                  ],
+                  [
+                     "text",
+                     "n2"
+                  ],
+                  [
+                     "text",
+                     "y"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "3"
+                  ],
+                  [
+                     "integer",
+                     "3"
+                  ],
+                  [
+                     "text",
+                     "gamma"
+                  ],
+                  [
+                     "text",
+                     "b"
+                  ],
+                  [
+                     "integer",
+                     "30"
+                  ],
+                  [
+                     "text",
+                     "n3"
+                  ],
+                  [
+                     "text",
+                     "x"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "4"
+                  ],
+                  [
+                     "integer",
+                     "4"
+                  ],
+                  [
+                     "text",
+                     "delta"
+                  ],
+                  [
+                     "text",
+                     "b"
+                  ],
+                  [
+                     "null",
+                     null
+                  ],
+                  [
+                     "text",
+                     "n4"
+                  ],
+                  [
+                     "null",
+                     null
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "5"
+                  ],
+                  [
+                     "integer",
+                     "5"
+                  ],
+                  [
+                     "text",
+                     "extra"
+                  ],
+                  [
+                     "text",
+                     "c"
+                  ],
+                  [
+                     "integer",
+                     "40"
+                  ],
+                  [
+                     "text",
+                     "n5"
+                  ],
+                  [
+                     "null",
+                     null
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "6"
+                  ],
+                  [
+                     "integer",
+                     "6"
+                  ],
+                  [
+                     "text",
+                     "triggered"
+                  ],
+                  [
+                     "text",
+                     "c"
+                  ],
+                  [
+                     "integer",
+                     "50"
+                  ],
+                  [
+                     "text",
+                     "n6"
+                  ],
+                  [
+                     "null",
+                     null
+                  ]
+               ]
+            ],
+            "sha256" : "a20df552076ce88435300450793a055a9cd5f8b9de45ead7d66cc1cc589cfff1"
+         },
+         "non_utf8_text_roundtrip" : {
+            "columns" : [
+               "id",
+               "bt",
+               "bh",
+               "bl",
+               "at",
+               "ah"
+            ],
+            "features" : [
+               "select",
+               "cast",
+               "string_function"
+            ],
+            "row_count" : 3,
+            "rows" : [
+               [
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "41FF42"
+                  ],
+                  [
+                     "integer",
+                     "3"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "41FF42"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "2"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "80"
+                  ],
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "80"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "3"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "706C61696E"
+                  ],
+                  [
+                     "integer",
+                     "5"
+                  ],
+                  [
+                     "text",
+                     "text"
+                  ],
+                  [
+                     "text",
+                     "706C61696E"
+                  ]
+               ]
+            ],
+            "sha256" : "8ec242c1969f83e10290c35f176dd41ba12064870f224b12811e33e444b9d33f"
+         },
          "nulls_ordering" : {
             "columns" : [
                "name",
@@ -1959,6 +2467,27 @@
                ]
             ],
             "sha256" : "7a999abd62b6f4533aed51df018effb5581c32f0127a3219ac2f1f11089e79af"
+         },
+         "order_by_cast_limit" : {
+            "columns" : [
+               "name"
+            ],
+            "features" : [
+               "select",
+               "order_by",
+               "cast",
+               "limit"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "text",
+                     "two"
+                  ]
+               ]
+            ],
+            "sha256" : "76c1fadae89c42731f2bc8511fe93bd222942334bbd3d7eecff410f7336b9550"
          },
          "pragma_query" : {
             "columns" : [
@@ -2275,6 +2804,73 @@
                ]
             ],
             "sha256" : "f91fbf31a899a76d5e77dc8924ad0bb82b29bc7393e2f0078889e170f7a2f3ec"
+         },
+         "text_affinity_literal_eq" : {
+            "columns" : [
+               "id",
+               "text_col"
+            ],
+            "features" : [
+               "select"
+            ],
+            "row_count" : 1,
+            "rows" : [
+               [
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "text",
+                     "0"
+                  ]
+               ]
+            ],
+            "sha256" : "a242951c0ed0ccc15cfcc78ebf6fff498d3d449baab42e4f38b891c11e679c17"
+         },
+         "text_affinity_literal_le" : {
+            "columns" : [
+               "id",
+               "text_col"
+            ],
+            "features" : [
+               "select",
+               "cast"
+            ],
+            "row_count" : 3,
+            "rows" : [
+               [
+                  [
+                     "integer",
+                     "1"
+                  ],
+                  [
+                     "text",
+                     "0"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "2"
+                  ],
+                  [
+                     "text",
+                     "-1"
+                  ]
+               ],
+               [
+                  [
+                     "integer",
+                     "5"
+                  ],
+                  [
+                     "text",
+                     ""
+                  ]
+               ]
+            ],
+            "sha256" : "151c73d26f740689f63daf4d0f8ae21d314b3cb25c40a7b9b2506db45ff48801"
          },
          "transaction_state" : {
             "columns" : [
@@ -2619,7 +3215,7 @@
       }
    },
    "dialect_file" : "t/fixtures/jawnql-dialect.sql",
-   "dialect_sha256" : "a30e8514638c97711611405df65cebf88b5a690e0f17561a82b002de528fa155",
+   "dialect_sha256" : "aaea4e50c36b3a8a2a5878e0b31c54da61636b1f29921e81a01c146195956639",
    "generator" : "scripts/jawnql_differential.pl",
    "schema" : 1,
    "schema_file" : "database/schema.sql",

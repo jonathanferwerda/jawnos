@@ -10,6 +10,8 @@
 --   -- @error NAME     the next statement must fail
 --   -- @feature a,b    dialect features the next statement exercises
 --   -- @note TEXT      free commentary
+--   -- @allow a,b      accepted result difference the next case records
+--                      (order_unspecified, order_ties, group_concat_order)
 --
 -- Statements without a @case/@error marker are setup. All text is ASCII and
 -- deterministic; the oracle pins TZ=UTC before running.
@@ -431,3 +433,86 @@ SELECT json_extract('{"a":1}', 'bad');
 -- @error unique_violation
 -- @feature unique_constraint
 INSERT INTO probe (name, grp, score, note) VALUES ('dup', 'e', 1, 'n1');
+
+-- ---- round-2/round-3 sampled shapes (job 00001270) -------------------------
+--
+-- Shapes fixed in the round-2/round-3 sampled benchmark re-run: a mixed
+-- wildcard result column, ORDER BY an expression with LIMIT, TEXT-affinity
+-- literal coercion, compensated float SUM, group_concat member order (with its
+-- accepted allowance), non-UTF-8 TEXT bytes round-trip, and correlated
+-- NOT EXISTS / IN subqueries over a second table. Every case runs after the
+-- setup above, so probe holds all six rows.
+
+CREATE TABLE probe_rank (id INTEGER PRIMARY KEY, name TEXT, a VARCHAR(32));
+-- @feature insert
+INSERT INTO probe_rank (id, name, a) VALUES (1, 'one', '2'), (2, 'two', '10'), (3, 'three', '9'), (4, 'four', 'x'), (5, 'five', '');
+
+CREATE TABLE probe_affinity (id INTEGER PRIMARY KEY, text_col VARCHAR(64));
+-- @feature insert
+INSERT INTO probe_affinity (id, text_col) VALUES (1, '0'), (2, '-1'), (3, '1'), (4, 'abc'), (5, ''), (6, '10');
+
+CREATE TABLE probe_floats (id INTEGER PRIMARY KEY, x REAL);
+-- @feature insert
+INSERT INTO probe_floats (id, x) VALUES (1, 0.1), (2, 0.2), (3, 0.3);
+
+CREATE TABLE probe_floats_cancel (id INTEGER PRIMARY KEY, x REAL);
+-- @feature insert
+INSERT INTO probe_floats_cancel (id, x) VALUES (1, 1e100), (2, 1.0), (3, -1e100);
+
+CREATE TABLE probe_bytes (id INTEGER PRIMARY KEY, b TEXT, agent TEXT);
+-- @feature insert
+INSERT INTO probe_bytes (id, b, agent) VALUES (1, CAST(X'41FF42' AS TEXT), CAST(X'41FF42' AS TEXT)), (2, CAST(X'80' AS TEXT), CAST(X'80' AS TEXT)), (3, 'plain', 'plain');
+
+CREATE TABLE probe_outer (id INTEGER PRIMARY KEY, k TEXT, v INTEGER);
+-- @feature insert
+INSERT INTO probe_outer (id, k, v) VALUES (1, 'a', 10), (2, 'b', 20), (3, 'c', 30), (4, 'd', 40);
+
+CREATE TABLE probe_inner (id INTEGER PRIMARY KEY, k TEXT, n INTEGER);
+-- @feature insert
+INSERT INTO probe_inner (id, k, n) VALUES (1, 'a', 1), (2, 'a', 25), (3, 'b', 5), (4, 'c', NULL);
+
+-- @case mixed_wildcard_rowid
+-- @allow order_unspecified
+-- @feature select,rowid
+SELECT rowid AS _rowid, * FROM probe;
+
+-- @case order_by_cast_limit
+-- @feature select,order_by,cast,limit
+SELECT name FROM probe_rank ORDER BY CAST(a AS INTEGER) DESC LIMIT 1;
+
+-- @case text_affinity_literal_le
+-- @feature select,cast
+SELECT id, text_col FROM probe_affinity WHERE text_col <= 0 ORDER BY id;
+
+-- @case text_affinity_literal_eq
+-- @feature select
+SELECT id, text_col FROM probe_affinity WHERE text_col = 0 ORDER BY id;
+
+-- @case float_sum_compensated
+-- @feature select,aggregate
+SELECT sum(x) AS s, total(x) AS t, avg(x) AS a FROM probe_floats;
+
+-- @case float_sum_cancel
+-- @feature select,aggregate
+SELECT sum(x) AS s, total(x) AS t FROM probe_floats_cancel;
+
+-- @case group_concat_rowid_order
+-- @allow group_concat_order
+-- @feature select,aggregate,group_by,group_concat,order_by,rowid
+-- SQLite reads the covering index probe_grp_score, so the member order inside a
+-- group follows the index (rowid 4 before 3 in group b); jawnql's rowid scan is
+-- an equally valid order, hence the group_concat_order allowance (00001198).
+SELECT grp, group_concat(rowid) AS ids FROM probe GROUP BY grp ORDER BY grp;
+
+-- @case non_utf8_text_roundtrip
+-- @feature select,cast,string_function
+-- Invalid UTF-8 TEXT bytes must stay TEXT and round-trip unchanged (00001256).
+SELECT id, typeof(b) AS bt, hex(b) AS bh, length(b) AS bl, typeof(agent) AS at, hex(agent) AS ah FROM probe_bytes ORDER BY id;
+
+-- @case correlated_not_exists
+-- @feature select,subquery,exists_clause
+SELECT o.id AS id, o.k AS k FROM probe_outer o WHERE NOT EXISTS (SELECT 1 FROM probe_inner i WHERE i.k = o.k AND i.n > o.v) ORDER BY o.id;
+
+-- @case correlated_in_subquery
+-- @feature select,subquery,in_list
+SELECT o.id AS id, o.k AS k FROM probe_outer o WHERE o.k IN (SELECT i.k FROM probe_inner i WHERE i.n > o.v) ORDER BY o.id;
