@@ -20,6 +20,14 @@ use utf8;
 use Cwd qw(abs_path);
 use File::Basename qw(dirname);
 use File::Slurp qw(read_file);
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD, so
+# it is false in a fresh worker until the module happens to load. Ask the
+# Loader's map instead (subs::provides) when the Loader is loaded.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return (defined &subs::provides && subs::provides($name)) ? 1 : 0;
+};
 use Digest::SHA qw(sha256_hex);
 use File::Spec ();
 
@@ -83,7 +91,7 @@ sub _guide_facts_program_path {
 		push @candidates, File::Spec->catfile(dirname($self), '..', '..', '..', 'perl', 'gb', 'guide_facts.jawncode');
 	}
 	push @candidates, $subs::install_dir if defined $subs::install_dir && length $subs::install_dir;
-	push @candidates, eval { &subs::install_dir() } if defined &subs::install_dir;
+	push @candidates, eval { &subs::install_dir() } if $_subs_provides->('install_dir');
 	push @candidates, '.';
 	for my $root (@candidates) {
 		next unless defined $root && length $root;
@@ -311,7 +319,7 @@ sub guide_facts_derive {
 	$opts = {} unless ref $opts eq 'HASH';
 	_guide_facts_load();
 	return { ok => 0, error => 'datalog_missing' }
-		unless defined &subs::datalog_eval && defined &subs::datalog_read;
+		unless $_subs_provides->('datalog_eval') && $_subs_provides->('datalog_read');
 	my $program = guide_facts_program($opts);
 	return { ok => 0, error => 'no_program' } unless defined $program && length $program;
 	my $built;
@@ -356,7 +364,7 @@ sub guide_facts_explain {
 	my ($goal, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	_guide_facts_load();
-	return { ok => 0, error => 'datalog_missing' } unless defined &subs::datalog_explain;
+	return { ok => 0, error => 'datalog_missing' } unless $_subs_provides->('datalog_explain');
 	my $derive = guide_facts_derive($opts);
 	return $derive unless $derive->{'ok'};
 	return { ok => 0, error => 'bad_goal' } unless ref $goal eq 'ARRAY' && @$goal;

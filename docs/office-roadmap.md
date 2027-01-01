@@ -1115,3 +1115,5 @@ Exit: a workbook with one bar chart imports, shows the chart on the sheet, and e
 - **Help and tests:** the Presentation help topic names the reorder controls and presenter notes; `t/office-slides.t` covers the reorder helper and the notes view state.
 
 Exit: a slide can be dragged to a new index and saved, Present mode shows speaker notes for the current slide, and the deck still exports to PPTX in the new order.
+
+**Lazy domain guards (2027-01-01, job 00001233 wave 2).** `lib/JawnOS/Domain/Note.pm` now writes `defined subs::decrypter_strict($K, $v)` (a call, not a `defined &subs::name` code-ref test) at the re-seal checks.

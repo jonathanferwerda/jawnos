@@ -551,3 +551,5 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
 ## Large-file splits (2026-12-26)
 
 Source-grep tests for the split `Coding.pm`/`VoiceFunnel.pm` modules read the index plus numbered sibling modules through `module_source()`.
+
+**Lazy domain guards (2027-01-01, job 00001233 wave 2).** `lib/JawnOS/Domain/Feel.pm` now asks `subs::provides($name)` instead of `defined &subs::name` for the health vocabulary and format helpers: a Domain Loader name is lazy, so `defined &` never triggers AUTOLOAD and the physical symptom read was dead in a fresh worker until another path loaded HealthVocabulary.

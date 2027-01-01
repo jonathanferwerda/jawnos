@@ -1155,3 +1155,5 @@ only on the surfaces it declares.
   only after the primary fails.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.
+
+**Lazy domain guards (2027-01-01, job 00001233 wave 2).** `lib/JawnOS/Domain/GuideFacts.pm` now asks `subs::provides($name)` instead of `defined &subs::name` for `install_dir`, `datalog_eval`, `datalog_read` and `datalog_explain`: a Domain Loader name is lazy, so `defined &` never triggers AUTOLOAD and the fact derive returned `datalog_missing` in a fresh worker.

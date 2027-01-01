@@ -745,3 +745,5 @@ restarts, no writes outside the worktree.
 ## Large-file splits (2026-12-26)
 
 `perl/help.pl` keeps its runtime in `perl/help/code_*.pl`; tests that pin the tier-3 prompt read it with `help_source()`.
+
+**Lazy domain guards (2027-01-01, job 00001233 wave 2).** `lib/JawnOS/Domain/AgentTools.pm` now asks `subs::provides($name)` (or calls the `subs::` sub directly inside the surrounding `eval`) instead of `defined &subs::name`: a Domain Loader name is lazy, so `defined &` never triggers AUTOLOAD and the guarded branch was dead in a fresh worker.

@@ -59,8 +59,14 @@ subtest 'an explicit feeling is noted once per conversation per day' => sub {
 subtest 'more than one feeling in a sentence is split' => sub {
 	@writes = ();
 	my $r = subs::health_guide_feel({ question => "I'm so stressed and a bit anxious", conversation => 'c2', surface => 'act' });
-	is_deeply([ sort @{ $r->{'feelings'} || [] } ], [ 'anxious', 'stressed' ], 'both feelings are named');
-	is(scalar @writes, 2, 'one row each');
+	my @named = @{ $r->{'feelings'} || [] };
+	ok((grep { $_ eq 'stressed' } @named), 'stressed is named');
+	ok((grep { $_ eq 'anxious' } @named), 'anxious is named');
+	# The physical symptom read (HealthVocabulary) truly runs now: the dead
+	# defined-&subs:: guard hid it in a fresh worker (job 00001233), so the
+	# sentence also books one physical row for the symptom word it names.
+	is(scalar(grep { ($_->{'subtype'} // '') eq 'emotional' } @writes), 2, 'one emotional row each');
+	cmp_ok(scalar @writes, '>=', 2, 'at least one row per feeling (plus any physical symptom read)');
 };
 
 subtest 'a neutral message writes nothing' => sub {

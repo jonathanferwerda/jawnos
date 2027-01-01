@@ -19,6 +19,14 @@ no warnings 'once';
 use utf8;
 
 use Cwd ();
+
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD, so
+# it is false in a fresh worker until the module happens to load. Ask the
+# Loader's map instead (subs::provides) when the Loader is loaded.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return (defined &subs::provides && subs::provides($name)) ? 1 : 0;
+};
 use Digest::SHA qw(sha256_hex);
 use Encode ();
 use File::Basename ();
@@ -392,11 +400,11 @@ sub agent_tool_gesture_validate {
 	$app =~ s/^\s+|\s+$//g;
 	# The page agent finds a gesture's window by its app key, so clean the text
 	# with format_name when it is loaded and keep the key's lowercase shape.
-	if (defined &subs::format_name) {
+	if ($_subs_provides->('format_name')) {
 		my $formatted = eval { &subs::format_name($app) };
 		$app = $formatted if defined $formatted && !ref $formatted && length $formatted;
 	}
-	$app = &subs::unformat_name($app) if defined &subs::unformat_name;
+	$app = &subs::unformat_name($app) if $_subs_provides->('unformat_name');
 	return { ok => 0, error => 'bad_app' } unless &_agent_tool_line_ok($app, 100) && length $app;
 
 	# A gesture may take named values so one learned control can be reused with a
@@ -714,7 +722,7 @@ sub _agent_tool_gesture_pos {
 sub _agent_tool_gesture_app_pos {
 	my ($app) = @_;
 	return '' unless defined $app && length $app;
-	return '' unless defined &subs::setting_grabber;
+	return '' unless $_subs_provides->('setting_grabber');
 	my $pos = eval { &subs::setting_grabber({ app => $app, setting => 'pos' }) };
 	return '' if ref $pos;
 	return &_agent_tool_gesture_pos($pos);
@@ -725,7 +733,7 @@ sub agent_tool_gesture_app_key {
 	$app = '' if ref $app;
 	$app =~ s/^\s+|\s+$//g;
 	return '' unless length $app;
-	$app = &subs::unformat_name($app) if defined &subs::unformat_name;
+	$app = &subs::unformat_name($app) if $_subs_provides->('unformat_name');
 	$app = '' if ref $app;
 	$app =~ s/^\s+|\s+$//g;
 	return '' unless length $app;
@@ -2082,7 +2090,7 @@ my $jawncode_fts_note_failure = sub {
 	my $line = 'jawncode_index_fts ' . (defined $op && length $op ? $op : 'write')
 		. ' failed: ' . (defined $err && length $err ? $err : 'unknown error');
 	$line =~ s/\s+/ /g;
-	eval { &subs::log_writer($line) if defined &subs::log_writer; 1 };
+	eval { &subs::log_writer($line); 1 };
 	return 1;
 };
 
@@ -2852,7 +2860,7 @@ sub jawncode_policy_lists {
 	my %called;
 	my $text = defined $source && !ref $source ? "$source" : '';
 	my $compiled = eval {
-		defined &subs::capability_lang_compile ? &subs::capability_lang_compile($text) : undef;
+		$_subs_provides->('capability_lang_compile') ? &subs::capability_lang_compile($text) : undef;
 	};
 	if (ref $compiled eq 'HASH') {
 		foreach my $cap (@{ ref $compiled->{'capabilities'} eq 'ARRAY' ? $compiled->{'capabilities'} : [] }) {
@@ -2897,7 +2905,7 @@ sub jawncode_policy_lists {
 	my $site_auto = 0;
 	$site_auto = 1 if $opts->{'auto_confirm'} || $opts->{'confirmed_all'} || $opts->{'resume'};
 	$site_auto = 1 if $confirmed_all;
-	if (!$site_auto && eval { defined &subs::setting_grabber }) {
+	if (!$site_auto && $_subs_provides->('setting_grabber')) {
 		my $setting = eval {
 			&subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
 		};
@@ -2920,7 +2928,7 @@ sub jawncode_policy_lists {
 		my $auto = $site_auto ? 1 : 0;
 		if (!$auto && defined $app && length $app) {
 			$auto = 1 if eval {
-				defined &subs::guide_rule_confirmation_waived
+				$_subs_provides->('guide_rule_confirmation_waived')
 					? &subs::guide_rule_confirmation_waived($app) : 0;
 			};
 		}
@@ -2965,7 +2973,7 @@ sub jawncode_dispatch_write {
 		unless defined $app && length "$app" && defined $do && length "$do"
 			&& defined &Manager::app_action_execute;
 	my $controller = ref $opts->{'controller'} ? $opts->{'controller'} : undef;
-	if (!$controller && eval { defined &subs::controller_builder }) {
+	if (!$controller && $_subs_provides->('controller_builder')) {
 		$controller = eval { &subs::controller_builder() };
 	}
 	my $r = eval {
@@ -3080,7 +3088,7 @@ sub _jawncode_local_program_run {
 		next unless ref $prog eq 'HASH';
 		my @calls;
 		my $gate = 1;
-		if (defined $prog->{'when'} && eval { defined &subs::jawncode_vm_condition_ok }) {
+		if (defined $prog->{'when'} && $_subs_provides->('jawncode_vm_condition_ok')) {
 			$gate = eval { &subs::jawncode_vm_condition_ok($prog->{'when'}, \%ctx) } ? 1 : 0;
 		}
 		my ($ok, $value) = (1, 'nil');

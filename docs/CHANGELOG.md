@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8579 - fix(domain): make lazy Loader guards live (job 00001233 wave 2)
 - v0.1.8578 - docs(jawnql): native SQL corpus coverage check verdict, 6261 statements run, gaps filed (job 00001277)
 - v0.1.8577 - jawnql perf: hash-bucket streaming group index and compact distinct counter
 - v0.1.8576 - ferwerda charm zoom reflow rule: gate rule, IDE thread pills fix, docs and sweep

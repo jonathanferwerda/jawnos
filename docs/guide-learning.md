@@ -494,3 +494,5 @@ future GPU and a larger ledger.
    closed too: "how much time was that?" repeats the previous span,
    "since dinner ended" anchors to the appointment's stop, and relative seeks
    ("fast forward 2 minutes") use the player's own clock.
+
+**Lazy domain guards (2027-01-01, job 00001233 wave 2).** `lib/JawnOS/Domain/Guide.pm` now asks `subs::provides($name)` instead of `eval { defined &subs::name }` for the jawncode index lookups: a Domain Loader name is lazy, so `defined &` never triggers AUTOLOAD and the lookup was skipped in a fresh worker.

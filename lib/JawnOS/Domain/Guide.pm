@@ -17,6 +17,14 @@ use File::Path ();
 use JawnOS::Platform::Paths ();
 use Mojo::JSON qw(decode_json encode_json);
 
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD, so
+# it is false in a fresh worker until the module happens to load. Ask the
+# Loader's map instead (subs::provides) when the Loader is loaded.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return (defined &subs::provides && subs::provides($name)) ? 1 : 0;
+};
+
 # File-scope state owned by subroutines.pl, in this same package.
 our $config;
 our $device;
@@ -2432,7 +2440,7 @@ my %GUIDE_TERMINAL_READ = map { $_ => 1 } qw(
 sub guide_capability_lookup {
 	my ($query, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
-	return undef unless eval { defined &subs::jawncode_index_lookup_best };
+	return undef unless $_subs_provides->('jawncode_index_lookup_best');
 	my $hit = eval { &subs::jawncode_index_lookup_best($query, $opts) };
 	return ref $hit eq 'HASH' ? $hit : undef;
 }
@@ -2448,7 +2456,7 @@ sub guide_capability_lookup {
 sub guide_capability_read {
 	my ($query, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
-	return undef unless eval { defined &subs::jawncode_index_read };
+	return undef unless $_subs_provides->('jawncode_index_read');
 	my $out = eval { &subs::jawncode_index_read($query, $opts) };
 	return ref $out eq 'HASH' ? $out : undef;
 }
@@ -2463,7 +2471,7 @@ sub guide_capability_read {
 sub guide_capability_program {
 	my ($source, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
-	return undef unless eval { defined &subs::jawncode_index_program };
+	return undef unless $_subs_provides->('jawncode_index_program');
 	my $out = eval { &subs::jawncode_index_program($source, $opts) };
 	return ref $out eq 'HASH' ? $out : undef;
 }

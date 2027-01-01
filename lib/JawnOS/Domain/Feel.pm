@@ -11,11 +11,19 @@ use File::Path qw(make_path);
 use File::Spec ();
 use Mojo::JSON qw(decode_json encode_json);
 
+# A Domain Loader name is lazy: `defined &subs::x` never triggers AUTOLOAD, so
+# it is false in a fresh worker until the module happens to load. Ask the
+# Loader's map instead (subs::provides) when the Loader is loaded.
+my $_subs_provides = sub {
+	my ($name) = @_;
+	return (defined &subs::provides && subs::provides($name)) ? 1 : 0;
+};
+
 # The observation vocabulary lives in Domain::HealthVocabulary. Feel is loaded
 # first on the voice path, so pull the shelf in lazily and never assume it:
 # an unloaded vocabulary simply means the qualifiers are dropped, not guessed.
 sub _feel_vocab_loaded {
-	return 1 if defined &subs::health_symptom_meta;
+	return 1 if $_subs_provides->('health_symptom_meta');
 	my $ok = eval { require JawnOS::Domain::HealthVocabulary; 1 };
 	return $ok ? 1 : 0;
 }
@@ -50,7 +58,7 @@ sub _feel_observation {
 	my %m;
 	my $loaded = _feel_vocab_loaded();
 	my $symptom = _feel_slug_field($p->{'symptom'}, 40);
-	if (length $symptom && $loaded && defined &subs::health_symptom_meta) {
+	if (length $symptom && $loaded && $_subs_provides->('health_symptom_meta')) {
 		my $meta = eval { &subs::health_symptom_meta($symptom) };
 		$m{'symptom'} = $symptom if ref $meta eq 'HASH';
 	}
@@ -327,19 +335,19 @@ sub health_feel_write {
 	# The broad kind still drives the glow; when the shelf named a symptom but
 	# the caller did not name a kind, the symptom's own family supplies it.
 	my $kind = lc(_feel_text($p->{'kind'} // '', 40));
-	if (!$kind_names{$kind} && $obs->{'symptom'} && defined &subs::health_symptom_meta) {
+	if (!$kind_names{$kind} && $obs->{'symptom'} && $_subs_provides->('health_symptom_meta')) {
 		my $meta = eval { &subs::health_symptom_meta($obs->{'symptom'}) };
 		$kind = $meta->{'kind'} if ref $meta eq 'HASH' && $kind_names{ $meta->{'kind'} // '' };
 	}
 	my $zone = $p->{'zone'} // '';
 	$zone = $zone_alias{$zone} if exists $zone_alias{$zone};
-	if (!length $zone && $obs->{'symptom'} && defined &subs::health_symptom_default_zone) {
+	if (!length $zone && $obs->{'symptom'} && $_subs_provides->('health_symptom_default_zone')) {
 		$zone = eval { &subs::health_symptom_default_zone($obs->{'symptom'}) } || '';
 	}
-	if (!length($obs->{'part'} // '') && $obs->{'symptom'} && defined &subs::health_symptom_default_part) {
+	if (!length($obs->{'part'} // '') && $obs->{'symptom'} && $_subs_provides->('health_symptom_default_part')) {
 		$obs->{'part'} = eval { &subs::health_symptom_default_part($obs->{'symptom'}) } || '';
 	}
-	if (!length $zone && length($obs->{'part'} // '') && defined &subs::health_part_default_zone) {
+	if (!length $zone && length($obs->{'part'} // '') && $_subs_provides->('health_part_default_zone')) {
 		$zone = eval { &subs::health_part_default_zone($obs->{'part'}) } || '';
 	}
 	my $subject = health_person_app(&subs::unformat_name($p->{'person'} // ''));
@@ -378,7 +386,7 @@ sub health_feel_write {
 	if (defined $p->{'started_at'} && !ref $p->{'started_at'} && $p->{'started_at'} =~ /^\d{10,16}$/) {
 		$at = 0 + $p->{'started_at'};
 	}
-	if (!$at && $physical && defined &subs::health_symptom_onset_moment) {
+	if (!$at && $physical && $_subs_provides->('health_symptom_onset_moment')) {
 		my $m = eval { &subs::health_symptom_onset_moment($notes, $now) };
 		if (ref $m eq 'HASH' && defined $m->{'at'}) {
 			$at = 0 + $m->{'at'};
@@ -398,7 +406,7 @@ sub health_feel_write {
 			$duration_text = (!ref $p->{'duration_text'} && defined $p->{'duration_text'}) ? "$p->{'duration_text'}" : '';
 		}
 	}
-	elsif ($physical && defined &subs::health_symptom_duration) {
+	elsif ($physical && $_subs_provides->('health_symptom_duration')) {
 		my $d = eval { &subs::health_symptom_duration($notes) };
 		if (ref $d eq 'HASH' && $d->{'ms'}) {
 			$duration_ms = 0 + $d->{'ms'};
@@ -421,13 +429,13 @@ sub health_feel_write {
 	# The record's own name, so the Appointments list reads "Digestive issues"
 	# rather than the row's type word.
 	my $title = length($obs->{'custom'} // '') ? $obs->{'custom'} : '';
-	if (!length $title && $obs->{'symptom'} && defined &subs::health_symptom_meta) {
+	if (!length $title && $obs->{'symptom'} && $_subs_provides->('health_symptom_meta')) {
 		my $meta = eval { &subs::health_symptom_meta($obs->{'symptom'}) };
 		$title = $meta->{'label'} if ref $meta eq 'HASH' && length($meta->{'label'} // '');
 	}
-	$title = &subs::format_name($feeling) if !length $title && defined &subs::format_name;
+	$title = &subs::format_name($feeling) if !length $title && $_subs_provides->('format_name');
 	$title = $feeling if !length $title;
-	$title = &subs::format_name($kind) if !length $title && length $kind && defined &subs::format_name;
+	$title = &subs::format_name($kind) if !length $title && length $kind && $_subs_provides->('format_name');
 	$title = $kind if !length $title && length $kind;
 	# A derived reading may carry a bounded set of signals (a coding session's
 	# follow-ups and outcome, say) beside the feeling, the same way a spoken one
@@ -521,8 +529,7 @@ sub health_feel_write {
 		# A custom phrase used three times joins the shelf; its stable id is
 		# written onto every matching row so the recurrence can see it.
 		if (length($entry{'custom'} // '')) {
-			eval { require JawnOS::Domain::HealthSymptom; 1 }
-				unless defined &subs::health_symptom_custom_note;
+			eval { require JawnOS::Domain::HealthSymptom; 1 };
 			my $r = eval {
 				&subs::health_symptom_custom_note({
 					custom => $entry{'custom'}, kind => $kind, zone => $zone,
@@ -1085,7 +1092,7 @@ sub health_guide_feel {
 	# more specific than the generic "sore" rule, and carries the descriptor,
 	# the qualifiers and the evidence the record needs.
 	my @physical;
-	if (defined &subs::health_symptom_readings) {
+	if ($_subs_provides->('health_symptom_readings')) {
 		my $readings = eval { &subs::health_symptom_readings($question) } || [];
 		my %seen;
 		foreach my $r ( @{$readings} ) {
@@ -1377,7 +1384,7 @@ sub _feel_turn_read {
 	# answers it; the pending carries only the parsed fields and the clip's
 	# prosody, never more of the raw words than the notes already keep.
 	if ($confirm && @pending_writes) {
-		my @names = map { (defined &subs::format_name ? &subs::format_name($_->{'feeling'}) : $_->{'feeling'}) } @pending_writes;
+		my @names = map { ($_subs_provides->('format_name') ? &subs::format_name($_->{'feeling'}) : $_->{'feeling'}) } @pending_writes;
 		my $confirm_ask = 'Record ' . join(' and ', @names) . '?';
 		my $confirm_pending = {
 			confirm => 1,

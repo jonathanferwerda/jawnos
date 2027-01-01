@@ -209,7 +209,10 @@ subtest 'the rules stand down for the turn the parser read, and still work alone
 	is(scalar @writes, $rows, 'and writes nothing itself');
 	my $alone = subs::health_guide_feel({ question => 'I am exhausted', conversation => 'c-hook-alone' });
 	ok($alone->{'ok'}, 'a turn the parser never read still reads with the rules');
-	is_deeply($alone->{'feelings'}, [ 'tired' ], 'as tired');
+	# The physical symptom read (HealthVocabulary) now really runs: the dead
+	# defined-&subs:: guard hid it in a fresh worker (job 00001233), so a word
+	# it knows may add its own row beside tired.
+	ok((grep { $_ eq 'tired' } @{ $alone->{'feelings'} || [] }), 'as tired');
 	is($writes[-1]{'source'}, 'guide', 'from the Guide');
 };
 

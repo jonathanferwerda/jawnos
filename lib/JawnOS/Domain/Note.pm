@@ -850,7 +850,7 @@ sub note_decrypter_strict {
 sub note_reseal_value {
 	my ($v, $K, $timestamp, $old_secrets) = @_;
 	return undef unless defined $v && length $v && defined $K && length $K;
-	return $v if index($v, 'JS1:') == 0 && defined &subs::decrypter_strict($K, $v);
+	return $v if index($v, 'JS1:') == 0 && defined subs::decrypter_strict($K, $v);
 	my $plain = &note_decrypter($K, $v, $timestamp, 0, $old_secrets);
 	return undef unless defined $plain && length $plain;
 	# Re-seal the plaintext exactly: this note is already missing the newline
@@ -858,7 +858,7 @@ sub note_reseal_value {
 	# shorten the note and fail the read-back below.
 	my $re = &note_encrypter($K, $plain, 1);
 	return undef unless defined $re && length $re && index($re, 'JS1:') == 0;
-	return undef unless defined &subs::decrypter_strict($K, $re);
+	return undef unless defined subs::decrypter_strict($K, $re);
 	return undef unless &note_decrypter_strict($K, $re) eq $plain;
 	return $re;
 }
@@ -871,14 +871,14 @@ sub note_reseal_value {
 sub sealed_reseal_value {
 	my ($v, $K) = @_;
 	return undef unless defined $v && length $v && defined $K && length $K;
-	return $v if index($v, 'JS1:') == 0 && defined &subs::decrypter_strict($K, $v);
+	return $v if index($v, 'JS1:') == 0 && defined subs::decrypter_strict($K, $v);
 	my $plain = &subs::decrypter_strict($K, $v);
 	$plain = &subs::decrypter($K, $v) unless defined $plain;
 	return undef unless defined $plain && length $plain;
 	return undef if index($plain, ':::---:::') >= 0;
 	my $re = &subs::encrypter($K, $plain);
 	return undef unless defined $re && index($re, 'JS1:') == 0;
-	return undef unless defined &subs::decrypter_strict($K, $re);
+	return undef unless defined subs::decrypter_strict($K, $re);
 	return undef unless &subs::decrypter_strict($K, $re) eq $plain;
 	return $re;
 }
@@ -1013,8 +1013,8 @@ sub note_reseal {
 			my $re = &note_reseal_value($row->{'value'}, $K, $row->{'ost'}, $old);
 			if (!defined $re) {
 				$counts->{'failed'}++
-					if defined &subs::decrypter($K, $row->{'value'})
-					   || defined &subs::decrypter_strict($K, $row->{'value'});
+					if defined subs::decrypter($K, $row->{'value'})
+					   || defined subs::decrypter_strict($K, $row->{'value'});
 				next;
 			}
 			if ($re eq $row->{'value'}) { $counts->{'already'}++; next; }
@@ -1065,12 +1065,12 @@ sub note_reseal {
 			foreach my $row ( @{ $vr || [] } ) {
 				# Already JS1 under the house key: re-sealing would only churn the
 				# salt (and the value) on every run.
-				next if index($row->{'value'}, 'JS1:') == 0 && defined &subs::decrypter_strict($hk, $row->{'value'});
+				next if index($row->{'value'}, 'JS1:') == 0 && defined subs::decrypter_strict($hk, $row->{'value'});
 				my $suds = &note_decrypter($hk, $row->{'value'});
 				next unless defined $suds && length $suds;
 				my $re = &note_encrypter($hk, $suds, 1);
 				next unless defined $re && index($re, 'JS1:') == 0;
-				next unless defined &subs::decrypter_strict($hk, $re);
+				next unless defined subs::decrypter_strict($hk, $re);
 				next unless &note_decrypter_strict($hk, $re) eq $suds;
 				if ($re eq $row->{'value'}) { $counts->{'already'}++; next; }
 				$counts->{'vault'}++;
