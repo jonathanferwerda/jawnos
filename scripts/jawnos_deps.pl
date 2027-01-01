@@ -188,10 +188,12 @@ sub resolve_home {
 my $home = resolve_home();
 my $piper_dir   = "$home/.local/share/jawnos/piper";
 my $whisper_dir = "$home/.local/share/jawnos/whisper";
+my $tinyasr_dir = "$home/.local/share/jawnos/tinyasr";
 my $rtc_dir     = "$home/.local/share/jawnos/rtc";
 my @extras = (
 	{ id => 'piper',   label => 'Piper TTS (natural voice)', check => \&have_piper, install => \&install_piper },
 	{ id => 'whisper', label => 'whisper.cpp speech-to-text (offline)', check => \&have_whisper, install => \&install_whisper },
+	{ id => 'tinyasr', label => 'tinyasr speech-to-text (offline, optional)', check => \&have_tinyasr, install => \&install_tinyasr },
 	{ id => 'rtc',     label => 'WebRTC bridge (Connect me)', check => \&have_rtc, install => \&install_rtc },
 );
 
@@ -605,6 +607,50 @@ sub install_piper_bundle {
 	piper_offer();
 	print "  piper: installed to $piper_dir\n" if -x "$piper_dir/piper";
 	print "  piper: installed (no binary produced?)\n" unless -x "$piper_dir/piper";
+}
+
+# --- tinyasr: the optional second local recogniser --------------------------
+# tinyasr is a Rust library with a C API; scripts/tinyasr_build.pl builds it
+# and stages its INT4 packs under ~/.local/share/jawnos/tinyasr. The install
+# needs a Rust toolchain and a C compiler; English (the en-ru-uk pack, 33 MB)
+# is the default, $JAWNOS_TINYASR_LANGS or --languages adds house languages.
+# The runtime value is local:tinyasr; whisper.cpp stays the default and the
+# last-resort fallback.
+sub have_tinyasr {
+	return 0 unless -x "$tinyasr_dir/tinyasr-run";
+	return 0 unless -s "$tinyasr_dir/models/silero_vad.onnx";
+	opendir(my $dh, "$tinyasr_dir/models") or return 0;
+	my $found = 0;
+	while (defined(my $name = readdir($dh))) {
+		if ($name =~ /\.tzf\z/ && -s "$tinyasr_dir/models/$name" && (-s _) > 100_000) {
+			$found = 1;
+			last;
+		}
+	}
+	closedir($dh);
+	return $found;
+}
+
+sub install_tinyasr {
+	my $script = "$FindBin::Bin/tinyasr_build.pl";
+	unless (-f $script) {
+		print "  tinyasr: the builder script is missing from this tree; skipping.\n";
+		return;
+	}
+	my @languages;
+	my $env_langs = $ENV{'JAWNOS_TINYASR_LANGS'};
+	push @languages, '--languages', $env_langs if defined $env_langs && length $env_langs;
+	print "  tinyasr: building tinyasr-run and staging its English pack (needs Rust and curl)...\n";
+	my $status = system($^X, $script, '--install', @languages);
+	if ($status == 0 && have_tinyasr()) {
+		print "  tinyasr: installed to $tinyasr_dir\n";
+	}
+	elsif (have_tinyasr()) {
+		print "  tinyasr: installed, but some pack updates failed; check the messages above\n";
+	}
+	else {
+		print "  tinyasr: not installed (needs cargo, cc and curl; the first build takes a minute)\n";
+	}
 }
 
 # --- whisper.cpp: the local recogniser --------------------------------------

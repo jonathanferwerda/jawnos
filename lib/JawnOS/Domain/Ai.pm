@@ -199,6 +199,18 @@ sub ai_transcribe_test {
 		return (1, 'the phone recogniser runs on the device, not here');
 	}
 	my $wav = &transcription_test_wav();
+	if ($model eq 'local:tinyasr') {
+		return (0, 'tinyasr is not installed on this machine') unless &tinyasr_available();
+		if (defined $wav && length $wav) {
+			my $heard = &tinyasr_local_transcribe($wav, 'en');
+			$heard = '' unless defined $heard;
+			$heard =~ s/^\s+|\s+$//g;
+			$heard =~ s/\s+/ /g;
+			return (1, 'tinyasr heard: ' . $heard) if length $heard;
+			return (0, 'tinyasr is installed but did not hear the test sentence');
+		}
+		return (1, 'tinyasr is ready on this machine');
+	}
 	if ($model eq 'local:whisper.cpp' || $model eq 'local:vosk') {
 		return (0, 'whisper.cpp is not installed on this machine') unless &whisper_available();
 		if (defined $wav && length $wav) {
@@ -978,6 +990,279 @@ sub whisper_local_transcribe {
 	return $text;
 }
 
+# --- tinyasr: the optional second local recogniser ---------------------------
+# tinyasr (dkaraush/tinyasr, Apache-2.0) is a Rust library with a C API and
+# INT4 language packs. scripts/tinyasr_build.pl builds libtinyasr.a and the
+# scripts/tinyasr_run.c runner into ~/.local/share/jawnos/tinyasr and stages
+# the packs; a transcription role names it as 'local:tinyasr'. whisper.cpp
+# stays the default local engine and the last resort: a machine without
+# tinyasr, a missing language pack, or a failed decode all fall back to
+# whisper, and a role naming only tinyasr still gets whisper at the end.
+our %tinyasr_house_lang = (
+	en => 'en',   zh => 'zh-Hans', fr => 'fr',  es => 'es',
+	de => 'de',   pt => 'pt',      hi => 'hi-Deva', ar => 'ar',
+	bn => 'bn',   ru => 'ru',      ja => 'ja',  pa => 'pa',
+	id => 'id',   ko => 'ko',      it => 'it',  tr => 'tr',
+);
+# House language -> the default pack file when no packs.json was written.
+our %tinyasr_default_pack = (
+	en => 'en-ru-uk.tzf', ru => 'en-ru-uk.tzf', uk => 'en-ru-uk.tzf',
+	es => 'en-es-it-pt.tzf', it => 'en-es-it-pt.tzf', pt => 'en-es-it-pt.tzf',
+	fr => 'fr-de.tzf', de => 'fr-de.tzf',
+	hi => 'hi-mr-ur.tzf', mr => 'hi-mr-ur.tzf', ur => 'hi-mr-ur.tzf',
+	bn => 'bn.tzf',
+	pa => 'gu-bn-pa-si-or-as.tzf', gu => 'gu-bn-pa-si-or-as.tzf',
+	zh => 'zh.tzf', ja => 'ja.tzf', ko => 'ko.tzf', ar => 'ar.tzf',
+	id => 'id-ms.tzf', ms => 'id-ms.tzf', tr => 'tr-az.tzf', az => 'tr-az.tzf',
+);
+
+sub tinyasr_root {
+	my $dir = $ENV{'JAWNOS_TINYASR_DIR'};
+	return $dir if defined $dir && length $dir;
+	return &subs::home('~/.local/share/jawnos/tinyasr');
+}
+
+sub tinyasr_models_dir {
+	my $dir = $ENV{'JAWNOS_TINYASR_MODELS'};
+	return $dir if defined $dir && length $dir;
+	return &tinyasr_root() . '/models';
+}
+
+sub tinyasr_run_bin {
+	my $bin = $ENV{'JAWNOS_TINYASR_RUN'};
+	return $bin if defined $bin && length $bin && -x $bin;
+	my $path = &tinyasr_root() . '/tinyasr-run';
+	return $path if -x $path;
+	return '';
+}
+
+# tinyasr takes exactly one language per recognition. An absent or 'auto'
+# language reads as English (the house default, as whisper's English-only warm
+# model); an explicit non-English house code maps to the project's code.
+sub tinyasr_lang_code {
+	my ($lang) = @_;
+	return 'en' unless defined $lang && length $lang;
+	my $code = lc $lang;
+	$code =~ tr/_/-/;
+	return 'en' if $code eq 'auto';
+	return $tinyasr_house_lang{$code} if exists $tinyasr_house_lang{$code};
+	return $lang;
+}
+
+# packs.json is written by scripts/tinyasr_build.pl --install: every code
+# resolves to a pack id under tinyasr's version rule. Cached by file mtime.
+our %tinyasr_state_cache;
+sub tinyasr_state {
+	my $root = &tinyasr_root();
+	my $path = $root . '/packs.json';
+	return {} unless -f $path;
+	my $mtime = (stat($path))[9] || 0;
+	my $cached = $tinyasr_state_cache{$root};
+	return $cached->{'state'} if $cached && ($cached->{'mtime'} // -1) == $mtime;
+	my $body = '';
+	if (open(my $fh, '<', $path)) { local $/; $body = <$fh> // ''; close $fh; }
+	my $state = eval { decode_json($body) };
+	$state = {} unless ref $state eq 'HASH';
+	$tinyasr_state_cache{$root} = { mtime => $mtime, state => $state };
+	return $state;
+}
+
+sub tinyasr_vad_file {
+	my $dir = &tinyasr_models_dir();
+	my $state = &tinyasr_state();
+	my $name = ref $state->{'helpers'} eq 'HASH' ? ($state->{'helpers'}{'vad'} || '') : '';
+	$name = 'silero_vad.onnx' unless length $name;
+	foreach my $file ($dir . '/' . $name, $dir . '/silero_vad.onnx') {
+		return $file if defined $file && -s $file;
+	}
+	return '';
+}
+
+sub tinyasr_para_file {
+	my $dir = &tinyasr_models_dir();
+	my $state = &tinyasr_state();
+	my $name = ref $state->{'helpers'} eq 'HASH' ? ($state->{'helpers'}{'para'} || '') : '';
+	$name = 'tinypar.tpar' unless length $name;
+	foreach my $file ($dir . '/' . $name, $dir . '/tinypar.tpar') {
+		return $file if defined $file && -s $file;
+	}
+	return '';
+}
+
+# The installed pack for a house language ('' when that language has no pack
+# on disk). A packs.json resolution wins; a tree staged by hand falls back to
+# the project's default pack file for the language.
+sub tinyasr_model_file($lang) {
+	my $code = &tinyasr_lang_code($lang);
+	return '' unless length $code;
+	my $dir = &tinyasr_models_dir();
+	my $state = &tinyasr_state();
+	my $languages = ref $state->{'languages'} eq 'HASH' ? $state->{'languages'} : {};
+	my $pack_id = $languages->{$code};
+	if (!defined $pack_id) {
+		my $lc = lc $code;
+		foreach my $k (sort keys %$languages) {
+			if (lc($k) eq $lc) { $pack_id = $languages->{$k}; last; }
+		}
+	}
+	if (defined $pack_id && length $pack_id) {
+		my $info = ref $state->{'packs'} eq 'HASH' ? $state->{'packs'}{$pack_id} : undef;
+		my $file = ref $info eq 'HASH' && length($info->{'file'} // '') ? $info->{'file'} : "$pack_id.tzf";
+		my $path = "$dir/$file";
+		return $path if -s $path;
+	}
+	my $base = lc $code;
+	$base =~ s/-.*//;
+	my $default = $tinyasr_default_pack{$base};
+	return '' unless defined $default && length $default;
+	my $path = "$dir/$default";
+	return $path if -s $path;
+	return '';
+}
+
+# True when tinyasr-run, the VAD and at least one language pack are installed.
+sub tinyasr_available {
+	return 0 unless length &tinyasr_run_bin();
+	return 0 unless length &tinyasr_vad_file();
+	return 1 if &tinyasr_model_file('en') ne '';
+	my $dir = &tinyasr_models_dir();
+	my $state = &tinyasr_state();
+	if (ref $state->{'packs'} eq 'HASH') {
+		foreach my $info (values %{ $state->{'packs'} }) {
+			next unless ref $info eq 'HASH' && length($info->{'file'} // '');
+			return 1 if -s "$dir/$info->{'file'}";
+		}
+	}
+	return 0;
+}
+
+sub tinyasr_pieces_text($pieces) {
+	# tinyasr's word rule: a space between words unless the word's join is true
+	# (punctuation, paragraph breaks); newlines collapse into spaces for the
+	# house transcript.
+	my $text = '';
+	foreach my $piece (@{ ref $pieces eq 'ARRAY' ? $pieces : [] }) {
+		next unless ref $piece eq 'ARRAY';
+		foreach my $word (@$piece) {
+			next unless ref $word eq 'HASH';
+			my $part = $word->{'text'} // '';
+			next unless length $part;
+			if ($word->{'join'}) { $text .= $part; }
+			else { $text .= ' ' if length $text; $text .= $part; }
+		}
+	}
+	$text =~ s/\r//g;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	return $text;
+}
+
+sub _reap_bounded {
+	my ($pid) = @_;
+	kill('TERM', $pid) if $pid;
+	for (1 .. 20) {
+		my $got = waitpid($pid, POSIX::WNOHANG());
+		return if $got == $pid || $got == -1;
+		select(undef, undef, undef, 0.05);
+	}
+	kill('KILL', $pid) if $pid;
+	waitpid($pid, 0);
+	return;
+}
+
+sub _run_bounded {
+	# Run one command with argv (no shell), feed $stdin_bytes, and capture
+	# stdout/stderr under a wall-clock budget. Returns (status, out, err);
+	# status -1 when the alarm fired and the child was killed, 127 when it
+	# could not start. Bounds the clip decode/transcribe so a hung child
+	# cannot hold the request thread and whisper's fallback still runs.
+	my ($argv, $stdin_bytes, $timeout) = @_;
+	return (127, '', 'no command') unless ref $argv eq 'ARRAY' && @$argv;
+	require IPC::Open3;
+	require Symbol;
+	my ($in, $out, $err);
+	$err = Symbol::gensym();
+	my $pid = eval { IPC::Open3::open3($in, $out, $err, @$argv) };
+	return (127, '', 'cannot start ' . $argv->[0]) unless $pid;
+	$timeout = 60 unless defined $timeout && $timeout =~ /^\d+$/ && $timeout >= 1;
+	my ($stdout, $stderr, $code, $timed_out) = ('', '', 127, 0);
+	eval {
+		local $SIG{'ALRM'} = sub { die "tinyasr-timeout\n" };
+		alarm($timeout);
+		binmode($in) if $in;
+		binmode($out) if $out;
+		if (defined $stdin_bytes && length $stdin_bytes) { print {$in} $stdin_bytes; }
+		close($in) if $in;
+		$stdout = do { local $/; <$out> // '' } if $out;
+		$stderr = do { local $/; <$err> // '' } if $err;
+		close($out) if $out;
+		close($err) if $err;
+		waitpid($pid, 0);
+		$code = $? >> 8;
+		alarm(0);
+		1;
+	} or do {
+		$timed_out = ($@ && $@ =~ /tinyasr-timeout/) ? 1 : 0;
+		eval { alarm(0) };
+		&_reap_bounded($pid);
+		$code = $timed_out ? -1 : 126;
+	};
+	return ($code, $stdout, $stderr);
+}
+
+sub tinyasr_local_transcribe {
+	# One shot: ffmpeg makes the 16 kHz mono WAV, tinyasr-run decodes it with
+	# the pack for the language and prints word pieces. '' on any failure or a
+	# stock silence line, so the caller falls back to whisper.
+	my ($raw, $lang, $prompt) = @_;
+	return '' unless defined $raw && length $raw;
+	my $bin  = &tinyasr_run_bin();
+	my $vad  = &tinyasr_vad_file();
+	my $pack = &tinyasr_model_file($lang);
+	return '' unless length $bin && length $vad && length $pack;
+	my $code = &tinyasr_lang_code($lang);
+	return '' unless length $code;
+	my $para = &tinyasr_para_file();
+	my $threads = $ENV{'JAWNOS_TINYASR_THREADS'};
+	$threads = 2 unless defined $threads && $threads =~ /^\d+$/ && $threads >= 1 && $threads <= 64;
+	my $timing = $subs::GUIDE_TIMING_CURRENT;
+	my $start = &subs::guide_timing_clock() if $timing;
+	require File::Temp;
+	my ($tfh, $wavfile) = eval {
+		File::Temp::tempfile('jawnos-tinyasr-XXXXXX', SUFFIX => '.wav', TMPDIR => 1, UNLINK => 0);
+	};
+	return '' unless defined $wavfile && length $wavfile;
+	close($tfh) if $tfh;
+	my ($ff_status) = &_run_bounded(
+		['ffmpeg', '-nostdin', '-y', '-loglevel', 'error', '-i', '-',
+			'-f', 'wav', '-ar', '16000', '-ac', '1', '-acodec', 'pcm_s16le', $wavfile],
+		$raw, 30);
+	unless ($ff_status == 0 && -s $wavfile) {
+		unlink $wavfile if -e $wavfile;
+		&subs::guide_timing_span($timing, 'tinyasr.convert', $start, ok => 0) if $timing;
+		return '';
+	}
+	my @runner = ($bin, '--model', $pack, '--vad', $vad, '--lang', $code, '--threads', $threads);
+	push @runner, '--para', $para if length $para;
+	push @runner, '--context', $prompt if defined $prompt && length $prompt;
+	push @runner, '--file', $wavfile;
+	my $timeout = $ENV{'JAWNOS_TINYASR_TIMEOUT'};
+	$timeout = 60 unless defined $timeout && $timeout =~ /^\d+$/ && $timeout >= 1 && $timeout <= 600;
+	my ($status, $json) = &_run_bounded(\@runner, undef, $timeout);
+	unlink $wavfile if -e $wavfile;
+	&subs::guide_timing_span($timing, 'tinyasr.cli', $start, ok => ($status == 0 ? 1 : 0)) if $timing;
+	return '' unless $status == 0 && length $json;
+	my $doc = eval { decode_json($json) };
+	return '' unless ref $doc eq 'HASH' && ref $doc->{'pieces'} eq 'ARRAY';
+	my $text = &tinyasr_pieces_text($doc->{'pieces'});
+	return '' unless length $text;
+	if (&subs::voice_silence_hallucination($text)) {
+		$log->info('voice: dropping a stock silence transcript ("' . $text . '")') if $log;
+		return '';
+	}
+	return $text;
+}
+
 sub transcribe_local_engine {
 	# The local engine a role value names, as a coderef, or undef for a cloud
 	# model. An older settings row may still say local:vosk; that engine is
@@ -986,6 +1271,7 @@ sub transcribe_local_engine {
 	$value = '' unless defined $value;
 	$value = 'local:whisper.cpp' if $value eq 'local:vosk';
 	return \&whisper_local_transcribe if $value eq 'local:whisper.cpp';
+	return \&tinyasr_local_transcribe if $value eq 'local:tinyasr';
 	return undef;
 }
 
@@ -1054,7 +1340,7 @@ sub whisper_stream_model {
 	$base = &whisper_model_file('tiny') unless length $base && -e $base;
 	$base = &whisper_models_dir() unless length $base;
 	foreach my $value (@named) {
-		next unless &transcribe_local_engine($value);
+		next unless $value eq 'local:whisper.cpp' || $value eq 'local:vosk';
 		return ($base, '');
 	}
 	return ($base, '') unless @named;
@@ -1094,7 +1380,8 @@ sub whisper_transcribe {
 			# The role names this machine; if the engine is not installed here, the
 			# house's own engine is the next best thing (the fallback model below is
 			# still tried when no peer answers).
-			$text = &whisper_available() ? $local->($raw, $lang, $prompt) : &whisper_peer_transcribe($raw, $lang);
+			my $here = ($engine eq 'local:tinyasr') ? &tinyasr_available() : &whisper_available();
+			$text = $here ? $local->($raw, $lang, $prompt) : &whisper_peer_transcribe($raw, $lang);
 		}
 		else {
 			$text = &ai_transcribe_cloud($engine, $raw, $lang);

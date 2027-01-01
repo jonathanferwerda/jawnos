@@ -268,6 +268,12 @@ almost-always-empty result. Instead, the same shape as the watch:
 - **Gate** on the portable microWakeWord tflite (`~/jawnos-fw/models/{vad,hey_jawn,jawn_do}.tflite`)
   — cheap, always-on. VAD mode swaps the gate to `vad.tflite`.
 - **whisper only on the captured utterance.**
+- **tinyasr is an optional second engine for the same captured clip.** Once
+  `scripts/jawnos_deps.pl` (optional applications → tinyasr) or
+  `perl scripts/tinyasr_build.pl --install [--languages en,fr]` stages it, each
+  transcription role offers `local:tinyasr` beside whisper.cpp. It is free,
+  offline, CPU-only (~33 MB English pack) and runs one-shot on the captured
+  clip like whisper; whisper.cpp stays the default and last-resort fallback.
 
 The models are identical across watch/deck/laptop/phone/Pico, so the wake words are the
 same everywhere.

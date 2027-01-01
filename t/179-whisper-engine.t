@@ -393,7 +393,8 @@ like($deps, qr{ggml-base\.en-q5_1\.bin},
 	my $fake = "$tmp/home";
 	my $wd   = "$fake/.local/share/jawnos/whisper";
 	make_path("$tree/scripts", "$wd/models", "$wd/venv/bin",
-		"$fake/.local/share/jawnos/piper", "$fake/.local/share/jawnos/rtc/venv/bin");
+		"$fake/.local/share/jawnos/piper", "$fake/.local/share/jawnos/rtc/venv/bin",
+		"$fake/.local/share/jawnos/tinyasr/models");
 	copy("$repo/scripts/jawnos_deps.pl", "$tree/scripts/jawnos_deps.pl");
 	copy("$repo/scripts/whisper_stream.py", "$tree/scripts/whisper_stream.py");
 	write_file("$wd/models/ggml-base.bin", 'base');
@@ -403,6 +404,10 @@ like($deps, qr{ggml-base\.en-q5_1\.bin},
 		write_file($exe, "#!/bin/sh\nexit 0\n");
 		chmod 0755, $exe;
 	}
+	write_file("$fake/.local/share/jawnos/tinyasr/tinyasr-run", "#!/bin/sh\nexit 0\n");
+	chmod 0755, "$fake/.local/share/jawnos/tinyasr/tinyasr-run";
+	write_file("$fake/.local/share/jawnos/tinyasr/models/silero_vad.onnx", 'vad');
+	write_file("$fake/.local/share/jawnos/tinyasr/models/en-ru-uk.tzf", 'p' x 120_000);
 	local $ENV{'HOME'} = $fake;
 	my $run = sub {
 		my $out = qx{'$^X' '-I$repo/lib' '$tree/scripts/jawnos_deps.pl' --extras-only --report 2>&1};
@@ -445,7 +450,8 @@ like($deps, qr{ggml-base\.en-q5_1\.bin},
 	my $wd   = "$fake/.local/share/jawnos/whisper";
 	my $pre  = "$tmp/prebuilt";
 	make_path("$tree/scripts", "$wd/models", "$pre",
-		"$fake/.local/share/jawnos/piper", "$fake/.local/share/jawnos/rtc/venv/bin");
+		"$fake/.local/share/jawnos/piper", "$fake/.local/share/jawnos/rtc/venv/bin",
+		"$fake/.local/share/jawnos/tinyasr/models");
 	copy("$repo/scripts/jawnos_deps.pl", "$tree/scripts/jawnos_deps.pl");
 	copy("$repo/scripts/whisper_stream.py", "$tree/scripts/whisper_stream.py");
 	write_file("$wd/models/ggml-base.bin", 'base');
@@ -456,6 +462,10 @@ like($deps, qr{ggml-base\.en-q5_1\.bin},
 		write_file($exe, "#!/bin/sh\nexit 0\n");
 		chmod 0755, $exe;
 	}
+	write_file("$fake/.local/share/jawnos/tinyasr/tinyasr-run", "#!/bin/sh\nexit 0\n");
+	chmod 0755, "$fake/.local/share/jawnos/tinyasr/tinyasr-run";
+	write_file("$fake/.local/share/jawnos/tinyasr/models/silero_vad.onnx", 'vad');
+	write_file("$fake/.local/share/jawnos/tinyasr/models/en-ru-uk.tzf", 'p' x 120_000);
 	my $true = -x '/bin/true' ? '/bin/true' : -x '/usr/bin/true' ? '/usr/bin/true' : '';
 	SKIP: {
 		skip 'no native ELF to stand in for the prebuilt', 7 unless length $true;

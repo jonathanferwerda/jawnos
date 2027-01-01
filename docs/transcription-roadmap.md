@@ -152,7 +152,16 @@ tinyasr (`dkaraush/tinyasr`, Apache-2.0, Rust with a C API, INT4 Zipformer, 75 l
 - Streaming session (20 ms pushes, realtime pacing): final 0.7–0.9 s after the last audio, first eou 4.0 s at a pause, ~1× realtime CPU (5.7 CPU-s for 6.26 s). File mode on the same clip is 0.25 s (25× realtime): use file mode for endpointed clips and reserve sessions for live partials.
 - `tinylid` (4 MiB, exact=1) on 30 real clips: 29/30 `en`; the miss was a low-confidence `my` at p=0.34 (English p median 0.95, min 0.62). Auto language needs candidates, thresholds and a fallback per `INTEGRATION.md`.
 - Context biasing (`tinyasr_file_set_context`) with a list of house terms was neutral on the 59 commands (4.1% with and without).
-- All 16 house languages are covered by tinyasr packs (`en-ru-uk`, `fr-de`, `en-es-it-pt`, `hi-mr-ur`, `zh`, `ja`, `ko`, `ar`, `gu-bn-pa-si-or-as`, `id-ms`, `tr-az`; ~360 MB for all 11, 33 MB for English) vs 60 MB `base.en-q5_1` + 148 MB multilingual base.
+- All 16 house languages are covered by tinyasr packs (`en-ru-uk`, `en-es-it-pt`, `fr-de`, `hi-mr-ur`, `bn`, `gu-bn-pa-si-or-as`, `zh`, `ja`, `ko`, `ar`, `id-ms`, `tr-az`; 12 packs, ~400 MB for all 16, 33 MB for English) vs 60 MB `base.en-q5_1` + 148 MB multilingual base.
+
+### 2027-01-01 — `local:tinyasr` opt-in engine landed (job 00001328)
+
+The local engine seam, installer and language map are wired; whisper remains the default and last resort.
+
+- `scripts/tinyasr_run.c` (`tinyasr-run`: `--version`, `--file`/`--stdin`, one JSON pieces result; bounded WAV data size, bounded `--threads`/`--beam`, chunk skipping by reading so ffmpeg's streaming stdin WAV works) and `scripts/tinyasr_build.pl` (sparse tinyasr clone into `<tree>/src`, `cargo build --release --features c-api`, cc link, `models.json` pack resolution with the version ≤ `tinyasr_version()` rule, `packs.json` state). Installer: `scripts/jawnos_deps.pl` optional application `tinyasr`, or `perl scripts/tinyasr_build.pl --install [--languages en,fr]`; the English pack (`en-ru-uk`) is the default, `--languages` or `$JAWNOS_TINYASR_LANGS` adds more house languages.
+- `lib/JawnOS/Domain/Ai.pm`: `local:tinyasr` in `transcribe_local_engine`; the 16-code house map (`zh` → `zh-Hans`, `hi` → `hi-Deva`, ...); pack lookup from `packs.json` with default-pack fallback; `tinyasr_available`, `tinyasr_pieces_text`, `tinyasr_local_transcribe` (ffmpeg → 16 kHz WAV → `tinyasr-run`, word join rule, stock-silence drop); `ai_transcribe_test` branch; `whisper_transcribe` asks tinyasr's own availability and falls back to whisper when tinyasr or a pack is missing or a decode fails; `whisper_stream_model` keeps live calls on whisper (note says tinyasr cannot read a call yet).
+- Plat role picker offers `local:tinyasr · this machine · free` on transcription rows when installed; `perl/help/topics_functions.pl` describes it; `t/2379-tinyasr-engine.t` covers the tree, language map, fallback, runner argv, template and builder version rule.
+- No warm server yet (one-shot file mode: ~0.3 s load + decode); silent streaming partials are 00001327, subtitles 00001326, Android JNI 00001325.
 
 Decision unchanged for now: whisper stays the engine and no role offers tinyasr. The candidate's follow-up slices are jobs 00001328 (engine seam `local:tinyasr`, installer, language map), 00001326 (subtitles), 00001327 (streaming partials) and 00001325 (Android JNI). Before any role offers it, re-run the corpus on the laptop (Vulkan + quiet) so the runtime comparison is not skewed by this box's load.
 
@@ -178,8 +187,9 @@ Decision unchanged for now: whisper stays the engine and no role offers tinyasr.
   Moonshine v1/v2 was measured on 2026-12-18 and did not displace it (commands 6.4–12.5% WER
   against whisper-small 3.7%), and the other fifteen languages stay on whisper by design.
   tinyasr was measured on 2027-01-01 (Status): the open candidate, faster and smaller, with
-  better command/noisy/8 kHz WER but worse clean English than base.en-q5_1 on this box; its
-  integration slices 00001328/00001326/00001327 have not landed and no role offers it yet.
+  better command/noisy/8 kHz WER but worse clean English than base.en-q5_1 on this box. Its
+  engine seam landed as opt-in `local:tinyasr` (job 00001328); whisper stays the default and
+  last resort, and subtitles/streaming/Android slices 00001326/00001327/00001325 are open.
 - **OEM is a live-microphone service only.** It can never take a file: the watch, deck and IVR
   roles must name a file engine.
 - **8 kHz live stream; 16 kHz file only when WiFi carries it.** The MTU was measured on
