@@ -1,0 +1,10 @@
+[package]
+name = "j-virtio-net"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J virtio-net protocol: allocation-free packet header (modern 12-byte and legacy 10-byte) codec, UDP checksum offset helper, control virtqueue commands and feature negotiation"
+
+[lib]
+name = "j_virtio_net"
+crate-type = ["rlib"]

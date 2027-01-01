@@ -532,6 +532,20 @@ Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-socket` passe
 
 Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-route` passes and `t/2369-j-route-arp.t` passes: ARP codec/refusals, cache lifetime/full refusal and route longest-prefix/on-link/gateway/no-route are covered.
 
+### Parallel slice — Virtio-net header and control-queue protocol crate (4d)
+
+**Estimate:** 1w
+
+**Status:** built 2027-01-01 — `kernel/crates/j-virtio-net` (no_std, no dependencies, allocation-free) over caller buffers: `VirtioNetHeader` carries the modern 12-byte (with `num_buffers`) and legacy 10-byte virtio-net packet headers (`flags` bits NEEDS_CSUM 0x01, HOST_CSUM 0x02, HOST_CSUM_DATA_VALID 0x04, HOST_CSUM_DATA 0x08, GSO 0x10, GSO_UDP 0x20; `gso_type` NONE/TCPV4/UDP/TCPV6 with the ECN bit 0x80; `hdr_len`, `gso_size`, `csum_start`, `csum_offset`), with `encode_modern`/`decode_modern`, `encode_legacy`/`decode_legacy` and `validate_header(header, frame_len)` refusing unknown flag bits, an unknown GSO type, a GSO flag without a GSO type (or the reverse), GSO_UDP with a non-UDP type, a zero gso_size, a zero hdr_len when GSO/checksum is requested, a hdr_len past the frame and checksum offsets outside the frame. `udp_checksum_offsets`/`udp_payload`/`udp_offload_header` compute csum_start and csum_offset (UDP checksum at offset 6) and the payload offset/length inside an Ethernet+IPv4+UDP frame, refusing a non-IPv4 ethertype, bad version/IHL, a non-UDP protocol and truncation. Control virtqueue commands: `encode_ctrl_mac_set`/`decode_ctrl_command` for `VIRTIO_NET_CTRL_MAC_ADDR_SET` (class 0x01, command 0x01, 6-byte MAC; zero/broadcast MAC refused) and `encode_ctrl_rx` for the RX mode commands (class 0x00, commands 0x01-0x06, bounded 0/1 value), with class/command/length/value refusals. Feature constants (MAC, STATUS, CSUM, GUEST_CSUM, GSO, MRG_RXBUF, CTRL_VQ, CTRL_RX, CTRL_MAC_ADDR, ...), `validate_features` over a supported subset and `negotiate_features(device, wanted)` answering the accepted intersection and refusing a wanted-but-unsupported or wanted-but-unoffered bit. Host tests `cargo test --offline --manifest-path kernel/Cargo.toml -p j-virtio-net` (9 tests: modern and legacy header round trips, header refusals, csum offsets outside the frame, UDP offsets/payload in an Ethernet+IPv4+UDP frame with IPv4 options, UDP helper refusals, control MAC set, control RX mode, feature validation and negotiation) and `t/2370-j-virtio-net.t`. Slice 4 integrates it with the virtio-net driver service, j-net, j-route and the j-socket endpoint.
+
+- **Header:** modern 12-byte and legacy 10-byte virtio-net headers, flags/gso_type/offsets, validated against the frame.
+- **UDP helper:** csum_start/csum_offset and payload offset/length inside an Ethernet+IPv4+UDP frame.
+- **Control queue:** MAC_ADDR_SET (0x01/0x01) and RX mode commands (0x01-0x06) encoded/decoded with bounded value masks and refusals.
+- **Features:** named bit constants, supported-subset validation and the negotiation helper.
+- **Tests:** `t/2370-j-virtio-net.t` claims the crate and runs the host tests.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-virtio-net` passes and `t/2370-j-virtio-net.t` passes: header round trips/refusals, control-queue commands and feature negotiation are covered.
+
 ### Slice 5 — Display, input and the compositor port
 
 **Estimate:** 6w
