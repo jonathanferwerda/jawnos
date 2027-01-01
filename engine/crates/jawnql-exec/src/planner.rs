@@ -2681,9 +2681,15 @@ mod tests {
         let rows = run_sql(
             "select text from notes_fts where notes_fts match 'alpha' limit 1",
             &catalog,
-            &[table],
+            &[table.clone()],
         );
         assert_eq!(rows, vec![vec![t("alpha beta")]]);
+        let rows = run_sql(
+            "select text from notes_fts where notes_fts match 'alpha' limit 1 offset 1",
+            &catalog,
+            &[table],
+        );
+        assert_eq!(rows, vec![vec![t("alpha delta")]]);
     }
 
     #[test]

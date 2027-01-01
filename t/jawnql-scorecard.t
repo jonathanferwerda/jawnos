@@ -41,6 +41,7 @@ like($slice6b_source, qr/build_btree_index/, 'slice 6b measurement exercises the
 like($slice6b_source, qr/jawnql-bench\/1/, 'slice 6b measurement emits the jawnql-bench/1 document');
 like(slurp("$root/engine/crates/jawnql-bench/src/bin/slice6b.rs"), qr/run_slice6b/, 'slice 6b bench binary prints the measurement');
 like(slurp($scorecard_doc), qr/slice 6b jawnql-bench measurement/i, 'scorecard records the slice 6b jawnql bench cell');
+like(slurp($scorecard), qr/FTS queries are measured on the search row/, 'FTS queries are excluded from the generic query latency gate');
 
 sub slurp {
 	my ($path) = @_;

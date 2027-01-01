@@ -1984,12 +1984,42 @@ fn execute_inner(
                 }
             }
             match input.as_ref() {
+                Plan::Search {
+                    table,
+                    query,
+                    with_rowid,
+                } => {
+                    let table = find_table(tables, table)?;
+                    let fetch = offset.saturating_add(*count);
+                    let rows = search_matched_rows(table, query, *with_rowid, fetch)?;
+                    let out = rows.into_iter().skip(*offset).take(*count).collect();
+                    return Ok((out, table.columns.len() + usize::from(*with_rowid)));
+                }
                 Plan::Scan(name) => {
                     let table = find_table(tables, name)?;
                     let rows = table.rows.iter().skip(*offset).take(*count).cloned().collect();
                     return Ok((rows, table.columns.len()));
                 }
                 Plan::Project { input: inner, exprs } => {
+                    if let Plan::Search {
+                        table,
+                        query,
+                        with_rowid,
+                    } = inner.as_ref()
+                    {
+                        let table = find_table(tables, table)?;
+                        let fetch = offset.saturating_add(*count);
+                        let rows = search_matched_rows(table, query, *with_rowid, fetch)?;
+                        let mut out = Vec::with_capacity((*count).min(rows.len()));
+                        for row in rows.into_iter().skip(*offset).take(*count) {
+                            let mut projected = Vec::with_capacity(exprs.len());
+                            for expr in exprs {
+                                projected.push(eval_expr_ctx(expr, &row, tables, bindings, outer)?);
+                            }
+                            out.push(projected);
+                        }
+                        return Ok((out, exprs.len()));
+                    }
                     if let Some((name, predicate)) = scan_filter(inner) {
                         let table = find_table(tables, name)?;
                         let candidates = seek_subset(table, predicate, true)?;
@@ -2100,32 +2130,8 @@ fn execute_inner(
             with_rowid,
         } => {
             let table = find_table(tables, name)?;
-            let index = table_fts_index(table)?;
-            let hits = index
-                .scan(query, table.rows.len())
-                .map_err(|error| ExecError::Search(format!("{}: {}", error.code(), error)))?;
-            let rowid_to_index: BTreeMap<u64, usize> = match &table.rowids {
-                Some(rowids) => rowids
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, rowid)| (*rowid as u64, idx))
-                    .collect(),
-                None => (0..table.rows.len())
-                    .map(|idx| (idx as u64 + 1, idx))
-                    .collect(),
-            };
-            let mut out = Vec::with_capacity(hits.len());
-            for hit in hits {
-                let Some(&idx) = rowid_to_index.get(&hit.rowid) else {
-                    continue;
-                };
-                let mut row = table.rows[idx].clone();
-                if *with_rowid {
-                    row.push(Value::Int(hit.rowid as i64));
-                }
-                out.push(row);
-            }
-            Ok((out, table.columns.len() + usize::from(*with_rowid)))
+            let rows = search_matched_rows(table, query, *with_rowid, table.rows.len())?;
+            Ok((rows, table.columns.len() + usize::from(*with_rowid)))
         }
         Plan::Rowid { input } => {
             let (rows, width) = execute_inner(input, tables, bindings, outer)?;
@@ -2185,6 +2191,50 @@ fn table_fts_index(table: &Table) -> Result<Arc<FtsScanIndex>, ExecError> {
     }
     *slot = Some(index.clone());
     Ok(index)
+}
+
+/// The matched rows of one FTS5 search over `table`, in rowid scan order,
+/// materialising at most `max_hits` rows (the query's limit + offset). Each
+/// row is the content row's original values, with the content rowid appended
+/// when `with_rowid`.
+fn search_matched_rows(
+    table: &Table,
+    query: &str,
+    with_rowid: bool,
+    max_hits: usize,
+) -> Result<Vec<Vec<Value>>, ExecError> {
+    let index = table_fts_index(table)?;
+    let hits = index
+        .scan(query, max_hits)
+        .map_err(|error| ExecError::Search(format!("{}: {}", error.code(), error)))?;
+    let sorted = table
+        .rowids
+        .as_ref()
+        .map(|ids| ids.windows(2).all(|pair| pair[0] < pair[1]))
+        .unwrap_or(true);
+    let mut out = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let idx = match &table.rowids {
+            Some(ids) if sorted => ids.binary_search(&(hit.rowid as i64)).ok(),
+            Some(ids) => ids.iter().position(|value| *value == hit.rowid as i64),
+            None => {
+                if hit.rowid >= 1 && hit.rowid <= table.rows.len() as u64 {
+                    Some(hit.rowid as usize - 1)
+                } else {
+                    None
+                }
+            }
+        };
+        let Some(idx) = idx else {
+            continue;
+        };
+        let mut row = table.rows[idx].clone();
+        if with_rowid {
+            row.push(Value::Int(hit.rowid as i64));
+        }
+        out.push(row);
+    }
+    Ok(out)
 }
 
 /// The text an FTS5 index sees for one column cell.

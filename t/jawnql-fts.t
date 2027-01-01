@@ -39,6 +39,9 @@ like($fts_scan, qr/pub fn parse_fts5_schema\(/, 'the FTS5 virtual-table schema p
 like($fts_scan, qr/pub struct FtsScanIndex \{/, 'the FTS5 scan index is public');
 like($fts_scan, qr/pub fn scan\(/, 'the rowid-ordered FTS5 scan is public');
 like($fts_scan, qr/pub fn ranked\(/, 'the BM25-ordered FTS5 scan is public');
+like($fts_scan, qr/binary_search_by_key/, 'the FTS scan finds matched rows by rowid binary search');
+like($lib, qr/partition_point/, 'phrase position lookup binary-searches the doc range');
+like($lib, qr/fn out_of_order_adds_keep_postings_sorted_and_single_term_phrases_match/, 'a crate test pins sorted postings for out-of-order adds');
 like($fts_scan, qr/FTS_SCAN_FIELD_COUNT/, 'the field-count refusal code is carried');
 like($fts_scan, qr/FTS_SCAN_QUERY/, 'the query refusal code is carried');
 like($fts_scan, qr/fn scan_returns_rowid_order_and_ranked_returns_bm25_order/, 'a crate test pins FTS5 scan order and ranking');

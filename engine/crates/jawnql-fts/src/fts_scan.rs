@@ -199,12 +199,12 @@ impl FtsScanIndex {
         let parsed = crate::parse_query(query)
             .map_err(|error| FtsScanError::Query(format!("{error}")))?;
         let matched = self.index.matching_docs(&parsed);
-        let out = self
-            .rows
-            .iter()
-            .filter(|row| matched.contains(&row.rowid))
-            .take(limit)
-            .collect();
+        let mut out = Vec::with_capacity(matched.len().min(limit));
+        for doc in matched.iter().take(limit) {
+            if let Ok(idx) = self.rows.binary_search_by_key(doc, |row| row.rowid) {
+                out.push(&self.rows[idx]);
+            }
+        }
         Ok(out)
     }
 

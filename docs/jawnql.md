@@ -1792,6 +1792,20 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `appointments_fts` and 74 ms on `chunk_fts` in a debug build on the live
   copies); the scorecard's generic `query_latency` gate now sees these ok
   queries and needs a search-specific budget or an FTS exclusion.
+  **FTS scan latency and scorecard search budget (2026-12-31, job 00001095).**
+  `jawnql-fts`: a one-token phrase returns `term_docs` directly, `phrase_in_doc`
+  binary-searches the doc range, `add_document` keeps each term's postings
+  sorted for out-of-order adds, and `FtsScanIndex::scan` binary-searches the
+  matched rowids so it honours its limit without walking every content row.
+  `jawnql-exec`: `Plan::Limit` over `Plan::Search` (or `Project` over `Search`)
+  pushes the limit/offset into the scan (`search_matched_rows`). Debug-build p50
+  on copies of the live databases dropped 0.34 -> 0.02 ms (memory_index
+  `chunk_fts`), 74.1 -> 1.77 ms (code_index `chunk_fts`) and 28.7 -> 3.21 ms
+  (house `appointments_fts`) with identical rows/hashes; FTS latency stays above
+  SQLite FTS5 parity so `scripts/jawnql_scorecard.pl` excludes `kind=fts` from
+  the generic `query_latency` ratio gate and the search cell stays measured (not
+  gated). Tests: crate tests plus `t/jawnql-scorecard.t`, `t/jawnql-exec.t`,
+  `t/jawnql-fts.t`.
   Remaining:
   native service FTS maintenance (the service/exec side that drives
   `FtsIndexSet`/`FtsChangeFeed` and the jawncode hook, jobs 00000783/00000723) and the

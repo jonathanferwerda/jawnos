@@ -366,11 +366,18 @@ impl FtsIndex {
         for (field_idx, text) in owned.iter().enumerate() {
             for (position, term) in tokenize(text).into_iter().enumerate() {
                 length += 1;
-                self.postings.entry(term).or_default().push(Posting {
+                let list = self.postings.entry(term).or_default();
+                list.push(Posting {
                     doc_id,
                     field: field_idx,
                     position,
                 });
+                // Keeps each term's postings sorted by (doc_id, field,
+                // position) even when documents are added out of doc order,
+                // so phrase position lookup and doc-range binary search hold.
+                if list.len() >= 2 && list[list.len() - 2] > list[list.len() - 1] {
+                    list.sort();
+                }
             }
         }
         self.documents.insert(doc_id, owned);
@@ -438,6 +445,10 @@ impl FtsIndex {
         let Some(first) = phrase.first() else {
             return BTreeSet::new();
         };
+        if phrase.len() == 1 {
+            // A one-token phrase matches every document containing that term.
+            return self.term_docs(first);
+        }
         let mut candidates = self.term_docs(first);
         for term in &phrase[1..] {
             candidates = candidates.intersection(&self.term_docs(term)).copied().collect();
@@ -450,7 +461,9 @@ impl FtsIndex {
         let Some(first_list) = self.postings.get(&phrase[0]) else {
             return false;
         };
-        'starts: for start in first_list.iter().filter(|p| p.doc_id == doc_id) {
+        let from = first_list.partition_point(|p| p.doc_id < doc_id);
+        let until = first_list.partition_point(|p| p.doc_id <= doc_id);
+        'starts: for start in &first_list[from..until] {
             for (offset, term) in phrase.iter().enumerate().skip(1) {
                 let wanted = Posting {
                     doc_id,
@@ -1706,6 +1719,22 @@ mod tests {
             VectorIndex::deserialize(&trailing),
             Err(FtsError::CorruptSegment(_))
         ));
+    }
+
+    #[test]
+    fn out_of_order_adds_keep_postings_sorted_and_single_term_phrases_match() {
+        let mut index = FtsIndex::new();
+        index.add_document(7, &["the quick brown fox", "jumps over"]);
+        index.add_document(3, &["quick quick hare", "the fox"]);
+        let quick = index.postings.get("quick").unwrap();
+        assert!(
+            quick.windows(2).all(|pair| pair[0] <= pair[1]),
+            "add_document keeps each term's postings sorted even for out-of-order docs"
+        );
+        let phrase = index.search("\"quick brown\"", 10).unwrap();
+        assert_eq!(phrase.iter().map(|hit| hit.doc_id).collect::<Vec<_>>(), vec![7]);
+        let single = index.search("\"hare\"", 10).unwrap();
+        assert_eq!(single.iter().map(|hit| hit.doc_id).collect::<Vec<_>>(), vec![3]);
     }
 
     #[test]

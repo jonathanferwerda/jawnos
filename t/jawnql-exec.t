@@ -151,6 +151,8 @@ like($lib, qr/fn table_fts_index\(/, 'the FTS5 scan index is built lazily over t
 like(slurp("$crate/src/planner.rs"), qr/fn compile_search\(/, 'native FTS5 search compilation is pinned');
 like(slurp("$crate/src/planner.rs"), qr/fts_match_executes_over_the_native_scan_in_rowid_order/, 'the FTS MATCH execution test is pinned');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn apply_where\(/, 'MATCH lowers to a Search plan node');
+like(slurp("$crate/src/lib.rs"), qr/fn search_matched_rows\(/, 'FTS search rows are shared with the limit pushdown');
+like(slurp("$crate/../jawnql-fts/src/fts_scan.rs"), qr/binary_search_by_key/, 'the FTS scan finds matched rows by rowid binary search');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

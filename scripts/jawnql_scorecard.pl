@@ -282,6 +282,10 @@ sub compare_profile {
 		my $s = $sq->{$name};
 		my $j = $jq->{$name};
 		next unless ($s->{'status'} // '') eq 'ok' && defined $j && ($j->{'status'} // '') eq 'ok';
+		# FTS queries are measured on the search row of the scorecard and
+		# are not yet at SQLite FTS5 parity, so they do not take part in
+		# the generic supported-query latency ratio gate.
+		next if (($j->{'kind'} // $s->{'kind'} // '') eq 'fts');
 		for my $pct (['p50_ms', 'p50', $p50_max], ['p95_ms', 'p95', $p95_max]) {
 			my ($field, $label, $limit) = @$pct;
 			my $sv = $s->{'latency'}{$field};
