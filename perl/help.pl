@@ -258,6 +258,17 @@ our %shortcuts = (
 		[ '- or _', 'Zoom out' ],
 		[ '0', 'Fit the whole board in the window' ]
 	],
+	'design' => [
+		[ 'Ctrl/Cmd+S', 'Save the design in the shared project' ],
+		[ 'Ctrl/Cmd+Shift+S', 'Save the design as a project, asking for its name when it has none' ],
+		[ 'Ctrl/Cmd+O', 'Open the saved design projects list' ],
+		[ 'Ctrl/Cmd+N', 'Start a new design' ],
+		[ 'Alt+1..4', 'Switch between the 2D sketch, 3D view, Sheet and Graph' ],
+		[ 'ArrowLeft / ArrowRight', 'Move between the view tabs' ],
+		[ 'Enter', 'Send the question in the AI chat prompt' ],
+		[ 'Shift+Enter', 'Start a new line in the AI chat prompt' ],
+		[ 'Escape', 'Close the Open project dialog' ]
+	],
 	'music' => [
 		[ 'Space', 'Play or pause' ],
 		[ 'Left', 'Previous track' ],
@@ -321,7 +332,7 @@ our %shortcuts = (
 # would look for them. Any topic with rows but not named here follows in key
 # order, so adding a new app cannot silently drop it from the sheet.
 our @shortcut_order = qw(
-	keyboard_shortcuts folders gallery marker music synth studio terminal ide
+	keyboard_shortcuts folders gallery marker design music synth studio terminal ide
 	editor notes phone chat market help_app search
 );
 

@@ -231,7 +231,22 @@ like($topic // '', qr/Shift\+Enter adds a new line/, 'the help topic says Shift+
 like($topic // '', qr/Escape closes the Open project dialog/, 'the help topic names Escape');
 like($topic // '', qr/arrow keys move through the project list/, 'the help topic names the dialog arrow navigation');
 like($roadmap, qr/Keyboard and accessibility charm polish/, 'the design roadmap records the accessibility polish');
-like($roadmap, qr/named remainder/, 'the design roadmap records the keyboard_shortcuts row remainder');
+like($roadmap, qr/'design' row lists the same keys \(job 00001263\)/, 'the design roadmap records the landed keyboard_shortcuts row');
+my $help_pl = read_file("$root/perl/help.pl");
+like($help_pl, qr/'design' => \[\s*\[ 'Ctrl\/Cmd\+S', 'Save the design in the shared project' \]/, 'the help registry has the design shortcut row');
+like($help_pl, qr/\[ 'Ctrl\/Cmd\+Shift\+S', 'Save the design as a project/, 'the design shortcut row lists Save project');
+like($help_pl, qr/\[ 'Ctrl\/Cmd\+O', 'Open the saved design projects list' \]/, 'the design shortcut row lists Open project');
+like($help_pl, qr/\[ 'Ctrl\/Cmd\+N', 'Start a new design' \]/, 'the design shortcut row lists New');
+like($help_pl, qr/\[ 'Alt\+1\.\.4', 'Switch between the 2D sketch, 3D view, Sheet and Graph' \]/, 'the design shortcut row lists the view shortcuts');
+like($help_pl, qr/\[ 'ArrowLeft \/ ArrowRight', 'Move between the view tabs' \]/, 'the design shortcut row lists tab navigation');
+like($help_pl, qr/\[ 'Enter', 'Send the question in the AI chat prompt' \]/, 'the design shortcut row lists chat Enter');
+like($help_pl, qr/\[ 'Shift\+Enter', 'Start a new line in the AI chat prompt' \]/, 'the design shortcut row lists chat Shift+Enter');
+like($help_pl, qr/\[ 'Escape', 'Close the Open project dialog' \]/, 'the design shortcut row lists Escape');
+like($help_pl, qr/marker design music synth studio terminal ide/, 'the shortcut order places design beside marker');
+my $sheet = read_file("$root/docs/KEYBOARD-SHORTCUTS.md");
+like($sheet, qr/^## Design$/m, 'the generated shortcut sheet has the Design section');
+like($sheet, qr/\| `Ctrl\/Cmd\+S` \| Save the design in the shared project \|/, 'the sheet lists Design Save');
+like($sheet, qr/\| `Escape` \| Close the Open project dialog \|/, 'the sheet lists Design Escape');
 
 # --- node syntax for the new JS parts ---------------------------------------
 my $node = `command -v node 2>/dev/null`;
