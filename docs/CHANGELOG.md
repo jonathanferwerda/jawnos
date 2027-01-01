@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8508 - jawnql-bench: load every subquery/EXISTS and comma-FROM table, expand views
 - v0.1.8507 - v0.1.xxxx - J slice 9 kernel half: JPN band table/weights, j_sched_set_priority, touch-lease decay, weighted load query
 - v0.1.8506 - feat(j-kernel): parallel slice X1 remote endpoint capability and Crew job envelope
 - v0.1.8505 - docs(j-kernel): record cross-device processes and the Crew answer

@@ -434,6 +434,213 @@ fn sql_from_table(sql: &str) -> Option<String> {
     None
 }
 
+/// Tokens for a light SQL scan of table sources: bare words, quoted
+/// identifiers and the few punctuation marks the scanner needs. Comments and
+/// string literals are dropped so `from` inside either cannot look like a
+/// table source.
+enum SqlTok<'a> {
+    Word(&'a str),
+    Ident(&'a str),
+    Punct(char),
+}
+
+fn sql_tokens(sql: &str) -> Vec<SqlTok<'_>> {
+    let bytes = sql.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if ch.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if ch == b'\'' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                        i += 2;
+                        continue;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if matches!(ch, b'"' | b'`' | b'[') {
+            let close = if ch == b'[' { b']' } else { ch };
+            let start = i + 1;
+            i += 1;
+            while i < bytes.len() && bytes[i] != close {
+                i += 1;
+            }
+            let end = i.min(bytes.len());
+            out.push(SqlTok::Ident(&sql[start..end]));
+            i = (end + 1).min(bytes.len());
+            continue;
+        }
+        if ch.is_ascii_alphabetic() || ch == b'_' {
+            let start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
+            {
+                i += 1;
+            }
+            out.push(SqlTok::Word(&sql[start..i]));
+            continue;
+        }
+        if matches!(ch, b'(' | b')' | b',' | b'.') {
+            out.push(SqlTok::Punct(ch as char));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// A keyword that introduces a table source: `true` when a following table
+/// can be table-valued (FROM/JOIN) and `false` for `UPDATE`/`INTO` where a
+/// following parenthesis is a column list, not a function call.
+fn table_source_keyword(word: &str) -> Option<bool> {
+    match word {
+        "from" | "join" => Some(true),
+        "update" | "into" => Some(false),
+        _ => None,
+    }
+}
+
+fn from_clause_term(word: &str) -> bool {
+    matches!(
+        word,
+        "where" | "group" | "order" | "having" | "limit" | "union" | "except" | "intersect"
+            | "window" | "values" | "set" | "returning" | "select"
+    )
+}
+
+/// Every table name referenced as a source after FROM/JOIN/UPDATE/INTO at any
+/// nesting depth, including comma FROM lists and subqueries. Table-valued
+/// functions (`json_each(`, `pragma_table_info(`) are skipped, as are
+/// parenthesized subqueries (their own FROM is scanned on its own). Names are
+/// returned lowercased in scan order, duplicates kept.
+fn sql_referenced_tables(sql: &str) -> Vec<String> {
+    let tokens = sql_tokens(sql);
+    let mut out: Vec<String> = Vec::new();
+    // One flag per open paren depth: whether this depth is inside a FROM list
+    // (so a comma at the same depth introduces another table source).
+    let mut from_lists: Vec<bool> = vec![false];
+    let mut pending: Option<bool> = None;
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let depth = from_lists.len() - 1;
+        match &tokens[i] {
+            SqlTok::Punct('(') => {
+                from_lists.push(false);
+                pending = None;
+                i += 1;
+                continue;
+            }
+            SqlTok::Punct(')') => {
+                if from_lists.len() > 1 {
+                    from_lists.pop();
+                }
+                pending = None;
+                i += 1;
+                continue;
+            }
+            SqlTok::Punct(',') => {
+                if from_lists[depth] {
+                    pending = Some(true);
+                }
+                i += 1;
+                continue;
+            }
+            SqlTok::Punct(_) => {
+                i += 1;
+                continue;
+            }
+            SqlTok::Word(word) => {
+                let lower = word.to_ascii_lowercase();
+                if let Some(function_ok) = table_source_keyword(&lower) {
+                    from_lists[depth] = function_ok;
+                    pending = Some(function_ok);
+                    i += 1;
+                    continue;
+                }
+                if pending.is_none() && from_clause_term(&lower) {
+                    from_lists[depth] = false;
+                    i += 1;
+                    continue;
+                }
+                if let Some(function_ok) = pending.take() {
+                    let mut j = i;
+                    // A schema-qualified name (`main.appointments`): take the
+                    // part after the dot.
+                    if matches!(tokens.get(j + 1), Some(SqlTok::Punct('.'))) {
+                        j += 2;
+                        if !matches!(
+                            tokens.get(j),
+                            Some(SqlTok::Word(_)) | Some(SqlTok::Ident(_))
+                        ) {
+                            i += 1;
+                            continue;
+                        }
+                    }
+                    if function_ok && matches!(tokens.get(j + 1), Some(SqlTok::Punct('('))) {
+                        i += 1;
+                        continue;
+                    }
+                    if let SqlTok::Word(name) | SqlTok::Ident(name) = &tokens[j] {
+                        let name = name.to_ascii_lowercase();
+                        if !matches!(
+                            name.as_str(),
+                            "select" | "values" | "distinct" | "or" | "if" | "as"
+                        ) {
+                            out.push(name);
+                        }
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            SqlTok::Ident(name) => {
+                if pending.take().is_some() {
+                    let lower_name = name.to_ascii_lowercase();
+                    if !lower_name.is_empty() {
+                        out.push(lower_name);
+                    }
+                }
+                i += 1;
+                continue;
+            }
+        }
+    }
+    out
+}
+
+fn find_view<'a>(
+    views: &'a BTreeMap<String, crate::sqlite::ViewSchema>,
+    name: &str,
+) -> Option<&'a crate::sqlite::ViewSchema> {
+    views
+        .get(name)
+        .or_else(|| views.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, view)| view))
+}
+
 /// True when the SELECT list has a top-level `*` (`SELECT *`, `t.*`), not a
 /// `COUNT(*)` argument (which is inside parentheses) or a quoted `'*'`/`"*"`.
 fn select_list_has_star(sql: &str) -> bool {
@@ -1226,11 +1433,10 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
     let mut table_all_columns: BTreeSet<String> = BTreeSet::new();
     for query in &queries {
         let sql = query_string(query, "sql").unwrap_or_default();
-        let mut referenced: Vec<String> = Vec::new();
+        // Every table source in the SQL, not just the outer FROM: subquery and
+        // EXISTS tables must load too or the executor reports EXEC_UNKNOWN_TABLE.
+        let mut referenced: Vec<String> = sql_referenced_tables(&sql);
         let all_columns = select_list_has_star(&sql);
-        if let Some(table) = sql_from_table(&sql) {
-            referenced.push(table.to_ascii_lowercase());
-        }
         if let Some(samples) = query.get("sample").and_then(|v| v.as_array()) {
             for sample in samples {
                 if let Some(table) = sample.get("table").and_then(|v| v.as_str()) {
@@ -1248,8 +1454,32 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
                 }
             }
         }
+        // A referenced view pulls in the tables its body reads, with the body's
+        // identifiers as their referenced columns (and all columns when the
+        // view selects `*`).
+        let mut view_all_columns: BTreeSet<String> = BTreeSet::new();
+        let mut seen: BTreeSet<String> = referenced.iter().cloned().collect();
+        let mut scan = 0usize;
+        while scan < referenced.len() {
+            let name = referenced[scan].clone();
+            scan += 1;
+            let view_sql = match find_view(&views, &name) {
+                Some(view) => view.sql.clone(),
+                None => continue,
+            };
+            words.extend(identifier_words(&view_sql));
+            let view_star = select_list_has_star(&view_sql);
+            for inner in sql_referenced_tables(&view_sql) {
+                if view_star {
+                    view_all_columns.insert(inner.clone());
+                }
+                if seen.insert(inner.clone()) {
+                    referenced.push(inner);
+                }
+            }
+        }
         for table in referenced {
-            if all_columns {
+            if all_columns || view_all_columns.contains(&table) {
                 table_all_columns.insert(table.clone());
             }
             table_words.entry(table).or_default().extend(words.iter().cloned());
@@ -1748,6 +1978,75 @@ mod tests {
         let words = identifier_words("SELECT id, setting FROM settings WHERE setting LIKE 'payment%' LIMIT 50");
         assert!(words.contains("setting"));
         assert!(words.contains("id"));
+    }
+
+    #[test]
+    fn referenced_tables_include_subquery_join_and_comma_sources() {
+        assert_eq!(
+            sql_referenced_tables(
+                "select app from appointments where app in (select app from settings where setting = 'pos' limit 5) limit 20"
+            ),
+            vec!["appointments".to_string(), "settings".to_string()]
+        );
+        assert_eq!(
+            sql_referenced_tables(
+                "select count(*) as n from journal j where (j.source_kind='money' and not exists (select 1 from warehouse w where w.uuid = j.source_uuid)) or (j.source_kind='transfer' and not exists (select 1 from warehouse w where w.uuid = j.source_uuid))"
+            ),
+            vec![
+                "journal".to_string(),
+                "warehouse".to_string(),
+                "warehouse".to_string()
+            ]
+        );
+        assert_eq!(
+            sql_referenced_tables(
+                "select a.uuid from appointments a join journal j on j.uuid = a.uuid"
+            ),
+            vec!["appointments".to_string(), "journal".to_string()]
+        );
+        assert_eq!(
+            sql_referenced_tables(
+                "select uuid from appointments a, journal j where a.uuid = j.uuid"
+            ),
+            vec!["appointments".to_string(), "journal".to_string()]
+        );
+        assert_eq!(
+            sql_referenced_tables("update settings set value = 'x' where name = 'pos'"),
+            vec!["settings".to_string()]
+        );
+        assert_eq!(
+            sql_referenced_tables(
+                "select count(*) from appointments where data not like '%from journal%' -- from warehouse"
+            ),
+            vec!["appointments".to_string()]
+        );
+        assert!(sql_referenced_tables("select key, value from json_each('{\"a\":1}') limit 5").is_empty());
+        assert!(sql_referenced_tables("select name from pragma_table_info('appointments')").is_empty());
+        assert_eq!(
+            sql_referenced_tables(
+                "select a.uuid from main.appointments a where exists (select 1 from \"journal\" j where j.uuid = a.uuid)"
+            ),
+            vec!["appointments".to_string(), "journal".to_string()]
+        );
+    }
+
+    #[test]
+    fn view_references_resolve_to_underlying_tables() {
+        let mut views = BTreeMap::new();
+        views.insert(
+            "appointment_names".to_string(),
+            crate::sqlite::ViewSchema {
+                name: "appointment_names".to_string(),
+                sql: "CREATE VIEW appointment_names AS SELECT a.uuid, s.value FROM appointments a JOIN settings s ON s.name = a.app".to_string(),
+            },
+        );
+        let view = find_view(&views, "APPOINTMENT_NAMES").unwrap();
+        assert_eq!(view.name, "appointment_names");
+        assert_eq!(
+            sql_referenced_tables(&view.sql),
+            vec!["appointments".to_string(), "settings".to_string()]
+        );
+        assert!(find_view(&views, "missing").is_none());
     }
 
     #[test]
