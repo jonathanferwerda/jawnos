@@ -1,0 +1,224 @@
+# House VPN engine — replacing Tailscale with our own protocol, relay, kernel interface and DNS
+
+**Status:** design note, 2027-01-01, owner-approved research; work packages live on the job board under
+umbrella job **00001313** (`vpn-engine`, team `vpn`). No implementation landed yet.
+**Single home:** the house VPN engine — its protocol, its transport over the Tunnel system, the J kernel
+interface, the Linux/Android clients, and the migration off Tailscale.
+**Read with:** `docs/j-kernel.md` (kernel slices 1/4 and the padding crates 4a–4d), `docs/crypto-profile.md`
+(standard primitives, algorithm ids, hybrid migration), `docs/house-dns.md` (the MagicDNS replacement),
+`docs/infrastructure-roadmap.md` (Headscale CT 102, exit node, DERP), `docs/blackout.md` (what has to
+work with the WAN down), `perl/tunnel.pl` and `lib/JawnOS/Domain/Tunnel.pm` (the existing tunnel system).
+
+---
+
+## 1. The question
+
+The owner asked to look into **replacing Tailscale with a house-built VPN engine**, more integrated with
+the **existing tunnel system** and with the **kernel**. Research is approved; implementation waits for
+the owner's go-ahead and agent allocation. The house also needs its **own MagicDNS replacement**, built
+in Rust (`docs/house-dns.md`).
+
+The answer this note records: **Tailscale is not one component here, it is a network fabric** — a control
+plane, a data plane, a name service and a mobile client. So "replace Tailscale" is four pieces, not one:
+
+| Piece | Today | Replacement |
+|---|---|---|
+| Control plane | Headscale v0.29.5, CT 102 on ks5, `https://headscale.jonferwerda.com` | the house roster (`remote_machines`) + the Tunnel hub; no separate coordination server |
+| Data plane | WireGuard over UDP, DERP relay when NAT blocks, exit node on ks5 | house VPN protocol (`j-vpn`) over the Tunnel signed websocket relay, with direct UDP hole punching and relay fallback |
+| Name service | MagicDNS (`*.jonferwerda.com` resolves through the tailnet) | own Rust resolver + zone (`docs/house-dns.md`) |
+| Client | `tailscaled` + pinned Tailscale 1.106.6 in the image; Android `libtailscale.aar` (64 MB) | Linux TUN daemon + Android `VpnService` client sharing the `j-vpn` protocol core |
+
+## 2. What Tailscale does today (the bar it must clear)
+
+Every consumer is a row the replacement must answer. The parity inventory is job **00001314**; this is the
+reading that produced it.
+
+| Consumer | How it uses the tailnet | Source |
+|---|---|---|
+| House names | `*.jonathanferwerda.com` resolves through the tailnet's DNS (MagicDNS); names fail when the WAN is down | `docs/blackout.md:24-25`, `docs/AGENTS-roadmap.md:20` |
+| Peer SSH | key-only on port **8022**, tailnet address first, then fqdn/LAN | `scripts/remote_machine.pl`, `docs/remote-machine` skill |
+| Peer HTTP | house-CA leaf listener on **main port + 6**; a row's `port` is the manager base, `peer_port_for` adds +6 | `docs/AGENTS-facts.md:107-124`, `scripts/house_ca.pl` |
+| Sync | tailnet first, LAN fallback | `docs/CHANGELOG.md` v0.1.3390/3388, `docs/sync-transport.md` |
+| Remote control | races LAN and tailnet; the tailnet is the dial's next address | `docs/CHANGELOG.md` v0.1.4081/4078 |
+| Exit node | pin a device's default route through a peer (ks5), off-LAN use | `docs/infrastructure-roadmap.md` P4, `public/js/manager/network.js` |
+| Relay | public DERP regions behind a Crew toggle when no direct path exists | `scripts/jawnos_network.pl` (`derp_public_relay`, `derp_public_regions`) |
+| Phone | embedded tailnet (`libtailscale.aar`), `JawnTailnetService`/`Controller`/`Network`/`Builder`/`Parcel`, `JawnVpnBridge.status()`/`setExitNode()` | `android/app/src/main/java/com/jawnos/app/`, `docs/android-perf.md:31` |
+| Manager surface | `/manager/network/status`, `/manager/network/vpn` (tailscale/wg/openvpn entries), taskbar panel | `scripts/jawnos_network.pl:2536-2600`, `public/js/manager/network.js`, `taskbar_network.js`, `perl/help/topics_web.pl:82,101` |
+| Stored state | `remote_machines.tailnet_ip` (and the whole 43-column roster: `fqdn`, `pubkey`, `ws_port`, …) | `database/schema.sql`, `docs/AGENTS-facts.md:124` |
+
+**The bar:** names resolve (LAN and off-LAN), SSH and the peer HTTP listener reach a peer, sync and remote
+control work, the phone has a tunnel, an exit node exists, and a peer behind NAT is reachable — with the WAN
+control plane down, as `docs/blackout.md` requires.
+
+## 3. What the house already owns
+
+The hard trust pieces are already here, so the VPN engine is a **protocol + transport + IP interface**, not a
+new identity system:
+
+- **Peer identity:** `~/.peer.key` with `peer_sign_request`/`peer_verify` (Ed25519, migrating to a hybrid per
+  `docs/crypto-profile.md`) — `lib/JawnOS/Domain/Crypt.pm:1033`, `lib/JawnOS/Domain/People.pm:197`.
+- **House CA:** peer leaves minted per `remote_machines` row with every IP/name in the SAN — `scripts/house_ca.pl`.
+- **Roster pinning:** `remote_machines.pubkey` pins the first key it sees and refuses a change.
+- **House key wrap:** `JHKY1` blob, ephemeral X25519 (alg 1) or P-256 (alg 2), registry-driven —
+  `lib/JawnOS/Domain/Tunnel.pm:604-691`.
+- **The Tunnel system:** a signed websocket hub/peer data plane — `perl/tunnel.pl` `hub_session`/`peer_session`:
+  `peer_sign_request` handshake, JSON control frames + binary frames with a 4-byte channel id, `$HOME/.tunnel_alive_*`
+  heartbeats, the `tunnels` table, `tunnel_checker` for dead holders. It carries **forwarded TCP channels only** —
+  there is no IP layer in it yet.
+- **Kernel packet layer** (`kernel/crates/`, all `no_std`, no dependencies, allocation-free, host-tested):
+  `j-net` (Ethernet/IPv4/UDP codec), `j-route` (ARP + `RouteTable`), `j-socket` (capability-gated endpoints),
+  `j-virtio-net` (header/control protocol), `j-drivers` + `j-grant` (HAL, ring-3 driver service, `DRIVER_GRANT`),
+  and `j-remote` (`JREMOTE1` envelope with the `TransportAuth` signed-transport trait).
+
+## 4. Decisions recorded (2027-01-01)
+
+| Question | Decision |
+|---|---|
+| Own cipher? | **No.** Standard primitives only, named by algorithm id on every wire object, hybrid-by-default during migration (`docs/crypto-profile.md`). |
+| Handshake | Hybrid key agreement **X25519 + ML-KEM-768** (the direction `docs/crypto-profile.md` already picks), authenticated by the peer's roster key; the VPN handshake registers in `@crypto_profile` like every other use. |
+| Identity | The **existing** peer key, signatorial and `remote_machines.pubkey` pinning. No new key kind, no new account, no node keys in a second database. |
+| Control plane | The house roster + the Tunnel hub. **No** coordination server of our own (Headscale is not reimplemented). |
+| Data plane transport | The **signed Tunnel websocket relay** for NAT'd peers, **direct UDP hole punching** when both can reach, **relay fallback** otherwise. No DERP reimplementation. |
+| Kernel boundary | Kernel owns mechanism: encapsulation, route lookup, nonce window, capability-gated delivery. **Key agreement lives in a service** and installs keys through a capability — no "kernel reads everything", no codec or policy in Ring 0. |
+| Kernel interface | A capability-gated **L3 VPN interface** registered in `j-route`: one interface, a prefix per peer, an optional default route through the exit peer. |
+| Working client before J boots | A Linux **TUN daemon** (Rust, shared protocol core) and an **Android `VpnService` client** replacing `libtailscale.aar` behind the same `JawnVpnBridge` surface. |
+| Names | Own Rust resolver and zone (`docs/house-dns.md`), served over the VPN interface and loopback, unicast DNS as today. |
+| Migration | Tailscale stays installed and the Network UI entry stays until the parity table (00001314) is green. `tailnet_ip` stays as a legacy address column; no rewrite until parity is proven. Rollback is re-enabling Tailscale. |
+
+## 5. Architecture
+
+```
+            user apps / services            Manager, sync, remote control, phone app
+                    │                                        │
+        ┌───────────▼────────────────────────────────────────▼───────────┐
+        │  house VPN interface  (Linux /dev/net/tun  ·  J: j-vif endpoint)│
+        └───────────┬────────────────────────────────────────┬───────────┘
+                    │ IP packets, capability-gated           │ DNS queries :53
+        ┌───────────▼───────────┐                   ┌────────▼───────────┐
+        │  j-vpn  (protocol)    │                   │  j-dns  (resolver) │
+        │  handshake · schedule │                   │  zone from roster  │
+        │  AEAD frames · window │                   │  cache · upstream  │
+        └───────────┬───────────┘                   └────────┬───────────┘
+                    │  frames                                  │ names/addresses
+        ┌───────────▼────────────────────────────────────────▼───────────┐
+        │  transport: Tunnel signed websocket relay  →  direct UDP      │
+        │             (hub_session/peer_session)        (hole punch)     │
+        └───────────┬────────────────────────────────────────────────────┘
+                    │
+        ┌───────────▼───────────┐        ┌───────────────────────────────┐
+        │ Tunnel hub (already)  │◀──────▶│ roster: remote_machines        │
+        │ signed, one ws port   │        │ fqdn · pubkey · ws_port · …    │
+        └───────────────────────┘        └───────────────────────────────┘
+```
+
+## 6. The protocol (`j-vpn`)
+
+A `no_std`, dependency-free, allocation-free crate over caller buffers — the same shape as `j-net`: a fixed
+header, a bounded error enum, no panic on malformed input.
+
+- **Packet header:** magic + version, **algorithm id**, key epoch / handshake key id, peer id, 64-bit
+  counter, payload length, header checksum, AAD binding (version, peer, epoch, counter). AEAD
+  (AES-256-GCM or ChaCha20-Poly1305 — cipher suite id in the header, per the crypto profile), 96-bit nonce
+  from the counter and epoch, never reused under a key.
+- **Handshake:** 1-RTT hybrid key agreement (X25519 + ML-KEM-768), transcript bound to both peer identities
+  and the roster names, authenticated by the peer key; replay refusal, deadline/expiry, a cheap cookie step
+  against an unauthenticated flood, rekey before the counter wraps.
+- **Caps and routing:** per-peer grants from the roster — which prefixes a peer may route, whether it may be
+  an exit node, which house service a peer may reach. Checked locally; a packet outside the grant is dropped
+  with a counted refusal, never silently.
+- **Bounded:** max payload sized for a 1500-byte MTU plus the header; oversize, truncated, bad checksum,
+  bad algorithm id, stale epoch and replay are named errors, not panics.
+- **Handshake size:** ML-KEM-768 adds ~1.1 KB to a handshake message — handshake framing must be sized for
+  it; data packets stay AEAD-only over symmetric keys.
+
+## 7. Transport: the Tunnel system carries it
+
+The Tunnel system is already the right relay — signed, password-less, NAT-friendly, single worker on the ws
+port — and it is ours. The VPN does not replace it; it becomes a second kind of channel on it.
+
+- **Relay frames:** a new datagram channel kind beside the TCP channel kind (peer id + datagram payload) on
+  the same signed websocket, keeping `open`/`close`/TCP forwarding untouched.
+- **Direct path:** relay-peer offer/answer to exchange UDP candidates (LAN + reflexive addresses), hole
+  punch, verify with a ping, then switch the path; fall back to the relay on loss without dropping the
+  session. This is the DERP job, done over our own relay and our own roster.
+- **Coordination:** the hub and the roster (`remote_machines`: `signatorial`, `fqdn`, `ws_port`, addresses)
+  are the control plane. A peer that redials retires its old session (the existing hub rule); `tunnel_checker`
+  keeps reaping dead holders.
+- **Exit node:** a peer may be granted the default route; frames for it ride the same transport.
+- **Liveness:** the existing heartbeat (`$HOME/.tunnel_alive_*`) and a VPN data-path ping, so a "connected"
+  that is hollow is detected the way `tunnel_checker` already detects a hollow tunnel.
+
+## 8. Kernel integration (J)
+
+What exists today (`docs/j-kernel.md`): `j-net` Ethernet/IPv4/UDP codec, `j-route` ARP + `RouteTable`,
+`j-socket` capability-gated endpoints, `j-virtio-net` header/control, `j-drivers` + `j-grant` HAL and the
+ring-3 driver service, `j-remote`'s `TransportAuth` seam. Slice 4 (virtio-net driver service + minimal
+stack behind a socket endpoint) is **not built** — the parallel crates 4a–4d are.
+
+What the VPN adds:
+
+- **An L3 VPN interface:** a bounded interface in the kernel's route table, one prefix per peer, an optional
+  default route through the exit peer, MTU accounted in `j-route`.
+- **A capability-gated endpoint:** services reach the VPN interface only with the right capability
+  (`j-grant`/`j-socket` token and operation mask); the kernel delivers decrypted packets to the endpoint that
+  owns the matching capability and never inspects payloads.
+- **Mechanism only:** the kernel owns the key *slots* (installed through a capability by the service that
+  ran the handshake), the nonce window, the AEAD check, route lookup and delivery. Key agreement, policy and
+  the roster stay in the service — the same split as `docs/j-kernel.md` §3 and the media router.
+- **Buffers:** `j-socket`'s ring is 4 × 256 B today; the VPN path needs a datagram budget sized to the MTU.
+
+Dependency: this cannot be exercised until slice 4's device path exists; the slice pins to crates 4a–4d and
+says so in its body (job 00001317).
+
+## 9. Clients and UI
+
+- **Linux (`jawnos-vpnd`):** Rust daemon over `/dev/net/tun`, sharing the `j-vpn` core, joining through the
+  Tunnel relay, programming peer and exit routes, reporting into `scripts/jawnos_network.pl` (`vpn_status`)
+  so `/manager/network/status`, `/manager/network/vpn`, `public/js/manager/network.js` and the taskbar panel
+  list it beside the wg-quick/openvpn/tailscale entries. Device key from the existing peer key.
+- **Android:** a `VpnService` client replacing `libtailscale.aar`; `JawnTailnetService`/`Controller`/`Network`/
+  `Builder`/`Parcel` become the house VPN classes and `JawnVpnBridge` keeps its `status()`/`setExitNode()`
+  surface so the page does not change shape. Key in the Android Keystore where it fits.
+- **Help and i18n:** the `network` help topic and the new labels go through `language.pl` in all sixteen.
+
+## 10. Migration, fallback and docs
+
+1. Protocol crate + host tests (`j-vpn`).
+2. Tunnel relay channel + direct UDP path.
+3. Linux daemon on dev, then hub/ks5/laptop.
+4. Phone client.
+5. Kernel interface when slice 4 lands.
+6. DNS replacement (`docs/house-dns.md`).
+7. Retire the Tailscale pin and Headscale only when the parity table is green.
+
+Along the way these docs move with the code: `docs/infrastructure-roadmap.md` P4/P5 (Headscale, DERP, exit
+node), `docs/blackout.md` (the name and route order), `docs/android-perf.md` (the tailnet retry ladder),
+`docs/app-release-notes.md` (the app's Tailnet card), `perl/help/topics_web.pl` (the VPN section),
+`docs/AGENTS-facts.md` (`tailnet_ip`).
+
+## 11. Honest limits
+
+- **NAT traversal is the hard part.** Symmetric NAT and carrier NAT on the phone will push peers to the
+  relay; the relay must always work, and Tailscale/DERP has years of tuning we do not.
+- **The phone client will start weaker** than a 64 MB tuned Go library; keeping Tailscale installed as the
+  fallback is the plan, not a nicety.
+- **The kernel interface is unproven** — it waits on slice 4; nothing here should be read as slice 4 being
+  done.
+- **Names are half the value** and are a separate build (`docs/house-dns.md`); a VPN without the resolver
+  does not clear the parity table.
+- **PQC is not free:** a hybrid handshake is ~1.1 KB larger per handshake; data packets stay AEAD-only.
+
+## 12. Work packages (the job board is the slice list)
+
+Umbrella **00001313** (task `vpn-engine`, team `vpn`, leader Overlord), children:
+
+- **00001314** — gap: tailnet parity inventory, one row per consumer with file:line evidence and the
+  replacement path.
+- **00001316** — `j-vpn` protocol crate: handshake, key schedule, packet format beside the crypto profile.
+- **00001315** — Tunnel relay channel + direct UDP hole punching with relay fallback.
+- **00001317** — kernel L3 VPN interface: capability-gated TUN endpoint, `j-route` peer routes, exit-node
+  routing (pins to crates 4a–4d).
+- **00001318** — Linux TUN daemon + Android `VpnService` client replacing `libtailscale`, wired to
+  `/manager/network`.
+- **00001320** — this design note and the docs that follow it.
+- DNS packages are listed in `docs/house-dns.md`.
