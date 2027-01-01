@@ -17,6 +17,9 @@ use strict;
 use warnings;
 use utf8;
 
+use IO::Compress::Zip;
+use MIME::Base64 qw(encode_base64 decode_base64);
+
 my $PI = 3.14159265358979323846;
 my %BOARD_FP = (
 	resistor => { title => 'Resistor', prefix => 'R', pad_w => 1.6, pad_h => 1.6, drill => 0.8,
@@ -821,6 +824,18 @@ sub design_board_handle {
 	return $finish->( design_board_drc( $doc, %opt ) ) if $op eq 'drc';
 	return $finish->( design_board_bom($doc) ) if $op eq 'bom';
 	return $finish->( design_board_snap( $doc, $req->{'x'}, $req->{'y'}, %opt ) ) if $op eq 'snap';
+	return { ok => 1, gerber => design_board_gerber($doc), check => design_board_gerber_check($doc) } if $op eq 'gerber';
+	return design_board_gerber_check($doc) if $op eq 'gerber_check';
+	return design_board_drill($doc) if $op eq 'drill';
+	return design_board_drill_check($doc) if $op eq 'drill_check';
+	return design_board_fab_check( $doc, %opt ) if $op eq 'fab_check';
+	return design_board_enclosure( $doc, %opt ) if $op eq 'enclosure';
+	return design_board_stl( $doc, %opt ) if $op eq 'stl';
+	return design_board_3mf( $doc, %opt ) if $op eq '3mf' || $op eq 'enclosure_3mf';
+	return design_board_assembly( $doc, %opt ) if $op eq 'assembly';
+	return design_board_bom_csv($doc) if $op eq 'bom_csv';
+	return design_board_packet( $doc, %opt ) if $op eq 'packet';
+	if ( $op eq 'packet' ) { return design_board_packet( $doc, %opt ); }
 	return { ok => 0, error => 'unknown board op', reason => "unknown board op '$op'", entities => design_board_normalise($doc)->{'entities'} };
 }
 

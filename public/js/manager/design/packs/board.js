@@ -97,6 +97,8 @@ function designBoardEnsureButtons() {
 	designBoardAddButton('Via', 'board_via', 'Place a via', 'design_sketch_tool');
 	designBoardAddButton('Board select', 'board_select', 'Select a part, trace or via', 'design_sketch_tool');
 	designBoardAddButton('DRC', 'board_drc', 'Run the design rule check', 'design_board_drc');
+	designBoardAddButton('Outputs', 'board_packet', 'Build the PCB packet (Gerbers, drill, BOM, assembly, enclosure)', 'design_board_packet');
+	designBoardAddButton('Enclosure', 'board_enclosure', 'Generate the enclosure around the board', 'design_board_enclosure');
 	designBoardAddButton('Delete board item', 'board_delete', 'Delete the selected board item', 'design_board_delete');
 }
 
@@ -291,6 +293,24 @@ function designBoardRunDrc() {
 	});
 }
 
+function designBoardPacketOpen() {
+	designBoardPost({ op: 'packet' }, function (res) {
+		if (!res || !res.ok) { designBoardStatus((res && res.reason) || designBoardT('Could not build the packet.')); return; }
+		designBoardState.packet = res;
+		var names = $.map(res.files || [], function (f) { return f.name; });
+		designBoardStatus(designBoardT('Packet') + ': ' + (res.counts && res.counts.files ? res.counts.files : names.length) + ' ' + designBoardT('files') + ' — ' + names.join(', '));
+	});
+}
+
+function designBoardEnclosureOpen() {
+	designBoardPost({ op: 'enclosure' }, function (res) {
+		if (!res || !res.ok) { designBoardStatus((res && res.reason) || designBoardT('No enclosure.')); return; }
+		designBoardState.enclosure = res.enclosure;
+		var e = res.enclosure;
+		designBoardStatus(designBoardT('Enclosure') + ': ' + e.width_mm + ' x ' + e.depth_mm + ' x ' + e.height_mm + ' mm, ' + e.standoffs.length + ' ' + designBoardT('standoffs') + ', ' + e.cutouts.length + ' ' + designBoardT('cutouts'));
+	});
+}
+
 function designBoardDeleteSelected() {
 	if (!designBoardState.selected) { designBoardStatus(designBoardT('Select a board item first.')); return; }
 	designBoardPost({ op: 'delete', id: designBoardState.selected }, function (res) {
@@ -325,6 +345,8 @@ registerDesignPack('board', {
 
 $(document).on('click', '.design_board_size', function () { designBoardSetBoardSize(); });
 $(document).on('click', '.design_board_drc', function () { designBoardRunDrc(); });
+$(document).on('click', '.design_board_packet', function () { designBoardPacketOpen(); });
+$(document).on('click', '.design_board_enclosure', function () { designBoardEnclosureOpen(); });
 $(document).on('click', '.design_board_delete', function () { designBoardDeleteSelected(); });
 $(document).on('dblclick', '#design_sketch_canvas', function () {
 	if (designSketchState && designSketchState.tool === 'board_trace') { designBoardFinishTrace(); }

@@ -400,6 +400,17 @@ netlist and ratsnest, and DRC reports rule violations with locations.
 
 **Estimate:** 4d
 
+**Status:** built — `lib/JawnOS/Domain/Design/Pack/BoardOutput.pm`: Gerber RS-274X for
+outline, copper top, copper bottom and silkscreen with a parser that reads each
+layer back and checks it agrees with the board model; Excellon drill with a
+parser check; the 2-layer fabricator profile check (0.15 mm trace/space, 0.3 mm
+drill); the enclosure generator (shell, lid, four standoffs, a cutout for each
+port at the board edge) with deterministic STL and 3MF export; the assembly
+drawing PDF, BOM CSV and the packet (Gerber zip, drill, BOM, assembly, STL, 3MF,
+build notes and assumptions). Board pack ops gerber/gerber_check/drill/drill_check/
+fab_check/enclosure/stl/3mf/assembly/bom_csv/packet in Board.pm; board.js gains
+Outputs and Enclosure buttons. Tests: `t/2342-design-pcb-outputs.t`.
+
 - **Outputs:** Gerber RS-274X per layer, Excellon drill, BOM (from the library), assembly
   drawing PDF; a parser that reads the written Gerber/drill back and checks it agrees with the
   board model; a fabricator-rule profile check (starter: a common 2-layer fab).
