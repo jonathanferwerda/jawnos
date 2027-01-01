@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8382 - docs: record 00001038 remainder 4 SceneCache code-side measurements (Indie, v0.1.8377) — absolute layer under positioned ancestor 214.6 ms -> 63.0 ms, in-flow child with positioned descendant 42.7 ms -> 1.0 ms; QA-box live after-number still pending
 - v0.1.8381 - Design 5b: analysis panel JS part, manifest line and help note (job 00001093)
 - v0.1.8380 - jawnql slice 10: live dual-read re-verification on v0.1.8374 (10/10 typed-row match, rollback drill) Re-ran the live shadow dual-read on a fresh sqlite_backup_to_file snapshot of the live house database with the staged jawnql 0.1.8374 binary (includes the FTS5 MATCH wiring): 10/10 typed-row match, 0 pending/mismatch/error, exit 0; the rollback drill (--rollback-drill) exits 0 with data_intact true and all steps on SQLite. Recorded in docs/jawnql.md and docs/install.md; the default flip and SQLite runtime removal stay gated on the scorecard budgets (jobs 00001095, 00001096). Partial slice 10 increment (job 00000957 stays open).
 - v0.1.8379 - jawnql S9: migrate agent_write_mcp and worktree_seed SQLite callers onto JawnOS::DB (job 00001094)
