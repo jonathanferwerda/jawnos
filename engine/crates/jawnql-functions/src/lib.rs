@@ -2013,6 +2013,14 @@ pub fn aggregate_max(values: &[Value]) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// `first`: the SQLite bare-column rule for a non-grouped column beside an
+/// aggregate: the value from the first row of the group (SQLite takes bare
+/// columns from an arbitrary row; for sum/count/avg it is the first row).
+/// Empty groups yield NULL.
+pub fn aggregate_first(values: &[Value]) -> Value {
+    values.first().cloned().unwrap_or(Value::Null)
+}
+
 /// `group_concat`: text-concatenated non-null values, NULL over none.
 pub fn aggregate_group_concat(values: &[Value], separator: &str) -> Value {
     let parts: Vec<String> = values
@@ -2187,6 +2195,7 @@ pub fn eval_aggregate(name: &str, values: &[Value]) -> Result<Value, FuncError> 
         "min" => Ok(aggregate_min(values)),
         "max" => Ok(aggregate_max(values)),
         "group_concat" => Ok(aggregate_group_concat(values, ",")),
+        "first" => Ok(aggregate_first(values)),
         other => Err(FuncError::UnknownFunction(other.to_string())),
     }
 }
@@ -2204,6 +2213,21 @@ mod tests {
         assert_eq!(CRATE_NAME, "jawnql-functions");
         assert!(!VERSION.is_empty());
         assert_eq!(jawnql_types::CRATE_NAME, "jawnql-types");
+    }
+
+    #[test]
+    fn aggregate_first_keeps_the_first_row_value_including_null() {
+        assert_eq!(
+            aggregate_first(&[t("a"), t("b"), t("c")]),
+            t("a"),
+            "the first row's value wins like SQLite's bare-column rule"
+        );
+        assert_eq!(aggregate_first(&[Value::Null, t("b")]), Value::Null);
+        assert_eq!(aggregate_first(&[]), Value::Null);
+        assert_eq!(
+            eval_aggregate("first", &[Value::Int(7), Value::Int(8)]).unwrap(),
+            Value::Int(7)
+        );
     }
 
     #[test]

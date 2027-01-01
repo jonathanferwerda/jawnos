@@ -172,6 +172,10 @@ like($lib, qr/DistinctCounter::new\(/, 'streaming count_distinct uses the increm
 like($lib, qr/fn count_distinct_streams_a_hash_set_and_in_list_seeks/, 'count_distinct streaming and IN-list seek are pinned');
 like(slurp("$crate/../jawnql-functions/src/lib.rs"), qr/pub struct DistinctCounter/, 'the incremental distinct counter is public in functions');
 like($lib, qr/fn topn_expression_order_by_uses_heap_without_full_sort/, 'the top-N expression ORDER BY heap is pinned');
+like(slurp("$crate/src/planner.rs"), qr/fn compile_aggregate_with/, 'bare columns compile as first(column) aggregates');
+like(slurp("$crate/src/planner.rs"), qr/fn bare_non_grouped_column_beside_aggregate_uses_first_row_like_sqlite/, 'the bare non-grouped column rule test is pinned');
+like(slurp("$crate/../jawnql-functions/src/lib.rs"), qr/pub fn aggregate_first/, 'the first aggregate is public in functions');
+like($lib, qr/firsts: Vec<Option<Value>>/, 'the streaming aggregate keeps the first value per group');
 like(
 	slurp("$crate/src/aggregate.rs"),
 	qr/fn group_concat_members_follow_scan_order_within_sorted_groups/,

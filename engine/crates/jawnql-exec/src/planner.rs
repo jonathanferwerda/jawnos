@@ -184,6 +184,56 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
             })
         }
         PlanNode::Project { input, columns } => {
+            if let PlanNode::Aggregate {
+                input: agg_input,
+                group_by,
+                aggs,
+            } = input.as_ref()
+            {
+                // SQLite's bare-column rule: a non-grouped, non-aggregated
+                // column beside aggregates takes its value from an arbitrary
+                // row of the group (SQLite uses the first row for sum/count/
+                // avg). Compile each such column as `first(column)` over the
+                // aggregate's input and expose it under its own name
+                // (job 00001255).
+                let inner = compile_node(agg_input, ctx)?;
+                let group_names: Vec<Option<String>> = group_by.iter().map(column_key).collect();
+                let mut names: Vec<String> = Vec::new();
+                for expr in columns {
+                    collect_bare_column_names(expr, &mut names);
+                }
+                let mut bare: Vec<String> = Vec::new();
+                {
+                    let inner_scope = inner.scope();
+                    for name in names {
+                        let in_group = group_names.iter().any(|col| {
+                            col.as_deref().map(|n| n.eq_ignore_ascii_case(&name)).unwrap_or(false)
+                        });
+                        if in_group || bare.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                            continue;
+                        }
+                        if resolve_column_or_rowid(inner_scope.columns, &name).is_err() {
+                            continue;
+                        }
+                        bare.push(name);
+                    }
+                }
+                let agg_node = compile_aggregate_with(inner, group_by, aggs, &bare, ctx)?;
+                let exprs = columns
+                    .iter()
+                    .map(|expr| compile_expr_in(expr, &agg_node.scope(), ctx))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let names = columns.iter().map(output_name).collect();
+                return Ok(CompiledNode {
+                    plan: Plan::Project {
+                        input: Box::new(agg_node.plan),
+                        exprs,
+                    },
+                    columns: names,
+                    computed: Vec::new(),
+                    qualified: false,
+                });
+            }
             let inner = compile_node(input, ctx)?;
             let (exprs, names) = compile_project_columns(columns, &inner, ctx)?;
             Ok(CompiledNode {
@@ -1148,15 +1198,28 @@ fn compile_aggregate(
     ctx: &CompileCtx,
 ) -> Result<CompiledNode, ExecError> {
     let inner = compile_node(input, ctx)?;
+    compile_aggregate_with(inner, group_by, aggs, &[], ctx)
+}
+
+/// Build the Aggregate node over an already-compiled input, exposing the
+/// GROUP BY columns, the aggregate values and any SQLite bare columns
+/// (`first(column)` aggregates, job 00001255) in its output layout.
+fn compile_aggregate_with(
+    inner: CompiledNode,
+    group_by: &[PlanExpr],
+    aggs: &[PlanExpr],
+    bare: &[String],
+    ctx: &CompileCtx,
+) -> Result<CompiledNode, ExecError> {
     if !inner.computed.is_empty() {
         return Err(ExecError::UnsupportedPlan(
             "nested aggregate plan".to_string(),
         ));
     }
     let mut group_exprs = Vec::with_capacity(group_by.len());
-    let mut columns = Vec::with_capacity(group_by.len() + aggs.len());
-    let mut computed = Vec::with_capacity(group_by.len() + aggs.len());
-    let mut aggregate_args = Vec::with_capacity(aggs.len());
+    let mut columns = Vec::with_capacity(group_by.len() + aggs.len() + bare.len());
+    let mut computed = Vec::with_capacity(group_by.len() + aggs.len() + bare.len());
+    let mut aggregate_args = Vec::with_capacity(aggs.len() + bare.len());
     {
         let scope = inner.scope();
         for (idx, expr) in group_by.iter().enumerate() {
@@ -1188,6 +1251,15 @@ fn compile_aggregate(
             columns.push(None);
             computed.push((expr.clone(), group_by.len() + offset));
         }
+        for name in bare {
+            let idx = resolve_column_or_rowid(scope.columns, name)?;
+            aggregate_args.push(AggArg {
+                func: "first".to_string(),
+                arg: Some(Expr::Column(idx)),
+            });
+            columns.push(Some(name.clone()));
+            computed.push((PlanExpr::Column(name.clone()), columns.len() - 1));
+        }
     }
     let plan = Plan::AggregateRows {
         input: Box::new(inner.plan),
@@ -1200,6 +1272,23 @@ fn compile_aggregate(
         computed,
         qualified: false,
     })
+}
+
+/// Collect `Column(name)` references in an expression, skipping anything
+/// inside an aggregate call (the aggregate evaluates those itself).
+fn collect_bare_column_names(expr: &PlanExpr, out: &mut Vec<String>) {
+    match expr {
+        PlanExpr::Column(name) => out.push(name.clone()),
+        PlanExpr::Aggregate { .. } => {}
+        PlanExpr::Binary { left, right, .. } => {
+            collect_bare_column_names(left, out);
+            collect_bare_column_names(right, out);
+        }
+        PlanExpr::Unary { expr, .. } => collect_bare_column_names(expr, out),
+        PlanExpr::Cast { expr, .. } => collect_bare_column_names(expr, out),
+        PlanExpr::PathExtract { doc, .. } => collect_bare_column_names(doc, out),
+        _ => {}
+    }
 }
 
 fn compile_order(
@@ -2651,21 +2740,36 @@ mod tests {
             "EXEC_UNSUPPORTED_PLAN"
         );
 
-        // A non-aggregate column above a GROUP BY that does not group it is
-        // an unknown column in the aggregate output layout.
+        // A bare non-grouped column above a GROUP BY follows SQLite's
+        // bare-column rule: it takes its value from a row of the group
+        // (first row; job 00001255); a name that is not in the input is
+        // still an unknown column.
         let ungrouped = PlanNode::Aggregate {
             input: Box::new(PlanNode::scan("users")),
             group_by: vec![PlanExpr::col("city")],
             aggs: Vec::new(),
         }
         .project(vec![PlanExpr::col("age")]);
+        let compiled = compile_plan(&ungrouped, &catalog).unwrap();
         assert_eq!(
-            compile_plan(&ungrouped, &catalog).unwrap_err().code(),
+            execute(&compiled.plan, &[users()]).unwrap(),
+            vec![vec![Value::Int(34)], vec![Value::Int(52)]],
+            "lyon's first row age 34 and oslo's first row age 52"
+        );
+        let unknown = PlanNode::Aggregate {
+            input: Box::new(PlanNode::scan("users")),
+            group_by: vec![PlanExpr::col("city")],
+            aggs: Vec::new(),
+        }
+        .project(vec![PlanExpr::col("nope")]);
+        assert_eq!(
+            compile_plan(&unknown, &catalog).unwrap_err().code(),
             "EXEC_UNKNOWN_COLUMN"
         );
     }
 
     #[test]
+<<<<<<< HEAD
     fn mixed_wildcard_result_columns_expand_in_place() {
         let catalog = catalog();
         // `rowid as _rowid, *` expands the wildcard after the expression and
@@ -2674,10 +2778,46 @@ mod tests {
             "select rowid as _rowid, * from users order by id limit 2",
             &catalog,
             &[users()],
+=======
+    fn bare_non_grouped_column_beside_aggregate_uses_first_row_like_sqlite() {
+        // job 00001255: `select app, sum(tokens_in + tokens_out) as tokens
+        // from ai_spend` (no GROUP BY) failed with EXEC_UNKNOWN_COLUMN for
+        // the bare column; SQLite's bare-column rule takes `app` from the
+        // first row of the group.
+        let mut catalog = Catalog::new();
+        ddl(&mut catalog, "CREATE TABLE ai_spend (app TEXT, tokens_in INTEGER, tokens_out INTEGER)");
+        let spend = Table::new(
+            "ai_spend",
+            &["app", "tokens_in", "tokens_out"],
+            vec![
+                vec![t("guide"), Value::Int(10), Value::Int(5)],
+                vec![t("coding"), Value::Int(4), Value::Int(6)],
+                vec![t("chat"), Value::Int(1), Value::Int(1)],
+            ],
+        )
+        .unwrap();
+        let rows = run_sql(
+            "select app, sum(tokens_in + tokens_out) as tokens from ai_spend",
+            &catalog,
+            &[spend.clone()],
+        );
+        assert_eq!(
+            rows,
+            vec![vec![t("guide"), Value::Int(27)]],
+            "one row: the bare column comes from the first row, sum over all rows"
+        );
+
+        // SQLite's same rule with GROUP BY: the first row of each group.
+        let rows = run_sql(
+            "select app, sum(tokens_in) as tokens from ai_spend group by app order by app",
+            &catalog,
+            &[spend],
+>>>>>>> bd1dfac9f (jawnql: SQLite bare-column rule for non-grouped columns beside aggregates (job 00001255))
         );
         assert_eq!(
             rows,
             vec![
+<<<<<<< HEAD
                 vec![Value::Int(1), Value::Int(1), t("amy"), Value::Int(34), t("lyon")],
                 vec![Value::Int(2), Value::Int(2), t("bo"), Value::Int(17), t("lyon")],
             ]
@@ -2698,6 +2838,13 @@ mod tests {
             rows,
             vec![vec![Value::Int(3), Value::Int(3), t("cy"), Value::Int(52), t("oslo")]]
         );
+=======
+                vec![t("chat"), Value::Int(1)],
+                vec![t("coding"), Value::Int(4)],
+                vec![t("guide"), Value::Int(10)],
+            ]
+        );
+>>>>>>> bd1dfac9f (jawnql: SQLite bare-column rule for non-grouped columns beside aggregates (job 00001255))
     }
 
     fn plan_sql(sql: &str) -> Result<PlanNode, String> {

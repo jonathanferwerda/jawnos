@@ -2056,6 +2056,9 @@ where
         // count(distinct expr) accumulators: one canonical hash set per
         // group instead of buffering every input value (job 00001249).
         distincts: Vec<Option<DistinctCounter>>,
+        // first(expr): the SQLite bare-column rule keeps the first row's
+        // value per group (job 00001255); None until a row is seen.
+        firsts: Vec<Option<Value>>,
     }
     let new_distincts = || -> Vec<Option<DistinctCounter>> {
         funcs
@@ -2092,6 +2095,7 @@ where
                     counts: vec![0; funcs.len()],
                     values: vec![Vec::new(); funcs.len()],
                     distincts: new_distincts(),
+                    firsts: vec![None; funcs.len()],
                 });
                 group_index.insert(encoded, pos);
                 pos
@@ -2102,6 +2106,11 @@ where
                 } else if let Some(counter) = groups[pos].distincts[i].as_mut() {
                     let value = arg_of(row, i)?;
                     counter.insert(&value);
+                } else if funcs[i].eq_ignore_ascii_case("first") {
+                    if groups[pos].firsts[i].is_none() {
+                        let value = arg_of(row, i)?;
+                        groups[pos].firsts[i] = Some(value);
+                    }
                 } else {
                     let value = arg_of(row, i)?;
                     groups[pos].values[i].push(value);
@@ -2128,6 +2137,7 @@ where
             counts: vec![0; funcs.len()],
             values: vec![Vec::new(); funcs.len()],
             distincts: new_distincts(),
+            firsts: vec![None; funcs.len()],
         });
     }
     // SQLite returns GROUP BY groups sorted by the group key (its grouping
@@ -2142,6 +2152,8 @@ where
                 Value::Int(group.counts[i])
             } else if let Some(counter) = group.distincts[i].as_ref() {
                 Value::Int(counter.len() as i64)
+            } else if func.eq_ignore_ascii_case("first") {
+                group.firsts[i].clone().unwrap_or(Value::Null)
             } else {
                 eval_aggregate(func, &group.values[i]).map_err(ExecError::Function)?
             });
