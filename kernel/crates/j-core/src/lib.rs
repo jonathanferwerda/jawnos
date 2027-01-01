@@ -14,6 +14,8 @@
 //! - `arch` — GDT/IDT/PIC/PIT and the timer/trampoline stubs;
 //! - `ipc` — capability endpoints with no ambient authority;
 //! - `elf` — the ELF64 image loader;
+//! - `ring3` — ring-3 user mode: our GDT/TSS, user address spaces and the
+//!   `int 0x80` syscall path;
 //! - `selftest` — the boot-time checks the QEMU test asserts.
 #![no_std]
 
@@ -25,6 +27,7 @@ pub mod ipc;
 pub mod paging;
 pub mod panics;
 pub mod priority;
+pub mod ring3;
 pub mod sched;
 pub mod selftest;
 pub mod serial;
@@ -60,6 +63,7 @@ pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 		None => frame::global().init(16 * 1024 * 1024, 32 * 1024 * 1024),
 	}
 	let _kernel_root = paging::install_kernel_identity();
+	ring3::init();
 	selftest::run_all();
 	idle_forever()
 }

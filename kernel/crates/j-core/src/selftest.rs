@@ -65,6 +65,7 @@ pub fn run_all() {
 	report.record("ipc", test_ipc());
 	report.record("elf", test_elf());
 	report.record("preempt", test_preempt());
+	report.record("ring3", test_ring3());
 	report.finish();
 }
 
@@ -811,6 +812,146 @@ fn test_preempt() -> Result<(), &'static str> {
 	}
 	if sched::sched().switches == 0 {
 		return Err("no context switches observed");
+	}
+	Ok(())
+}
+
+// --- ring-3 user programs, syscalls and timer preemption --------------------
+
+fn read_phys_u64(phys: u64, off: u64) -> u64 {
+	unsafe { ptr::read_volatile((phys + off) as *const u64) }
+}
+
+fn test_ring3() -> Result<(), &'static str> {
+	crate::ring3::init();
+	if !j_hal::x86::interrupts_enabled() {
+		return Err("interrupts are not running");
+	}
+	sched::sched().init_main(priority::PRIO_HOUSE);
+	crate::ring3::reset_processes();
+	*crate::ring3::ipc() = Ipc::new();
+
+	// Process 1 owns the bootstrap endpoint ep1 and the reply endpoint ep3;
+	// process 2 is granted only RIGHT_RECV on ep1 (no ambient authority).
+	let (ep1, a_ep1) = crate::ring3::ipc()
+		.create_endpoint(1)
+		.map_err(|_| "create ep1")?;
+	let _ = ep1;
+	let (_ep3, a_ep3) = crate::ring3::ipc()
+		.create_endpoint(1)
+		.map_err(|_| "create ep3")?;
+	let b_recv = crate::ring3::ipc()
+		.grant(1, a_ep1, 2, RIGHT_RECV)
+		.map_err(|_| "grant b recv")?;
+	let code_a = crate::ring3::user_program_a();
+	let code_b = crate::ring3::user_program_b();
+	let thread_a = crate::ring3::spawn_user(
+		1,
+		priority::PRIO_HOUSE,
+		code_a,
+		&[],
+		a_ep1 as u64,
+		a_ep3 as u64,
+		crate::ring3::DATA_VA,
+	)?;
+	let thread_b = crate::ring3::spawn_user(
+		2,
+		priority::PRIO_HOUSE,
+		code_b,
+		&[],
+		b_recv as u64,
+		crate::ring3::DATA_VA,
+		0,
+	)?;
+
+	// Both programs spin in ring 3 after the exchange; only the timer can
+	// preempt one so the other makes progress.
+	sched::sleep_until(sched::now_tick() + 120);
+	unsafe {
+		j_hal::x86::cli();
+	}
+	let outcome = check_ring3(thread_a, thread_b);
+	{
+		let s = sched::sched();
+		s.threads[thread_a].state = ThreadState::Done;
+		s.threads[thread_b].state = ThreadState::Done;
+	}
+	unsafe {
+		j_hal::x86::sti();
+	}
+	outcome
+}
+
+fn check_ring3(thread_a: usize, thread_b: usize) -> Result<(), &'static str> {
+	let a_phys = crate::ring3::data_frame(1).ok_or("A data frame")?;
+	let b_phys = crate::ring3::data_frame(2).ok_or("B data frame")?;
+	if a_phys == b_phys {
+		return Err("user address spaces share a data frame");
+	}
+	if crate::ring3::proc_translate(1, crate::ring3::DATA_VA) != Some(a_phys)
+		|| crate::ring3::proc_translate(2, crate::ring3::DATA_VA) != Some(b_phys)
+	{
+		return Err("DATA_VA does not resolve per process");
+	}
+	// The shared kernel identity map stays supervisor-only in a user space.
+	match crate::ring3::proc_flags(1, 0x20_0000) {
+		Some((_, flags)) if flags & PTE_USER == 0 => {}
+		_ => return Err("kernel mapping is user accessible"),
+	}
+	// Program A: delegated cap sent, pong received, cap handle absent, spun.
+	if read_phys_u64(a_phys, 0) != 0 {
+		return Err("A send_cap failed");
+	}
+	if read_phys_u64(a_phys, 8) != 0 {
+		return Err("A recv failed");
+	}
+	if read_phys_u64(a_phys, 16) != 0xAAAA
+		|| read_phys_u64(a_phys, 24) != 0xBBBB
+		|| read_phys_u64(a_phys, 32) != 0xCCCC
+	{
+		return Err("A pong payload");
+	}
+	if read_phys_u64(a_phys, 40) != u64::MAX {
+		return Err("A pong carried unexpected cap");
+	}
+	if read_phys_u64(a_phys, 48) == 0 {
+		return Err("A never spun in ring 3");
+	}
+	// Program B: received the payload and a send-only reply cap, was denied
+	// receive on it, was refused an unheld handle, replied, yielded, spun.
+	if read_phys_u64(b_phys, 0) != 0x1111
+		|| read_phys_u64(b_phys, 8) != 0
+		|| read_phys_u64(b_phys, 16) != 0
+	{
+		return Err("B payload");
+	}
+	if read_phys_u64(b_phys, 24) >= (crate::ipc::MAX_CAPS as u64) {
+		return Err("B delegated handle");
+	}
+	if read_phys_u64(b_phys, 32) != 0 {
+		return Err("B recv failed");
+	}
+	if read_phys_u64(b_phys, 40) != crate::ring3::E_RIGHTS_DENIED as u64 {
+		return Err("B recv on send-only cap not denied");
+	}
+	if read_phys_u64(b_phys, 48) != crate::ring3::E_INVALID_CAPABILITY as u64 {
+		return Err("B ambient send not refused");
+	}
+	if read_phys_u64(b_phys, 56) != 0 {
+		return Err("B reply send failed");
+	}
+	if read_phys_u64(b_phys, 64) != 0 {
+		return Err("B yield failed");
+	}
+	if read_phys_u64(b_phys, 72) == 0 {
+		return Err("B never spun in ring 3");
+	}
+	let s = sched::sched();
+	if s.threads[thread_a].cpu_ticks == 0 || s.threads[thread_b].cpu_ticks == 0 {
+		return Err("a user thread never ran");
+	}
+	if s.switches == 0 {
+		return Err("no timer context switch in ring 3");
 	}
 	Ok(())
 }

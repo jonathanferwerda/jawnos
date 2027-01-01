@@ -93,6 +93,27 @@ pub fn rdtsc() -> u64 {
 	((high as u64) << 32) | (low as u64)
 }
 
+/// Read one model-specific register.
+#[inline]
+pub unsafe fn rdmsr(msr: u32) -> u64 {
+	let low: u32;
+	let high: u32;
+	asm!("rdmsr", in("ecx") msr, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags));
+	((high as u64) << 32) | (low as u64)
+}
+
+/// Write one model-specific register.
+#[inline]
+pub unsafe fn wrmsr(msr: u32, value: u64) {
+	asm!(
+		"wrmsr",
+		in("ecx") msr,
+		in("eax") value as u32,
+		in("edx") (value >> 32) as u32,
+		options(nomem, nostack, preserves_flags)
+	);
+}
+
 /// Read CR3 (the current page-table root).
 #[inline]
 pub unsafe fn read_cr3() -> u64 {

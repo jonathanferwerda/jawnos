@@ -1,0 +1,714 @@
+//! Ring-3 user mode: our own GDT + TSS, per-process user address spaces, the
+//! `int 0x80` syscall path and the two small user programs the slice-1
+//! self-test runs (`docs/j-kernel.md` slice 1).
+//!
+//! Slice 0 ran on the firmware GDT. Ring 3 needs our own selectors: kernel
+//! code/data 0x08/0x10, user code/data 0x18/0x20 (with RPL 3 they are 0x1B and
+//! 0x23) and a 64-bit TSS at 0x28 whose RSP0 is the kernel entry stack of the
+//! user thread currently on the CPU. The scheduler (`sched.rs`) is unchanged:
+//! `spawn_user` takes a scheduler slot through `spawn_simulated` and installs
+//! an iretq frame that drops to CPL 3, while `on_thread_switch` runs after
+//! every context switch to set CR3 and TSS.RSP0.
+//!
+//! Syscalls are vector 0x80 (DPL 3 interrupt gate): RAX is the number, RDI,
+//! RSI, RDX and R10 are the arguments, and the handler writes the result back
+//! into the saved RAX. A capability is a small handle in the calling process's
+//! table (`ipc.rs`), so a user program can name only what it was granted; the
+//! kernel validates the handle, the right and the user pointer on every call.
+use core::arch::global_asm;
+use core::cell::UnsafeCell;
+use core::ptr;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use j_hal::x86;
+
+use crate::frame::{self, FRAME_SIZE};
+use crate::ipc::{Ipc, IpcError};
+use crate::paging::{AddressSpace, PTE_NX, PTE_USER, PTE_WRITE};
+use crate::priority;
+use crate::sched::{self, ThreadState};
+
+/// Kernel code selector loaded by `init`.
+pub const KERNEL_CS: u16 = 0x08;
+/// Kernel data selector.
+pub const KERNEL_DS: u16 = 0x10;
+/// User code selector at ring 3 (`0x18 | 3`).
+pub const USER_CS: u16 = 0x1B;
+/// User data/stack selector at ring 3 (`0x20 | 3`).
+pub const USER_DS: u16 = 0x23;
+/// 64-bit TSS selector.
+pub const TSS_SEL: u16 = 0x28;
+/// IDT vector for `int 0x80`.
+pub const SYSCALL_VECTOR: u64 = 0x80;
+
+/// Syscall number: give up the CPU to another runnable thread.
+pub const SYS_YIELD: u64 = 0;
+/// Syscall number: send 3 words on a handle (`rdi` handle, `rsi/rdx/r10` words).
+pub const SYS_SEND: u64 = 1;
+/// Syscall number: send a delegated capability plus one word (`rdi` handle,
+/// `rsi` capability handle, `rdx` rights, `r10` word).
+pub const SYS_SEND_CAP: u64 = 2;
+/// Syscall number: receive one message (`rdi` handle, `rsi` user out pointer,
+/// four qwords: three payload words and the delegated handle or -1).
+pub const SYS_RECV: u64 = 3;
+
+/// Negative syscall results (returned in RAX as a two's-complement u64).
+pub const E_INVALID_CAPABILITY: i64 = -2;
+/// The capability lacks the right the call needs.
+pub const E_RIGHTS_DENIED: i64 = -3;
+/// Unknown syscall number.
+pub const E_UNKNOWN_SYSCALL: i64 = -10;
+
+/// User VAs live in PML4 slot 1 so the kernel identity map (slot 0, shared
+/// supervisor-only) never collides with a user mapping.
+pub const USER_BASE: u64 = 0x0000_0080_0000_0000;
+/// One readable/executable user code page.
+pub const CODE_VA: u64 = USER_BASE + 0x40_0000;
+/// One writable user data page.
+pub const DATA_VA: u64 = USER_BASE + 0x40_1000;
+/// One writable, non-executable user stack page.
+pub const STACK_VA: u64 = USER_BASE + 0x40_3000;
+
+/// Processes the user table can describe.
+const MAX_USER_PROCS: usize = 4;
+/// Kernel entry stack bytes per user process (used by interrupts and syscalls).
+const USER_STACK_SIZE: usize = 16 * 1024;
+
+#[derive(Clone, Copy)]
+struct UserProc {
+	active: bool,
+	root: u64,
+	code_phys: u64,
+	data_phys: u64,
+	kstack_top: u64,
+	thread: usize,
+}
+
+impl UserProc {
+	const EMPTY: UserProc = UserProc {
+		active: false,
+		root: 0,
+		code_phys: 0,
+		data_phys: 0,
+		kstack_top: 0,
+		thread: 0,
+	};
+}
+
+#[repr(align(16))]
+#[derive(Clone, Copy)]
+struct UserStack([u8; USER_STACK_SIZE]);
+
+struct Ring3Inner {
+	procs: [UserProc; MAX_USER_PROCS],
+	stacks: [UserStack; MAX_USER_PROCS],
+}
+
+struct Ring3(UnsafeCell<Ring3Inner>);
+unsafe impl Sync for Ring3 {}
+
+static RING3: Ring3 = Ring3(UnsafeCell::new(Ring3Inner {
+	procs: [UserProc::EMPTY; MAX_USER_PROCS],
+	stacks: [
+		UserStack([0; USER_STACK_SIZE]),
+		UserStack([0; USER_STACK_SIZE]),
+		UserStack([0; USER_STACK_SIZE]),
+		UserStack([0; USER_STACK_SIZE]),
+	],
+}));
+
+fn inner() -> &'static mut Ring3Inner {
+	unsafe { &mut *RING3.0.get() }
+}
+
+struct GlobalIpc(UnsafeCell<Ipc>);
+unsafe impl Sync for GlobalIpc {}
+
+static IPC: GlobalIpc = GlobalIpc(UnsafeCell::new(Ipc::new()));
+
+/// The kernel's one capability IPC table (used by the ring-3 syscalls).
+pub fn ipc() -> &'static mut Ipc {
+	unsafe { &mut *IPC.0.get() }
+}
+
+#[repr(align(16))]
+#[allow(dead_code)]
+struct TssStorage([u8; 104]);
+
+static mut GDT: [u64; 7] = [0; 7];
+static mut TSS: TssStorage = TssStorage([0; 104]);
+static mut ENTRY_STACK: [u8; 4096] = [0; 4096];
+
+static INIT_DONE: AtomicBool = AtomicBool::new(false);
+static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
+
+const MSR_EFER: u32 = 0xC000_0080;
+const EFER_NXE: u64 = 1 << 11;
+
+extern "C" {
+	fn j_ring3_load_gdt(ptr: *const u8);
+	fn j_ring3_ltr();
+	static j_user_program_a: u8;
+	static j_user_program_a_end: u8;
+	static j_user_program_b: u8;
+	static j_user_program_b_end: u8;
+}
+
+// GDT load / TSS load and the two user programs. The user programs are pure
+// position-independent machine code copied into a user code page; they touch
+// only registers, immediates and the data page pointer passed in a register,
+// so their relative jumps stay valid wherever the page is mapped.
+global_asm!(
+	r#"
+.section .text
+.global j_ring3_load_gdt
+j_ring3_load_gdt:
+    lgdt [rcx]
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    mov ss, ax
+    lea rax, [rip + .Lj_ring3_cs]
+    push 0x08
+    push rax
+    retfq
+.Lj_ring3_cs:
+    ret
+
+.global j_ring3_ltr
+j_ring3_ltr:
+    mov ax, 0x28
+    ltr ax
+    ret
+
+.p2align 4
+.global j_user_program_a
+.global j_user_program_a_end
+j_user_program_a:
+    mov r12, rdx
+    mov r13, rdi
+    mov r14, rsi
+    mov eax, 2
+    mov rdi, r13
+    mov rsi, r14
+    mov edx, 1
+    mov r10d, 0x1111
+    int 0x80
+    mov [r12 + 0], rax
+.La_recv:
+    mov eax, 3
+    mov rdi, r14
+    lea rsi, [r12 + 16]
+    int 0x80
+    mov [r12 + 8], rax
+    cmp rax, -6
+    je .La_recv
+.La_spin:
+    inc qword ptr [r12 + 48]
+    jmp .La_spin
+j_user_program_a_end:
+
+.p2align 4
+.global j_user_program_b
+.global j_user_program_b_end
+j_user_program_b:
+    mov r12, rsi
+    mov r13, rdi
+.Lb_recv:
+    mov eax, 3
+    mov rdi, r13
+    mov rsi, r12
+    int 0x80
+    mov [r12 + 32], rax
+    cmp rax, -6
+    je .Lb_recv
+    mov eax, 3
+    mov rdi, [r12 + 24]
+    lea rsi, [r12 + 128]
+    int 0x80
+    mov [r12 + 40], rax
+    mov eax, 1
+    mov edi, 7
+    mov esi, 0
+    mov edx, 0
+    mov r10d, 0
+    int 0x80
+    mov [r12 + 48], rax
+    mov eax, 1
+    mov rdi, [r12 + 24]
+    mov esi, 0xAAAA
+    mov edx, 0xBBBB
+    mov r10d, 0xCCCC
+    int 0x80
+    mov [r12 + 56], rax
+    mov eax, 0
+    int 0x80
+    mov [r12 + 64], rax
+.Lb_spin:
+    inc qword ptr [r12 + 72]
+    jmp .Lb_spin
+j_user_program_b_end:
+"#
+);
+
+/// Program A's bytes: `rdi` = send handle, `rsi` = reply handle, `rdx` = data VA.
+pub fn user_program_a() -> &'static [u8] {
+	unsafe {
+		let start = ptr::addr_of!(j_user_program_a) as u64;
+		let end = ptr::addr_of!(j_user_program_a_end) as u64;
+		core::slice::from_raw_parts(start as *const u8, end.saturating_sub(start) as usize)
+	}
+}
+
+/// Program B's bytes: `rdi` = receive handle, `rsi` = data VA.
+pub fn user_program_b() -> &'static [u8] {
+	unsafe {
+		let start = ptr::addr_of!(j_user_program_b) as u64;
+		let end = ptr::addr_of!(j_user_program_b_end) as u64;
+		core::slice::from_raw_parts(start as *const u8, end.saturating_sub(start) as usize)
+	}
+}
+
+fn build_gdt() -> [u64; 7] {
+	let mut g = [0u64; 7];
+	// 0x08: 64-bit kernel code (DPL 0).
+	g[1] = 0x00AF_9A00_0000_FFFF;
+	// 0x10: kernel data (DPL 0).
+	g[2] = 0x00CF_9200_0000_FFFF;
+	// 0x18: 64-bit user code (DPL 3 -> selector 0x1B).
+	g[3] = 0x00AF_FA00_0000_FFFF;
+	// 0x20: user data/stack (DPL 3 -> selector 0x23).
+	g[4] = 0x00CF_F200_0000_FFFF;
+	// 0x28: 64-bit available TSS (two 8-byte halves).
+	let base = ptr::addr_of!(TSS) as u64;
+	let limit: u64 = 103;
+	g[5] = (limit & 0xFFFF)
+		| ((base & 0xFF_FFFF) << 16)
+		| (0x89u64 << 40)
+		| (((limit >> 16) & 0xF) << 48)
+		| (((base >> 24) & 0xFF) << 56);
+	g[6] = base >> 32;
+	g
+}
+
+fn set_rsp0(value: u64) {
+	unsafe {
+		let tss = ptr::addr_of_mut!(TSS) as *mut u8;
+		ptr::write_unaligned(tss.add(4) as *mut u64, value);
+	}
+}
+
+unsafe fn enable_nxe() {
+	let efer = x86::rdmsr(MSR_EFER);
+	if efer & EFER_NXE == 0 {
+		x86::wrmsr(MSR_EFER, efer | EFER_NXE);
+	}
+}
+
+/// Build and load the kernel GDT + TSS once, turn on EFER.NXE for the user
+/// pages' no-execute bit, and remember the kernel identity PML4 root for
+/// address-space switches. Call after `install_kernel_identity`.
+pub fn init() {
+	if !INIT_DONE.swap(true, Ordering::SeqCst) {
+		unsafe {
+			enable_nxe();
+			let entries = build_gdt();
+			let table = ptr::addr_of_mut!(GDT) as *mut u64;
+			for i in 0..entries.len() {
+				ptr::write_volatile(table.add(i), entries[i]);
+			}
+			let tss = ptr::addr_of_mut!(TSS) as *mut u8;
+			ptr::write_unaligned(tss.add(102) as *mut u16, 104);
+			let stack_top = (ptr::addr_of!(ENTRY_STACK) as u64 + 4096) & !0xF;
+			set_rsp0(stack_top);
+			#[repr(C, packed)]
+			struct GdtPointer {
+				limit: u16,
+				base: u64,
+			}
+			let gp = GdtPointer {
+				limit: 55,
+				base: ptr::addr_of!(GDT) as u64,
+			};
+			j_ring3_load_gdt(&gp as *const GdtPointer as *const u8);
+			j_ring3_ltr();
+		}
+	}
+	if KERNEL_ROOT.load(Ordering::SeqCst) == 0 {
+		let root = unsafe { x86::read_cr3() };
+		KERNEL_ROOT.store(root, Ordering::SeqCst);
+	}
+}
+
+/// The kernel identity-map PML4 root (0 before `init`).
+pub fn kernel_root() -> u64 {
+	KERNEL_ROOT.load(Ordering::SeqCst)
+}
+
+/// Forget every user process entry (the selftest starts from a clean table).
+pub fn reset_processes() {
+	let state = inner();
+	for p in state.procs.iter_mut() {
+		*p = UserProc::EMPTY;
+	}
+}
+
+fn user_never_runs() {}
+
+fn build_user_frame(
+	kstack_top: u64,
+	entry: u64,
+	user_rsp: u64,
+	arg0: u64,
+	arg1: u64,
+	arg2: u64,
+) -> u64 {
+	let frame = kstack_top - (sched::FRAME_QWORDS as u64) * 8;
+	unsafe {
+		let p = frame as *mut u64;
+		for i in 0..sched::FRAME_QWORDS {
+			ptr::write_volatile(p.add(i), 0);
+		}
+		ptr::write_volatile(p.add(8), arg0); // rdi
+		ptr::write_volatile(p.add(9), arg1); // rsi
+		ptr::write_volatile(p.add(12), arg2); // rdx
+		ptr::write_volatile(p.add(15), entry); // rip
+		ptr::write_volatile(p.add(16), USER_CS as u64);
+		ptr::write_volatile(p.add(17), 0x202);
+		ptr::write_volatile(p.add(18), user_rsp);
+		ptr::write_volatile(p.add(19), USER_DS as u64);
+	}
+	frame
+}
+
+/// Map a user address space and scheduler thread for `pid`: code at `CODE_VA`
+/// (user RX), data at `DATA_VA` (user RW, NX) and a stack at `STACK_VA`
+/// (user RW, NX). The thread starts at CPL 3 with `rdi/rsi/rdx` = the args.
+pub fn spawn_user(
+	pid: u32,
+	priority: u8,
+	code: &[u8],
+	data: &[u8],
+	arg0: u64,
+	arg1: u64,
+	arg2: u64,
+) -> Result<usize, &'static str> {
+	if pid == 0 || pid as usize >= MAX_USER_PROCS {
+		return Err("bad user pid");
+	}
+	if code.is_empty() || code.len() as u64 > FRAME_SIZE || data.len() as u64 > FRAME_SIZE {
+		return Err("user image too large");
+	}
+	init();
+	let slot = pid as usize;
+	if inner().procs[slot].active {
+		return Err("user process slot in use");
+	}
+	let kroot = kernel_root();
+	if kroot == 0 {
+		return Err("no kernel paging root");
+	}
+	let frames = frame::global();
+	let mut space = AddressSpace::new(frames).map_err(|_| "address space")?;
+	space.share_kernel_half(kroot);
+
+	let code_phys = frames.alloc_zeroed().ok_or("code frame")?;
+	unsafe {
+		ptr::copy_nonoverlapping(code.as_ptr(), code_phys as *mut u8, code.len());
+	}
+	space
+		.map_page(frames, CODE_VA, code_phys, PTE_USER)
+		.map_err(|_| "map code")?;
+
+	let data_phys = frames.alloc_zeroed().ok_or("data frame")?;
+	if !data.is_empty() {
+		unsafe {
+			ptr::copy_nonoverlapping(data.as_ptr(), data_phys as *mut u8, data.len());
+		}
+	}
+	space
+		.map_page(frames, DATA_VA, data_phys, PTE_USER | PTE_WRITE | PTE_NX)
+		.map_err(|_| "map data")?;
+
+	let stack_phys = frames.alloc_zeroed().ok_or("stack frame")?;
+	space
+		.map_page(frames, STACK_VA, stack_phys, PTE_USER | PTE_WRITE | PTE_NX)
+		.map_err(|_| "map stack")?;
+
+	let stack_base = &inner().stacks[slot].0 as *const u8 as u64;
+	let kstack_top = (stack_base + USER_STACK_SIZE as u64) & !0xF;
+	let user_rsp = STACK_VA + FRAME_SIZE - 16;
+	let frame = build_user_frame(kstack_top, CODE_VA, user_rsp, arg0, arg1, arg2);
+
+	let thread = sched::sched()
+		.spawn_simulated(user_never_runs, priority::clamp(priority), pid)
+		.ok_or("scheduler slots full")?;
+	{
+		let s = sched::sched();
+		s.threads[thread].saved_rsp = frame;
+		s.threads[thread].process = pid;
+	}
+	inner().procs[slot] = UserProc {
+		active: true,
+		root: space.root(),
+		code_phys,
+		data_phys,
+		kstack_top,
+		thread,
+	};
+	Ok(thread)
+}
+
+fn user_proc(pid: u32) -> Option<UserProc> {
+	let state = inner();
+	let p = *state.procs.get(pid as usize)?;
+	if p.active {
+		Some(p)
+	}
+	else {
+		None
+	}
+}
+
+/// Physical frame mapped at `DATA_VA` in `pid`'s address space.
+pub fn data_frame(pid: u32) -> Option<u64> {
+	user_proc(pid).map(|p| p.data_phys)
+}
+
+/// Physical frame mapped at `CODE_VA` in `pid`'s address space.
+pub fn code_frame(pid: u32) -> Option<u64> {
+	user_proc(pid).map(|p| p.code_phys)
+}
+
+/// Translate a virtual address in `pid`'s address space.
+pub fn proc_translate(pid: u32, va: u64) -> Option<u64> {
+	let p = user_proc(pid)?;
+	AddressSpace::from_root(p.root).translate(va)
+}
+
+/// Translate `va` and return its leaf permission bits in `pid`'s space.
+pub fn proc_flags(pid: u32, va: u64) -> Option<(u64, u64)> {
+	let p = user_proc(pid)?;
+	AddressSpace::from_root(p.root).translate_flags(va)
+}
+
+/// Scheduler slot running `pid`, if any.
+pub fn thread_for(pid: u32) -> Option<usize> {
+	user_proc(pid).map(|p| p.thread)
+}
+
+fn user_root(pid: usize) -> Option<u64> {
+	if pid == 0 || pid >= MAX_USER_PROCS {
+		return None;
+	}
+	let p = *inner().procs.get(pid)?;
+	if p.active {
+		Some(p.root)
+	}
+	else {
+		None
+	}
+}
+
+/// Called by `arch.rs` after every context switch: point TSS.RSP0 at the next
+/// user thread's kernel entry stack, or restore the kernel identity root for a
+/// kernel thread.
+pub fn on_thread_switch(_prev: usize, next: usize) {
+	let s = sched::sched();
+	let pid = s.threads[next].process as usize;
+	let current = unsafe { x86::read_cr3() };
+	if let Some(root) = user_root(pid) {
+		let p = inner().procs[pid];
+		set_rsp0(p.kstack_top);
+		if root != 0 && root != current {
+			unsafe {
+				x86::write_cr3(root);
+			}
+		}
+		return;
+	}
+	let kroot = kernel_root();
+	if kroot != 0 && kroot != current {
+		unsafe {
+			x86::write_cr3(kroot);
+		}
+	}
+}
+
+#[inline]
+unsafe fn frame_get(frame: *mut u64, index: usize) -> u64 {
+	ptr::read_volatile(frame.add(index))
+}
+
+#[inline]
+unsafe fn frame_set(frame: *mut u64, index: usize, value: u64) {
+	ptr::write_volatile(frame.add(index), value);
+}
+
+fn errno(e: IpcError) -> i64 {
+	match e {
+		IpcError::InvalidProcess => -1,
+		IpcError::InvalidCapability => E_INVALID_CAPABILITY,
+		IpcError::RightsDenied => E_RIGHTS_DENIED,
+		IpcError::EndpointGone => -4,
+		IpcError::QueueFull => -5,
+		IpcError::QueueEmpty => -6,
+		IpcError::TableFull => -7,
+		IpcError::NoEndpoint => -8,
+	}
+}
+
+fn handle_from(raw: u64) -> Option<u32> {
+	if raw > u32::MAX as u64 {
+		None
+	}
+	else {
+		Some(raw as u32)
+	}
+}
+
+fn write_user(space: &AddressSpace, va: u64, value: u64) -> bool {
+	match space.translate_flags(va) {
+		Some((page, flags)) if flags & PTE_USER != 0 && flags & PTE_WRITE != 0 => {
+			let phys = page | (va & (FRAME_SIZE - 1));
+			unsafe {
+				ptr::write_volatile(phys as *mut u64, value);
+			}
+			true
+		}
+		_ => false,
+	}
+}
+
+fn user_writable(space: &AddressSpace, va: u64) -> bool {
+	match space.translate_flags(va) {
+		Some((_, flags)) => flags & PTE_USER != 0 && flags & PTE_WRITE != 0,
+		None => false,
+	}
+}
+
+fn sys_send(pid: usize, handle: u64, words: [u64; 3]) -> i64 {
+	let h = match handle_from(handle) {
+		Some(h) => h,
+		None => return E_INVALID_CAPABILITY,
+	};
+	match ipc().send(pid, h, words) {
+		Ok(()) => 0,
+		Err(e) => errno(e),
+	}
+}
+
+fn sys_send_cap(pid: usize, handle: u64, cap_handle: u64, rights: u64, word: u64) -> i64 {
+	let (h, ch) = match (handle_from(handle), handle_from(cap_handle)) {
+		(Some(h), Some(ch)) => (h, ch),
+		_ => return E_INVALID_CAPABILITY,
+	};
+	if rights > u32::MAX as u64 {
+		return E_RIGHTS_DENIED;
+	}
+	match ipc().send_cap(pid, h, [word, 0, 0], ch, rights as u32) {
+		Ok(()) => 0,
+		Err(e) => errno(e),
+	}
+}
+
+fn sys_recv(pid: usize, handle: u64, out_va: u64) -> i64 {
+	let root = match user_root(pid) {
+		Some(r) => r,
+		None => return -1,
+	};
+	let h = match handle_from(handle) {
+		Some(h) => h,
+		None => return E_INVALID_CAPABILITY,
+	};
+	let space = AddressSpace::from_root(root);
+	if !user_writable(&space, out_va) || !user_writable(&space, out_va.wrapping_add(24)) {
+		return -9;
+	}
+	match ipc().recv(pid, h) {
+		Ok(rx) => {
+			let cap = rx.cap_handle.map(|c| c as u64).unwrap_or(u64::MAX);
+			let ok = write_user(&space, out_va, rx.words[0])
+				&& write_user(&space, out_va.wrapping_add(8), rx.words[1])
+				&& write_user(&space, out_va.wrapping_add(16), rx.words[2])
+				&& write_user(&space, out_va.wrapping_add(24), cap);
+			if ok {
+				0
+			}
+			else {
+				-9
+			}
+		}
+		Err(e) => errno(e),
+	}
+}
+
+fn yield_current(frame: *mut u64) -> *mut u64 {
+	let s = sched::sched();
+	let cur = s.current;
+	if s.threads[cur].state != ThreadState::Running {
+		return frame;
+	}
+	s.threads[cur].state = ThreadState::Ready;
+	let next = s.pick_next();
+	if next == cur {
+		s.threads[cur].state = ThreadState::Running;
+		return frame;
+	}
+	s.threads[cur].saved_rsp = frame as u64;
+	s.current = next;
+	s.threads[next].state = ThreadState::Running;
+	s.switches = s.switches.saturating_add(1);
+	on_thread_switch(cur, next);
+	s.threads[next].saved_rsp as *mut u64
+}
+
+/// Rust side of the `int 0x80` syscall gate (`arch.rs`): decode the saved
+/// register frame, validate and serve the call, and return the frame pointer
+/// to resume (the same frame, except for a yield that switched threads).
+pub fn syscall_dispatch(frame: *mut u64) -> *mut u64 {
+	let cur = sched::sched().current;
+	let pid = sched::sched().threads[cur].process;
+	let nr = unsafe { frame_get(frame, 14) };
+	let a0 = unsafe { frame_get(frame, 8) };
+	let a1 = unsafe { frame_get(frame, 9) };
+	let a2 = unsafe { frame_get(frame, 12) };
+	let a3 = unsafe { frame_get(frame, 5) };
+	match nr {
+		SYS_YIELD => {
+			unsafe {
+				frame_set(frame, 14, 0);
+			}
+			yield_current(frame)
+		}
+		SYS_SEND => {
+			let ret = sys_send(pid as usize, a0, [a1, a2, a3]);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_SEND_CAP => {
+			let ret = sys_send_cap(pid as usize, a0, a1, a2, a3);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_RECV => {
+			let ret = sys_recv(pid as usize, a0, a1);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		_ => {
+			unsafe {
+				frame_set(frame, 14, E_UNKNOWN_SYSCALL as u64);
+			}
+			frame
+		}
+	}
+}

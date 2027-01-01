@@ -65,6 +65,7 @@ static mut IDT: [IdtEntry; 256] = [IdtEntry::ZERO; 256];
 
 extern "C" {
 	fn j_isr_timer();
+	fn j_syscall_entry();
 	fn j_thread_trampoline();
 	static j_isr_exc_table: [u64; 32];
 }
@@ -100,6 +101,11 @@ j_isr_timer:
     sub rsp, 32
     call j_timer_interrupt
     mov rsp, rax
+    mov ax, 0x23
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
     pop r15
     pop r14
     pop r13
@@ -124,6 +130,50 @@ j_thread_trampoline:
     sub rsp, 32
     call j_thread_start
     ud2
+
+.global j_syscall_entry
+j_syscall_entry:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rcx, rsp
+    and rsp, -16
+    sub rsp, 32
+    call j_syscall_dispatch
+    mov rsp, rax
+    mov ax, 0x23
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    pop rdx
+    pop rcx
+    pop rax
+    iretq
 
 .irp v, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
 .global j_isr_exc_\v
@@ -170,12 +220,27 @@ pub extern "C" fn j_exception_handler(vector: u64, frame: u64) -> ! {
 
 /// Rust side of the timer ISR: acknowledge the PIC and let the scheduler pick.
 /// Runs with interrupts disabled on the current thread's stack; no logging.
+/// A switch also re-points TSS.RSP0 and CR3 at the next thread (ring 3 or the
+/// kernel identity root).
 #[no_mangle]
 pub extern "C" fn j_timer_interrupt(frame: *mut u64) -> *mut u64 {
 	unsafe {
 		x86::outb(0x20, 0x20); // EOI to the master PIC
 	}
-	crate::sched::on_timer_tick(frame)
+	let prev = crate::sched::sched().current;
+	let resumed = crate::sched::on_timer_tick(frame);
+	let next = crate::sched::sched().current;
+	if next != prev {
+		crate::ring3::on_thread_switch(prev, next);
+	}
+	resumed
+}
+
+/// Rust side of the `int 0x80` syscall gate: serve one call on the current
+/// user thread's kernel stack. Returns the frame pointer to resume.
+#[no_mangle]
+pub extern "C" fn j_syscall_dispatch(frame: *mut u64) -> *mut u64 {
+	crate::ring3::syscall_dispatch(frame)
 }
 
 unsafe fn io_wait() {
@@ -227,6 +292,11 @@ pub fn init_interrupts() {
 		ptr::write(
 			idt.add(TIMER_VECTOR as usize),
 			IdtEntry::new(j_isr_timer as *const () as u64, cs, 0x8E),
+		);
+		// int 0x80 is a DPL 3 interrupt gate so ring-3 code can trap into J.
+		ptr::write(
+			idt.add(crate::ring3::SYSCALL_VECTOR as usize),
+			IdtEntry::new(j_syscall_entry as *const () as u64, cs, 0xEE),
 		);
 		let idt_ptr = IdtPointer {
 			limit: (size_of::<[IdtEntry; 256]>() - 1) as u16,
