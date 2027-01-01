@@ -13,6 +13,7 @@
                     section and dollhouse, extrude add/cut, STL/OBJ/GLB export.
      04_analysis.js - the analysis, rules and variants panel
      05_library.js - the part library, spec capture and bill of materials panel
+     06_consultant.js - the consultant panel: prompt, validated plan, one-at-a-time apply with undo, scenarios
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 

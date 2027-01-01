@@ -426,4 +426,26 @@ sub action_44902 {
 	$c->render(json => $out);
 }
 
+# POST /manager/design/consultant
+# The Design consultant dispatcher (slice 9): JSON request (param 'request') with
+# op => tools | context | plan | ask | apply and session or document;
+# lib/JawnOS/Domain/Design/Consultant.pm answers. A derived write is refused.
+sub action_44903 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op session question)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	my $out = eval { &subs::design_consultant_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'consultant_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;

@@ -162,7 +162,7 @@ thermal + beam + DC/AC rules; a network is graph + flow.
 
 ## 5. Build slices
 
-The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 1, 2, 4, 5, 6 and 7 are built; 3, 8, 10, 12, 13 and 15 are being built; the rest are proposed open work.
+The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 1-8 and 10-13 are built; 9, 14 and 15 are landing; the rest are proposed open work.
 
 ### Slice 1 — Design app shell and shared project record
 
@@ -352,6 +352,7 @@ downloadable contractor packet that clearly states what needs licensed review.
 
 **Estimate:** 3d
 
+**Status:** built — `lib/JawnOS/Domain/Design/Consultant.pm`: the structured context (entities, evaluated parameters, derived analyses, rule findings, parts, selected entities), plan validation on a copy (set_parameter, run_analysis, recompute_analysis, add_entity, edit_entity, delete_entity, propose_scenario, compare_scenario, run_rules, propose_part; derived writes refused as `derived_value_forbidden`), applying one op at a time with undo snapshots, scenario propose/compare via the variant delta, safety and privacy notes, a mockable model call through `subs::ai_chat_role` (role `design_assistant` else `help_assistant`), and `design_consultant_handle` for `POST /manager/design/consultant` (action_44901). `public/js/manager/design/06_consultant.js` is the Consultant fold (prompt, Ask, validated plan with verify-with-a-professional badges, Apply / Apply all / Discard / Undo). Tests in `t/2348-design-consultant.t`.
 - **Panel:** the AI console pattern (model picker, prompt, Stop/Cancel, status naming the
   model) inside Design, like Marker's AI fold; roles via `subs::ai_chat_parts` and the house
   role config.

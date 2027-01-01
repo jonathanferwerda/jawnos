@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8462 - Design 9: consultant kernel (context, validated plans, scenarios, derived-write refusal)
 - v0.1.8461 - jawnql pooled VFS phase 3 remainder: service VFS framing/handler and vfsd check (partial job 00001170)
 - v0.1.8460 - jawnql-bench schema probes and real rowids (job 00001160)
 - jawnql-bench: build catalog from every sqlite_master table for schema probes
