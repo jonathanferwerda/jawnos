@@ -184,6 +184,23 @@ function designSketchSync() {
 	designSketchState.history = [];
 	designSketchState.redo = [];
 	designSketchSolveQuiet();
+	designPackSync();
+}
+
+// The active pack (design.pack) may draw and edit its own layer over the 2D
+// sketch view; the house pack draws walls, openings and room area labels.
+function designActivePack() {
+	if (typeof designDoc !== 'function' || typeof designState === 'undefined' || !designState.packs) { return null; }
+	var name = String(designDoc().pack || '').toLowerCase();
+	if (!name) { return null; }
+	return designState.packs[name] || null;
+}
+
+function designPackSync() {
+	var pk = designActivePack();
+	if (pk && typeof pk.sync === 'function') {
+		try { pk.sync(designDoc()); } catch (e) {}
+	}
 }
 
 function designSketchDimensionsRefresh() {
@@ -301,6 +318,15 @@ function designSketchAdd(tool, fields) {
 function designSketchClickAt(p, ev) {
 	var tool = designSketchState.tool;
 	var pending = designSketchState.pending;
+	var pk = designActivePack();
+	if (pk && typeof pk.clickSketch === 'function') {
+		var handled = false;
+		try { handled = pk.clickSketch(p, { tool: tool, ev: ev, doc: designDoc(), state: designSketchState }); } catch (e) { handled = false; }
+		if (handled) {
+			if (typeof designDrawSketch === 'function') { designDrawSketch(); }
+			return;
+		}
+	}
 	if (tool === 'select') {
 		if (ev && ev.shiftKey) { designSketchSelectAt(p, true); }
 		else { designSketchSelectAt(p, false); }
@@ -572,6 +598,11 @@ function designSketchDraw(ctx) {
 		ctx.rect(s.x - 5, s.y - 5, 10, 10);
 		ctx.stroke();
 	}
+	// the active pack draws its own layer (walls, openings, room areas)
+	var pack = designActivePack();
+	if (pack && typeof pack.drawSketch === 'function') {
+		try { pack.drawSketch(ctx, designDoc()); } catch (e) {}
+	}
 	ctx.restore();
 }
 
@@ -667,6 +698,7 @@ function designSketchInit() {
 		}
 	}
 	designSketchSolveQuiet();
+	designPackSync();
 }
 
 $(document).on('click', '.design_sketch_tool', function () {

@@ -308,6 +308,14 @@ quotes and provenance, and analyses/BOM use the saved record.
 
 **Estimate:** 4d
 
+**Status:** built — `lib/JawnOS/Domain/Design/Pack/House.pm` (house pack schema and
+`subs::design_pack_validate`; walls, openings and storeys in the document's entity
+graph; room detection from closed wall faces with T-junction splitting and areas in
+the design unit; snap; equal opening spacing; the four advisory rules; dimensions) and
+`public/js/manager/design/packs/house.js` (registers the `house` pack, plan tools,
+wall/opening/room drawing, area labels). `POST /manager/design/house` (action_44896).
+Tests: `t/2338-design-house.t`.
+
 - **Pack schema:** walls (centreline, thickness, height, type), rooms (auto-detected closed
   faces with name and area), openings (door/window inserted on a wall with size), storeys.
 - **Editing:** plan drawing with snapping/constraints (H/V, angle, equal spacing), room area

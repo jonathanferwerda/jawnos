@@ -211,4 +211,69 @@ sub action_44895 {
 	$c->render(json => $out);
 }
 
+# POST /manager/design/house
+# The house pack dispatcher (slice 7): the request is a JSON object (param
+# 'request', or individual params) with op => schema | normalise | add_wall |
+# add_opening | set_wall | delete | rooms | areas | rules | dimensions | snap |
+# equal_spacing, the Design document (entities) and the op's own fields. The
+# model, room detection and the advisory checks live in
+# lib/JawnOS/Domain/Design/Pack/House.pm.
+sub action_44896 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op unit wall id kind thickness_mm height_mm width_mm offset_mm sill_mm x y min_storey_height_mm max_storey_height_mm tol grid radius)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	my $document = $c->param('document');
+	if (defined $document && !ref $document && length $document) {
+		my $decoded = eval { decode_json $document };
+		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $document eq 'HASH') { $req->{'document'} = $document; }
+	for my $k (qw(from to)) {
+		next if defined $req->{$k};
+		my $v = $c->param($k);
+		next unless defined $v && !ref $v && length $v && $v =~ /\A\s*\{/;
+		my $decoded = eval { decode_json $v };
+		$req->{$k} = $decoded if ref $decoded eq 'HASH';
+	}
+	my $out = eval { &subs::design_house_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'house_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# POST /manager/design/geometry
+# The 2.5D geometry dispatcher (slice 4): JSON request (param 'request') with
+# op => registry | loops | mesh | view | export (format stl|obj|glb) and
+# session or document; lib/JawnOS/Domain/Design/Geometry.pm answers.
+sub action_44897 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op session format)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	my $handler = 'subs::design_geometry_handle';
+	my $out = eval {
+		no strict 'refs';
+		return { ok => 0, error => 'geometry_unavailable' } unless defined &{$handler};
+		return &{$handler}($req);
+	};
+	my $err = $@;
+	$out = { ok => 0, error => 'geometry_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;
