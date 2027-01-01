@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8402 - docs: Music-open jawn-web pump breakdown — timers dominate (timers_ms 9,556 of 15,910 ms; 3 s interval ~447 ms/call); local Music capture 82% CPU / 305 MB maxrss (job 00001043)
 - v0.1.8401 - jawn-web start menu: cut listify/view dispatch cost
 - v0.1.8400 - Design house pack and plan model (slice 7) lands on working
 - Design house pack and plan model (slice 7): House.pm, packs/house.js, house route, plan tools, access map
