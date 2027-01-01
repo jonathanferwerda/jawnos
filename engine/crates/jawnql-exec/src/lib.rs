@@ -1484,6 +1484,60 @@ enum SeekKey<'a> {
     Outer(usize),
 }
 
+/// Find an OR tree of `column = literal` equalities on one column as a
+/// conjunct of the predicate's AND tree (an IN list beside other filters,
+/// e.g. `lower(source) IN (...) AND (type = 'start' OR type = 'record')`).
+fn and_conjunct_in_list<'a>(predicate: &'a Expr) -> Option<(usize, Vec<&'a Value>)> {
+    match predicate {
+        Expr::Binary(left, BinOp::And, right) => {
+            and_conjunct_in_list(left).or_else(|| and_conjunct_in_list(right))
+        }
+        Expr::Binary(_, BinOp::Or, _) => {
+            let mut col = None;
+            let mut values = Vec::new();
+            if in_list_equalities(predicate, &mut col, &mut values) {
+                col.map(|col| (col, values))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Seek subset for `column = literal1 OR ...`: the union of each literal's
+/// equality positions in the column's sorted seek index, row-ordered and
+/// deduplicated. `None` when the majority check prefers a plain scan (ordered
+/// callers).
+fn equality_list_subset(
+    table: &Table,
+    col: usize,
+    values: &[&Value],
+    ordered: bool,
+) -> Result<Option<Vec<usize>>, ExecError> {
+    let entries = column_seek_index(table, col)?;
+    let mut subset: Vec<usize> = Vec::new();
+    for literal in values {
+        if literal.is_null() {
+            continue;
+        }
+        let coerced = if table.column_affinities.is_empty() {
+            (*literal).clone()
+        } else {
+            apply_affinity(table.column_affinity(col), literal)
+        };
+        let lower = entries.partition_point(|e| cmp_values(&e.0, &coerced) == Ordering::Less);
+        let upper = entries.partition_point(|e| cmp_values(&e.0, &coerced) != Ordering::Greater);
+        subset.extend(entries[lower..upper].iter().map(|e| e.1));
+    }
+    subset.sort_unstable();
+    subset.dedup();
+    if ordered && subset.len() * 2 > table.rows.len() {
+        return Ok(None);
+    }
+    Ok(Some(subset))
+}
+
 /// Collect the column-vs-literal and column-vs-outer-column comparisons in a
 /// predicate's AND tree, flipping the operator when the value is on the left.
 fn collect_seek_comparisons<'a>(
@@ -1578,40 +1632,25 @@ fn seek_subset(
     // column): the union of the equality seeks is a complete superset of the
     // matching rows and avoids a full scan (job 00001249).
     if matches!(predicate, Expr::Binary(_, BinOp::Or, _)) {
-        let mut in_col = None;
-        let mut in_values: Vec<&Value> = Vec::new();
-        if in_list_equalities(predicate, &mut in_col, &mut in_values) {
-            if let Some(col) = in_col {
-                let entries = column_seek_index(table, col)?;
-                let mut subset: Vec<usize> = Vec::new();
-                for literal in in_values {
-                    if literal.is_null() {
-                        continue;
-                    }
-                    let coerced = if table.column_affinities.is_empty() {
-                        literal.clone()
-                    } else {
-                        apply_affinity(table.column_affinity(col), literal)
-                    };
-                    let lower =
-                        entries.partition_point(|e| cmp_values(&e.0, &coerced) == Ordering::Less);
-                    let upper =
-                        entries.partition_point(|e| cmp_values(&e.0, &coerced) != Ordering::Greater);
-                    subset.extend(entries[lower..upper].iter().map(|e| e.1));
-                }
-                subset.sort_unstable();
-                subset.dedup();
-                if ordered && subset.len() * 2 > table.rows.len() {
-                    // A majority of rows is cheaper to scan than to restore
-                    // row order over the seek result.
-                    return Ok(None);
-                }
-                return Ok(Some(subset));
-            }
+        if let Some((col, values)) = and_conjunct_in_list(predicate) {
+            return equality_list_subset(table, col, &values, ordered);
         }
     }
     let mut comparisons: Vec<(usize, BinOp, SeekKey<'_>)> = Vec::new();
     collect_seek_comparisons(predicate, &mut comparisons);
+    let has_equality = comparisons.iter().any(|(_, op, _)| *op == BinOp::Eq);
+    if !has_equality {
+        // An OR tree of equalities on one column as a conjunct of the AND
+        // tree (an IN list beside other filters) seeks the same way as a
+        // top-level IN list (job 00001278); prefer it over a bare range.
+        if let Some((col, values)) = and_conjunct_in_list(predicate) {
+            if let Some(subset) =
+                equality_list_subset(table, col, &values, ordered)?
+            {
+                return Ok(Some(subset));
+            }
+        }
+    }
     let Some((col, op, key)) = comparisons
         .iter()
         .find(|(_, op, _)| *op == BinOp::Eq)
@@ -1666,6 +1705,115 @@ fn seek_subset(
         subset.sort_unstable();
     }
     Ok(Some(subset))
+}
+
+/// `lower(col) <op> literal` / `upper(col) <op> literal` (either operand
+/// order) for Eq/Ne over a Text cell: SQLite's built-ins fold ASCII letters
+/// only, so the column bytes are ASCII-folded in place and compared with the
+/// literal exactly. `None` falls back to the general evaluator.
+fn case_folded_compare(
+    left: &Expr,
+    op: &BinOp,
+    right: &Expr,
+    row: &[Value],
+) -> Result<Option<bool>, ExecError> {
+    let op = *op;
+    let flipped = match op {
+        BinOp::Lt => BinOp::Gt,
+        BinOp::Le => BinOp::Ge,
+        BinOp::Gt => BinOp::Lt,
+        BinOp::Ge => BinOp::Le,
+        other => other,
+    };
+    let (func_expr, literal, op) = match (left, right) {
+        (func @ Expr::Func(_, _), Expr::Literal(value)) => (func, value, op),
+        (Expr::Literal(value), func @ Expr::Func(_, _)) => (func, value, flipped),
+        _ => return Ok(None),
+    };
+    if !matches!(op, BinOp::Eq | BinOp::Ne) {
+        return Ok(None);
+    }
+    let Expr::Func(name, args) = func_expr else {
+        return Ok(None);
+    };
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let upper = if name.eq_ignore_ascii_case("lower") {
+        false
+    } else if name.eq_ignore_ascii_case("upper") {
+        true
+    } else {
+        return Ok(None);
+    };
+    let Expr::Column(idx) = &args[0] else {
+        return Ok(None);
+    };
+    let Value::Text(pattern) = literal else {
+        return Ok(None);
+    };
+    let actual = row.get(*idx).ok_or(ExecError::ColumnOutOfRange(*idx))?;
+    let Value::Text(text) = actual else {
+        // NULL and non-text operands go through the general evaluator.
+        return Ok(None);
+    };
+    let bytes = text.as_bytes();
+    let pattern_bytes = pattern.as_bytes();
+    let equal = bytes.len() == pattern_bytes.len()
+        && bytes.iter().zip(pattern_bytes).all(|(a, b)| {
+            let folded = if upper {
+                a.to_ascii_uppercase()
+            } else {
+                a.to_ascii_lowercase()
+            };
+            folded == *b
+        });
+    Ok(Some(if op == BinOp::Eq { equal } else { !equal }))
+}
+
+/// `CAST(col AS type) <op> literal` (either operand order): cast the borrowed
+/// cell and compare with SQLite storage-class semantics (a cast result has no
+/// affinity), matching the general evaluator's path (job 00001278).
+fn cast_column_compare(
+    left: &Expr,
+    op: &BinOp,
+    right: &Expr,
+    row: &[Value],
+) -> Result<Option<bool>, ExecError> {
+    let op = *op;
+    let reversed = match op {
+        BinOp::Lt => BinOp::Gt,
+        BinOp::Le => BinOp::Ge,
+        BinOp::Gt => BinOp::Lt,
+        BinOp::Ge => BinOp::Le,
+        other => other,
+    };
+    let (cast_expr, literal, op) = match (left, right) {
+        (cast @ Expr::Cast(_, _), Expr::Literal(value)) => (cast, value, op),
+        (Expr::Literal(value), cast @ Expr::Cast(_, _)) => (cast, value, reversed),
+        _ => return Ok(None),
+    };
+    if !matches!(
+        op,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+    ) {
+        return Ok(None);
+    }
+    let Expr::Cast(inner, type_name) = cast_expr else {
+        return Ok(None);
+    };
+    let Expr::Column(idx) = inner.as_ref() else {
+        return Ok(None);
+    };
+    let actual = row.get(*idx).ok_or(ExecError::ColumnOutOfRange(*idx))?;
+    if actual.is_null() {
+        return Ok(Some(false));
+    }
+    let casted = cast_value(actual, type_name.as_str()).map_err(ExecError::Function)?;
+    match fast_compare(&casted, op, literal, None, None) {
+        Some(result) => Ok(Some(result)),
+        None => Ok(None),
+    }
 }
 
 /// Compare a row value with a literal using SQLite comparison semantics; the
@@ -1768,6 +1916,17 @@ fn eval_scan_predicate(
                 }
                 Some(table.column_affinity(idx))
             };
+            // lower(col)/upper(col) against a literal: ASCII-folded byte
+            // compare with no per-row String allocation (job 00001278).
+            if let Some(result) = case_folded_compare(left, op, right, row)? {
+                return Ok(result);
+            }
+            // CAST(col AS type) against a literal: cast the borrowed cell and
+            // compare directly instead of walking the general evaluator
+            // (job 00001278).
+            if let Some(result) = cast_column_compare(left, op, right, row)? {
+                return Ok(result);
+            }
             let resolved = match (left.as_ref(), right.as_ref()) {
                 (Expr::Column(idx), Expr::Literal(value)) => row
                     .get(*idx)
@@ -3763,6 +3922,94 @@ mod tests {
             execute(&legacy, &[users()]).unwrap(),
             vec![vec![Value::Int(4)]]
         );
+    }
+
+    #[test]
+    fn computed_predicates_use_case_and_cast_fast_arms() {
+        let table = Table::new(
+            "events",
+            &["source", "ts"],
+            vec![
+                vec![t("Internet"), t("-5000000000000001")],
+                vec![t("GAME"), t("10")],
+                vec![t("music"), t("5")],
+                vec![Value::Null, t("0")],
+            ],
+        )
+        .unwrap();
+        let lower_source = Expr::Func("lower".to_string(), vec![col(0)]);
+        let upper_source = Expr::Func("upper".to_string(), vec![col(0)]);
+        let cast_ts = Expr::Cast(Box::new(col(1)), "INTEGER".to_string());
+        let run = |predicate: Expr| -> Vec<Vec<Value>> {
+            let plan = Plan::Filter {
+                input: Box::new(Plan::Scan("events".to_string())),
+                predicate,
+            };
+            execute(&plan, &[table.clone()]).unwrap()
+        };
+        // lower(col) = 'internet' (and the reversed literal = lower(col)).
+        assert_eq!(run(bin(lower_source.clone(), BinOp::Eq, lit(t("internet")))).len(), 1);
+        assert_eq!(run(bin(lit(t("internet")), BinOp::Eq, lower_source.clone())).len(), 1);
+        // lower(col) IN (...) lowers to an OR of equalities.
+        let in_list = Expr::Binary(
+            Box::new(bin(lower_source.clone(), BinOp::Eq, lit(t("internet")))),
+            BinOp::Or,
+            Box::new(bin(lower_source.clone(), BinOp::Eq, lit(t("game")))),
+        );
+        assert_eq!(run(in_list).len(), 2);
+        // upper(col) = 'MUSIC'; <> rejects NULL like SQLite.
+        assert_eq!(run(bin(upper_source.clone(), BinOp::Eq, lit(t("MUSIC")))).len(), 1);
+        assert_eq!(run(bin(upper_source, BinOp::Ne, lit(t("MUSIC")))).len(), 2);
+        // CAST(col AS INTEGER) against a literal, both operand orders.
+        assert_eq!(
+            run(bin(cast_ts.clone(), BinOp::Lt, lit(Value::Int(-1_000_000_000_000_000))))
+                .len(),
+            1
+        );
+        assert_eq!(
+            run(bin(lit(Value::Int(-1_000_000_000_000_000)), BinOp::Gt, cast_ts)).len(),
+            1
+        );
+        // A folded literal with uppercase bytes does not match a lowered value.
+        assert_eq!(run(bin(lower_source, BinOp::Eq, lit(t("INTERNET")))).len(), 0);
+    }
+
+    #[test]
+    fn or_equality_conjunct_drives_seek() {
+        let table = Table::new(
+            "kinds",
+            &["kind", "n"],
+            vec![
+                vec![t("a"), Value::Int(1)],
+                vec![t("b"), Value::Int(0)],
+                vec![t("c"), Value::Int(3)],
+                vec![t("a"), Value::Int(5)],
+                vec![t("d"), Value::Int(9)],
+                vec![t("e"), Value::Int(2)],
+                vec![t("f"), Value::Int(7)],
+                vec![t("g"), Value::Int(4)],
+            ],
+        )
+        .unwrap();
+        // (kind = 'a' OR kind = 'b') AND n > 0: the OR tree beside another
+        // filter still drives the equality seek (superset [0, 1, 3]).
+        let kinds_or = Expr::Binary(
+            Box::new(bin(col(0), BinOp::Eq, lit(t("a")))),
+            BinOp::Or,
+            Box::new(bin(col(0), BinOp::Eq, lit(t("b")))),
+        );
+        let predicate = Expr::Binary(
+            Box::new(kinds_or),
+            BinOp::And,
+            Box::new(bin(col(1), BinOp::Gt, lit(Value::Int(0)))),
+        );
+        let subset = seek_subset(&table, Some(&predicate), true, None).unwrap();
+        assert_eq!(subset, Some(vec![0, 1, 3]));
+        let plan = Plan::Filter {
+            input: Box::new(Plan::Scan("kinds".to_string())),
+            predicate,
+        };
+        assert_eq!(execute(&plan, &[table]).unwrap().len(), 2);
     }
 
     #[test]
