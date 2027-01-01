@@ -2714,6 +2714,19 @@ in `docs/install.md` stays gated: the scorecard budgets are still in flight
 `Mojo::SQLite`/`DBD::SQLite`, so the runtime packages stay installed and
 `00000957` stays open for the removal.
 
+**Slice 10 lazy SQLite handle (2026-12-31, job 00001111 step 1).**
+`JawnOS::DB->house_connection` now opens the SQLite fallback handle only for the
+SQLite engine: a jawnql connection keeps its dbfile and opens `Mojo::SQLite`
+lazily when `sqlite()`/`db()`/`dbh()`/`abstract()` is asked (the rollback path),
+and a missing `Mojo::SQLite` is reported with a clear rollback message instead
+of a bare `Can't locate Mojo/SQLite.pm`. `subs::database_grabber` no longer
+calls `sqlite()`/`dbh()` for a jawnql adapter (the holder keeps `sql`/`dbh`
+undef and records `engine`; pid-only reuse for jawnql; PRAGMA tuning is
+sqlite-only; a forked child resets a jawnql holder instead of sharing the
+backend). Tests: `t/jawnos-db.t` (no eager SQLite open, lazy open on demand,
+missing dbfile ok). Step 2 (the `docs/install.md` runtime SQLite removal
+checklist) stays gated on the scorecard budgets (00001100/00001101/00001103).
+
 - **Slice 2/3 WAL-LSN recycle fix (702 remainder, branch `agent/jawnql-wal`):**
   `jawnql-storage` open now floors the reopened WAL append counter at
   `max(scanned_lsn, superblock.checkpoint_lsn)`. After a checkpoint truncates the

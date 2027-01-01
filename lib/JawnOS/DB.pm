@@ -95,31 +95,57 @@ sub new {
 		$self->{sqlite} = $sql;
 		$self->{db} = $sql->db;
 	}
+	elsif ($opt{'sqlite'}) {
+		# A caller-supplied SQLite handle stays attached; otherwise the fallback
+		# handle is opened lazily by sqlite()/db()/dbh() (slice 10 remainder, job
+		# 00001111) so a jawnql connection does not need SQLite eagerly.
+		$self->{sqlite} = $opt{'sqlite'};
+		$self->{db} = $opt{'sqlite'}->db;
+	}
 	return $self;
 }
 
 # The SQLite fallback connection: the one place that opens the file. The
 # adapter owns the handle so call sites (database_grabber included) never
-# construct a Mojo::SQLite connection themselves.
+# construct a Mojo::SQLite connection themselves. A missing SQLite module is
+# reported clearly: the jawnql engine does not need it until the rollback path
+# asks for the SQLite handle (slice 10 remainder, job 00001111).
 sub _open_sqlite {
 	my ($dbfile) = @_;
-	require Mojo::SQLite;
+	my $ok = eval { require Mojo::SQLite; 1 };
+	croak 'JawnOS::DB: SQLite is not installed (Mojo::SQLite/DBD::SQLite missing); '
+		. 'the jawnql engine does not need it - install Mojo::SQLite for the SQLite engine or rollback path'
+		unless $ok;
 	my $sql = Mojo::SQLite->new('sqlite:' . $dbfile, sqlite_use_immediate_transaction => 0);
 	$sql->options({ AutoCommit => 1 });
+	return $sql;
+}
+
+# The SQLite fallback handle is opened lazily: a jawnql connection keeps only
+# its dbfile until a caller asks for the sqlite handle (rollback path,
+# sqlite()/db()/dbh()/abstract()).
+sub _ensure_sqlite {
+	my $self = shift;
+	return $self->{sqlite} if $self->{sqlite};
+	my $dbfile = $self->{dbfile};
+	return undef unless defined $dbfile && length $dbfile;
+	my $sql = &_open_sqlite($dbfile);
+	$self->{sqlite} = $sql;
+	$self->{db} = $sql->db;
 	return $sql;
 }
 
 sub engine   { $_[0]{engine} }
 sub dbfile   { $_[0]{dbfile} }
 sub backend  { $_[0]{backend} }
-sub sqlite   { $_[0]{sqlite} }
-sub db       { $_[0]{db} }
-sub dbh      { my $self = shift; return $self->{db} ? $self->{db}->dbh : undef; }
-sub abstract { my $self = shift; return $self->{sqlite} ? $self->{sqlite}->abstract : undef; }
+sub sqlite   { my $self = shift; return $self->_ensure_sqlite }
+sub db       { my $self = shift; return $self->{db} if $self->{db}; $self->_ensure_sqlite; return $self->{db} }
+sub dbh      { my $self = shift; my $db = $self->db; return $db ? $db->dbh : undef; }
+sub abstract { my $self = shift; my $sql = $self->sqlite; return $sql ? $sql->abstract : undef; }
 
 sub _sqlite_db {
 	my $self = shift;
-	my $db = $self->{db};
+	my $db = $self->db;
 	croak 'JawnOS::DB: the sqlite engine has no connection' unless $db;
 	return $db;
 }
@@ -137,12 +163,6 @@ sub _sqlite_db {
 sub house_connection {
 	my ($class, %opt) = @_;
 	my $engine = &engine_for(%opt);
-	my $sql = $opt{'sqlite'};
-	if (!$sql) {
-		croak 'JawnOS::DB: house_connection needs a sqlite connection or dbfile'
-			unless defined $opt{'dbfile'} && length $opt{'dbfile'};
-		$sql = &_open_sqlite($opt{'dbfile'});
-	}
 	my $backend = $opt{'backend'};
 	if ($engine eq 'jawnql' && !(ref $backend && ($backend->can('run_ir') || ref $backend eq 'CODE'))
 		&& $opt{'jawnql_socket'}) {
@@ -155,6 +175,15 @@ sub house_connection {
 	if ($engine eq 'jawnql' && !(ref $backend && ($backend->can('run_ir') || ref $backend eq 'CODE'))) {
 		$engine = 'sqlite';
 		$backend = undef;
+	}
+	# Open the SQLite fallback handle only for the SQLite engine (slice 10
+	# remainder, job 00001111): a jawnql connection opens it lazily only when a
+	# caller asks for sqlite()/dbh() (the rollback path).
+	my $sql = $opt{'sqlite'};
+	if (!$sql && $engine eq 'sqlite') {
+		croak 'JawnOS::DB: house_connection needs a sqlite connection or dbfile'
+			unless defined $opt{'dbfile'} && length $opt{'dbfile'};
+		$sql = &_open_sqlite($opt{'dbfile'});
 	}
 	return $class->new(
 		dbfile  => $opt{'dbfile'},

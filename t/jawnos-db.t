@@ -226,6 +226,18 @@ is($cdb->plan_cache_stats->{generation}, 2, 'the new generation is recorded');
 			dbfile => $file, sqlite => $sdb->sqlite, engine => 'sqlite',
 			backend => ParityBackend->new(next => []))->engine,
 			'sqlite', 'an explicit sqlite opt-out wins over a configured jawnql backend');
+		my $lazy = JawnOS::DB->house_connection(
+			dbfile => $file, backend => ParityBackend->new(next => []),
+		);
+		is($lazy->engine, 'jawnql', 'house_connection takes jawnql from dbfile plus a run_ir backend');
+		ok(!defined $lazy->{sqlite} && !defined $lazy->{db}, 'a jawnql connection opens no SQLite handle eagerly');
+		ok($lazy->sqlite && $lazy->dbh, 'sqlite()/dbh() open the SQLite fallback lazily on demand');
+		my $no_db = JawnOS::DB->house_connection(
+			dbfile => '/nonexistent/never-created.db',
+			backend => ParityBackend->new(next => []),
+		);
+		is($no_db->engine, 'jawnql', 'a jawnql connection does not need the SQLite file to exist');
+		ok(!defined $no_db->{sqlite}, 'no SQLite handle is opened for the missing fallback file');
 		my $opened = JawnOS::DB->house_connection(dbfile => $file);
 		is($opened->engine, 'sqlite', 'house_connection opens the SQLite fallback from dbfile alone');
 		ok($opened->sqlite && $opened->dbh, 'house_connection creates the SQLite handle and dbh itself');

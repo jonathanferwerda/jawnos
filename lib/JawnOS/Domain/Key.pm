@@ -716,8 +716,9 @@ sub database_grabber {
 	my $connection = shift || '';
 	# A forked child inherits the parent's handle. Detach it so our exit cannot
 	# close a connection the parent is still using, then dial our own below.
-	if (defined $gb::database_holder->{'pid'} && $gb::database_holder->{'pid'} != $$ && defined $gb::database_holder->{'sql'} ) {
-		$gb::database_holder->{'sql'}->db->dbh->{InactiveDestroy} = 1;
+	if (defined $gb::database_holder->{'pid'} && $gb::database_holder->{'pid'} != $$) {
+		$gb::database_holder->{'sql'}->db->dbh->{InactiveDestroy} = 1
+			if defined $gb::database_holder->{'sql'};
 		$gb::database_holder = {};
 	}
 	# One connection per process, not per call: opening the file costs about two
@@ -732,6 +733,11 @@ sub database_grabber {
 	# database once. The callers here fetch their rows before making the next
 	# database call, so nothing live is cut short.
 	my $holder = $gb::database_holder;
+	if ($holder->{'pid'} && $holder->{'pid'} == $$ && $holder->{'db'} && ($holder->{'engine'} // 'sqlite') eq 'jawnql') {
+		# A jawnql connection has no SQLite handle to revalidate; the adapter and
+		# its backend stay reusable for the process.
+		return ($holder->{'db'}, $holder->{'database'}, $holder->{'sql'});
+	}
 	if ($holder->{'pid'} && $holder->{'pid'} == $$ && $holder->{'db'} && $holder->{'dbh'} && $holder->{'dev'}) {
 		my @stat = stat($holder->{'database'});
 		if (@stat && $stat[0] == $holder->{'dev'} && $stat[1] == $holder->{'ino'}) {
@@ -771,23 +777,29 @@ sub database_grabber {
 				jawnql_socket => $ENV{'JAWNOS_JAWNQL_SOCKET'},
 			)
 		} || JawnOS::DB->new(dbfile => $database, engine => 'sqlite');
-		my $sql = $adapter->sqlite;
+		my $engine = $adapter->engine;
+		my $sql = $engine eq 'sqlite' ? $adapter->sqlite : undef;
+		my $dbh = $engine eq 'sqlite' ? $adapter->dbh : undef;
 		my $db = $adapter;
-		my @stat = stat($database);
+		my @stat = $engine eq 'sqlite' ? stat($database) : ();
 		# The handle and its dbh are kept on the holder: the pid so a forked child
 		# knows to detach rather than share it, the dbh so the reuse guard above can
 		# finish its abandoned statements, and dev+ino so a replaced file is noticed.
+		# A jawnql adapter keeps its engine and opens the SQLite handle lazily, so
+		# no sql/dbh is touched here (slice 10 remainder, job 00001111).
 		# hooks.pl also looks here to tell that a database is up.
 		$gb::database_holder = {
 			server_time => &subs::rightNow(),
 			database => $database,
 			db => $adapter,
-			dbh => $adapter->dbh,
 			sql => $sql,
+			dbh => $dbh,
+			engine => $engine,
 			pid => $$,
 			dev => $stat[0],
 			ino => $stat[1]
 		};
+		if ($engine eq 'sqlite') {
 		# Wait for other writers before anything else. SQLite's default is not to
 		# wait at all, so any contention surfaced as an immediate "database is locked",
 		# and even reading the journal mode below can meet a writer. Each is eval'd
@@ -817,6 +829,7 @@ sub database_grabber {
 		# reclaimed often without being truncated to nothing on every write.
 		eval { $db->query('PRAGMA journal_size_limit=4194304;'); };
 		return ($db,$database,$sql);
+		}
 	}
 	$gb::database_holder = {};
 	return (undef,undef,undef);
