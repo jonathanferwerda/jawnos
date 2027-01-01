@@ -1089,7 +1089,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         let column_names: Vec<String> = loaded.columns.iter().map(|c| c.name.clone()).collect();
         let column_refs: Vec<&str> = column_names.iter().map(|s| s.as_str()).collect();
         let declared_refs: Vec<&str> = loaded.columns.iter().map(|c| c.declared.as_str()).collect();
-        let table = Table::new(&loaded.name, &column_refs, loaded.rows)
+        let table = Table::with_rowids(&loaded.name, &column_refs, loaded.rows, loaded.rowids)
             .map_err(|e| format!("executor table {}: {e}", loaded.name))?
             .with_column_types(&declared_refs);
         let index = tables.len();

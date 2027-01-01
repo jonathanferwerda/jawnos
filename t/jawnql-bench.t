@@ -34,6 +34,8 @@ like($cargo_toml, qr/jawnql-types = \{ path = "\.\.\/jawnql-types" \}/, 'bench d
 like($lib, qr/pub const CRATE_NAME: &str = "jawnql-bench";/, 'crate name constant is public');
 like(slurp("$crate/src/bench.rs"), qr/fn load_fts_content\(/, 'FTS5 virtual tables load their content rows for the bench');
 like(slurp("$crate/src/sqlite.rs"), qr/pub rowids: Vec<i64>/, 'loaded tables carry their SQLite rowids');
+like(slurp("$crate/src/bench.rs"), qr/for schema in schemas\.values\(\)/, 'bench catalog adds unreferenced SQLite tables for schema probes');
+like(slurp("$crate/src/bench.rs"), qr/Table::with_rowids\(&loaded\.name, &column_refs, loaded\.rows, loaded\.rowids\)/, 'loaded tables preserve their SQLite rowids');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
