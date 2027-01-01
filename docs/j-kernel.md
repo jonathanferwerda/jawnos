@@ -193,20 +193,39 @@ real JawnOS image build comes later.
 
 From dev, `scripts/j_kernel_vm.pl` resolves the VM's address from the host's
 `qm config 104` (`ipconfig0`), syncs `kernel/Cargo.toml`, `kernel/Cargo.lock`,
-`kernel/crates` and `scripts/j_kernel.pl` to the VM over ssh (`ProxyJump ks5`), and runs
+`kernel/crates` and `scripts/j_kernel.pl` to the VM over ssh (`ProxyJump ks5`), uploads any
+scenario image (`--blk-image FILE`, `--handoff FILE`) into `<remote-dir>/j-input`, and runs
 `j_kernel.pl` there with the VM's toolchain:
 
 ```sh
 perl scripts/j_kernel_vm.pl --selftest
 perl scripts/j_kernel_vm.pl --run --timeout 30
+perl scripts/j_kernel_vm.pl --seed-image
+perl scripts/j_kernel_vm.pl --blk-image /path/state.img
+perl scripts/j_kernel_vm.pl --handoff /path/slot.img --expect refused
+perl scripts/j_kernel_vm.pl --matrix
+perl scripts/j_kernel_vm.pl --matrix --blk-image /path/state.img --handoff /path/slot.img --expect ready
 perl scripts/j_kernel_vm.pl --dry-run
 ```
 
-`--dry-run` prints the planned resolve/sync/run commands without connecting; `--no-sync`
-runs against the VM's existing copy; `--address` skips the `qm config` resolution. The
-runner validates `--host`, `--vmuser`, `--address` and `--remote-dir` strictly (plain
+`--selftest`, `--run` (boot smoke), `--build`, `--seed-image` (seed/state fw_cfg boot),
+`--blk-image [FILE]` (a JSTATE1 state image on a legacy virtio-blk-pci disk; without FILE
+`j_kernel.pl` builds its own, with FILE the local image is uploaded and passed through),
+`--handoff FILE [--expect ready|refused|aborted|rolled-back]` (the local staged slot image
+is uploaded and handed off) and `--drivers` each run one kernel QEMU scenario by passing
+the matching flags to `scripts/j_kernel.pl` in the VM; `--expect` needs `--handoff`.
+`--matrix` runs `selftest`, `run` and `seed-image` in one pass plus `blk-image` (when
+`--blk-image` is given) and `handoff` (when `--handoff` is given), prints a per-scenario
+ok/FAILED line and a `matrix: N/M scenarios passed` summary, and exits non-zero when any
+scenario fails.
+
+`--dry-run` prints the planned resolve/sync/upload/run commands (and the `matrix: plan:`
+line for `--matrix`) without connecting; `--no-sync` runs against the VM's existing copy;
+`--address` skips the `qm config` resolution. `--timeout N` is passed through to
+`j_kernel.pl` and defaults to 60 s in the VM (`j_kernel.pl`'s own default is 10 s). The runner validates `--host`, `--vmuser`, `--address` and `--remote-dir` strictly (plain
 names/addresses only, no `..` escapes, absolute paths, leading dashes or shell
-metacharacters) and runs tar and ssh list-form, never through a shell.
+metacharacters), validates the `--blk-image`/`--handoff` local image paths (readable
+regular files, plain basename, no `..`), checks every flag forwarded to `j_kernel.pl`, and runs tar and ssh list-form, never through a shell.
 The same QEMU runs also pass in about ten seconds on dev; the VM is for isolation and the
 four-core/nested-KVM work (SMP, later virtio and display tests).
 
@@ -415,7 +434,7 @@ Exit: `perl scripts/tests_for.pl --staged --run` passes and `t/2347-jpn-userland
 
 **Estimate:** 6w
 
-**Status:** built 2027-01-01 — host-testable pieces: `j-block` 512-byte seam, `j-fs` read-only `JSEEDIMG` seed image, `j-state` append-only commit journal, and `kernel/crates/j-virtio-blk` (16-byte request header encode/decode, status mapping, `VirtioBlk<T: BlkTransport>` implementing `j_block::BlockDevice`, legacy virtio-pci PIO transport `legacy.rs` with a 4096-aligned vring sized to the device's advertised queue up to 1024 descriptors, three-descriptor request chain, bounded used-ring poll, used-element id and status validation; 10 host tests). `kernel/crates/j-core/src/storage.rs` joins them: mount_seed/read_seed_file over j-fs; mount_state formats a blank partition or recovers an existing one; append_state; recover_state_into; `storage::selftest()` run by `selftest::run_all` in QEMU (builds/mounts a seed image, formats the state partition, appends records, writes a torn uncommitted tail, recovers the committed prefix and re-opens without reformatting). **QEMU boots from external images:** `scripts/j_kernel.pl --seed-image` builds a JSEEDIMG seed image (`kernel`, `boot.cfg`) and a 64-block JSTATE1 state image with one committed record and passes them with QEMU fw_cfg (`name=opt/j/seed,file=...`, `opt/j/state,file=...`); `storage::boot_if_present()` (called from `boot_with_region` after the selftests) reads them through the fw_cfg I/O ports 0x510/0x511 with a bounded directory walk and bounded 32 KiB buffers, mounts the seed read-only, opens the state partition, appends a committed record, writes a torn uncommitted tail, recovers the committed prefix (`replayed=2 discarded=61`) and prints the `J: storage ...` lines; `t/2365-j-storage-image-boot.t` asserts them. **Real PCI virtio-blk:** `kernel/crates/j-core/src/virtio_blk.rs` finds the legacy virtio-blk PCI function (`0x1af4:0x1001`) through `j-pci`, enables I/O and bus-master bits, drives the BAR0 I/O port block with x86 port I/O and runs the state check on the real disk; `scripts/j_kernel.pl --blk-image` attaches a JSTATE1 state image on `virtio-blk-pci,drive=jstate,disable-modern=on`; the boot prints `J: virtio-blk pci 00:04.0 iobase=c000`, `capacity=64`, `state open formatted=0 records=1`, `state recovered replayed=1 last=1`, `append sequence=2`, `verify replayed=2 discarded=61 last=2`, `done ok` (a bad BAR, queue size, capacity, used element or status prints `J: virtio-blk FAIL <why>` and never panics); `t/2366-j-storage-blk.t` asserts the host tests and the QEMU disk boot.
+**Status:** built 2027-01-01 — host-testable pieces: `j-block` 512-byte seam, `j-fs` read-only `JSEEDIMG` seed image, `j-state` append-only commit journal, and `kernel/crates/j-virtio-blk` (16-byte request header encode/decode, status mapping, `VirtioBlk<T: BlkTransport>` implementing `j_block::BlockDevice`, legacy virtio-pci PIO transport `legacy.rs` with a 4096-aligned vring sized to the device's advertised queue up to 1024 descriptors, three-descriptor request chain, bounded used-ring poll, used-element id and status validation; 10 host tests). `kernel/crates/j-core/src/storage.rs` joins them: mount_seed/read_seed_file over j-fs; mount_state formats a blank partition or recovers an existing one; append_state; recover_state_into; `storage::selftest()` run by `selftest::run_all` in QEMU (builds/mounts a seed image, formats the state partition, appends records, writes a torn uncommitted tail, recovers the committed prefix and re-opens without reformatting). **QEMU boots from external images:** `scripts/j_kernel.pl --seed-image` builds a JSEEDIMG seed image (`kernel`, `boot.cfg`) and a 64-block JSTATE1 state image with one committed record and passes them with QEMU fw_cfg (`name=opt/j/seed,file=...`, `opt/j/state,file=...`); `storage::boot_if_present()` (called from `boot_with_region` after the selftests) reads them through the fw_cfg I/O ports 0x510/0x511 with a bounded directory walk and bounded 32 KiB buffers, mounts the seed read-only, opens the state partition, appends a committed record, writes a torn uncommitted tail, recovers the committed prefix (`replayed=2 discarded=61`) and prints the `J: storage ...` lines; `t/2365-j-storage-image-boot.t` asserts them. **Real PCI virtio-blk:** `kernel/crates/j-core/src/virtio_blk.rs` finds the legacy virtio-blk PCI function (`0x1af4:0x1001`) through `j-pci`, enables I/O and bus-master bits, drives the BAR0 I/O port block with x86 port I/O and runs the state check on the real disk; `scripts/j_kernel.pl --blk-image [FILE]` attaches a JSTATE1 state image (built by the runner, or FILE when given) on `virtio-blk-pci,drive=jstate,disable-modern=on`; the boot prints `J: virtio-blk pci 00:04.0 iobase=c000`, `capacity=64`, `state open formatted=0 records=1`, `state recovered replayed=1 last=1`, `append sequence=2`, `verify replayed=2 discarded=61 last=2`, `done ok` (a bad BAR, queue size, capacity, used element or status prints `J: virtio-blk FAIL <why>` and never panics); `t/2366-j-storage-blk.t` asserts the host tests and the QEMU disk boot.
 
 **Paths:** `kernel/crates/j-block/`, `kernel/crates/j-fs/`, `kernel/crates/j-state/`, `kernel/crates/j-virtio-blk/`, `kernel/crates/j-core/src/storage.rs`, `scripts/j_kernel.pl`
 

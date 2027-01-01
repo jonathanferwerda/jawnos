@@ -5,8 +5,10 @@
 #   --selftest  slice-1 self-tests: wait for "J: selftest done" and fail on a FAIL
 #   --seed-image slice-2 storage: build seed/state images, pass them with QEMU
 #               fw_cfg (opt/j/seed, opt/j/state) and wait for "J: storage done"
-#   --blk-image slice-2 storage: build a JSTATE1 state image on a legacy
-#               virtio-blk-pci disk and wait for "J: virtio-blk done ok"
+#   --blk-image [FILE] slice-2 storage: attach a JSTATE1 state image on a
+#               legacy virtio-blk-pci disk and wait for "J: virtio-blk done ok";
+#               FILE (a local JSTATE1 image) is used when given, else the
+#               runner builds a 64-block state image itself.
 #   --handoff FILE [--expect ready|refused|aborted]  H2 warm handoff: boot J
 #               with a staged slot image on fw_cfg (opt/j/update) and require
 #               kernel B's warm ready, a refusal, or the watchdog abort.
@@ -32,10 +34,11 @@ my $mode = 'smoke';
 my $timeout = 10;
 my $expect = 'ready';
 my $handoff_file = '';
+my $blk_file = '';
 
 sub usage {
 	my ($code) = @_;
-	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--handoff FILE [--expect ready|refused|aborted]] [--drivers] [--timeout SECONDS]\n";
+	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--blk-image [FILE]] [--handoff FILE [--expect ready|refused|aborted]] [--drivers] [--timeout SECONDS]\n";
 	exit $code;
 }
 
@@ -222,15 +225,16 @@ sub boot_qemu {
 	return $buffer;
 }
 
-# Validate the staged slot image path for --handoff: a readable regular file
-# whose path is a strict allowlist (no control/whitespace/comma/shell
-# characters, no '..' traversal). Returns the absolute path.
+# Validate a staged image path (--handoff, --blk-image FILE): a readable
+# regular file whose path is a strict allowlist (no control/whitespace/comma/
+# shell characters, no '..' traversal). Returns the absolute path.
 sub handoff_path {
-	my ($path) = @_;
-	die "j_kernel: --handoff needs a slot image path\n" unless length $path;
-	die "j_kernel: --handoff path is not allowed\n"
+	my ($path, $flag) = @_;
+	my $name = (defined $flag && length $flag) ? $flag : '--handoff';
+	die "j_kernel: $name needs a slot image path\n" unless length $path;
+	die "j_kernel: $name path is not allowed\n"
 		if length $path > 512 || $path !~ /\A[A-Za-z0-9._\/-]+\z/ || $path =~ /(?:^|\/)\.\.(?:\/|$)/;
-	die "j_kernel: --handoff file not found: $path\n" unless -f $path && -r _;
+	die "j_kernel: $name file not found: $path\n" unless -f $path && -r _;
 	return abs_path($path);
 }
 
@@ -239,7 +243,12 @@ while (my $arg = shift @ARGV) {
 	elsif ($arg eq '--run' || $arg eq '--smoke') { $mode = 'smoke'; }
 	elsif ($arg eq '--selftest') { $mode = 'selftest'; }
 	elsif ($arg eq '--seed-image') { $mode = 'seedimage'; }
-	elsif ($arg eq '--blk-image') { $mode = 'blkimage'; }
+	elsif ($arg eq '--blk-image') {
+		$mode = 'blkimage';
+		if (@ARGV && $ARGV[0] !~ /\A-/) {
+			$blk_file = shift @ARGV;
+		}
+	}
 	elsif ($arg eq '--drivers') { $mode = 'drivers'; }
 	elsif ($arg eq '--handoff') {
 		$mode = 'handoff';
@@ -322,14 +331,22 @@ if ($mode eq 'handoff') {
 }
 
 if ($mode eq 'blkimage') {
-	$image_dir = tempdir(CLEANUP => 1);
-	my $state = build_state_image(64, 'seed boot record');
-	open my $fh, '>:raw', "$image_dir/state.img" or die "j_kernel: write state.img: $!\n";
-	print $fh $state;
-	close $fh;
-	push @extra,
-		'-drive', "file=$image_dir/state.img,format=raw,if=none,id=jstate",
-		'-device', 'virtio-blk-pci,drive=jstate,disable-modern=on';
+	if (length $blk_file) {
+		my $state = handoff_path($blk_file, '--blk-image');
+		push @extra,
+			'-drive', "file=$state,format=raw,if=none,id=jstate",
+			'-device', 'virtio-blk-pci,drive=jstate,disable-modern=on';
+	}
+	else {
+		$image_dir = tempdir(CLEANUP => 1);
+		my $state = build_state_image(64, 'seed boot record');
+		open my $fh, '>:raw', "$image_dir/state.img" or die "j_kernel: write state.img: $!\n";
+		print $fh $state;
+		close $fh;
+		push @extra,
+			'-drive', "file=$image_dir/state.img,format=raw,if=none,id=jstate",
+			'-device', 'virtio-blk-pci,drive=jstate,disable-modern=on';
+	}
 }
 
 if ($mode eq 'drivers') {
