@@ -934,6 +934,7 @@ fn load_fts_content(
 
 fn build_catalog(tables: &[Table], schemas: &BTreeMap<String, crate::sqlite::TableSchema>) -> Result<Catalog, String> {
     let mut catalog = Catalog::new();
+    let mut loaded: BTreeSet<String> = BTreeSet::new();
     for table in tables {
         let schema = schemas
             .values()
@@ -959,6 +960,39 @@ fn build_catalog(tables: &[Table], schemas: &BTreeMap<String, crate::sqlite::Tab
         catalog
             .create_table(PlanTableDef {
                 name: table.name.clone(),
+                columns,
+            })
+            .map_err(|e| format!("planner catalog: {e}"))?;
+        loaded.insert(table.name.to_ascii_lowercase());
+    }
+    // Add every other real table from sqlite_master so the schema-probe shims
+    // (sqlite_master, pragma_table_info/index_list/table_list) see the full
+    // schema instead of only the fixture-referenced tables. Referenced tables
+    // keep their projected columns above; virtual tables carry no parsed
+    // columns here and are skipped.
+    for schema in schemas.values() {
+        if schema.virtual_table || schema.root_page == 0 || schema.columns.is_empty() {
+            continue;
+        }
+        if loaded.contains(&schema.name.to_ascii_lowercase()) {
+            continue;
+        }
+        let columns = schema
+            .columns
+            .iter()
+            .map(|column| PlanColumnDef {
+                name: column.name.clone(),
+                ty: if column.declared.trim().is_empty() {
+                    "TEXT".to_string()
+                } else {
+                    column.declared.clone()
+                },
+                nullable: true,
+            })
+            .collect();
+        catalog
+            .create_table(PlanTableDef {
+                name: schema.name.clone(),
                 columns,
             })
             .map_err(|e| format!("planner catalog: {e}"))?;
@@ -1563,5 +1597,52 @@ mod tests {
         assert_eq!(stats["min_ms"], json!(1.0));
         assert_eq!(stats["max_ms"], json!(5.0));
         assert_eq!(stats["runs"], json!(5));
+    }
+
+    #[test]
+    fn catalog_includes_unreferenced_tables_for_schema_probes() {
+        let mut schemas = BTreeMap::new();
+        schemas.insert(
+            "appointments".to_string(),
+            crate::sqlite::TableSchema {
+                name: "appointments".to_string(),
+                root_page: 2,
+                virtual_table: false,
+                sql: String::new(),
+                columns: vec![
+                    crate::sqlite::ColumnInfo {
+                        name: "uuid".to_string(),
+                        declared: "TEXT".to_string(),
+                        rowid_alias: false,
+                    },
+                    crate::sqlite::ColumnInfo {
+                        name: "timestamp".to_string(),
+                        declared: "VARCHAR(25)".to_string(),
+                        rowid_alias: false,
+                    },
+                ],
+            },
+        );
+        // No fixture-referenced tables loaded: the schema probes still see the
+        // SQLite copy's full catalog instead of returning 0 rows.
+        let catalog = build_catalog(&[], &schemas).unwrap();
+        let tables: Vec<Table> = Vec::new();
+        let run = |sql: &str| -> Vec<Vec<Value>> {
+            let statement = parse_statement(sql).unwrap();
+            let plan = lower_statement(&statement).unwrap();
+            let compiled = compile_plan(&plan, &catalog).unwrap();
+            execute(&compiled.plan, &tables).unwrap()
+        };
+        let master = run("select count(*) from sqlite_master");
+        assert_eq!(master[0][0], Value::Int(1));
+        let columns = run("select name from pragma_table_info('appointments') order by cid");
+        let names: Vec<String> = columns
+            .iter()
+            .map(|row| match &row[0] {
+                Value::Text(name) => name.clone(),
+                other => panic!("expected text column name, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(names, vec!["uuid".to_string(), "timestamp".to_string()]);
     }
 }
