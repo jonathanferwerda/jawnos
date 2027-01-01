@@ -18,6 +18,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "j-compositor"
+version = "0.1.0"
+dependencies = [
+ "j-display",
+ "j-input",
+]
+
+[[package]]
 name = "j-core"
 version = "0.1.0"
 dependencies = [

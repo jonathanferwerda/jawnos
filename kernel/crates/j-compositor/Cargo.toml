@@ -1,0 +1,14 @@
+[package]
+name = "j-compositor"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J compositor parallel slice 5c: host-testable user-space window, focus and damage model"
+
+[lib]
+name = "j_compositor"
+crate-type = ["rlib"]
+
+[dependencies]
+j-display = { path = "../j-display" }
+j-input = { path = "../j-input" }

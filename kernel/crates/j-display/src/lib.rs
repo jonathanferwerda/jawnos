@@ -35,6 +35,12 @@ pub enum DisplayError {
 	OutOfRange,
 	/// The bounded mode or rectangle list is full.
 	Full,
+	/// No mode in the list matches the requested active width and height.
+	ModeUnavailable,
+	/// A scanout or back buffer is smaller than the surface needs.
+	BufferTooSmall,
+	/// A cursor image has zero, oversize or mismatched pixels.
+	BadCursor,
 }
 
 /// One display mode: active pixels, refresh rate in millihertz and whether it
@@ -498,13 +504,344 @@ pub fn encode_manufacturer(code: [u8; 3]) -> u16 {
 	(a << 10) | (b << 5) | c
 }
 
+// ---------------------------------------------------------------------------
+// Slice 5: framebuffer surface, mode setting, page flip and software cursor.
+// ---------------------------------------------------------------------------
+
+/// Largest framebuffer width or height the surface accepts.
+pub const MAX_FB_DIMENSION: u16 = 4096;
+/// Largest software cursor width or height in pixels.
+pub const MAX_CURSOR_DIMENSION: u16 = 32;
+/// Pixel slots in one cursor image (`MAX_CURSOR_DIMENSION` squared).
+pub const MAX_CURSOR_PIXELS: usize = (MAX_CURSOR_DIMENSION as usize) * (MAX_CURSOR_DIMENSION as usize);
+/// Cursor image pixel that leaves the pixel underneath untouched.
+pub const CURSOR_TRANSPARENT: u32 = 0;
+
+/// Scanout pixel byte order as the firmware (GOP) programmed it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelFormat {
+	/// Bytes B, G, R, X: a `0x00RRGGBB` colour is stored directly.
+	Bgrx8888,
+	/// Bytes R, G, B, X: red and blue are swapped relative to `0x00RRGGBB`.
+	Rgbx8888,
+}
+
+impl PixelFormat {
+	/// Stable short name for kernel log lines and tests.
+	pub fn name(self) -> &'static str {
+		match self {
+			PixelFormat::Bgrx8888 => "bgrx8888",
+			PixelFormat::Rgbx8888 => "rgbx8888",
+		}
+	}
+
+	/// Encode a `0x00RRGGBB` colour into one 32-bit scanout pixel.
+	pub fn encode(self, rgb: u32) -> u32 {
+		match self {
+			PixelFormat::Bgrx8888 => rgb & 0x00FF_FFFF,
+			PixelFormat::Rgbx8888 => ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF),
+		}
+	}
+
+	/// Decode a scanout pixel back into a `0x00RRGGBB` colour.
+	pub fn decode(self, pixel: u32) -> u32 {
+		self.encode(pixel)
+	}
+
+	/// Map the UEFI GOP `EFI_GRAPHICS_PIXEL_FORMAT` value (0 RGBX, 1 BGRX).
+	pub fn from_gop(format: u32) -> Option<PixelFormat> {
+		match format {
+			0 => Some(PixelFormat::Rgbx8888),
+			1 => Some(PixelFormat::Bgrx8888),
+			_ => None,
+		}
+	}
+}
+
+/// One scanout surface: active pixels, row pitch in pixels and byte order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Surface {
+	/// Active width in pixels.
+	pub width: u16,
+	/// Active height in pixels.
+	pub height: u16,
+	/// Pixels per scanline (>= width).
+	pub stride: u32,
+	/// Scanout byte order.
+	pub format: PixelFormat,
+}
+
+impl Surface {
+	/// Validate and build a surface.
+	pub fn new(width: u16, height: u16, stride: u32, format: PixelFormat) -> Result<Surface, DisplayError> {
+		if width < MIN_MODE_DIMENSION
+			|| height < MIN_MODE_DIMENSION
+			|| width > MAX_FB_DIMENSION
+			|| height > MAX_FB_DIMENSION
+		{
+			return Err(DisplayError::OutOfRange);
+		}
+		if stride < width as u32 || stride > MAX_FB_DIMENSION as u32 {
+			return Err(DisplayError::OutOfRange);
+		}
+		Ok(Surface { width, height, stride, format })
+	}
+
+	/// The screen extent rectangle.
+	pub fn extent(&self) -> Rect {
+		Rect::new(0, 0, self.width as u32, self.height as u32)
+	}
+
+	/// 32-bit pixels one full buffer of this surface needs.
+	pub fn pixels(&self) -> usize {
+		(self.stride as usize).saturating_mul(self.height as usize)
+	}
+
+	/// Bytes one full buffer of this surface needs.
+	pub fn bytes(&self) -> usize {
+		self.pixels().saturating_mul(4)
+	}
+
+	/// Encode a `0x00RRGGBB` colour in this surface's byte order.
+	pub fn encode(&self, rgb: u32) -> u32 {
+		self.format.encode(rgb)
+	}
+}
+
+/// Pick the first mode in `available` whose active size is `width` x `height`.
+pub fn choose_mode(available: &ModeList, width: u16, height: u16) -> Result<Mode, DisplayError> {
+	for mode in available.as_slice() {
+		if mode.width == width && mode.height == height {
+			return Ok(*mode);
+		}
+	}
+	Err(DisplayError::ModeUnavailable)
+}
+
+/// Whether `mode` fits inside `surface`.
+pub fn mode_fits(surface: &Surface, mode: &Mode) -> bool {
+	mode.width >= MIN_MODE_DIMENSION && mode.height >= MIN_MODE_DIMENSION
+		&& mode.width <= surface.width && mode.height <= surface.height
+}
+
+/// Present the damaged rectangles of `src` (the back buffer) onto `dst` (the
+/// scanout): only pixels inside the clipped damage are copied. Both buffers
+/// must hold `surface.pixels()` 32-bit pixels. Returns the pixels copied.
+pub fn flip(
+	dst: &mut [u32],
+	src: &[u32],
+	surface: &Surface,
+	damage: &DamageRegion,
+) -> Result<u32, DisplayError> {
+	if src.len() < surface.pixels() || dst.len() < surface.pixels() {
+		return Err(DisplayError::BufferTooSmall);
+	}
+	let extent = surface.extent();
+	let mut copied = 0u32;
+	for rect in damage.rects() {
+		let Some(r) = rect.intersect(&extent) else { continue };
+		for y in r.y..r.bottom() {
+			let start = (y as usize) * (surface.stride as usize) + r.x as usize;
+			let len = r.w as usize;
+			if start + len > dst.len() || start + len > src.len() {
+				return Err(DisplayError::BufferTooSmall);
+			}
+				dst[start..start + len].copy_from_slice(&src[start..start + len]);
+		}
+		copied = copied.saturating_add(r.w.saturating_mul(r.h));
+	}
+	Ok(copied)
+}
+
+/// A software cursor the display mechanism composites after a page flip:
+/// the kernel owns its position, image and the saved pixels underneath.
+#[derive(Clone, Copy)]
+pub struct Cursor {
+	x: i32,
+	y: i32,
+	width: u16,
+	height: u16,
+	visible: bool,
+	pixels: [u32; MAX_CURSOR_PIXELS],
+	saved: [u32; MAX_CURSOR_PIXELS],
+	saved_rect: Rect,
+	saved_valid: bool,
+}
+
+impl Cursor {
+	/// An empty, hidden cursor.
+	pub const fn new() -> Cursor {
+		Cursor {
+			x: 0,
+			y: 0,
+			width: 0,
+			height: 0,
+			visible: false,
+			pixels: [0; MAX_CURSOR_PIXELS],
+			saved: [0; MAX_CURSOR_PIXELS],
+			saved_rect: Rect::new(0, 0, 0, 0),
+			saved_valid: false,
+		}
+	}
+
+	/// Set the cursor image (`0x00RRGGBB` pixels, `CURSOR_TRANSPARENT` leaves
+	/// the scanout untouched). A zero size hides the cursor.
+	pub fn set_image(&mut self, width: u16, height: u16, pixels: &[u32]) -> Result<(), DisplayError> {
+		if width == 0 || height == 0 {
+			self.width = 0;
+			self.height = 0;
+			self.visible = false;
+			self.saved_valid = false;
+			return Ok(());
+		}
+		if width > MAX_CURSOR_DIMENSION || height > MAX_CURSOR_DIMENSION {
+			return Err(DisplayError::BadCursor);
+		}
+		if pixels.len() != (width as usize) * (height as usize) {
+			return Err(DisplayError::BadCursor);
+		}
+		self.width = width;
+		self.height = height;
+		self.pixels[..pixels.len()].copy_from_slice(pixels);
+		self.visible = true;
+		self.saved_valid = false;
+		Ok(())
+	}
+
+	/// Move the cursor hotspot.
+	pub fn set_position(&mut self, x: i32, y: i32) {
+		self.x = x;
+		self.y = y;
+	}
+
+	/// Current hotspot.
+	pub fn position(&self) -> (i32, i32) {
+		(self.x, self.y)
+	}
+
+	/// Show or hide the cursor.
+	pub fn set_visible(&mut self, visible: bool) {
+		self.visible = visible;
+	}
+
+	/// Whether the cursor would draw pixels.
+	pub fn is_visible(&self) -> bool {
+		self.visible && self.width > 0 && self.height > 0
+	}
+
+	/// Cursor image size in pixels (0, 0 when hidden).
+	pub fn size(&self) -> (u16, u16) {
+		(self.width, self.height)
+	}
+
+	/// The rectangle the cursor covers on `surface`, clamped to the screen.
+	pub fn rect(&self, surface: &Surface) -> Rect {
+		if !self.is_visible() {
+			return Rect::new(0, 0, 0, 0);
+		}
+		let x = self.x.max(0) as u32;
+		let y = self.y.max(0) as u32;
+		let x1 = (self.x + self.width as i32).clamp(0, surface.width as i32) as u32;
+		let y1 = (self.y + self.height as i32).clamp(0, surface.height as i32) as u32;
+		if x1 <= x || y1 <= y {
+			return Rect::new(0, 0, 0, 0);
+		}
+		Rect::new(x, y, x1 - x, y1 - y)
+	}
+
+	/// Restore the pixels saved under the last composed cursor. Returns the
+	/// restored rectangle, if any.
+	pub fn restore(&mut self, scanout: &mut [u32], surface: &Surface) -> Option<Rect> {
+		let rect = self.saved_rect;
+		if !self.saved_valid || scanout.len() < surface.pixels() || rect.is_empty() {
+			self.saved_valid = false;
+			return None;
+		}
+		let rw = rect.w as usize;
+		for ry in rect.y..rect.bottom() {
+			let start = (ry as usize) * (surface.stride as usize) + rect.x as usize;
+			for rx in rect.x..rect.right() {
+				let idx = ((ry - rect.y) as usize) * rw + (rx - rect.x) as usize;
+				let off = start + (rx - rect.x) as usize;
+				if off < scanout.len() && idx < MAX_CURSOR_PIXELS {
+					scanout[off] = self.saved[idx];
+				}
+			}
+		}
+		self.saved_valid = false;
+		Some(rect)
+	}
+
+	/// Restore the previous cursor image and draw the cursor at its position.
+	/// Returns the rectangle now covered, if any.
+	pub fn compose(&mut self, scanout: &mut [u32], surface: &Surface) -> Result<Option<Rect>, DisplayError> {
+		if scanout.len() < surface.pixels() {
+			return Err(DisplayError::BufferTooSmall);
+		}
+		let _ = self.restore(scanout, surface);
+		let rect = self.rect(surface);
+		if rect.is_empty() {
+			return Ok(None);
+		}
+		let w = self.width as usize;
+		let rw = rect.w as usize;
+		for sy in 0..self.height as usize {
+			let py = self.y + sy as i32;
+			if py < 0 || py >= surface.height as i32 {
+				continue;
+			}
+			for sx in 0..w {
+				let px = self.x + sx as i32;
+				if px < 0 || px >= surface.width as i32 {
+					continue;
+				}
+				let colour = self.pixels[sy * w + sx];
+				let off = (py as usize) * (surface.stride as usize) + px as usize;
+				let idx = ((py as u32 - rect.y) as usize) * rw + (px as u32 - rect.x) as usize;
+				if off >= scanout.len() || idx >= MAX_CURSOR_PIXELS {
+					continue;
+				}
+				self.saved[idx] = scanout[off];
+				if colour != CURSOR_TRANSPARENT {
+					scanout[off] = surface.format.encode(colour);
+				}
+			}
+		}
+		self.saved_rect = rect;
+		self.saved_valid = true;
+		Ok(Some(rect))
+	}
+}
+
+impl Default for Cursor {
+	fn default() -> Cursor {
+		Cursor::new()
+	}
+}
+
+/// Present a frame: restore the old cursor, flip the damaged rectangles of the
+/// back buffer onto the scanout, then composite the cursor. Returns the
+/// number of pixels copied by the flip.
+pub fn present(
+	dst: &mut [u32],
+	src: &[u32],
+	surface: &Surface,
+	damage: &DamageRegion,
+	cursor: &mut Cursor,
+) -> Result<u32, DisplayError> {
+	let _ = cursor.restore(dst, surface);
+	let copied = flip(dst, src, surface, damage)?;
+	let _ = cursor.compose(dst, surface)?;
+	Ok(copied)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 
 	/// Build a fresh 128-byte EDID block: valid header, checksum, JWN
 	/// manufacturer, product 0x1234, version 1.3.
-	fn edid_base() -> [u8; EDID_BLOCK_LEN] {
+	pub(super) fn edid_base() -> [u8; EDID_BLOCK_LEN] {
 		let mut block = [0u8; EDID_BLOCK_LEN];
 		block[0..8].copy_from_slice(&[0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00]);
 		let m = encode_manufacturer(*b"JWN");
@@ -526,7 +863,7 @@ mod tests {
 		block
 	}
 
-	fn fix_checksum(block: &mut [u8; EDID_BLOCK_LEN]) {
+	pub(super) fn fix_checksum(block: &mut [u8; EDID_BLOCK_LEN]) {
 		block[127] = 0;
 		let mut sum: u8 = 0;
 		for byte in block[..127].iter() {
@@ -536,7 +873,7 @@ mod tests {
 	}
 
 	/// Write a 1920x1080@60 detailed timing descriptor at `slot` (0..4).
-	fn put_1080p_dtd(block: &mut [u8; EDID_BLOCK_LEN], slot: usize) {
+	pub(super) fn put_1080p_dtd(block: &mut [u8; EDID_BLOCK_LEN], slot: usize) {
 		let at = 54 + slot * 18;
 		let d = &mut block[at..at + 18];
 		d[0] = 0x02;
@@ -781,5 +1118,163 @@ mod tests {
 		}
 		assert_eq!(full.len(), MAX_DAMAGE_RECTS);
 		assert_eq!(full.add(Rect::new(5000, 0, 50, 50)), Err(DisplayError::Full));
+	}
+}
+
+#[cfg(test)]
+mod slice5_tests {
+	use super::*;
+
+	const W: u16 = 320;
+	const H: u16 = 200;
+
+	fn surface_bgrx() -> Surface {
+		Surface::new(W, H, W as u32, PixelFormat::Bgrx8888).unwrap()
+	}
+
+	fn screen() -> Rect {
+		Rect::new(0, 0, W as u32, H as u32)
+	}
+
+	#[test]
+	fn surface_validation_and_pixel_formats() {
+		let s = surface_bgrx();
+		assert_eq!(s.extent(), screen());
+		assert_eq!(s.pixels(), (W as usize) * (H as usize));
+		assert_eq!(s.bytes(), s.pixels() * 4);
+		// BGRX stores 0x00RRGGBB directly; RGBX swaps red and blue.
+		assert_eq!(PixelFormat::Bgrx8888.encode(0x0012_3456), 0x0012_3456);
+		assert_eq!(PixelFormat::Rgbx8888.encode(0x0012_3456), 0x0056_3412);
+		assert_eq!(PixelFormat::Rgbx8888.decode(0x0056_3412), 0x0012_3456);
+		assert_eq!(PixelFormat::Bgrx8888.name(), "bgrx8888");
+		assert_eq!(PixelFormat::Rgbx8888.name(), "rgbx8888");
+		assert_eq!(PixelFormat::from_gop(0), Some(PixelFormat::Rgbx8888));
+		assert_eq!(PixelFormat::from_gop(1), Some(PixelFormat::Bgrx8888));
+		assert_eq!(PixelFormat::from_gop(2), None);
+		// Refusals: too small, too large, stride narrower than the line.
+		assert_eq!(Surface::new(8, H, 8, PixelFormat::Bgrx8888), Err(DisplayError::OutOfRange));
+		assert_eq!(Surface::new(W, 8, W as u32, PixelFormat::Bgrx8888), Err(DisplayError::OutOfRange));
+		assert_eq!(Surface::new(5000, H, 5000, PixelFormat::Bgrx8888), Err(DisplayError::OutOfRange));
+		assert_eq!(Surface::new(W, H, 100, PixelFormat::Bgrx8888), Err(DisplayError::OutOfRange));
+		assert_eq!(Surface::new(W, H, 5000, PixelFormat::Bgrx8888), Err(DisplayError::OutOfRange));
+		// A wider stride is valid.
+		assert!(Surface::new(W, H, 400, PixelFormat::Bgrx8888).is_ok());
+	}
+
+	#[test]
+	fn mode_setting_picks_a_listed_mode_that_fits() {
+		let mut block = super::tests::edid_base();
+		super::tests::put_1080p_dtd(&mut block, 0);
+		super::tests::fix_checksum(&mut block);
+		let info = parse_edid(&block).expect("edid");
+		let preferred = *info.modes.preferred().expect("preferred");
+		assert_eq!((preferred.width, preferred.height), (1920, 1080));
+		let chosen = choose_mode(&info.modes, 1920, 1080).expect("mode");
+		assert_eq!((chosen.width, chosen.height), (1920, 1080));
+		assert_eq!(choose_mode(&info.modes, 999, 999), Err(DisplayError::ModeUnavailable));
+		let hd = Surface::new(1920, 1080, 1920, PixelFormat::Bgrx8888).unwrap();
+		assert!(mode_fits(&hd, &chosen));
+		let small = surface_bgrx();
+		assert!(!mode_fits(&small, &chosen));
+		let tiny = Mode { width: 8, height: 16, refresh_mhz: 60000, preferred: false };
+		assert!(!mode_fits(&small, &tiny));
+	}
+
+	#[test]
+	fn page_flip_copies_only_the_clipped_damage() {
+		let s = surface_bgrx();
+		let mut scanout = vec![0u32; s.pixels()];
+		let mut back = vec![0u32; s.pixels()];
+		for (i, px) in back.iter_mut().enumerate() {
+			*px = s.encode((i as u32) & 0x00FF_FFFF);
+		}
+		let mut damage = DamageRegion::new();
+		damage.add(Rect::new(10, 10, 40, 20)).unwrap();
+		damage.add(Rect::new(300, 190, 50, 50)).unwrap(); // clipped to 20x10
+		let copied = flip(&mut scanout, &back, &s, &damage).expect("flip");
+		assert_eq!(copied, 40 * 20 + 20 * 10);
+		// Damaged pixels arrived from the back buffer.
+		assert_eq!(scanout[(10 * W as usize) + 10], back[(10 * W as usize) + 10]);
+		assert_eq!(scanout[(199 * W as usize) + 319], back[(199 * W as usize) + 319]);
+		// Undamaged pixels are untouched.
+		assert_eq!(scanout[0], 0);
+		assert_eq!(scanout[(100 * W as usize) + 100], 0);
+		// A buffer smaller than the surface is refused.
+		let mut small = vec![0u32; 16];
+		assert_eq!(flip(&mut small, &back, &s, &damage), Err(DisplayError::BufferTooSmall));
+		assert_eq!(flip(&mut scanout, &small, &s, &damage), Err(DisplayError::BufferTooSmall));
+	}
+
+	#[test]
+	fn cursor_composes_restores_moves_and_clamps() {
+		let s = surface_bgrx();
+		let mut scanout = vec![s.encode(0x0011_2233); s.pixels()];
+		let mut cursor = Cursor::new();
+		assert!(!cursor.is_visible());
+		assert_eq!(cursor.compose(&mut scanout, &s), Ok(None));
+		// A 2x2 image: three opaque pixels and one transparent.
+		let image = [0x00FF_0000, CURSOR_TRANSPARENT, 0x0000_FF00, 0x0000_00FF];
+		assert_eq!(cursor.set_image(3, 2, &image), Err(DisplayError::BadCursor));
+		assert_eq!(cursor.set_image(0, 0, &[]), Ok(()));
+		cursor.set_image(2, 2, &image).expect("image");
+		assert_eq!(cursor.size(), (2, 2));
+		assert!(cursor.is_visible());
+		cursor.set_position(100, 50);
+		assert_eq!(cursor.position(), (100, 50));
+		let rect = cursor.compose(&mut scanout, &s).expect("compose").expect("rect");
+		assert_eq!(rect, Rect::new(100, 50, 2, 2));
+		assert_eq!(scanout[(50 * W as usize) + 100], s.encode(0x00FF_0000));
+		// The transparent pixel left the scanout colour alone.
+		assert_eq!(scanout[(50 * W as usize) + 101], s.encode(0x0011_2233));
+		assert_eq!(scanout[(51 * W as usize) + 100], s.encode(0x0000_FF00));
+		assert_eq!(scanout[(51 * W as usize) + 101], s.encode(0x0000_00FF));
+		// Moving the cursor restores what was under it and draws at the new spot.
+		cursor.set_position(10, 10);
+		let moved = cursor.compose(&mut scanout, &s).expect("compose").expect("rect");
+		assert_eq!(moved, Rect::new(10, 10, 2, 2));
+		assert_eq!(scanout[(50 * W as usize) + 100], s.encode(0x0011_2233));
+		assert_eq!(scanout[(50 * W as usize) + 101], s.encode(0x0011_2233));
+		assert_eq!(scanout[(51 * W as usize) + 101], s.encode(0x0011_2233));
+		assert_eq!(scanout[(10 * W as usize) + 10], s.encode(0x00FF_0000));
+		// Clamped at the right/bottom edge: only the visible part is drawn.
+		cursor.set_position(W as i32 - 1, H as i32 - 1);
+		let edge = cursor.compose(&mut scanout, &s).expect("compose").expect("rect");
+		assert_eq!(edge, Rect::new(W as u32 - 1, H as u32 - 1, 1, 1));
+		assert_eq!(scanout[s.pixels() - 1], s.encode(0x00FF_0000));
+		// Fully off-screen draws nothing and the old spot was restored.
+		cursor.set_position(-50, -50);
+		assert_eq!(cursor.compose(&mut scanout, &s), Ok(None));
+		assert_eq!(scanout[s.pixels() - 1], s.encode(0x0011_2233));
+		// Hiding restores the last drawn pixels on the next compose.
+		cursor.set_visible(false);
+		assert_eq!(cursor.compose(&mut scanout, &s), Ok(None));
+		// Oversize image is refused.
+		let big = vec![0u32; (MAX_CURSOR_DIMENSION as usize + 1) * 2];
+		assert_eq!(cursor.set_image(MAX_CURSOR_DIMENSION + 1, 2, &big), Err(DisplayError::BadCursor));
+	}
+
+	#[test]
+	fn present_flips_damage_then_composites_the_cursor() {
+		let s = surface_bgrx();
+		let mut scanout = vec![s.encode(0x0000_0000); s.pixels()];
+		let mut back = vec![s.encode(0x00AA_BBCC); s.pixels()];
+		let mut damage = DamageRegion::new();
+		damage.add(Rect::new(0, 0, 20, 20)).unwrap();
+		let mut cursor = Cursor::new();
+		cursor.set_image(2, 2, &[0x00FF_FFFF; 4]).expect("cursor");
+		cursor.set_position(5, 5);
+		let copied = present(&mut scanout, &back, &s, &damage, &mut cursor).expect("present");
+		assert_eq!(copied, 400);
+		// The flipped area carries the back buffer except where the cursor sits.
+		assert_eq!(scanout[0], s.encode(0x00AA_BBCC));
+		assert_eq!(scanout[(5 * W as usize) + 5], s.encode(0x00FF_FFFF));
+		// Outside damage the scanout is unchanged.
+		assert_eq!(scanout[(100 * W as usize) + 100], s.encode(0x0000_0000));
+		// A new frame without damage restores the cursor and redraws it there.
+		let empty = DamageRegion::new();
+		cursor.set_position(8, 8);
+		present(&mut scanout, &back, &s, &empty, &mut cursor).expect("present");
+		assert_eq!(scanout[(5 * W as usize) + 5], s.encode(0x00AA_BBCC));
+		assert_eq!(scanout[(8 * W as usize) + 8], s.encode(0x00FF_FFFF));
 	}
 }

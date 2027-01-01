@@ -741,6 +741,159 @@ impl PointerState {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Slice 5: virtio-input event decoding.
+//
+// A virtio-input device reports Linux evdev events as 8-byte records
+// (`u16 type, u16 code, u32 value`, little-endian). The decoder turns the
+// keyboard and pointer pieces the compositor uses into [`InputEvent`]s with
+// PC set-1 scancodes, so [`Keymap::pc_set1`] translates them to ASCII.
+// ---------------------------------------------------------------------------
+
+/// evdev event type: report boundary.
+pub const EV_SYN: u16 = 0;
+/// evdev event type: key or pointer button.
+pub const EV_KEY: u16 = 1;
+/// evdev event type: relative motion / wheel.
+pub const EV_REL: u16 = 2;
+/// evdev event type: absolute position.
+pub const EV_ABS: u16 = 3;
+/// evdev sync code: end of one report.
+pub const SYN_REPORT: u16 = 0;
+/// Relative horizontal pointer motion.
+pub const REL_X: u16 = 0;
+/// Relative vertical pointer motion.
+pub const REL_Y: u16 = 1;
+/// Horizontal wheel axis.
+pub const REL_HWHEEL: u16 = 6;
+/// Vertical wheel axis.
+pub const REL_WHEEL: u16 = 8;
+/// evdev pointer button codes.
+pub const BTN_LEFT: u16 = 0x110;
+/// Right pointer button.
+pub const BTN_RIGHT: u16 = 0x111;
+/// Middle pointer button.
+pub const BTN_MIDDLE: u16 = 0x112;
+
+/// One 8-byte virtio-input event record (`virtio_input_event`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VirtioInputEvent {
+	/// evdev event type (`EV_KEY`, `EV_REL`, `EV_SYN`, ...).
+	pub kind: u16,
+	/// evdev code (key code, `REL_X`, pointer button, ...).
+	pub code: u16,
+	/// Event value (1 press / 0 release, motion delta, wheel step).
+	pub value: u32,
+}
+
+impl VirtioInputEvent {
+	/// Decode one little-endian 8-byte record.
+	pub fn from_bytes(bytes: &[u8; 8]) -> VirtioInputEvent {
+		VirtioInputEvent {
+			kind: u16::from_le_bytes([bytes[0], bytes[1]]),
+			code: u16::from_le_bytes([bytes[2], bytes[3]]),
+			value: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+		}
+	}
+
+	/// Encode the record back into 8 little-endian bytes.
+	pub fn to_bytes(&self) -> [u8; 8] {
+		let mut out = [0u8; 8];
+		out[0..2].copy_from_slice(&self.kind.to_le_bytes());
+		out[2..4].copy_from_slice(&self.code.to_le_bytes());
+		out[4..8].copy_from_slice(&self.value.to_le_bytes());
+		out
+	}
+}
+
+/// Linux evdev keycode to PC set-1 scancode for the keys the built-in keymap
+/// covers (digits, letters, punctuation, space, tab, enter, backspace, escape
+/// and the shift/ctrl/alt modifiers). Unmapped codes return `None`.
+pub fn evdev_to_scancode(code: u16) -> Option<u8> {
+	let sc = match code {
+		1 => 0x01,  // ESC
+		2..=13 => code as u8, // 1..0, minus, equal
+		14 => 0x0E, // BACKSPACE
+		15 => 0x0F, // TAB
+		16..=25 => code as u8, // Q..P
+		26 => 0x1A, // LEFTBRACE
+		27 => 0x1B, // RIGHTBRACE
+		28 => 0x1C, // ENTER
+		29 => SC_LCTRL,
+		30..=38 => code as u8, // A..L
+		39 => 0x27, // SEMICOLON
+		40 => 0x28, // APOSTROPHE
+		41 => 0x29, // GRAVE
+		42 => SC_LSHIFT,
+		43 => 0x2B, // BACKSLASH
+		44..=53 => code as u8, // Z..M, comma, dot, slash
+		54 => SC_RSHIFT,
+		55 => 0x37, // KP asterisk
+		56 => SC_LALT,
+		57 => 0x39, // SPACE
+		58 => 0x3A, // CAPSLOCK
+		97 => SC_LCTRL, // RIGHTCTRL
+		100 => SC_LALT, // RIGHTALT
+		_ => return None,
+	};
+	Some(sc)
+}
+
+/// Linux evdev pointer button code to the 0-7 button index the pointer state
+/// tracks.
+fn evdev_button(code: u16) -> Option<u8> {
+	match code {
+		BTN_LEFT => Some(0),
+		BTN_RIGHT => Some(1),
+		BTN_MIDDLE => Some(2),
+		_ => None,
+	}
+}
+
+/// Translate one raw virtio-input record into a J [`InputEvent`]. Records the
+/// compositor does not use (unknown keys, absolute reports, other sync codes)
+/// answer `None`.
+pub fn decode_virtio_event(raw: VirtioInputEvent) -> Option<InputEvent> {
+	match raw.kind {
+		EV_SYN => {
+			if raw.code == SYN_REPORT {
+				Some(InputEvent::Sync)
+			}
+			else {
+				None
+			}
+		}
+		EV_KEY => {
+			let pressed = raw.value != 0;
+			if let Some(scancode) = evdev_to_scancode(raw.code) {
+				Some(if pressed {
+					InputEvent::KeyPress(scancode as u16)
+				}
+				else {
+					InputEvent::KeyRelease(scancode as u16)
+				})
+			}
+			else if let Some(button) = evdev_button(raw.code) {
+				Some(InputEvent::PointerButton { button, pressed })
+			}
+			else {
+				None
+			}
+		}
+		EV_REL => {
+			let delta = raw.value as i32;
+			match raw.code {
+				REL_X => Some(InputEvent::PointerMotion { dx: delta, dy: 0 }),
+				REL_Y => Some(InputEvent::PointerMotion { dx: 0, dy: delta }),
+				REL_WHEEL => Some(InputEvent::Wheel { axis: Axis::Vertical, delta }),
+				REL_HWHEEL => Some(InputEvent::Wheel { axis: Axis::Horizontal, delta }),
+				_ => None,
+			}
+		}
+		_ => None,
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -1080,5 +1233,126 @@ mod tests {
 			Err(InputError::CapTableFull)
 		);
 		assert_eq!(InputError::CapTableFull.code(), "JINPUT_CAP_TABLE_FULL");
+	}
+}
+
+#[cfg(test)]
+mod slice5_tests {
+	use super::*;
+
+	fn raw(kind: u16, code: u16, value: u32) -> VirtioInputEvent {
+		VirtioInputEvent { kind, code, value }
+	}
+
+	#[test]
+	fn virtio_records_round_trip_small_endian() {
+		let ev = raw(EV_KEY, 30, 1);
+		let bytes = ev.to_bytes();
+		assert_eq!(bytes, [1, 0, 30, 0, 1, 0, 0, 0]);
+		assert_eq!(VirtioInputEvent::from_bytes(&bytes), ev);
+		let motion = raw(EV_REL, REL_X, 0xFFFF_FFFE);
+		assert_eq!(VirtioInputEvent::from_bytes(&motion.to_bytes()), motion);
+	}
+
+	#[test]
+	fn evdev_keycodes_map_to_pc_set1_scancodes() {
+		assert_eq!(evdev_to_scancode(1), Some(0x01)); // ESC
+		assert_eq!(evdev_to_scancode(2), Some(0x02)); // 1
+		assert_eq!(evdev_to_scancode(28), Some(0x1C)); // ENTER
+		assert_eq!(evdev_to_scancode(29), Some(SC_LCTRL));
+		assert_eq!(evdev_to_scancode(30), Some(0x1E)); // A
+		assert_eq!(evdev_to_scancode(42), Some(SC_LSHIFT));
+		assert_eq!(evdev_to_scancode(54), Some(SC_RSHIFT));
+		assert_eq!(evdev_to_scancode(56), Some(SC_LALT));
+		assert_eq!(evdev_to_scancode(57), Some(0x39)); // SPACE
+		assert_eq!(evdev_to_scancode(97), Some(SC_LCTRL));
+		assert_eq!(evdev_to_scancode(100), Some(SC_LALT));
+		// Every mapped scancode is in the built-in keymap.
+		let keymap = Keymap::pc_set1();
+		for code in 1u16..=58 {
+			if let Some(sc) = evdev_to_scancode(code) {
+				if sc == 0x1A || sc == 0x1B || sc == 0x37 || sc == 0x3A
+					|| sc == SC_LCTRL || sc == SC_LSHIFT || sc == SC_RSHIFT || sc == SC_LALT
+				{
+					continue;
+				}
+				assert!(keymap.map(sc, Modifiers::NONE).is_ok(), "evdev {} sc {:#x}", code, sc);
+			}
+		}
+		assert_eq!(evdev_to_scancode(0), None);
+		assert_eq!(evdev_to_scancode(200), None);
+		assert_eq!(evdev_to_scancode(0x110), None);
+	}
+
+	#[test]
+	fn virtio_events_decode_to_input_events() {
+		assert_eq!(decode_virtio_event(raw(EV_KEY, 30, 1)), Some(InputEvent::KeyPress(0x1E)));
+		assert_eq!(decode_virtio_event(raw(EV_KEY, 30, 0)), Some(InputEvent::KeyRelease(0x1E)));
+		// Autorepeat (value 2) is a press.
+		assert_eq!(decode_virtio_event(raw(EV_KEY, 57, 2)), Some(InputEvent::KeyPress(0x39)));
+		assert_eq!(decode_virtio_event(raw(EV_SYN, SYN_REPORT, 0)), Some(InputEvent::Sync));
+		assert_eq!(decode_virtio_event(raw(EV_SYN, 3, 0)), None);
+		assert_eq!(
+			decode_virtio_event(raw(EV_REL, REL_X, 5)),
+			Some(InputEvent::PointerMotion { dx: 5, dy: 0 })
+		);
+		assert_eq!(
+			decode_virtio_event(raw(EV_REL, REL_Y, 0xFFFF_FFF6)),
+			Some(InputEvent::PointerMotion { dx: 0, dy: -10 })
+		);
+		assert_eq!(
+			decode_virtio_event(raw(EV_REL, REL_WHEEL, 0xFFFF_FFFF)),
+			Some(InputEvent::Wheel { axis: Axis::Vertical, delta: -1 })
+		);
+		assert_eq!(
+			decode_virtio_event(raw(EV_REL, REL_HWHEEL, 2)),
+			Some(InputEvent::Wheel { axis: Axis::Horizontal, delta: 2 })
+		);
+		assert_eq!(
+			decode_virtio_event(raw(EV_KEY, BTN_LEFT, 1)),
+			Some(InputEvent::PointerButton { button: 0, pressed: true })
+		);
+		assert_eq!(
+			decode_virtio_event(raw(EV_KEY, BTN_MIDDLE, 0)),
+			Some(InputEvent::PointerButton { button: 2, pressed: false })
+		);
+		// Unhandled records are ignored, never guessed.
+		assert_eq!(decode_virtio_event(raw(EV_KEY, 0x2FF, 1)), None);
+		assert_eq!(decode_virtio_event(raw(EV_REL, 99, 1)), None);
+		assert_eq!(decode_virtio_event(raw(EV_ABS, 0, 100)), None);
+		assert_eq!(decode_virtio_event(raw(42, 0, 0)), None);
+	}
+
+	#[test]
+	fn decoded_keyboard_events_translate_through_the_keymap() {
+		let mut queue = InputQueue::new();
+		let owner = queue.open_owner(0x5A).expect("owner");
+		let records = [
+			raw(EV_KEY, 42, 1),  // left shift down
+			raw(EV_KEY, 30, 2),  // A down (autorepeat)
+			raw(EV_KEY, 30, 0),  // A up
+			raw(EV_KEY, 42, 0),  // left shift up
+			raw(EV_KEY, 30, 1),  // A down
+			raw(EV_SYN, SYN_REPORT, 0),
+		];
+		for rec in records.iter() {
+			if let Some(ev) = decode_virtio_event(*rec) {
+				queue.inject(owner, ev).expect("inject");
+			}
+		}
+		assert_eq!(queue.len(), 6);
+		let mut keymap = Keymap::pc_set1();
+		let mut typed = [0u8; 8];
+		let mut typed_len = 0usize;
+		while let Ok(ev) = queue.read(owner) {
+			if let Some(out) = keymap.apply_event(ev).expect("apply") {
+				if let Some(ch) = out.ch {
+					typed[typed_len] = ch as u8;
+					typed_len += 1;
+				}
+			}
+		}
+		assert_eq!(&typed[..typed_len], b"Aa");
+		assert_eq!(keymap.mods().shift, false);
 	}
 }
