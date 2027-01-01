@@ -21,7 +21,8 @@ use strict;
 use warnings;
 
 use Cwd qw(abs_path);
-use FindBin ();
+use FindBin;
+use lib "$FindBin::Bin/../lib";
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 
@@ -57,9 +58,11 @@ sub usage {
 }
 
 my %shunned = map { $_ => 1 } @shunned;
+my @setting_roots;   # device-scoped *_location folders resolved from --db
 
-# --db PATH: archived machines that opted in (archive_dir set). Read-only: the
-# connection runs under PRAGMA query_only = ON.
+# --db PATH: archived machines that opted in (archive_dir set) and the
+# device-scoped misc *_location settings. Read-only: the connection runs
+# under PRAGMA query_only = ON.
 if (defined $db && length $db) {
 	require JawnOS::DB;
 	my $adapter = eval { JawnOS::DB->new(dbfile => $db) };
@@ -67,14 +70,73 @@ if (defined $db && length $db) {
 		my $dbh = eval { $adapter->dbh };
 		if ($dbh) {
 			eval { $dbh->do('PRAGMA query_only = ON') };
-			my $rows = eval { $adapter->query("SELECT name, archive_dir FROM remote_machines WHERE archive_dir IS NOT NULL AND archive_dir <> ''")->hashes->to_array };
+			# remote_machines has no `name` column: the machine is named by its
+			# hostname (falling back to signatorial then uuid), and any strong
+			# identity (hostname/signatorial/uuid/mac) matching a shunned token
+			# refuses the row.
+			my $rows = eval { $adapter->query("SELECT hostname, signatorial, uuid, mac, archive_dir FROM remote_machines WHERE archive_dir IS NOT NULL AND archive_dir <> ''")->hashes->to_array };
 			if ($rows && ref $rows eq 'ARRAY') {
 				for my $row (@$rows) {
 					next unless ref $row eq 'HASH';
-					my $name = $row->{'name'} // '';
+					my $name = $row->{'hostname'} // '';
+					$name = $row->{'signatorial'} // '' unless length $name;
+					$name = $row->{'uuid'} // '' unless length $name;
 					my $dir  = $row->{'archive_dir'} // '';
 					next unless length $name && length $dir;
-					push @archive_dirs, "$name=$dir";
+					my @aliases = grep { defined $_ && length $_ } @{$row}{qw(hostname signatorial uuid mac)};
+					my ($shunned_alias) = grep { $shunned{$_} } @aliases;
+					push @archive_dirs, (defined $shunned_alias ? $shunned_alias : $name) . "=$dir";
+				}
+			}
+			# Device-scoped misc file-location settings: the same seven keys
+			# misc_setting_list resolves. A row may carry another machine's
+			# path; the house rules pick the usable folder (subs::folder_location,
+			# falling back to the conventional folder) and the longest base wins
+			# when several locations nest (subs::archive_location_for).
+			my $in = join(', ', map { "'$_'" } map { $_ . '_location' } @LOCATION_TYPES);
+			my $loc_rows = eval {
+				$adapter->query("SELECT device, setting, value FROM settings WHERE app = 'misc' AND setting IN ($in) ORDER BY device, setting")->hashes->to_array
+			};
+			if ($loc_rows && ref $loc_rows eq 'ARRAY') {
+				my %by_device;
+				for my $row (@$loc_rows) {
+					next unless ref $row eq 'HASH';
+					my $dev = $row->{'device'} // '';
+					my $key = $row->{'setting'} // '';
+					my $val = $row->{'value'} // '';
+					next unless length $dev && length $key;
+					next unless defined $val && length $val && lc($val) ne 'null';
+					$by_device{$dev}{$key} = $val;
+				}
+				my $have_subs = eval { require JawnOS::Domain::Loader; 1 };
+				for my $dev (sort keys %by_device) {
+					my %sets;
+					for my $loc (@LOCATION_TYPES) {
+						my $key = $loc . '_location';
+						my $raw = $by_device{$dev}{$key};
+						next unless defined $raw && length $raw;
+						my $folder = $raw;
+						if ($have_subs) {
+							my $resolved = eval { subs::folder_location($key, $raw) };
+							$folder = $resolved if defined $resolved && length $resolved;
+						}
+						next unless defined $folder && length $folder && lc($folder) ne 'null';
+						my $path = $have_subs ? (eval { subs::home($folder) } // $folder) : $folder;
+						$path =~ s{/+$}{};
+						$sets{$key} = $path if length $path;
+					}
+					for my $loc (@LOCATION_TYPES) {
+						my $key = $loc . '_location';
+						my $path = $sets{$key};
+						next unless defined $path && length $path;
+						next unless -d $path;
+						my $win = $loc;
+						if ($have_subs) {
+							my $matched = eval { subs::archive_location_for($path, \%sets) };
+							$win = $matched if defined $matched && length $matched;
+						}
+						push @setting_roots, { device => $dev, location => $win, path => $path };
+					}
 				}
 			}
 			eval { $dbh->disconnect };
@@ -88,6 +150,18 @@ if (defined $db && length $db) {
 my @roots;
 my @refused;
 my @args;
+my %seen_location_root;
+my $add_location_root = sub {
+	my ($loc, $path, $device) = @_;
+	return unless defined $loc && length $loc && defined $path && length $path;
+	$path =~ s{/+$}{};
+	my $key = "$loc\0$path";
+	return if $seen_location_root{$key}++;
+	my $root = { machine => 'local', location => $loc, path => $path };
+	$root->{device} = $device if defined $device && length $device;
+	push @roots, $root;
+	push @args, ('--location', "$loc=$path");
+};
 
 for my $spec (@archive_dirs) {
 	my ($machine, $base) = split /=/, $spec, 2;
@@ -118,13 +192,14 @@ for my $spec (@archive_dirs) {
 	push @args, ('--archive-dir', "$machine=$base");
 }
 
+$add_location_root->($_->{location}, $_->{path}, $_->{device}) for @setting_roots;
+
 for my $spec (@locations) {
 	my ($loc, $path) = split /=/, $spec, 2;
 	next unless defined $loc && length $loc;
 	next unless defined $path && length $path;
 	next unless -d $path;
-	push @roots, { machine => 'local', location => $loc, path => $path };
-	push @args, ('--location', "$loc=$path");
+	$add_location_root->($loc, $path, undef);
 }
 
 push @args, ('--shunned', $_) for @shunned;

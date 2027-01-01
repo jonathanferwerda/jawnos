@@ -69,6 +69,10 @@ like($pl, qr/archive-dir/, 'the resolver accepts archive_dir machine roots');
 like($pl, qr/remote_machines/, 'the resolver reads opted-in remote_machines rows');
 like($pl, qr/shunned machine/, 'the resolver refuses a shunned machine');
 like($pl, qr/PRAGMA query_only = ON/, 'the resolver reads --db read-only');
+like($pl, qr/device-scoped misc file-location settings/i, 'the resolver reads device-scoped misc location settings from --db');
+like($pl, qr/SELECT device, setting, value FROM settings WHERE app = 'misc'/, 'the resolver queries the misc settings rows read-only');
+like($pl, qr/subs::folder_location\(/, 'the resolver resolves each location folder through subs::folder_location');
+like($pl, qr/subs::archive_location_for\(/, 'the resolver picks the longest base through subs::archive_location_for');
 
 {
 	my $dir = tempdir(CLEANUP => 1);
@@ -95,6 +99,45 @@ like($pl, qr/PRAGMA query_only = ON/, 'the resolver reads --db read-only');
 	is(scalar(@{ $plan2->{refused} }), 1, 'the shunned archive_dir is refused');
 	like($plan2->{refused}[0]{error}, qr/shunned machine archive: import refused \(decision 21\)/, 'refusal names decision 21');
 	is(scalar(@{ $plan2->{roots} }), 0, 'no root reaches the scanner from a shunned machine');
+}
+
+# --db device-scoped misc location settings: the resolver reads the same
+# *_location keys misc_setting_list resolves and adds roots without --location.
+SKIP: {
+	skip 'no DBD::SQLite on this machine', 9 unless eval { require DBI; require DBD::SQLite; 1 };
+	my $dir = tempdir(CLEANUP => 1);
+	mkdir "$dir/Pictures" or die $!;
+	mkdir "$dir/Music" or die $!;
+	mkdir "$dir/archive" or die $!;
+	mkdir "$dir/archive/photo" or die $!;
+	my $db = "$dir/house.db";
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$dbh->do('CREATE TABLE settings (app TEXT, setting TEXT, device TEXT, value TEXT)');
+	$dbh->do('CREATE TABLE remote_machines (hostname TEXT, signatorial TEXT, uuid TEXT, mac TEXT, archive_dir TEXT)');
+	my $ins = $dbh->prepare('INSERT INTO settings VALUES (?,?,?,?)');
+	$ins->execute('misc', 'photo_location', 'signatorial:dev', "$dir/Pictures");
+	$ins->execute('misc', 'music_location', 'signatorial:dev', "$dir/Music");
+	# A class row repeating the same path dedupes; a null value is skipped.
+	$ins->execute('misc', 'photo_location', 'computers', "$dir/Pictures");
+	$ins->execute('misc', 'video_location', 'signatorial:dev', 'null');
+	$dbh->do("INSERT INTO remote_machines (hostname, signatorial, uuid, mac, archive_dir) VALUES ('archbox', 'sig-arch', 'u1', 'm1', " . $dbh->quote("$dir/archive") . ")");
+	$dbh->disconnect;
+	my $out = `$^X $script --plan --json --db '$db'`;
+	my $plan = eval { JSON::PP->new->decode($out) };
+	ok($plan, 'the --db plan is JSON') or diag($out);
+	my @roots = sort map { "$_->{location}=$_->{path}" } grep { $_->{device} } @{ $plan->{roots} || [] };
+	is_deeply(\@roots, [ "music=$dir/Music", "photo=$dir/Pictures" ],
+		'device-scoped location settings resolve to roots (dedupe across devices, null skipped)');
+	like(join(' ', @{ $plan->{scanner_args} || [] }), qr{--location photo=\Q$dir/Pictures\E}, 'scanner args carry the settings-derived photo root');
+	like(join(' ', @{ $plan->{scanner_args} || [] }), qr{--location music=\Q$dir/Music\E}, 'scanner args carry the settings-derived music root');
+	is(scalar(() = join(' ', @{ $plan->{scanner_args} || [] }) =~ /--location photo=/g), 1, 'a duplicated device path yields one --location arg');
+	like(join(' ', @{ $plan->{scanner_args} || [] }), qr{--archive-dir archbox=\Q$dir/archive\E}, 'the resolver reads archive_dir machines by hostname');
+	is_deeply([ map { "$_->{machine}:$_->{location}" } grep { !$_->{device} } @{ $plan->{roots} || [] } ], ['archbox:photo'], 'the archive machine expands from its real remote_machines columns');
+	# Any strong identity (here signatorial) matching a shunned token refuses the row.
+	my $out2 = `$^X $script --plan --json --db '$db' --shunned sig-arch`;
+	my $plan2 = eval { JSON::PP->new->decode($out2) };
+	is(scalar(@{ $plan2->{refused} || [] }), 1, 'a shunned signatorial refuses its archive_dir row');
+	like(($plan2->{refused}[0]{error} // ''), qr/shunned machine sig-arch: import refused \(decision 21\)/, 'the refusal names the shunned identity and decision 21');
 }
 
 # --- docs / scorecard --------------------------------------------------------
