@@ -26,3 +26,4 @@ j-route = { path = "../j-route" }
 j-virtio-net = { path = "../j-virtio-net" }
 j-display = { path = "../j-display" }
 j-input = { path = "../j-input" }
+j-vpn-l3 = { path = "../j-vpn-l3" }

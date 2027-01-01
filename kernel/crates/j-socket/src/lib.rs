@@ -13,6 +13,11 @@ pub const MAX_DATAGRAMS: usize = 4;
 pub const MAX_PAYLOAD: usize = 256;
 /// proto (1) + port (2 LE) + payload length (2 LE) in front of a sent datagram.
 pub const FRAME_HEADER_SIZE: usize = 5;
+/// Receive-ring depth of the single VPN transport endpoint (sized for the MTU).
+pub const VPN_MAX_DATAGRAMS: usize = 8;
+/// Largest datagram the VPN transport endpoint queues: an Ethernet/IPv4/UDP
+/// frame around a 1420-byte inner packet, the 36-byte VPN header and an AEAD tag.
+pub const VPN_MAX_PAYLOAD: usize = 2100;
 
 pub const OP_SEND: u32 = 0x1;
 pub const OP_RECV: u32 = 0x2;
@@ -128,14 +133,51 @@ const FREE_ENDPOINT: Endpoint = Endpoint {
 	queue: [EMPTY_DATAGRAM; MAX_DATAGRAMS],
 };
 
+#[derive(Clone, Copy)]
+struct VpnDatagram {
+	len: usize,
+	data: [u8; VPN_MAX_PAYLOAD],
+}
+
+const EMPTY_VPN_DATAGRAM: VpnDatagram = VpnDatagram { len: 0, data: [0u8; VPN_MAX_PAYLOAD] };
+
+/// The single sized transport endpoint the VPN L3 interface delivers through
+/// (`docs/home-vpn-engine.md` §8): a ring of VPN_MAX_DATAGRAMS datagrams of
+/// up to VPN_MAX_PAYLOAD bytes, beside the small default endpoints.
+#[derive(Clone, Copy)]
+struct VpnEndpoint {
+	state: State,
+	proto: Proto,
+	port: u16,
+	token: u32,
+	ops: u32,
+	head: usize,
+	count: usize,
+	dropped: u32,
+	queue: [VpnDatagram; VPN_MAX_DATAGRAMS],
+}
+
+const FREE_VPN_ENDPOINT: VpnEndpoint = VpnEndpoint {
+	state: State::Free,
+	proto: Proto::Udp,
+	port: 0,
+	token: 0,
+	ops: 0,
+	head: 0,
+	count: 0,
+	dropped: 0,
+	queue: [EMPTY_VPN_DATAGRAM; VPN_MAX_DATAGRAMS],
+};
+
 /// The bounded table of bound endpoints.
 pub struct SocketTable {
 	endpoints: [Endpoint; MAX_ENDPOINTS],
+	vpn: VpnEndpoint,
 }
 
 impl SocketTable {
 	pub const fn new() -> SocketTable {
-		SocketTable { endpoints: [FREE_ENDPOINT; MAX_ENDPOINTS] }
+		SocketTable { endpoints: [FREE_ENDPOINT; MAX_ENDPOINTS], vpn: FREE_VPN_ENDPOINT }
 	}
 
 	/// Bind an endpoint under `cap` for `proto` on `port`.
@@ -288,6 +330,163 @@ impl SocketTable {
 		let idx = self.locate(proto, port).ok_or(SocketError::UnknownEndpoint)?;
 		self.authorize(idx, cap, OP_RECV)?;
 		Ok(self.endpoints[idx].count)
+	}
+
+	/// Bind the single sized VPN transport endpoint on `proto`/`port` (refused
+	/// while another open endpoint, VPN or default, holds that port or token).
+	pub fn bind_vpn(&mut self, cap: Cap, proto: Proto, port: u16) -> Result<(), SocketError> {
+		if cap.token == 0 || cap.ops == 0 || cap.ops & !OP_ALL != 0 {
+			return Err(SocketError::BadCapability);
+		}
+		if port == 0 {
+			return Err(SocketError::BadPort);
+		}
+		if self.locate(proto, port).is_some() {
+			return Err(SocketError::PortInUse);
+		}
+		for i in 0..MAX_ENDPOINTS {
+			let e = &self.endpoints[i];
+			if e.state == State::Open && e.token == cap.token {
+				return Err(SocketError::DuplicateToken);
+			}
+		}
+		if self.vpn.state == State::Open {
+			return Err(SocketError::PortInUse);
+		}
+		self.vpn = VpnEndpoint {
+			state: State::Open,
+			proto,
+			port,
+			token: cap.token,
+			ops: cap.ops,
+			head: 0,
+			count: 0,
+			dropped: 0,
+			queue: [EMPTY_VPN_DATAGRAM; VPN_MAX_DATAGRAMS],
+		};
+		Ok(())
+	}
+
+	/// Deliver an incoming VPN transport datagram to the sized endpoint.
+	pub fn deliver_vpn(&mut self, proto: Proto, port: u16, payload: &[u8]) -> Result<(), SocketError> {
+		if self.vpn.state == State::Free || self.vpn.proto != proto || self.vpn.port != port {
+			return Err(SocketError::UnknownEndpoint);
+		}
+		if self.vpn.state == State::Closed {
+			return Err(SocketError::Closed);
+		}
+		if payload.len() > VPN_MAX_PAYLOAD {
+			return Err(SocketError::PayloadTooLarge);
+		}
+		if self.vpn.count >= VPN_MAX_DATAGRAMS {
+			self.vpn.dropped = self.vpn.dropped.saturating_add(1);
+			return Err(SocketError::QueueFull);
+		}
+		let slot = (self.vpn.head + self.vpn.count) % VPN_MAX_DATAGRAMS;
+		self.vpn.queue[slot].len = payload.len();
+		self.vpn.queue[slot].data[..payload.len()].copy_from_slice(payload);
+		self.vpn.count += 1;
+		Ok(())
+	}
+
+	/// Receive the oldest VPN transport datagram into `out`; returns its length.
+	pub fn recv_vpn(
+		&mut self,
+		cap: Cap,
+		proto: Proto,
+		port: u16,
+		out: &mut [u8],
+	) -> Result<usize, SocketError> {
+		self.vpn_matches(proto, port)?;
+		self.authorize_vpn(cap, OP_RECV)?;
+		let e = &mut self.vpn;
+		if e.count == 0 {
+			return Err(SocketError::Empty);
+		}
+		let dg = &e.queue[e.head];
+		if out.len() < dg.len {
+			return Err(SocketError::BufferTooSmall);
+		}
+		out[..dg.len].copy_from_slice(&dg.data[..dg.len]);
+		let len = dg.len;
+		e.head = (e.head + 1) % VPN_MAX_DATAGRAMS;
+		e.count -= 1;
+		Ok(len)
+	}
+
+	/// Build one VPN transport datagram frame into `out`; returns the frame length.
+	pub fn send_vpn(
+		&mut self,
+		cap: Cap,
+		proto: Proto,
+		port: u16,
+		payload: &[u8],
+		out: &mut [u8],
+	) -> Result<usize, SocketError> {
+		self.vpn_matches(proto, port)?;
+		self.authorize_vpn(cap, OP_SEND)?;
+		if payload.len() > VPN_MAX_PAYLOAD {
+			return Err(SocketError::PayloadTooLarge);
+		}
+		let total = FRAME_HEADER_SIZE + payload.len();
+		if out.len() < total {
+			return Err(SocketError::BufferTooSmall);
+		}
+		out[0] = proto.as_u8();
+		out[1..3].copy_from_slice(&port.to_le_bytes());
+		out[3..5].copy_from_slice(&(payload.len() as u16).to_le_bytes());
+		out[FRAME_HEADER_SIZE..total].copy_from_slice(payload);
+		Ok(total)
+	}
+
+	/// Close the VPN transport endpoint: queued datagrams drop and later calls
+	/// with the same token are refused as `Closed` until it is bound again.
+	pub fn close_vpn(&mut self, cap: Cap, proto: Proto, port: u16) -> Result<(), SocketError> {
+		self.vpn_matches(proto, port)?;
+		self.authorize_vpn(cap, OP_CLOSE)?;
+		self.vpn.state = State::Closed;
+		self.vpn.head = 0;
+		self.vpn.count = 0;
+		Ok(())
+	}
+
+	/// How many VPN transport datagrams are queued.
+	pub fn vpn_queued(&self, cap: Cap, proto: Proto, port: u16) -> Result<usize, SocketError> {
+		self.vpn_matches(proto, port)?;
+		self.authorize_vpn(cap, OP_RECV)?;
+		Ok(self.vpn.count)
+	}
+
+	/// How many VPN transport datagrams were dropped from the full ring.
+	pub fn vpn_dropped(&self, cap: Cap, proto: Proto, port: u16) -> Result<u32, SocketError> {
+		self.vpn_matches(proto, port)?;
+		self.authorize_vpn(cap, OP_RECV)?;
+		Ok(self.vpn.dropped)
+	}
+
+	fn vpn_matches(&self, proto: Proto, port: u16) -> Result<(), SocketError> {
+		if self.vpn.state == State::Free || self.vpn.proto != proto || self.vpn.port != port {
+			return Err(SocketError::UnknownEndpoint);
+		}
+		Ok(())
+	}
+
+	fn authorize_vpn(&self, cap: Cap, op: u32) -> Result<(), SocketError> {
+		let e = &self.vpn;
+		if e.state == State::Closed {
+			return if e.token == cap.token {
+				Err(SocketError::Closed)
+			} else {
+				Err(SocketError::CapabilityDenied)
+			};
+		}
+		if cap.token == 0 || e.token != cap.token {
+			return Err(SocketError::CapabilityDenied);
+		}
+		if !cap.has(op) || e.ops & op == 0 {
+			return Err(SocketError::CapabilityDenied);
+		}
+		Ok(())
 	}
 
 	fn locate(&self, proto: Proto, port: u16) -> Option<usize> {

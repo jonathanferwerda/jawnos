@@ -159,21 +159,36 @@ port — and it is ours. The VPN does not replace it; it becomes a second kind o
 What exists today (`docs/j-kernel.md`): `j-net` Ethernet/IPv4/UDP codec, `j-route` ARP + `RouteTable`,
 `j-socket` capability-gated endpoints, `j-virtio-net` header/control, `j-drivers` + `j-grant` HAL and the
 ring-3 driver service, `j-remote`'s `TransportAuth` seam. Slice 4 (virtio-net driver service + minimal
-stack behind a socket endpoint) is **not built** — the parallel crates 4a–4d are.
+stack behind a socket endpoint) is **not built** — the parallel crates 4a–4d are; the kernel L3 VPN
+interface below is built and pins to them.
 
-What the VPN adds:
+What the VPN adds (built 2027-01-01, job 00001317, `kernel/crates/j-vpn-l3`, `t/2377-j-kernel-vpn-l3.t`):
 
-- **An L3 VPN interface:** a bounded interface in the kernel's route table, one prefix per peer, an optional
-  default route through the exit peer, MTU accounted in `j-route`.
+- **An L3 VPN interface:** a bounded interface in the kernel's route table, one prefix per peer, an
+  optional default route through the exit peer, MTU accounted in `j-route` (`PeerRoute`,
+  `add_peer_route`, `set_exit_node`, `clear_exit_node`, `lookup_peer`; `lookup` competes peer prefixes
+  with interface routes).
 - **A capability-gated endpoint:** services reach the VPN interface only with the right capability
-  (`j-grant`/`j-socket` token and operation mask); the kernel delivers decrypted packets to the endpoint that
-  owns the matching capability and never inspects payloads.
-- **Mechanism only:** the kernel owns the key *slots* (installed through a capability by the service that
-  ran the handshake), the nonce window, the AEAD check, route lookup and delivery. Key agreement, policy and
-  the roster stay in the service — the same split as `docs/j-kernel.md` §3 and the media router.
-- **Buffers:** `j-socket`'s ring is 4 × 256 B today; the VPN path needs a datagram budget sized to the MTU.
+  (`open`/`attenuate` over `OP_TUN_READ`, `OP_TUN_WRITE`, `OP_KEY_INSTALL`, `OP_PEER_CONFIG`,
+  `OP_TRANSPORT`); the kernel delivers decrypted packets to the endpoint that owns the matching
+  capability and never inspects payloads beyond the inner IPv4 header.
+- **Mechanism only:** the kernel owns the key *slots* (installed through `OP_KEY_INSTALL` by the service
+  that ran the handshake), the nonce window (two-phase `peek` → AEAD open → `commit`, bounded
+  `MAX_COUNTER_JUMP`), the header check, route lookup and delivery. Key agreement stays in the service
+  — the AEAD is the `PacketCrypto` seam `j-vpn` implements, the same split as `docs/j-kernel.md` §3.)
+- **Boundary rules:** peer prefix grants, `NatRule::SnatExit` for exit-node traffic, `Dnat { protocol,
+  port }` and `LanInbound { peer }` for inbound, every refusal counted.
+- **Buffers:** `j-socket`'s VPN transport endpoint is sized for the path: `VPN_MAX_DATAGRAMS` 8 ×
+  `VPN_MAX_PAYLOAD` 2100 (frame with a 1420-byte inner packet, 36-byte VPN header and AEAD tag), beside
+  the 4 × 256 B default endpoints.
+- **Transport wrapping:** `j-net` builds and parses the outer Ethernet/IPv4/UDP frame on transport port
+  41820; the `j-drivers`/`j-grant` driver service keeps the net device grant while the VPN TUN endpoint
+  capability lives on `j-vpn-l3`.
+- **Tests:** host tests in `j-vpn-l3`, `j-route` and `j-socket`; the `J: selftest vpn_l3 ok` QEMU
+  selftest; `t/2377-j-kernel-vpn-l3.t`.
 
-Dependency: this cannot be exercised until slice 4's device path exists; the slice pins to crates 4a–4d and
+Dependency: the interface is exercised through the parallel crates 4a–4d (`j-net`, `j-route`,
+`j-socket`); wiring the virtio-net driver service (slice 4) to it is remaining work, and the slice
 says so in its body (job 00001317).
 
 ## 9. Clients and UI

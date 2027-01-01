@@ -45,6 +45,7 @@ dependencies = [
  "j-virtio-blk",
  "j-virtio-net",
  "j-virtio-pci",
+ "j-vpn-l3",
 ]
 
 [[package]]
@@ -149,3 +150,12 @@ version = "0.1.0"
 [[package]]
 name = "j-vpn"
 version = "0.1.0"
+
+[[package]]
+name = "j-vpn-l3"
+version = "0.1.0"
+dependencies = [
+ "j-net",
+ "j-route",
+ "j-socket",
+]

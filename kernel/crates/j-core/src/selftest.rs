@@ -72,6 +72,7 @@ pub fn run_all() {
 	report.record("services", crate::services::selftest());
 	report.record("smp", test_smp());
 	report.record("storage", storage::selftest());
+	report.record("vpn_l3", test_vpn_l3());
 	report.finish();
 }
 
@@ -866,6 +867,153 @@ fn test_ring3_elf() -> Result<(), &'static str> {
 		j_hal::x86::sti();
 	}
 	outcome
+}
+
+// --- L3 VPN interface -------------------------------------------------------
+
+/// The AEAD seam stand-in for the VPN selftest (`j-vpn` supplies the cipher).
+struct VpnMockCrypto;
+
+fn vpn_mock_tag(key: &[u8; 32], counter: u64, aad: &[u8], data: &[u8]) -> u32 {
+	let mut state: u32 = 0x811c_9dc5 ^ (counter as u32);
+	for byte in key.iter().chain(aad.iter()).chain(data.iter()) {
+		state = (state ^ (*byte as u32)).wrapping_mul(0x0100_0193);
+	}
+	state
+}
+
+impl j_vpn_l3::PacketCrypto for VpnMockCrypto {
+	fn seal(
+		&self,
+		_algorithm: u8,
+		key: &[u8; 32],
+		counter: u64,
+		aad: &[u8],
+		plaintext: &[u8],
+		out: &mut [u8],
+	) -> Result<usize, ()> {
+		if out.len() < plaintext.len() + 4 {
+			return Err(());
+		}
+		out[..plaintext.len()].copy_from_slice(plaintext);
+		let tag = vpn_mock_tag(key, counter, aad, plaintext);
+		out[plaintext.len()..plaintext.len() + 4].copy_from_slice(&tag.to_be_bytes());
+		Ok(plaintext.len() + 4)
+	}
+
+	fn open(
+		&self,
+		_algorithm: u8,
+		key: &[u8; 32],
+		counter: u64,
+		aad: &[u8],
+		ciphertext: &[u8],
+		out: &mut [u8],
+	) -> Result<usize, ()> {
+		if ciphertext.len() < 4 {
+			return Err(());
+		}
+		let len = ciphertext.len() - 4;
+		if out.len() < len {
+			return Err(());
+		}
+		let tag = u32::from_be_bytes([
+			ciphertext[len],
+			ciphertext[len + 1],
+			ciphertext[len + 2],
+			ciphertext[len + 3],
+		]);
+		if tag != vpn_mock_tag(key, counter, aad, &ciphertext[..len]) {
+			return Err(());
+		}
+		out[..len].copy_from_slice(&ciphertext[..len]);
+		Ok(len)
+	}
+}
+
+static mut VPN_INTERFACE: Option<j_vpn_l3::VpnL3> = None;
+
+fn vpn_inner(dst: [u8; 4]) -> [u8; 28] {
+	let mut p = [0u8; 28];
+	p[0] = 0x45;
+	p[2..4].copy_from_slice(&28u16.to_be_bytes());
+	p[8] = 64;
+	p[9] = 17; // UDP
+	p[12..16].copy_from_slice(&[100, 64, 0, 1]);
+	p[16..20].copy_from_slice(&dst);
+	p[20..22].copy_from_slice(&5000u16.to_be_bytes());
+	p[22..24].copy_from_slice(&53u16.to_be_bytes());
+	p[24..26].copy_from_slice(&8u16.to_be_bytes());
+	p[26] = b'q';
+	p
+}
+
+fn test_vpn_l3() -> Result<(), &'static str> {
+	use j_vpn_l3::{
+		Cap, InterfaceConfig, NatRule, PacketCrypto, VpnError, VpnL3, OP_ALL, VPN_MTU, VPN_TRANSPORT_PORT,
+	};
+	unsafe {
+		ptr::write(ptr::addr_of_mut!(VPN_INTERFACE), Some(VpnL3::new()));
+	}
+	let vpn = unsafe {
+		match (*ptr::addr_of_mut!(VPN_INTERFACE)).as_mut() {
+			Some(v) => v,
+			None => return Err("vpn static"),
+		}
+	};
+	let owner = Cap::new(0xA5A5_0001, OP_ALL);
+	vpn.open(owner).map_err(|_| "vpn open")?;
+	vpn.configure_interface(
+		owner,
+		InterfaceConfig {
+			local_ip: [100, 64, 0, 1],
+			prefix_len: 24,
+			mtu: VPN_MTU as u16,
+			outer_ip: [198, 51, 100, 10],
+			outer_mac: [0x02, 0, 0, 0, 0, 0x01],
+		},
+	)
+	.map_err(|_| "vpn interface")?;
+	vpn.bind_transport(owner, VPN_TRANSPORT_PORT).map_err(|_| "vpn transport")?;
+	vpn.add_peer(
+		owner,
+		7,
+		[100, 64, 0, 0],
+		24,
+		[198, 51, 100, 20],
+		[0x02, 0, 0, 0, 0, 0x02],
+		false,
+	)
+	.map_err(|_| "vpn peer")?;
+	vpn.add_nat_rule(owner, NatRule::LanInbound { peer: 7 }).map_err(|_| "vpn nat")?;
+	vpn.install_key(owner, 7, 1, 3, [0x42; 32]).map_err(|_| "vpn key")?;
+	let crypto = VpnMockCrypto;
+	let inner = vpn_inner([100, 64, 0, 9]);
+	vpn.tun_write(owner, &inner, &crypto).map_err(|_| "vpn tun_write")?;
+	let mut frame = [0u8; j_vpn_l3::MAX_FRAME];
+	let flen = vpn.transport_recv(owner, &mut frame).map_err(|_| "vpn transport_recv")?;
+	// Feed the transport frame back in (j-net UDP parse, VPN header, epoch,
+	// key, prefix grant, NAT boundary) and read the inner packet out of the TUN
+	// queue; a replay of the same frame is refused and counted.
+	vpn.tun_deliver(&frame[..flen], &crypto).map_err(|_| "vpn tun_deliver")?;
+	let mut out = [0u8; VPN_MTU];
+	let n = vpn.tun_read(owner, &mut out).map_err(|_| "vpn tun_read")?;
+	if n != inner.len() || out[..n] != inner[..] {
+		return Err("vpn inner packet changed");
+	}
+	if vpn.tun_deliver(&frame[..flen], &crypto) != Err(VpnError::Replay) {
+		return Err("vpn replay accepted");
+	}
+	let counters = vpn.counters();
+	if counters.out_packets != 1 || counters.in_packets != 1 || counters.dropped_replay != 1 {
+		return Err("vpn counters");
+	}
+	// A destination outside the peer's prefix grant has no route.
+	let outside = vpn_inner([100, 65, 1, 1]);
+	if vpn.tun_write(owner, &outside, &crypto) != Err(VpnError::NoRoute) {
+		return Err("vpn outside prefix accepted");
+	}
+	Ok(())
 }
 
 // --- SMP bring-up and per-CPU timer preemption -------------------------------

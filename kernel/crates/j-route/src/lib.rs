@@ -48,6 +48,7 @@ pub const MAX_PENDING: usize = 64;
 pub const DEFAULT_ARP_TTL_MS: u64 = 60_000;
 /// Maximum interfaces in a route table.
 pub const MAX_INTERFACES: usize = 8;
+pub const MAX_PEER_ROUTES: usize = 16;
 
 /// Bounded routing/ARP error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +73,8 @@ pub enum RouteError {
 	NoInterface,
 	/// No route matches and no default gateway is set.
 	NoRoute,
+	/// A per-peer route already exists for that peer.
+	DuplicatePeer,
 }
 
 /// A 48-bit Ethernet MAC address.
@@ -641,6 +644,31 @@ impl Route {
 	}
 }
 
+/// A per-peer VPN route: an inner prefix carried by a VPN interface
+/// (`docs/home-vpn-engine.md` §8). The exit-node entry is the default route
+/// (`prefix_len` 0, `is_exit` true) through that peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PeerRoute {
+	/// The peer id the route belongs to.
+	pub peer: u32,
+	/// The inner network address (zero for the exit node's default route).
+	pub network: Ipv4Addr,
+	/// The prefix length (0..=32; 0 for the exit node).
+	pub prefix_len: u8,
+	/// The VPN interface index the route leaves through.
+	pub interface_index: usize,
+	/// Whether this is the exit-node default route.
+	pub is_exit: bool,
+}
+
+const EMPTY_PEER_ROUTE: PeerRoute = PeerRoute {
+	peer: 0,
+	network: Ipv4Addr::ZERO,
+	prefix_len: 0,
+	interface_index: 0,
+	is_exit: false,
+};
+
 /// Bounded IPv4 route table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RouteTable {
@@ -649,6 +677,11 @@ pub struct RouteTable {
 	gateway: Ipv4Addr,
 	gateway_interface: usize,
 	has_gateway: bool,
+	peer_routes: [PeerRoute; MAX_PEER_ROUTES],
+	peer_count: usize,
+	exit_peer: u32,
+	exit_interface: usize,
+	has_exit: bool,
 }
 
 impl RouteTable {
@@ -660,7 +693,114 @@ impl RouteTable {
 			gateway: Ipv4Addr::ZERO,
 			gateway_interface: 0,
 			has_gateway: false,
+			peer_routes: [EMPTY_PEER_ROUTE; MAX_PEER_ROUTES],
+			peer_count: 0,
+			exit_peer: 0,
+			exit_interface: 0,
+			has_exit: false,
 		}
+	}
+
+	/// Number of per-peer VPN routes.
+	pub fn peer_route_count(&self) -> usize {
+		self.peer_count
+	}
+
+	/// Add a per-peer VPN route on `interface_index`; answers `DuplicatePeer`
+	/// when the peer already has a route and `Full` when the table is full.
+	pub fn add_peer_route(
+		&mut self,
+		peer: u32,
+		network: Ipv4Addr,
+		prefix_len: u8,
+		interface_index: usize,
+	) -> Result<(), RouteError> {
+		if prefix_len > 32 {
+			return Err(RouteError::InvalidPrefix);
+		}
+		if interface_index >= self.count {
+			return Err(RouteError::NoInterface);
+		}
+		if peer == 0 {
+			return Err(RouteError::InvalidAddress);
+		}
+		for i in 0..self.peer_count {
+			if self.peer_routes[i].peer == peer {
+				return Err(RouteError::DuplicatePeer);
+			}
+		}
+		if self.peer_count >= MAX_PEER_ROUTES {
+			return Err(RouteError::Full);
+		}
+		self.peer_routes[self.peer_count] = PeerRoute {
+			peer,
+			network,
+			prefix_len,
+			interface_index,
+			is_exit: false,
+		};
+		self.peer_count += 1;
+		Ok(())
+	}
+
+	/// Make `peer` the exit node: its default route (prefix 0) is returned for
+	/// any destination no interface or peer prefix matches.
+	pub fn set_exit_node(&mut self, peer: u32, interface_index: usize) -> Result<(), RouteError> {
+		if interface_index >= self.count {
+			return Err(RouteError::NoInterface);
+		}
+		if peer == 0 {
+			return Err(RouteError::InvalidAddress);
+		}
+		self.exit_peer = peer;
+		self.exit_interface = interface_index;
+		self.has_exit = true;
+		Ok(())
+	}
+
+	/// Remove the exit-node default route.
+	pub fn clear_exit_node(&mut self) {
+		self.has_exit = false;
+		self.exit_peer = 0;
+		self.exit_interface = 0;
+	}
+
+	/// The per-peer route for `dest`: the longest-prefix peer route that
+	/// contains it, else the exit-node default route when one is set.
+	pub fn lookup_peer(&self, dest: Ipv4Addr) -> Option<PeerRoute> {
+		let mut best: Option<PeerRoute> = None;
+		let mut default_peer: Option<PeerRoute> = None;
+		for i in 0..self.peer_count {
+			let route = self.peer_routes[i];
+			if !prefix_contains(route.network, route.prefix_len, dest) {
+				continue;
+			}
+			if route.prefix_len == 0 {
+				default_peer = Some(route);
+				continue;
+			}
+			let better = match best {
+				None => true,
+				Some(current) => route.prefix_len > current.prefix_len,
+			};
+			if better {
+				best = Some(route);
+			}
+		}
+		if best.is_some() {
+			return best;
+		}
+		if self.has_exit {
+			let exit_interface = self.exit_interface;
+			return Some(PeerRoute {
+				peer: self.exit_peer,
+				network: Ipv4Addr::ZERO,
+				prefix_len: 0,
+				interface_index: exit_interface,
+				is_exit: true,
+			});
+		}
+		default_peer
 	}
 
 	/// Number of interfaces.
@@ -722,7 +862,8 @@ impl RouteTable {
 		}
 	}
 
-	/// Longest-prefix-match lookup for `dest`.
+	/// Longest-prefix-match lookup for `dest`: interface prefixes, per-peer VPN
+	/// routes and the exit-node default route all compete, then the gateway.
 	pub fn lookup(&self, dest: Ipv4Addr) -> Result<Route, RouteError> {
 		if self.count == 0 {
 			return Err(RouteError::NoInterface);
@@ -742,6 +883,20 @@ impl RouteTable {
 			}
 			i += 1;
 		}
+		if let Some(peer_route) = self.lookup_peer(dest) {
+			let wins = match best {
+				None => true,
+				Some((_, len)) => peer_route.prefix_len > len,
+			};
+			if wins {
+				return Ok(Route {
+					next_hop: dest,
+					interface_index: peer_route.interface_index,
+					on_link: true,
+					prefix_len: peer_route.prefix_len,
+				});
+			}
+		}
 		if let Some((index, len)) = best {
 			return Ok(Route { next_hop: dest, interface_index: index, on_link: true, prefix_len: len });
 		}
@@ -755,6 +910,14 @@ impl RouteTable {
 		}
 		Err(RouteError::NoRoute)
 	}
+}
+
+fn prefix_contains(network: Ipv4Addr, prefix_len: u8, dest: Ipv4Addr) -> bool {
+	if prefix_len == 0 {
+		return true;
+	}
+	let mask: u32 = if prefix_len >= 32 { 0xffff_ffff } else { !(0xffff_ffffu32 >> prefix_len) };
+	(network.to_u32() & mask) == (dest.to_u32() & mask)
 }
 
 #[cfg(test)]

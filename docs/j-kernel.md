@@ -582,6 +582,24 @@ Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-route` passes
 
 Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-virtio-net` passes and `t/2370-j-virtio-net.t` passes: header round trips/refusals, control-queue commands and feature negotiation are covered.
 
+### Parallel slice — L3 VPN interface (kernel)
+
+<a id="kernel-vpn-l3"></a>
+
+**Estimate:** 1w
+
+**Status:** built 2027-01-01 (job 00001317) — `kernel/crates/j-vpn-l3` (no_std, allocation-free, depending only on the internal `j-net`, `j-route` and `j-socket` crates) is the kernel side of the house VPN (`docs/home-vpn-engine.md` §8). It is a capability-gated L3 interface (`open`/`attenuate` over `OP_TUN_READ`, `OP_TUN_WRITE`, `OP_KEY_INSTALL`, `OP_PEER_CONFIG`, `OP_TRANSPORT`) registered in `j-route` (`PeerRoute`, `add_peer_route`, `set_exit_node`, `clear_exit_node`, `lookup_peer`; `lookup` competes peer prefixes with interface routes and falls back to the exit-node default). A 36-byte VPN wire header (`JVPNL3` magic, version, flags, algorithm id, peer, epoch, counter, payload length, FNV-1a checksum) carries a sealed inner IPv4 packet; the first 28 header bytes are the AEAD associated data. The 64-counter replay window is two-phase (`peek` is a pure pre-check, `PacketCrypto::open` runs next, `commit` only after it succeeds), and `MAX_COUNTER_JUMP` (1 << 20, the `j-vpn` reference) bounds a forward jump so a forged frame moves no window state. Key slots are installed through `OP_KEY_INSTALL` with a per-peer current epoch and send counter; the AEAD itself is the `PacketCrypto` seam (host tests use a deterministic mock, `j-vpn` supplies the real cipher) — the handshake, key agreement and policy stay in the service and the kernel holds only key slots, the nonce window and the header/route/delivery checks. `tun_deliver` parses the outer Ethernet/IPv4/UDP frame with `j-net`, checks the peer, epoch, algorithm, key, replay window, opens the seam, then enforces the peer's inner prefix grant and the NAT/DNAT boundary (`SnatExit`, `Dnat { protocol, port }`, `LanInbound { peer }`), every refusal counted; `tun_write` routes an inner packet, applies the exit SNAT rule, seals it and queues an `j_net::build_udp_frame` on the VPN transport port (41820) through `j-socket`'s sized VPN endpoint (`VPN_MAX_DATAGRAMS` 8, `VPN_MAX_PAYLOAD` 2100, `bind_vpn`/`deliver_vpn`/`recv_vpn`/`send_vpn`/`close_vpn`); `tun_read` drains the bounded TUN queue (8 packets of at most 1420 bytes). The network device grant stays with the `j-drivers`/`j-grant` driver service; the VPN TUN endpoint capability is this interface's own capability table. Tests: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-vpn-l3 -p j-route -p j-socket` (9 + 7 + 7 host tests, including the forged-packet replay-window test and the NAT/DNAT boundary test) and `t/2377-j-kernel-vpn-l3.t`, which also runs the QEMU `J: selftest vpn_l3 ok` boot (j-core's `test_vpn_l3`).
+
+**Paths:** `kernel/crates/j-vpn-l3/`, `kernel/crates/j-route/`, `kernel/crates/j-socket/`, `kernel/crates/j-core/src/selftest.rs`, `t/2377-j-kernel-vpn-l3.t`
+
+- **L3 interface:** capability-gated interface, per-peer prefix routes, optional exit-node default route.
+- **TUN endpoint:** `tun_write`/`tun_read` under the capability, bounded queue, counted drops.
+- **Encapsulation:** VPN header plus AEAD seam inside an Ethernet/IPv4/UDP frame on the transport port, sized `j-socket` ring.
+- **Boundary:** peer prefix grant, NAT/DNAT rules, replay window peek/commit, bounded counter jump.
+- **Tests:** `t/2377-j-kernel-vpn-l3.t`, host tests in the three crates and the QEMU `vpn_l3` selftest.
+
+Exit: a host packet routes through a peer prefix or the exit node into a sealed transport frame, the far side verifies header, epoch, key, replay and AEAD, enforces the prefix grant and NAT/DNAT rules and reads the inner packet out of the TUN endpoint; forged frames change no state; tests pass.
+
 ### Slice 5 — Display, input and the compositor port
 
 **Estimate:** 6w
