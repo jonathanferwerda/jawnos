@@ -157,9 +157,9 @@ $(document).on('click', '#health_voice_stop', function () {
 });
 
 $(document).on('click', '.health_voice_forget', function () {
-	var uuid = $(this).attr('data-uuid') || '';
+	var button = $(this);
+	var uuid = button.attr('data-uuid') || '';
 	if (!uuid) { return; }
-	var name = $(this).attr('data-name') || '';
 	var forget = function () {
 		personaVoicePost({ op: 'forget', uuid: uuid }, function (r) {
 			if (!r.ok) {
@@ -170,9 +170,8 @@ $(document).on('click', '.health_voice_forget', function () {
 			personaVoiceProfiles(r.profiles || []);
 		});
 	};
-	var ask = personaVoiceT('Forget this voice profile') + (name ? (' - ' + name) : '') + '?';
-	if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, forget); }
-	else { forget(); }
+	if (typeof jawnosArmDelete !== 'function') { forget(); return; }
+	jawnosArmDelete(button, forget);
 });
 
 // The switch stops the Guide naming anybody, on this machine's settings row,

@@ -894,11 +894,8 @@
 		$(document).on('click', '#health_eye_calibrate', function () { gazeCalStart(); });
 		$(document).on('click', '#health_eye_cal_clear', function () {
 			var forget = function () { gazeForgetCal(); };
-			if (typeof jawnosConfirm === 'function') {
-				jawnosConfirm(gazeT('Forget the eye calibration?'), forget);
-			} else {
-				forget();
-			}
+			if (typeof jawnosArmDelete !== 'function') { forget(); return; }
+			jawnosArmDelete(this, forget);
 		});
 		$(function () { gazeSync(); });
 	}

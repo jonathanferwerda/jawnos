@@ -844,9 +844,9 @@
 		$(document).on('click', '#health_face_enroll', function () { faceEnroll(); });
 		$(document).on('click', '#health_face_stop', function () { faceEnrollStop(); });
 		$(document).on('click', '.health_face_forget', function () {
-			var uuid = $(this).attr('data-uuid') || '';
+			var button = $(this);
+			var uuid = button.attr('data-uuid') || '';
 			if (!uuid) { return; }
-			var name = $(this).attr('data-name') || '';
 			var forget = function () {
 				facePost({ op: 'forget', uuid: uuid }).then(function (r) {
 					if (!r || !r.ok) {
@@ -859,9 +859,8 @@
 					faceNote(faceT('The profile could not be forgotten.'));
 				});
 			};
-			var ask = faceT('Forget this face profile') + (name ? (' - ' + name) : '') + '?';
-			if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, forget); }
-			else { forget(); }
+			if (typeof jawnosArmDelete !== 'function') { forget(); return; }
+			jawnosArmDelete(button, forget);
 		});
 	}
 })();
