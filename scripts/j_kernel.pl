@@ -3,6 +3,8 @@
 # with -serial stdio, capturing the COM1 console. See docs/j-kernel.md.
 #   --run       slice-0 smoke: banner ("J: boot") and first timer tick
 #   --selftest  slice-1 self-tests: wait for "J: selftest done" and fail on a FAIL
+#   --seed-image slice-2 storage: build seed/state images, pass them with QEMU
+#               fw_cfg (opt/j/seed, opt/j/state) and wait for "J: storage done"
 #   --build     build only
 # Exit 0 when the requested boot contract holds.
 use strict;
@@ -90,14 +92,87 @@ sub boot_drive {
 	return "format=raw,file=fat:rw:$tmp";
 }
 
+# FNV-1a 32-bit checksum used by JSEEDIMG and JSTATE1.
+sub fnv1a32 {
+	my ($data) = @_;
+	my $hash = 0x811c9dc5;
+	for my $byte (unpack 'C*', $data) {
+		$hash = (($hash ^ $byte) * 0x01000193) & 0xFFFFFFFF;
+	}
+	return $hash;
+}
+
+sub le32 { return pack 'V', ($_[0] & 0xFFFFFFFF); }
+sub le64 { return pack 'V2', ($_[0] & 0xFFFFFFFF), (($_[0] >> 32) & 0xFFFFFFFF); }
+
+# Build a JSEEDIMG v1 image (see kernel/crates/j-fs): block 0 superblock, block
+# 1.. directory entries (64 bytes each), file data from data_start.
+sub build_seed_image {
+	my ($files) = @_;
+	my $block = 512;
+	my $dir_blocks = int((scalar(@$files) + 7) / 8);
+	$dir_blocks = 1 if $dir_blocks < 1;
+	my $data_start = 1 + $dir_blocks;
+	my @blocks = map { int((length($_->[1]) + $block - 1) / $block) } @$files;
+	my $total = $data_start;
+	$total += $_ for @blocks;
+	my $image = "\0" x ($total * $block);
+	substr($image, 0, 8) = 'JSEEDIMG';
+	substr($image, 8, 4) = le32(1);
+	substr($image, 12, 4) = le32($block);
+	substr($image, 16, 4) = le32(scalar(@$files));
+	substr($image, 20, 4) = le32($dir_blocks);
+	substr($image, 24, 4) = le32($data_start);
+	my $cursor = $data_start;
+	for my $i (0 .. $#$files) {
+		my ($name, $data) = @{ $files->[$i] };
+		my $entry = $block + $i * 64;
+		substr($image, $entry, length($name)) = $name;
+		substr($image, $entry + 32, 4) = le32($cursor);
+		substr($image, $entry + 36, 4) = le32(length($data));
+		substr($image, $entry + 40, 4) = le32(fnv1a32($data));
+		substr($image, $cursor * $block, length($data)) = $data;
+		$cursor += $blocks[$i];
+	}
+	return $image;
+}
+
+# Build a JSTATE1 state-partition image (see kernel/crates/j-state): block 0
+# superblock committing one record, block 1 the record, the rest zero.
+sub build_state_image {
+	my ($blocks, $payload) = @_;
+	my $image = "\0" x ($blocks * 512);
+	my $record = "\0" x 512;
+	substr($record, 0, 4) = 'JREC';
+	substr($record, 4, 1) = chr(1);
+	substr($record, 8, 8) = le64(1);
+	substr($record, 16, 4) = le32(1);
+	substr($record, 20, 4) = le32(length($payload));
+	substr($record, 24, 4) = le32(fnv1a32($payload));
+	substr($record, 28, 4) = le32(fnv1a32(substr($record, 0, 28)));
+	substr($record, 32, length($payload)) = $payload;
+	substr($image, 512, 512) = $record;
+	my $super = "\0" x 512;
+	substr($super, 0, 8) = "JSTATE1\0";
+	substr($super, 8, 4) = le32(1);
+	substr($super, 12, 4) = le32(512);
+	substr($super, 16, 8) = le64(1);
+	substr($super, 24, 8) = le64(1);
+	substr($super, 32, 8) = le64(1);
+	substr($super, 40, 4) = le32(fnv1a32(substr($super, 0, 40)));
+	substr($image, 0, 512) = $super;
+	return $image;
+}
+
 # Boot the image under OVMF/QEMU and return the serial output.
 sub boot_qemu {
-	my ($qemu, $ovmf, $efi, $limit, $mode) = @_;
+	my ($qemu, $ovmf, $efi, $limit, $mode, $extra) = @_;
 	my $tmp = tempdir(CLEANUP => 1);
 	my $drive = boot_drive($tmp, $efi);
 	my $err = gensym;
 	my $pid = open3(my $in, my $out, $err,
 		$qemu, '-m', '128M', '-smp', '2', '-bios', $ovmf, '-drive', $drive,
+		@{ $extra || [] },
 		'-display', 'none', '-serial', 'stdio', '-no-reboot', '-no-shutdown');
 	close $in;
 	$out->blocking(0);
@@ -115,6 +190,9 @@ sub boot_qemu {
 		if (($mode // 'smoke') eq 'selftest') {
 			last if $buffer =~ /J: selftest done/;
 		}
+		elsif (($mode // 'smoke') eq 'seedimage') {
+			last if $buffer =~ /J: storage done ok/ || $buffer =~ /J: storage boot FAIL/;
+		}
 		else {
 			last if $buffer =~ /J: boot/ && $buffer =~ /J: tick\s+1\b/;
 		}
@@ -130,6 +208,7 @@ while (my $arg = shift @ARGV) {
 	if ($arg eq '--build') { $mode = 'build'; }
 	elsif ($arg eq '--run' || $arg eq '--smoke') { $mode = 'smoke'; }
 	elsif ($arg eq '--selftest') { $mode = 'selftest'; }
+	elsif ($arg eq '--seed-image') { $mode = 'seedimage'; }
 	elsif ($arg eq '--timeout') {
 		my $value = shift @ARGV;
 		$timeout = (defined $value && $value =~ /\A\d+\z/) ? int($value) : 10;
@@ -176,9 +255,40 @@ if (!length $ovmf) {
 }
 die "j_kernel: OVMF firmware not found (set OVMF)\n" unless length $ovmf;
 
-my $output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode);
+my @extra;
+my $image_dir;
+if ($mode eq 'seedimage') {
+	$image_dir = tempdir(CLEANUP => 1);
+	my $seed = build_seed_image([
+		[ 'kernel', 'J kernel seed payload' ],
+		[ 'boot.cfg', "console=com1\n" ],
+	]);
+	my $state = build_state_image(64, 'seed boot record');
+	for my $pair ([ 'seed.img', $seed ], [ 'state.img', $state ]) {
+		open my $fh, '>:raw', "$image_dir/$pair->[0]" or die "j_kernel: write $pair->[0]: $!\n";
+		print $fh $pair->[1];
+		close $fh;
+	}
+	push @extra,
+		'-fw_cfg', "name=opt/j/seed,file=$image_dir/seed.img",
+		'-fw_cfg', "name=opt/j/state,file=$image_dir/state.img";
+}
+
+my $output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode, \@extra);
 print $output;
 print "\n" if length($output) && $output !~ /\n\z/;
+if ($mode eq 'seedimage') {
+	my $ok = ($output =~ /^J: storage done ok$/m
+		&& $output =~ /^J: storage seed mount files=2$/m
+		&& $output =~ /^J: storage powercut replayed=2 discarded=\d+$/m
+		&& $output !~ /^J: storage boot FAIL/m) ? 1 : 0;
+	if ($ok) {
+		print "j_kernel: seed-image storage boot ok\n";
+		exit 0;
+	}
+	print STDERR "j_kernel: seed-image storage boot failed\n";
+	exit 1;
+}
 if ($mode eq 'selftest') {
 	my $done = $output =~ /J: selftest done/ ? 1 : 0;
 	my $failed = () = $output =~ /^J: selftest \S+ FAIL/gm;

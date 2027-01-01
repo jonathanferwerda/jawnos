@@ -69,6 +69,7 @@ pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 	let _kernel_root = paging::install_kernel_identity();
 	ring3::init();
 	selftest::run_all();
+	storage::boot_if_present();
 	idle_forever()
 }
 

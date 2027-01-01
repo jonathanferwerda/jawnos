@@ -16,6 +16,8 @@
 //! - [`selftest`] exercises the whole path in QEMU over in-memory devices,
 //!   including a simulated power cut with a torn uncommitted tail.
 use core::cell::UnsafeCell;
+use core::fmt::Write;
+use crate::serial;
 use j_block::{BlockDevice, MemBlockDevice, BLOCK_SIZE};
 use j_fs::{build_seed_image, FsError, SeedFs};
 use j_state::{self, StateError};
@@ -168,6 +170,184 @@ pub fn recover_state_into(device: &mut dyn BlockDevice, out: &mut [u8]) -> Resul
 		last_sequence,
 		last_payload_len,
 	})
+}
+
+/// QEMU fw_cfg I/O port: 16-bit big-endian selector.
+pub const FW_CFG_SELECTOR_PORT: u16 = 0x510;
+/// QEMU fw_cfg I/O port: data, auto-incrementing byte reads.
+pub const FW_CFG_DATA_PORT: u16 = 0x511;
+/// fw_cfg file directory selector (name `etc/file_dir` is 0x19).
+pub const FW_CFG_FILE_DIR: u16 = 0x0019;
+/// Size of one fw_cfg file directory entry: size(4) + select(2) + reserved(2) + name(56).
+pub const FW_CFG_DIR_ENTRY_SIZE: usize = 64;
+/// Largest fw_cfg file directory the kernel walks.
+pub const FW_CFG_MAX_FILES: u32 = 64;
+/// Largest seed or state image the QEMU boot check reads.
+pub const BOOT_IMAGE_MAX: usize = 32_768;
+
+fn fw_select(selector: u16) {
+	unsafe {
+		// The selector is a single 16-bit I/O write to port 0x510; the
+		// directory and file fields themselves are big-endian.
+		j_hal::x86::outw(FW_CFG_SELECTOR_PORT, selector);
+	}
+}
+
+fn fw_read_byte() -> u8 {
+	unsafe { j_hal::x86::inb(FW_CFG_DATA_PORT) }
+}
+
+fn fw_read_be16() -> u16 {
+	((fw_read_byte() as u16) << 8) | fw_read_byte() as u16
+}
+
+fn fw_read_be32() -> u32 {
+	((fw_read_byte() as u32) << 24)
+		| ((fw_read_byte() as u32) << 16)
+		| ((fw_read_byte() as u32) << 8)
+		| fw_read_byte() as u32
+}
+
+fn fw_read_bytes(out: &mut [u8]) {
+	for byte in out.iter_mut() {
+		*byte = fw_read_byte();
+	}
+}
+
+fn fw_name_matches(entry: &[u8], wanted: &[u8]) -> bool {
+	let len = match entry.iter().position(|byte| *byte == 0) {
+		Some(len) => len,
+		None => entry.len(),
+	};
+	len == wanted.len() && &entry[..len] == wanted
+}
+
+/// Find a QEMU fw_cfg file by name, returning its `(selector, size)`. A
+/// machine without fw_cfg reads all-ones and finds nothing.
+pub fn fw_file(name: &str) -> Option<(u16, u32)> {
+	let wanted = name.as_bytes();
+	if wanted.is_empty() || wanted.len() >= FW_CFG_DIR_ENTRY_SIZE - 8 {
+		return None;
+	}
+	fw_select(FW_CFG_FILE_DIR);
+	let count = fw_read_be32();
+	if count == 0 || count > FW_CFG_MAX_FILES {
+		return None;
+	}
+	let mut index = 0;
+	while index < count {
+		let size = fw_read_be32();
+		let select = fw_read_be16();
+		let _reserved = fw_read_be16();
+		let mut entry_name = [0u8; FW_CFG_DIR_ENTRY_SIZE - 8];
+		fw_read_bytes(&mut entry_name);
+		if fw_name_matches(&entry_name, wanted) {
+			return Some((select, size));
+		}
+		index += 1;
+	}
+	None
+}
+
+/// Read a whole fw_cfg file into `out`, returning its length. Returns `None`
+/// when the file is absent or larger than `out`.
+pub fn fw_file_read(name: &str, out: &mut [u8]) -> Option<usize> {
+	let (select, size) = fw_file(name)?;
+	let size = size as usize;
+	if size > out.len() {
+		return None;
+	}
+	fw_select(select);
+	fw_read_bytes(&mut out[..size]);
+	Some(size)
+}
+
+struct BootBuffers(UnsafeCell<([u8; BOOT_IMAGE_MAX], [u8; BOOT_IMAGE_MAX])>);
+unsafe impl Sync for BootBuffers {}
+
+static BOOT_BUFFERS: BootBuffers = BootBuffers(UnsafeCell::new(([0u8; BOOT_IMAGE_MAX], [0u8; BOOT_IMAGE_MAX])));
+
+/// Boot from the external seed and state images when QEMU supplies them
+/// (`-fw_cfg name=opt/j/seed,file=...` and `opt/j/state`). Prints nothing when
+/// the images are absent, so a plain boot is unchanged.
+pub fn boot_if_present() {
+	if fw_file("opt/j/seed").is_none() {
+		return;
+	}
+	if let Err(why) = boot_check() {
+		let _ = writeln!(serial::Console, "J: storage boot FAIL {}", why);
+	}
+}
+
+/// Mount the fw_cfg seed image read-only, open the state partition from the
+/// fw_cfg state image, append a committed record, simulate a power cut with a
+/// torn uncommitted tail and prove recovery keeps the committed prefix.
+pub fn boot_check() -> Result<(), &'static str> {
+	let buffers = unsafe { &mut *BOOT_BUFFERS.0.get() };
+	let seed: &mut [u8] = &mut buffers.0;
+	let state: &mut [u8] = &mut buffers.1;
+	let seed_len = fw_file_read("opt/j/seed", seed).ok_or("seed image absent or too large")?;
+	let state_len = fw_file_read("opt/j/state", state).ok_or("state image absent or too large")?;
+	if state_len == 0 || state_len % BLOCK_SIZE != 0 {
+		return Err("state image not whole blocks");
+	}
+	let _ = writeln!(serial::Console, "J: storage boot");
+
+	let summary = mount_seed(&seed[..seed_len]).map_err(selftest_err)?;
+	let _ = writeln!(serial::Console, "J: storage seed mount files={}", summary.file_count);
+	let fs = SeedFs::parse(&seed[..seed_len]).map_err(|error| selftest_err(StorageError::Seed(error)))?;
+	let entry = fs.entry(0).map_err(|error| selftest_err(StorageError::Seed(error)))?;
+	let name = entry.name;
+	let mut file_out = [0u8; 64];
+	let read = read_seed_file(&seed[..seed_len], name, &mut file_out).map_err(selftest_err)?;
+	let _ = writeln!(serial::Console, "J: storage seed read {} len={}", name, read);
+
+	let mut device = MemBlockDevice::new(&mut state[..state_len]).map_err(|_| "state device")?;
+	let mount = mount_state(&mut device).map_err(selftest_err)?;
+	let _ = writeln!(
+		serial::Console,
+		"J: storage state open formatted={} records={}",
+		if mount.formatted { 1 } else { 0 },
+		mount.record_count
+	);
+	if mount.record_count == 0 {
+		return Err("state image has no committed record");
+	}
+	let mut payload = [0u8; 64];
+	let recovered = recover_state_into(&mut device, &mut payload).map_err(selftest_err)?;
+	let _ = writeln!(
+		serial::Console,
+		"J: storage state recovered replayed={} last={}",
+		recovered.replayed,
+		recovered.last_sequence
+	);
+	let seq = append_state(&mut device, b"boot record 2").map_err(selftest_err)?;
+	let _ = writeln!(serial::Console, "J: storage append sequence={}", seq);
+
+	let header = j_state::header(&mut device).map_err(|error| selftest_err(StorageError::State(error)))?;
+	let torn_block = (1 + header.committed_blocks) as usize;
+	if torn_block < device.block_count() {
+		let mut torn = [0u8; BLOCK_SIZE];
+		torn[0..4].copy_from_slice(b"JREC");
+		torn[4] = 1;
+		torn[8..16].copy_from_slice(&(seq + 1).to_le_bytes());
+		device.write_block(torn_block, &torn).map_err(|_| "write torn tail")?;
+	}
+	let after = recover_state_into(&mut device, &mut payload).map_err(selftest_err)?;
+	let _ = writeln!(
+		serial::Console,
+		"J: storage powercut replayed={} discarded={}",
+		after.replayed,
+		after.discarded_blocks
+	);
+	if after.replayed != header.record_count || after.last_sequence != seq {
+		return Err("powercut lost committed state");
+	}
+	if torn_block < device.block_count() && after.discarded_blocks == 0 {
+		return Err("torn tail not discarded");
+	}
+	let _ = writeln!(serial::Console, "J: storage done ok");
+	Ok(())
 }
 
 struct SelftestBuffers(UnsafeCell<([u8; 2048], [u8; 2048])>);
