@@ -3355,7 +3355,7 @@ for the shimmed part with the shim name recorded.
 | --- | --- | --- |
 | Desktop shell / Manager pages | Qt WebEngine (default; `docs/webengine-interface.md` §4 degradation) | `--engine jawn-web` or the saved setting; a row moves once its harness row is PASS on box and laptop |
 | Desktop second engine | WebKitGTK 4.1 | opt-in; RTC is build-dependent and probed; never auto-selected before Qt |
-| Phone / Android | Android WebView inside the app, plus the JawnOS JNI bridges | app pilot only (release notes 2026-12-24); a row moves after A8.1 on-device parity |
+| Phone / Android | Android WebView inside the app, plus the JawnOS JNI bridges | app pilot only (release notes 2026-12-24); A8.1 real Manager boot through JawnNativeWebActivity verified on 0.118.624 and 0.118.627 (2027-01-01, job 00000320), default stays WebView (A8.2/A8.3/A8.4 open) |
 | Media (RTC, capture, MSE, WebAudio, media elements) | `jawn-video` / `jawn-audio` behind the seam + JS shims; `a7_get_user_media` is PASS through the host permission broker (job 00000885) | the host grant is wired per origin; otherwise the Qt sidecar opens for calls |
 | WebGL (non-DOS 3D previews) | legacy content view for the remaining non-DOS uses | DOS leaves the web UI (locked 2026-12-23) and drops its required row |
 | Office vendor code | legacy content view (Office pages stay there) | the remaining legacy-view candidate; Office parse runs on `jawnos.spawn` under jawn-web |
