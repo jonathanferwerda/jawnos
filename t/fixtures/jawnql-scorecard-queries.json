@@ -73,6 +73,20 @@
           ]
         },
         {
+          "name": "appointments_fts_ranked",
+          "kind": "fts",
+          "optional_table": "appointments_fts",
+          "sql": "SELECT a.app, a.uuid, a.timestamp FROM appointments_fts f JOIN appointments a ON a.rowid = f.rowid WHERE appointments_fts MATCH ? ORDER BY bm25(appointments_fts) LIMIT 80",
+          "sample": [
+            {
+              "table": "appointments",
+              "column": "app",
+              "where": "app IS NOT NULL",
+              "format": "fts_phrase"
+            }
+          ]
+        },
+        {
           "name": "websockets_by_app",
           "kind": "lookup",
           "sql": "SELECT uuid, connected FROM websockets WHERE app = ? AND browser_tab_id IS NOT NULL LIMIT 10",

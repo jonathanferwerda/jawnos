@@ -122,7 +122,12 @@ pub enum Expr {
     Unary { op: UnOp, expr: Box<Expr> },
     Aggregate { kind: AggKind, expr: Box<Expr> },
     /// FTS/BM25 or vector search native operator (slice 5 / 11).
-    Search { kind: SearchKind, query: String },
+    Search {
+        kind: SearchKind,
+        query: String,
+        /// The table/alias named on the left of `MATCH` (when lowered from SQL).
+        table: Option<String>,
+    },
     Case {
         when: Box<Expr>,
         then: Box<Expr>,

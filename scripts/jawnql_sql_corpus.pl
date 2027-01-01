@@ -100,6 +100,8 @@ $opt_summary = 1 unless $opt_json || defined $opt_write || $opt_check || $opt_un
 #         deferred  - a later dedicated slice; SQL support is not promised by
 #                     the target subset
 #         engine    - replaced by an engine-native mechanism, not SQL text
+#         implemented - SQL support landed in a later dedicated slice; it is
+#                     outside the slice-3/4 target subset
 my @FEATURES = (
 	[ 'select', sub { $_[0] =~ /^\s*(?:--[^\n]*\n\s*)*select\b/i }, 3, '00000703', 'target', 'basic read' ],
 	[ 'insert', sub { $_[0] =~ /\binsert\s+(?:or\s+\w+\s+)?into\b/i }, 3, '00000703', 'target', 'basic CRUD' ],
@@ -162,12 +164,12 @@ my @FEATURES = (
 	[ 'json1', sub { $_[0] =~ /\bjson_(?:extract|each|tree|valid|type|array_length|object|array|group_array|group_object|quote|set|insert|replace|remove|patch|pretty|error_position)\b/i }, 4, '00000704', 'target', 'JSON1 compatibility functions' ],
 	[ 'json_operator', sub { $_[0] =~ /->>|(?<!-)->(?!>)/ }, 6, '00000719', 'deferred', 'JSON -> / ->> operators and native path indexes (slice 6b JDoc)' ],
 	[ 'json_path', sub { $_[0] =~ /'\$\.[^']*'|"\$\.[^"]*"/ }, 6, '00000719', 'deferred', 'native JDoc path extraction/indexes (slice 6b)' ],
-	[ 'fts5_ddl', sub { $_[0] =~ /\busing\s+fts5\b/i }, 5, '00000705', 'deferred', 'FTS5 virtual tables become native FTS indexes' ],
-	[ 'virtual_table', sub { $_[0] =~ /\bcreate\s+virtual\s+table\b/i }, 5, '00000705', 'deferred', 'virtual tables are engine-native modules' ],
-	[ 'fts_match', sub { $_[0] =~ /\bmatch\b/i }, 5, '00000705', 'deferred', 'FTS MATCH operator' ],
-	[ 'fts_bm25', sub { $_[0] =~ /\bbm25\s*\(/i }, 5, '00000705', 'deferred', 'FTS5 bm25 ranking' ],
-	[ 'fts_snippet', sub { $_[0] =~ /\b(?:snippet|highlight)\s*\(/i }, 5, '00000705', 'deferred', 'FTS5 snippet/highlight' ],
-	[ 'fts_optimize', sub { $_[0] =~ /\boptimize\b/i && $_[0] =~ /fts/i }, 5, '00000705', 'deferred', 'FTS optimize' ],
+	[ 'fts5_ddl', sub { $_[0] =~ /\busing\s+fts5\b/i }, 5, '00000705', 'implemented', 'FTS5 virtual tables are catalog tables backed by the native FTS index' ],
+	[ 'virtual_table', sub { $_[0] =~ /\bcreate\s+virtual\s+table\b/i }, 5, '00000705', 'implemented', 'virtual tables are engine-native modules (fts5)' ],
+	[ 'fts_match', sub { $_[0] =~ /\bmatch\b/i }, 5, '00000705', 'implemented', 'FTS MATCH lowers to Plan::Search over the native FTS index' ],
+	[ 'fts_bm25', sub { $_[0] =~ /\bbm25\s*\(/i }, 5, '00000705', 'implemented', 'FTS5 bm25() scalar and ORDER BY bm25()' ],
+	[ 'fts_snippet', sub { $_[0] =~ /\b(?:snippet|highlight)\s*\(/i }, 5, '00000705', 'implemented', 'FTS5 snippet()/highlight()' ],
+	[ 'fts_optimize', sub { $_[0] =~ /\boptimize\b/i && $_[0] =~ /fts/i }, 5, '00000705', 'engine', 'FTS optimize is engine-native index maintenance; the INSERT optimize command is accepted as a no-op' ],
 	[ 'trigger', sub { $_[0] =~ /\bcreate\s+(?:temp\s+)?trigger\b/i }, 5, '00000705', 'deferred', 'FTS sync triggers become engine-maintained indexes + change feed' ],
 	[ 'partial_index', sub { $_[0] =~ /\bcreate\s+(?:unique\s+)?index\b[^;]*\bwhere\b/i }, 3, '00000703', 'target', 'partial indexes' ],
 	[ 'expression_index', sub { $_[0] =~ /\bcreate\s+(?:unique\s+)?index\b[^;]*\([^;]*\b(?:cast|substr|coalesce|json_extract|lower|upper|ifnull|trim|printf|length|typeof)\s*\(/i }, 3, '00000703', 'target', 'expression indexes' ],

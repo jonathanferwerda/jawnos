@@ -108,6 +108,56 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
                 )
                 .map_err(|error| unsupported(format!("catalog: {error}")))
         }
+        SqlStatement::CreateVirtualTable(create) => {
+            if !create.module.eq_ignore_ascii_case("fts5") {
+                return Err(unsupported("virtual table module (only fts5)"));
+            }
+            if create.if_not_exists && catalog.table(&create.name).is_some() {
+                return Ok(());
+            }
+            let mut columns: Vec<ColumnDef> = Vec::new();
+            for arg in &create.args {
+                for part in arg.split(',') {
+                    let part = part.trim();
+                    if part.is_empty() || part.contains('=') {
+                        continue;
+                    }
+                    let name = part
+                        .trim_matches(|ch| matches!(ch, '"' | '\'' | '`' | '[' | ']'))
+                        .to_string();
+                    if name.is_empty()
+                        || columns.iter().any(|column| column.name.eq_ignore_ascii_case(&name))
+                    {
+                        continue;
+                    }
+                    columns.push(ColumnDef {
+                        name,
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    });
+                }
+            }
+            if columns.is_empty() {
+                return Err(unsupported("fts5 virtual table has no columns"));
+            }
+            catalog
+                .create_table_with(
+                    TableDef {
+                        name: create.name.clone(),
+                        columns,
+                    },
+                    TableSchema {
+                        options: TableOptions {
+                            temporary: false,
+                            without_rowid: false,
+                            strict: false,
+                        },
+                        constraints: Vec::new(),
+                    },
+                    BTreeMap::new(),
+                )
+                .map_err(|error| unsupported(format!("catalog: {error}")))
+        }
         SqlStatement::AlterTable(alter) => match &alter.action {
             AlterAction::AddColumn(column) => {
                 let (definition, constraints) = lower_column_def(column)?;
@@ -597,9 +647,18 @@ fn lower_expr_ctx(
                             ))
                         }
                     };
+                    let table = match &**expr {
+                        SqlExpr::Column { name, table: qualifier, .. } => sources
+                            .iter()
+                            .find(|source| source.alias == *name || source.table == *name)
+                            .map(|source| source.table.clone())
+                            .or_else(|| qualifier.clone()),
+                        _ => None,
+                    };
                     return Ok(Expr::Search {
                         kind: SearchKind::Fts,
                         query,
+                        table,
                     });
                 }
             };
@@ -1059,11 +1118,50 @@ fn push_source(
 /// OR or NOT is refused rather than guessed.
 fn apply_where(plan: Plan, predicate: Expr) -> Result<Plan, LowerError> {
     match predicate {
-        Expr::Search { kind, query } => Ok(Plan::Search {
-            input: Box::new(plan),
-            kind,
-            query,
-        }),
+        Expr::Search { kind, query, table } => {
+            if let Plan::Join {
+                left,
+                right,
+                kind: join_kind,
+                on,
+            } = plan
+            {
+                if let Some(name) = table.as_deref() {
+                    if matches!(left.as_ref(), Plan::Scan { table: scanned, .. } if scanned.eq_ignore_ascii_case(name)) {
+                        let searched = Plan::Search {
+                            input: left,
+                            kind,
+                            query,
+                        };
+                        return Ok(Plan::Join {
+                            left: Box::new(searched),
+                            right,
+                            kind: join_kind,
+                            on,
+                        });
+                    }
+                    if matches!(right.as_ref(), Plan::Scan { table: scanned, .. } if scanned.eq_ignore_ascii_case(name)) {
+                        let searched = Plan::Search {
+                            input: right,
+                            kind,
+                            query,
+                        };
+                        return Ok(Plan::Join {
+                            left,
+                            right: Box::new(searched),
+                            kind: join_kind,
+                            on,
+                        });
+                    }
+                }
+                return Err(unsupported("MATCH over a join must name a joined FTS table"));
+            }
+            Ok(Plan::Search {
+                input: Box::new(plan),
+                kind,
+                query,
+            })
+        }
         Expr::Binary {
             op: BinOp::And,
             left,
@@ -1429,6 +1527,24 @@ fn lower_insert(insert: &SqlInsert) -> Result<Plan, LowerError> {
             number_params(expr, &mut counter);
         }
     }
+    if insert.columns.len() == 1
+        && insert.columns[0].eq_ignore_ascii_case(&insert.table)
+        && rows.len() == 1
+        && rows[0].len() == 1
+    {
+        if let Expr::Literal(Value::Text(command)) = &rows[0][0] {
+            if command.eq_ignore_ascii_case("optimize") {
+                // FTS5 `INSERT INTO <fts>(<fts>) VALUES('optimize')` is an
+                // engine-native index maintenance command; the native FTS
+                // index is maintained on every change, so accepting the
+                // command is a no-op plan.
+                return Ok(Plan::Values {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                });
+            }
+        }
+    }
     Ok(Plan::Insert {
         table: insert.table.clone(),
         columns: insert.columns.clone(),
@@ -1576,6 +1692,48 @@ mod tests {
             }
             other => panic!("expected a MATCH refusal, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn lowers_fts5_ddl_optimize_and_join_match() {
+        let mut catalog = Catalog::new();
+        let create = parse_statement(
+            "create virtual table probe_fts using fts5(body, tokenize='unicode61')",
+        )
+        .unwrap();
+        apply_ddl(&mut catalog, &create).unwrap();
+        let def = catalog.table("probe_fts").expect("fts5 table in catalog");
+        assert_eq!(def.columns.len(), 1);
+        assert_eq!(def.columns[0].name, "body");
+
+        let optimize = parse_statement("insert into probe_fts (probe_fts) values ('optimize')").unwrap();
+        let plan = lower_statement(&optimize).unwrap();
+        assert!(
+            matches!(plan, Plan::Values { ref columns, ref rows } if columns.is_empty() && rows.is_empty()),
+            "optimize is accepted as a no-op plan: {plan:?}"
+        );
+
+        let join = parse_statement(
+            "select n.uuid from notes_fts f join notes n on n.rowid = f.rowid where notes_fts match 'alpha' order by bm25(notes_fts) limit 5",
+        )
+        .unwrap();
+        let plan = lower_statement(&join).unwrap();
+        let Plan::Limit { input, .. } = plan else {
+            panic!("expected Limit, got {plan:?}");
+        };
+        let Plan::Order { input, .. } = *input else {
+            panic!("expected Order");
+        };
+        let Plan::Project { input, .. } = *input else {
+            panic!("expected Project");
+        };
+        let Plan::Join { left, .. } = *input else {
+            panic!("expected Join, got {input:?}");
+        };
+        assert!(
+            matches!(*left, Plan::Search { ref query, .. } if query == "alpha"),
+            "MATCH is pushed onto the FTS side of the join: {left:?}"
+        );
     }
 
     #[test]

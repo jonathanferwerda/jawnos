@@ -33,7 +33,8 @@ use std::sync::Arc;
 
 use jawnql_cold::ColdError;
 use jawnql_functions::{
-    cast_value, cmp_values, eval_aggregate, eval_scalar, values_equal, FuncError, Value,
+    cast_value, cmp_values, eval_aggregate, eval_scalar, fts_snippet, values_equal, FuncError,
+    Value,
 };
 use jawnql_fts::fts_scan::{Fts5Schema, FtsScanIndex, FtsScanRow};
 use jawnql_storage::StorageError;
@@ -297,6 +298,27 @@ pub enum Expr {
     Binary(Box<Expr>, BinOp, Box<Expr>),
     /// A jawnql-functions scalar call by name.
     Func(String, Vec<Expr>),
+    /// FTS5 `snippet()` / `highlight()` over the matched row's content text.
+    FtsSnippet {
+        /// FTS5 virtual table name.
+        table: String,
+        /// The MATCH query supplying the highlighted terms.
+        query: String,
+        /// Hidden content rowid column expression.
+        rowid: Box<Expr>,
+        /// Content column index (`-1` picks the first column).
+        column: i64,
+        /// Marker before a matched token.
+        before: String,
+        /// Marker after a matched token.
+        after: String,
+        /// Text marking elided tokens between snippet windows.
+        ellipsis: String,
+        /// Maximum tokens in a snippet (highlight keeps all text).
+        tokens: i64,
+        /// True for `highlight()`, false for `snippet()`.
+        highlight: bool,
+    },
     /// `CASE WHEN when THEN then ELSE otherwise END`.
     Case {
         /// Condition expression.
@@ -399,6 +421,9 @@ pub enum Plan {
         query: String,
         /// Append each matched row's content rowid as the last column.
         with_rowid: bool,
+        /// Append each matched row's FTS5 `bm25()` score (negated so lower is
+        /// better, matching SQLite) after the rowid column.
+        with_rank: bool,
     },
     /// Compound SELECT (`left UNION [ALL] right`, INTERSECT, EXCEPT).
     Compound {
@@ -791,6 +816,46 @@ pub(crate) fn eval_expr_ctx(
                 values.push(eval_expr_ctx(arg, row, tables, bindings, outer)?);
             }
             eval_scalar(name, &values).map_err(ExecError::Function)
+        }
+        Expr::FtsSnippet {
+            table,
+            query,
+            rowid,
+            column,
+            before,
+            after,
+            ellipsis,
+            tokens,
+            highlight,
+        } => {
+            let id = eval_expr_ctx(rowid, row, tables, bindings, outer)?;
+            let rowid = match id {
+                Value::Int(n) if n >= 0 => n as u64,
+                _ => return Ok(Value::Null),
+            };
+            let Some(found) = tables
+                .iter()
+                .find(|candidate| candidate.name.eq_ignore_ascii_case(table))
+            else {
+                return Ok(Value::Null);
+            };
+            let index = table_fts_index(found)?;
+            let Some(scan_row) = index.row(rowid) else {
+                return Ok(Value::Null);
+            };
+            let text = if *column < 0 {
+                scan_row.values.first().cloned().unwrap_or_default()
+            } else {
+                scan_row
+                    .values
+                    .get(*column as usize)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let terms = fts_query_terms(query);
+            Ok(Value::Text(fts_snippet(
+                &text, &terms, before, after, ellipsis, *tokens, *highlight,
+            )))
         }
         Expr::Binary(left, op, right) => {
             let lv = eval_expr_ctx(left, row, tables, bindings, outer)?;
@@ -1994,12 +2059,16 @@ fn execute_inner(
                     table,
                     query,
                     with_rowid,
+                    with_rank,
                 } => {
                     let table = find_table(tables, table)?;
                     let fetch = offset.saturating_add(*count);
-                    let rows = search_matched_rows(table, query, *with_rowid, fetch)?;
+                    let rows = search_matched_rows(table, query, *with_rowid, *with_rank, fetch)?;
                     let out = rows.into_iter().skip(*offset).take(*count).collect();
-                    return Ok((out, table.columns.len() + usize::from(*with_rowid)));
+                    return Ok((
+                        out,
+                        table.columns.len() + usize::from(*with_rowid) + usize::from(*with_rank),
+                    ));
                 }
                 Plan::Scan(name) => {
                     let table = find_table(tables, name)?;
@@ -2011,11 +2080,13 @@ fn execute_inner(
                         table,
                         query,
                         with_rowid,
+                        with_rank,
                     } = inner.as_ref()
                     {
                         let table = find_table(tables, table)?;
                         let fetch = offset.saturating_add(*count);
-                        let rows = search_matched_rows(table, query, *with_rowid, fetch)?;
+                        let rows =
+                            search_matched_rows(table, query, *with_rowid, *with_rank, fetch)?;
                         let mut out = Vec::with_capacity((*count).min(rows.len()));
                         for row in rows.into_iter().skip(*offset).take(*count) {
                             let mut projected = Vec::with_capacity(exprs.len());
@@ -2134,10 +2205,14 @@ fn execute_inner(
             table: name,
             query,
             with_rowid,
+            with_rank,
         } => {
             let table = find_table(tables, name)?;
-            let rows = search_matched_rows(table, query, *with_rowid, table.rows.len())?;
-            Ok((rows, table.columns.len() + usize::from(*with_rowid)))
+            let rows = search_matched_rows(table, query, *with_rowid, *with_rank, table.rows.len())?;
+            Ok((
+                rows,
+                table.columns.len() + usize::from(*with_rowid) + usize::from(*with_rank),
+            ))
         }
         Plan::Rowid { input } => {
             let (rows, width) = execute_inner(input, tables, bindings, outer)?;
@@ -2207,12 +2282,21 @@ fn search_matched_rows(
     table: &Table,
     query: &str,
     with_rowid: bool,
+    with_rank: bool,
     max_hits: usize,
 ) -> Result<Vec<Vec<Value>>, ExecError> {
     let index = table_fts_index(table)?;
     let hits = index
         .scan(query, max_hits)
         .map_err(|error| ExecError::Search(format!("{}: {}", error.code(), error)))?;
+    let scores: Vec<(u64, f64)> = if with_rank {
+        let rows = table.rows.len().max(1);
+        index
+            .ranked(query, rows)
+            .map_err(|error| ExecError::Search(format!("{}: {}", error.code(), error)))?
+    } else {
+        Vec::new()
+    };
     let sorted = table.rowids_sorted;
     let mut out = Vec::with_capacity(hits.len());
     for hit in hits {
@@ -2234,9 +2318,60 @@ fn search_matched_rows(
         if with_rowid {
             row.push(Value::Int(hit.rowid as i64));
         }
+        if with_rank {
+            let score = scores
+                .iter()
+                .find(|(id, _)| *id == hit.rowid)
+                .map(|(_, score)| *score)
+                .unwrap_or(0.0);
+            row.push(Value::Real(-score));
+        }
         out.push(row);
     }
     Ok(out)
+}
+
+/// Query terms for `snippet()`/`highlight()`: lowercased word tokens with the
+/// FTS5 AND/OR/NOT operators and `column:` selectors dropped; a trailing `*`
+/// keeps the prefix marker.
+fn fts_query_terms(query: &str) -> Vec<String> {
+    let mut terms: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let finish = |current: &mut String, terms: &mut Vec<String>, marker: Option<char>| {
+        if current.is_empty() {
+            return;
+        }
+        let mut lower = current.to_lowercase();
+        current.clear();
+        if marker == Some(':') {
+            return;
+        }
+        if matches!(lower.as_str(), "and" | "or" | "not") {
+            return;
+        }
+        if marker == Some('*') {
+            lower.push('*');
+        }
+        if !terms.contains(&lower) {
+            terms.push(lower);
+        }
+    };
+    for ch in query.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            current.push(ch);
+        } else {
+            let marker = if ch == '*' {
+                Some('*')
+            } else if ch == ':' {
+                Some(':')
+            } else {
+                None
+            };
+            finish(&mut current, &mut terms, marker);
+        }
+    }
+    finish(&mut current, &mut terms, None);
+    terms
 }
 
 /// The text an FTS5 index sees for one column cell.

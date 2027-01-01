@@ -1256,6 +1256,108 @@ fn substr_value(value: &Value, start: i64, count: Option<i64>) -> Value {
 /// Evaluate a scalar function by (case-insensitive) name. NULL in →
 /// NULL out for the strict functions; `coalesce`/`ifnull`/`nullif` and
 /// `typeof` are the non-strict exceptions, matching SQLite.
+/// FTS5 `snippet()` / `highlight()` text helper. `terms` are lowercased
+/// query tokens (a trailing `*` matches a token prefix). `highlight` keeps
+/// the whole text; otherwise the first `max_tokens`-token window around the
+/// first match is returned with `ellipsis` marking elided text. Matched
+/// tokens are wrapped in `before`/`after`; tokenization is the unicode61
+/// shape used by the FTS index (runs of alphanumeric characters or `_`).
+pub fn fts_snippet(
+    text: &str,
+    terms: &[String],
+    before: &str,
+    after: &str,
+    ellipsis: &str,
+    max_tokens: i64,
+    highlight: bool,
+) -> String {
+    struct Token {
+        start: usize,
+        end: usize,
+        matched: bool,
+    }
+    let is_match = |lower: &str| -> bool {
+        terms.iter().any(|term| {
+            if let Some(prefix) = term.strip_suffix('*') {
+                !prefix.is_empty() && lower.starts_with(prefix)
+            } else {
+                lower == term
+            }
+        })
+    };
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut current: Option<usize> = None;
+    for (idx, ch) in text.char_indices() {
+        if ch.is_alphanumeric() || ch == '_' {
+            if current.is_none() {
+                current = Some(idx);
+            }
+        } else if let Some(start) = current.take() {
+            let lower = text[start..idx].to_lowercase();
+            tokens.push(Token {
+                start,
+                end: idx,
+                matched: is_match(&lower),
+            });
+        }
+    }
+    if let Some(start) = current {
+        let lower = text[start..].to_lowercase();
+        tokens.push(Token {
+            start,
+            end: text.len(),
+            matched: is_match(&lower),
+        });
+    }
+    if tokens.is_empty() {
+        return text.to_string();
+    }
+    let render = |window: &[Token], end_byte: usize| -> String {
+        let mut out = String::new();
+        let mut at = window.first().map(|token| token.start).unwrap_or(0);
+        for token in window {
+            out.push_str(&text[at..token.start]);
+            if token.matched {
+                out.push_str(before);
+                out.push_str(&text[token.start..token.end]);
+                out.push_str(after);
+            } else {
+                out.push_str(&text[token.start..token.end]);
+            }
+            at = token.end;
+        }
+        if end_byte > at {
+            out.push_str(&text[at..end_byte]);
+        }
+        out
+    };
+    if highlight || max_tokens <= 0 || (tokens.len() as i64) <= max_tokens {
+        return render(&tokens, text.len());
+    }
+    let first_match = tokens.iter().position(|token| token.matched).unwrap_or(0);
+    let want = max_tokens as usize;
+    let mut start = first_match.saturating_sub(want / 3);
+    let mut end = start + want;
+    if end > tokens.len() {
+        end = tokens.len();
+        start = end.saturating_sub(want);
+    }
+    let end_byte = if end == tokens.len() {
+        text.len()
+    } else {
+        tokens[end - 1].end
+    };
+    let mut out = String::new();
+    if start > 0 {
+        out.push_str(ellipsis);
+    }
+    out.push_str(&render(&tokens[start..end], end_byte));
+    if end < tokens.len() {
+        out.push_str(ellipsis);
+    }
+    out
+}
+
 pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
     let name = name.to_ascii_lowercase();
     match name.as_str() {

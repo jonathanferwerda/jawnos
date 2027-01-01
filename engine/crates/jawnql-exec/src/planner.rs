@@ -51,11 +51,12 @@ pub fn compile_plan(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledPlan, 
         ctes: BTreeMap::new(),
         views: Vec::new(),
         allow_rowid: plan_uses_rowid(plan),
+        fts_aux: plan_uses_fts_aux(plan),
         param_count: Rc::new(Cell::new(0)),
         outer_columns: None,
     };
     let mut compiled = compile_node(plan, &ctx)?;
-    if ctx.allow_rowid && !matches!(plan, PlanNode::Project { .. }) {
+    if (ctx.allow_rowid || ctx.fts_aux) && !matches!(plan, PlanNode::Project { .. }) {
         compiled = trim_rowid(compiled);
     }
     Ok(compiled.into_public())
@@ -75,6 +76,9 @@ struct CompileCtx<'a> {
     ctes: BTreeMap<String, CteBinding>,
     views: Vec<String>,
     allow_rowid: bool,
+    /// Whether the query uses FTS5 auxiliary functions (`bm25`, `snippet`,
+    /// `highlight`), which need the hidden rank/rowid search columns.
+    fts_aux: bool,
     param_count: Rc<Cell<usize>>,
     outer_columns: Option<Vec<Option<String>>>,
 }
@@ -251,7 +255,8 @@ fn compile_compound(
 }
 
 fn is_rowid_name(name: &str) -> bool {
-    matches!(name.to_ascii_lowercase().as_str(), "rowid" | "_rowid_" | "oid")
+    let base = base_name(name);
+    matches!(base.to_ascii_lowercase().as_str(), "rowid" | "_rowid_" | "oid")
 }
 
 const IMPLICIT_ROWID: &str = "\0jawnql_rowid";
@@ -263,31 +268,68 @@ fn resolve_column_or_rowid(layout: &[Option<String>], name: &str) -> Result<usiz
         Err(other) => return Err(other),
     }
     if is_rowid_name(name) {
-        if let Some(idx) = layout
-            .iter()
-            .position(|column| column.as_deref() == Some(IMPLICIT_ROWID))
-        {
-            return Ok(idx);
+        if let Some((prefix, _)) = name.rsplit_once('.') {
+            let wanted = format!("{prefix}.{IMPLICIT_ROWID}");
+            if let Some(idx) = layout
+                .iter()
+                .position(|column| column.as_deref() == Some(wanted.as_str()))
+            {
+                return Ok(idx);
+            }
+        } else {
+            if let Some(idx) = layout
+                .iter()
+                .position(|column| column.as_deref() == Some(IMPLICIT_ROWID))
+            {
+                return Ok(idx);
+            }
+            let suffix = format!(".{IMPLICIT_ROWID}");
+            let matches: Vec<usize> = layout
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, column)| {
+                    column
+                        .as_deref()
+                        .filter(|candidate| candidate.ends_with(&suffix))
+                        .map(|_| idx)
+                })
+                .collect();
+            match matches.len() {
+                1 => return Ok(matches[0]),
+                count if count > 1 => {
+                    return Err(ExecError::AmbiguousColumn(name.to_string()))
+                }
+                _ => {}
+            }
         }
     }
     Err(ExecError::UnknownColumn(name.to_string()))
 }
 
 fn trim_rowid(mut node: CompiledNode) -> CompiledNode {
-    if node
+    let keep: Vec<usize> = node
         .columns
-        .last()
-        .and_then(|column| column.as_deref())
-        .map(|name| name == IMPLICIT_ROWID)
-        .unwrap_or(false)
-    {
-        let width = node.columns.len() - 1;
-        let exprs = (0..width).map(Expr::Column).collect();
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, column)| {
+            let hidden = column
+                .as_deref()
+                .map(|name| name.contains('\0'))
+                .unwrap_or(false);
+            (!hidden).then_some(idx)
+        })
+        .collect();
+    if keep.len() < node.columns.len() {
+        let exprs = keep.iter().map(|&idx| Expr::Column(idx)).collect();
+        let columns = keep
+            .iter()
+            .map(|&idx| node.columns[idx].clone())
+            .collect::<Vec<_>>();
         node.plan = Plan::Project {
             input: Box::new(node.plan),
             exprs,
         };
-        node.columns.truncate(width);
+        node.columns = columns;
     }
     node
 }
@@ -350,15 +392,22 @@ fn compile_search(
         .iter()
         .map(|column| Some(column.name.clone()))
         .collect();
-    let with_rowid = ctx.allow_rowid;
+    let with_rank = ctx.fts_aux;
+    let with_rowid = ctx.allow_rowid || ctx.fts_aux;
     if with_rowid {
         layout.push(Some(IMPLICIT_ROWID.to_string()));
+    }
+    if with_rank {
+        layout.push(Some(format!(
+            "\0{IMPLICIT_FTS_RANK}{table}\0{query}"
+        )));
     }
     Ok(CompiledNode {
         plan: Plan::Search {
             table: table.clone(),
             query: query.to_string(),
             with_rowid,
+            with_rank,
         },
         columns: layout,
         computed: Vec::new(),
@@ -464,7 +513,7 @@ fn compile_with(
         );
     }
     let mut compiled = compile_node(body, &extended)?;
-    if ctx.allow_rowid && !matches!(body, PlanNode::Project { .. }) {
+    if (ctx.allow_rowid || ctx.fts_aux) && !matches!(body, PlanNode::Project { .. }) {
         compiled = trim_rowid(compiled);
     }
     Ok(compiled)
@@ -724,6 +773,73 @@ fn compile_pragma(name: &str, args: &[PlanExpr], ctx: &CompileCtx) -> Result<Com
     })
 }
 
+fn plan_uses_fts_aux(plan: &PlanNode) -> bool {
+    match plan {
+        PlanNode::Scan { .. } | PlanNode::Values { .. } | PlanNode::Pragma { .. } => false,
+        PlanNode::Search { input, .. }
+        | PlanNode::Limit { input, .. }
+        | PlanNode::PathExtract { input, .. } => plan_uses_fts_aux(input),
+        PlanNode::Filter { input, predicate } => {
+            plan_uses_fts_aux(input) || expr_uses_fts_aux(predicate)
+        }
+        PlanNode::Project { input, columns } => {
+            plan_uses_fts_aux(input) || columns.iter().any(expr_uses_fts_aux)
+        }
+        PlanNode::Join { left, right, on, .. } => {
+            plan_uses_fts_aux(left) || plan_uses_fts_aux(right) || expr_uses_fts_aux(on)
+        }
+        PlanNode::Aggregate { input, group_by, aggs } => {
+            plan_uses_fts_aux(input)
+                || group_by.iter().any(expr_uses_fts_aux)
+                || aggs.iter().any(expr_uses_fts_aux)
+        }
+        PlanNode::Order { input, keys } => {
+            plan_uses_fts_aux(input) || keys.iter().any(|key| expr_uses_fts_aux(&key.expr))
+        }
+        PlanNode::Compound { left, right, .. } => {
+            plan_uses_fts_aux(left) || plan_uses_fts_aux(right)
+        }
+        PlanNode::With { ctes, body } => {
+            ctes.iter().any(|(_, _, plan)| plan_uses_fts_aux(plan)) || plan_uses_fts_aux(body)
+        }
+        PlanNode::Insert { rows, .. } => rows.iter().flatten().any(expr_uses_fts_aux),
+        PlanNode::Update { assignments, predicate, .. } => {
+            assignments.iter().any(|(_, expr)| expr_uses_fts_aux(expr))
+                || predicate.as_ref().map(expr_uses_fts_aux).unwrap_or(false)
+        }
+        PlanNode::Delete { predicate, .. } => {
+            predicate.as_ref().map(expr_uses_fts_aux).unwrap_or(false)
+        }
+        PlanNode::IndexLookup { .. } | PlanNode::PathIndexLookup { .. } => false,
+    }
+}
+
+fn expr_uses_fts_aux(expr: &PlanExpr) -> bool {
+    match expr {
+        PlanExpr::Function { name, args, .. } => {
+            matches!(
+                name.to_ascii_lowercase().as_str(),
+                "bm25" | "snippet" | "highlight"
+            ) || args.iter().any(expr_uses_fts_aux)
+        }
+        PlanExpr::Binary { left, right, .. } => {
+            expr_uses_fts_aux(left) || expr_uses_fts_aux(right)
+        }
+        PlanExpr::Unary { expr, .. }
+        | PlanExpr::Aggregate { expr, .. }
+        | PlanExpr::Cast { expr, .. }
+        | PlanExpr::PathExtract { doc: expr, .. } => expr_uses_fts_aux(expr),
+        PlanExpr::Case {
+            when,
+            then,
+            otherwise,
+        } => expr_uses_fts_aux(when) || expr_uses_fts_aux(then) || expr_uses_fts_aux(otherwise),
+        PlanExpr::InSubquery { expr, .. } => expr_uses_fts_aux(expr),
+        PlanExpr::RowInSubquery { exprs, .. } => exprs.iter().any(expr_uses_fts_aux),
+        _ => false,
+    }
+}
+
 fn plan_uses_rowid(plan: &PlanNode) -> bool {
     match plan {
         PlanNode::Scan { columns, .. } => columns.iter().any(|column| is_rowid_name(column)),
@@ -878,7 +994,7 @@ fn compile_join(
     ctx: &CompileCtx,
 ) -> Result<CompiledNode, ExecError> {
     let mut child_ctx = ctx.clone();
-    child_ctx.allow_rowid = false;
+    child_ctx.allow_rowid = ctx.allow_rowid;
     let mut left_node = compile_node(left, &child_ctx)?;
     let mut right_node = compile_node(right, &child_ctx)?;
     if !left_node.computed.is_empty() || !right_node.computed.is_empty() {
@@ -1108,6 +1224,7 @@ pub(crate) fn compile_expr(expr: &PlanExpr, layout: &[Option<String>]) -> Result
         ctes: BTreeMap::new(),
         views: Vec::new(),
         allow_rowid: false,
+        fts_aux: false,
         param_count: Rc::new(Cell::new(0)),
         outer_columns: None,
     };
@@ -1306,6 +1423,10 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
             args,
             distinct,
         } => {
+            let lower_name = name.to_ascii_lowercase();
+            if matches!(lower_name.as_str(), "bm25" | "snippet" | "highlight") {
+                return compile_fts_function(&lower_name, args, scope);
+            }
             if *distinct {
                 return Err(ExecError::UnsupportedPlan(format!(
                     "DISTINCT function {name}"
@@ -1333,6 +1454,158 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
             "search expression".to_string(),
         )),
     }
+}
+
+/// Hidden search-column prefix carrying `table\0query` for FTS5 auxiliary
+/// functions; `compile_search` appends it when the query uses `bm25()`,
+/// `snippet()` or `highlight()`.
+const IMPLICIT_FTS_RANK: &str = "jawnql_fts_rank";
+
+fn fts_rank_scope(scope: &Scope<'_>) -> Option<(usize, String, String)> {
+    let needle = format!("\0{IMPLICIT_FTS_RANK}");
+    for (idx, column) in scope.columns.iter().enumerate() {
+        if let Some(name) = column.as_deref() {
+            if let Some(at) = name.find(&needle) {
+                let rest = &name[at + needle.len()..];
+                let (table, query) = rest.split_once('\0').unwrap_or((rest, ""));
+                return Some((idx, table.to_string(), query.to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// The hidden rowid column of the searched FTS table inside a scope (a join
+/// qualifies the hidden column with the source table name).
+fn fts_rowid_scope(scope: &Scope<'_>, table: &str) -> Option<usize> {
+    let qualified = format!("{table}.{IMPLICIT_ROWID}");
+    if let Some(idx) = scope
+        .columns
+        .iter()
+        .position(|column| column.as_deref() == Some(qualified.as_str()))
+    {
+        return Some(idx);
+    }
+    let exact: Vec<usize> = scope
+        .columns
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, column)| (column.as_deref() == Some(IMPLICIT_ROWID)).then_some(idx))
+        .collect();
+    if exact.len() == 1 {
+        return Some(exact[0]);
+    }
+    let suffix = format!(".{IMPLICIT_ROWID}");
+    let matches: Vec<usize> = scope
+        .columns
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, column)| {
+            column
+                .as_deref()
+                .filter(|candidate| candidate.ends_with(&suffix))
+                .map(|_| idx)
+        })
+        .collect();
+    if matches.len() == 1 {
+        Some(matches[0])
+    } else {
+        None
+    }
+}
+
+fn fts_literal_string(expr: &PlanExpr) -> Result<String, ExecError> {
+    match expr {
+        PlanExpr::Literal(PlanValue::Text(text)) => Ok(text.clone()),
+        PlanExpr::Literal(PlanValue::Int(value)) => Ok(value.to_string()),
+        _ => Err(ExecError::UnsupportedPlan(
+            "FTS5 function text argument must be a constant".to_string(),
+        )),
+    }
+}
+
+fn fts_literal_i64(expr: &PlanExpr) -> Result<i64, ExecError> {
+    match expr {
+        PlanExpr::Literal(PlanValue::Int(value)) => Ok(*value),
+        PlanExpr::Literal(PlanValue::Float(value)) => Ok(*value as i64),
+        PlanExpr::Literal(PlanValue::Text(text)) => text.parse::<i64>().map_err(|_| {
+            ExecError::UnsupportedPlan("FTS5 function integer argument must be a constant".to_string())
+        }),
+        _ => Err(ExecError::UnsupportedPlan(
+            "FTS5 function integer argument must be a constant".to_string(),
+        )),
+    }
+}
+
+fn compile_fts_function(
+    name: &str,
+    args: &[PlanExpr],
+    scope: &Scope<'_>,
+) -> Result<Expr, ExecError> {
+    let Some((rank_idx, table, query)) = fts_rank_scope(scope) else {
+        return Err(ExecError::UnsupportedPlan(format!(
+            "{name}() needs an FTS5 MATCH over its table"
+        )));
+    };
+    let Some(PlanExpr::Column(first)) = args.first() else {
+        return Err(ExecError::UnsupportedPlan(format!(
+            "{name}() takes the FTS5 table name first"
+        )));
+    };
+    if !first.eq_ignore_ascii_case(&table) {
+        return Err(ExecError::UnsupportedPlan(format!(
+            "{name}({first}) does not name the searched FTS5 table {table}"
+        )));
+    }
+    if name == "bm25" {
+        if args.len() != 1 {
+            return Err(ExecError::UnsupportedPlan(
+                "bm25() takes one FTS5 table argument".to_string(),
+            ));
+        }
+        return Ok(Expr::Column(rank_idx));
+    }
+    let Some(rowid_idx) = fts_rowid_scope(scope, &table) else {
+        return Err(ExecError::UnsupportedPlan(format!(
+            "{name}() needs the matched content rowid"
+        )));
+    };
+    let rest = &args[1..];
+    let highlight = name == "highlight";
+    let max_args = if highlight { 3 } else { 5 };
+    if rest.len() > max_args {
+        return Err(ExecError::UnsupportedPlan(format!(
+            "{name}() takes too many arguments"
+        )));
+    }
+    let column = rest.first().map(fts_literal_i64).transpose()?.unwrap_or(0);
+    let before = rest
+        .get(1)
+        .map(fts_literal_string)
+        .transpose()?
+        .unwrap_or_else(|| "<b>".to_string());
+    let after = rest
+        .get(2)
+        .map(fts_literal_string)
+        .transpose()?
+        .unwrap_or_else(|| "</b>".to_string());
+    let ellipsis = rest
+        .get(3)
+        .map(fts_literal_string)
+        .transpose()?
+        .unwrap_or_else(|| "...".to_string());
+    let tokens = rest.get(4).map(fts_literal_i64).transpose()?.unwrap_or(15);
+    Ok(Expr::FtsSnippet {
+        table,
+        query,
+        rowid: Box::new(Expr::Column(rowid_idx)),
+        column,
+        before,
+        after,
+        ellipsis,
+        tokens,
+        highlight,
+    })
 }
 
 fn lookup_computed(expr: &PlanExpr, computed: &[(PlanExpr, usize)]) -> Option<usize> {
@@ -1440,6 +1713,7 @@ fn source_table_name(node: &PlanNode) -> Option<&str> {
     match node {
         PlanNode::Scan { table, .. } => Some(table.as_str()),
         PlanNode::IndexLookup { table, .. } => Some(table.as_str()),
+        PlanNode::Search { input, .. } => source_table_name(input),
         PlanNode::Filter { input, .. } => source_table_name(input),
         _ => None,
     }
@@ -1448,6 +1722,9 @@ fn source_table_name(node: &PlanNode) -> Option<&str> {
 fn used_prefixes(columns: &[Option<String>]) -> Vec<String> {
     let mut prefixes: Vec<String> = Vec::new();
     for column in columns.iter().flatten() {
+        if column.starts_with('\0') {
+            continue;
+        }
         if let Some((prefix, _)) = column.split_once('.') {
             if !prefixes.iter().any(|existing| existing == prefix) {
                 prefixes.push(prefix.to_string());
@@ -2687,9 +2964,88 @@ mod tests {
         let rows = run_sql(
             "select text from notes_fts where notes_fts match 'alpha' limit 1 offset 1",
             &catalog,
-            &[table],
+            &[table.clone()],
         );
         assert_eq!(rows, vec![vec![t("alpha delta")]]);
+        let rows = run_sql(
+            "select text, round(bm25(notes_fts), 6) as rank from notes_fts where notes_fts match 'alpha' order by rank, rowid",
+            &catalog,
+            &[table.clone()],
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][0], t("alpha beta"));
+        assert_eq!(rows[1][0], t("alpha delta"));
+        for row in &rows {
+            let Value::Real(rank) = row[1] else {
+                panic!("bm25 rank must be a real, got {:?}", row[1]);
+            };
+            assert!(rank < 0.0, "bm25 is negated so lower is better: {rank}");
+        }
+        let rows = run_sql(
+            "select text from notes_fts where notes_fts match 'alpha' order by bm25(notes_fts), rowid",
+            &catalog,
+            &[table.clone()],
+        );
+        assert_eq!(rows[0], vec![t("alpha beta")]);
+        assert_eq!(rows[1], vec![t("alpha delta")]);
+        let rows = run_sql(
+            "select snippet(notes_fts, 0, '[', ']', '...', 5) from notes_fts where notes_fts match 'alpha' order by rowid",
+            &catalog,
+            &[table.clone()],
+        );
+        assert_eq!(rows[0], vec![t("[alpha] beta")]);
+        assert_eq!(rows[1], vec![t("[alpha] delta")]);
+        let rows = run_sql(
+            "select highlight(notes_fts, 0, '<', '>') from notes_fts where notes_fts match 'alpha' order by rowid",
+            &catalog,
+            &[table.clone()],
+        );
+        assert_eq!(rows[0], vec![t("<alpha> beta")]);
+    }
+
+    #[test]
+    fn fts_join_orders_by_bm25_over_the_join_rowid() {
+        let mut catalog = Catalog::new();
+        catalog
+            .create_table(PlanTableDef {
+                name: "notes_fts".to_string(),
+                columns: vec![PlanColumnDef {
+                    name: "text".to_string(),
+                    ty: "TEXT".to_string(),
+                    nullable: true,
+                }],
+            })
+            .unwrap();
+        catalog
+            .create_table(PlanTableDef {
+                name: "notes".to_string(),
+                columns: vec![PlanColumnDef {
+                    name: "uuid".to_string(),
+                    ty: "TEXT".to_string(),
+                    nullable: true,
+                }],
+            })
+            .unwrap();
+        let fts = Table::with_rowids(
+            "notes_fts",
+            &["text"],
+            vec![vec![t("alpha beta")], vec![t("gamma")], vec![t("alpha delta")]],
+            vec![1, 2, 3],
+        )
+        .unwrap();
+        let notes = Table::with_rowids(
+            "notes",
+            &["uuid"],
+            vec![vec![t("n1")], vec![t("n2")], vec![t("n3")]],
+            vec![1, 2, 3],
+        )
+        .unwrap();
+        let rows = run_sql(
+            "select n.uuid from notes_fts f join notes n on n.rowid = f.rowid where notes_fts match 'alpha' order by bm25(notes_fts) limit 5",
+            &catalog,
+            &[fts, notes],
+        );
+        assert_eq!(rows, vec![vec![t("n1")], vec![t("n3")]]);
     }
 
     #[test]
