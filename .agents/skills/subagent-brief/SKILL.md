@@ -15,7 +15,9 @@ was meant to save. Every spawn prompt must be self-contained:
   `jawnos_semantic` for MCP agents, Coding agent `locate` / `semantic`, or `where.pl` /
   `code_index.pl` for a plain shell) for anything else instead of asking it to grep the tree.
 - **Constraints**: the worktree path, read-only vs allowed writes, a disjoint write set (no two
-  parallel tasks touch the same file), the tests to run, and what not to touch.
+  parallel tasks touch the same file), the tests to run, a free `t/NNNN` test-file number
+  reserved for the work (two parallel tasks once picked the same one — feedback `00000005`),
+  and what not to touch.
 - **Verification**: the command it should run and what to report (the pass/fail line only, never
   raw logs).
 - **Same model**: pass your own model's display name or `provider:model` id as `model`

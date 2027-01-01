@@ -74,6 +74,16 @@ publish → do your own slice → wait → cycle again.**
   mints the correlation id and records the assignment. The leader cycle or the Teams board
   Assign job form does the same. The worker acks and reports `result` (or `error`) on that
   correlation; collect both.
+- **Reserve the test file number in the brief.** Two design workers once picked `t/2350`
+  independently (feedback `00000005`). Check `ls t | sort -V | tail` for the highest free
+  `t/NNNN` and name it in the assignment text; say "one slice per worker, a disjoint write set,
+  `shared:true` only on the contended hot files". Leaders work their own slices too (§5).
+- **`defined &subs::x` is dead for a Loader-mapped name.** The Domain Loader loads a module on
+  the first *call* (`AUTOLOAD`); `defined &subs::x` reads false until something else loads it,
+  so a guard around the call makes the branch dead (a controller guard left the design
+  kernel/geometry routes answering a dead-route error, job `00001153`). Call `&subs::x`
+  directly; if a guard is truly needed, `require` the defining module first. `t/2360` pins this
+  for controllers, routes and entry scripts.
 - **New work is a job first.** Run `jawnos_jobs action:"similar"` to avoid duplicates, then
   `action:"post"` with the parent roadmap/slice, title/body, paths, acceptance, verify, labels
   and a duration `estimate`. A caveat, risk, gap or follow-up is also a job linked with

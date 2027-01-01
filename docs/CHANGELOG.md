@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8519 - Team feedback 00000005: reserve t/NNNN in team assignments + pin the defined-&subs:: AUTOLOAD pitfall
 - v0.1.8518 - v0.1.xxxx - J parallel slice 5a: display mode table and damage-region helpers (j-display)
 - v0.1.8517 - jawnql(vfs): Backup and IDE app paths on the VFS seam (job 00001195)
 - v0.1.8516 - Design page Pack dropdown: offer the declared pack ids (sewing, not pattern) - templates/design.html.ep: the Pack select lists house, board, network, sewing, vehicle. It offered 'pattern', which has no packs/pattern.js, so choosing Sewing saved an unknown pack and loaded a 404; a saved pack 'sewing' had no matching option. - perl/help/topics_apps.pl: the design help topic's Pack list now names house, board, network, sewing or vehicle. - t/2328-design-app-shell.t: pin the pack option ids, no 'pattern' option, and each option's packs/<id>.js exists. - docs/design-roadmap.md: §4.5 notes the Pack select offers the declared pack ids. Jawn-Job: 00001226
