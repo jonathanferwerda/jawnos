@@ -169,6 +169,7 @@ like($lib, qr/fn in_list_equalities</, 'IN-list equality predicates seek from th
 like($lib, qr/DistinctCounter::new\(/, 'streaming count_distinct uses the incremental distinct counter');
 like($lib, qr/fn count_distinct_streams_a_hash_set_and_in_list_seeks/, 'count_distinct streaming and IN-list seek are pinned');
 like(slurp("$crate/../jawnql-functions/src/lib.rs"), qr/pub struct DistinctCounter/, 'the incremental distinct counter is public in functions');
+like($lib, qr/fn topn_expression_order_by_uses_heap_without_full_sort/, 'the top-N expression ORDER BY heap is pinned');
 like(
 	slurp("$crate/src/aggregate.rs"),
 	qr/fn group_concat_members_follow_scan_order_within_sorted_groups/,

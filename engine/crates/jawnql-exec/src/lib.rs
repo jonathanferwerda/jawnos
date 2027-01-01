@@ -1859,10 +1859,14 @@ impl Ord for TopCand<'_> {
 /// the predicate over borrowed rows, compares borrowed sort keys against
 /// the worst retained candidate, and clones keys only for rows that
 /// enter the retained set. Row order breaks ties, matching the stable
-/// sort. `None` when the sorted input is not a plain scan/filter chain
-/// (caller falls back to the generic path).
+/// sort. `sort_exprs` is the projection the planner inserts for an
+/// expression sort key (base columns plus the computed key expressions), so
+/// the heap evaluates the key expression per row instead of projecting and
+/// sorting every row (job 00001254). `None` when the sorted input is not a
+/// plain scan/filter chain (caller falls back to the generic path).
 fn topn_row_indexes(
     sorted_input: &Plan,
+    sort_exprs: Option<&Vec<Expr>>,
     keys: &[(usize, bool)],
     offset: usize,
     count: usize,
@@ -1874,8 +1878,12 @@ fn topn_row_indexes(
         return Ok(None);
     };
     let table = find_table(tables, name)?;
+    let key_width = match sort_exprs {
+        Some(exprs) => exprs.len(),
+        None => table.columns.len(),
+    };
     for (col, _) in keys {
-        if !table.columns.is_empty() && *col >= table.columns.len() {
+        if key_width > 0 && *col >= key_width {
             return Err(ExecError::ColumnOutOfRange(*col));
         }
     }
@@ -1891,6 +1899,15 @@ fn topn_row_indexes(
     // only ever sees candidate rows, and its result order does not
     // depend on scan order (ties break on the row index itself).
     let candidates = seek_subset(table, predicate, false, outer)?;
+    let key_value = |row: &[Value], col: usize| -> Result<Value, ExecError> {
+        match sort_exprs {
+            Some(exprs) => {
+                let expr = exprs.get(col).ok_or(ExecError::ColumnOutOfRange(col))?;
+                eval_expr_scan(expr, row, table, tables, bindings, outer)
+            }
+            None => column(row, col),
+        }
+    };
     {
         let mut consider = |idx: usize, row: &[Value]| -> Result<(), ExecError> {
             if let Some(predicate) = predicate {
@@ -1904,10 +1921,8 @@ fn topn_row_indexes(
                 let worst = heap.peek().expect("heap is at need");
                 let mut ordering = Ordering::Equal;
                 for (pos, (col, descending)) in keys.iter().enumerate() {
-                    let actual = row
-                        .get(*col)
-                        .ok_or(ExecError::ColumnOutOfRange(*col))?;
-                    ordering = cmp_values(actual, &worst.values[pos]);
+                    let actual = key_value(row, *col)?;
+                    ordering = cmp_values(&actual, &worst.values[pos]);
                     if *descending {
                         ordering = ordering.reverse();
                     }
@@ -1923,7 +1938,7 @@ fn topn_row_indexes(
             if enters {
                 let mut key_values = Vec::with_capacity(keys.len());
                 for (col, _) in keys {
-                    key_values.push(column(row, *col)?);
+                    key_values.push(key_value(row, *col)?);
                 }
                 heap.push(TopCand {
                     key_spec: keys,
@@ -2634,8 +2649,20 @@ fn execute_inner(
                     _ => None,
                 };
             if let Some((sorted_input, keys, project)) = sorted_limit {
+                // An expression sort key compiles to a Project over the scan
+                // (base columns plus the computed key expressions); unwrap it
+                // so the top-N heap evaluates the key expression per row
+                // instead of projecting every row before the sort (job
+                // 00001254: ORDER BY cast(...) DESC LIMIT 1).
+                let (scan_input, sort_exprs): (&Plan, Option<&Vec<Expr>>) = match sorted_input {
+                    Plan::Project { input: inner, exprs } if scan_filter(inner).is_some() => {
+                        (inner.as_ref(), Some(exprs))
+                    }
+                    other => (other, None),
+                };
                 if let Some(winners) = topn_row_indexes(
-                    sorted_input,
+                    scan_input,
+                    sort_exprs,
                     keys,
                     *offset,
                     *count,
@@ -2643,7 +2670,7 @@ fn execute_inner(
                     bindings,
                     outer,
                 )? {
-                    let (name, _) = scan_filter(sorted_input).expect("topn resolved a scan");
+                    let (name, _) = scan_filter(scan_input).expect("topn resolved a scan");
                     let table = find_table(tables, name)?;
                     let mut out = Vec::with_capacity(winners.len());
                     for idx in winners {
@@ -3525,6 +3552,58 @@ mod tests {
             0,
             "HAVING over aggregate output applies no base-table affinity"
         );
+    }
+
+    #[test]
+    fn topn_expression_order_by_uses_heap_without_full_sort() {
+        // job 00001254: `select hash from hangs order by cast(timestamp as
+        // integer) desc limit 1` compiles to Limit -> Project -> Sort ->
+        // Project(scan, [base columns..., cast]); the streaming top-N heap
+        // evaluates the sort expression per row instead of projecting and
+        // sorting every row.
+        let mut tbl = Table::new(
+            "hangs",
+            &["id", "hash", "timestamp"],
+            vec![
+                vec![Value::Int(1), t("h1"), t("250")],
+                vec![Value::Int(2), t("h2"), t("1000")],
+                vec![Value::Int(3), t("h3"), t("-5")],
+                vec![Value::Int(4), t("h4"), Value::Null],
+                vec![Value::Int(5), t("h5"), t("999")],
+            ],
+        )
+        .unwrap();
+        tbl.set_column_affinities(vec![Affinity::Integer, Affinity::Text, Affinity::Text]);
+        let tables = vec![tbl];
+        let cast_ts = Expr::Cast(Box::new(col(2)), "integer".to_string());
+        let sorted = Plan::Sort {
+            input: Box::new(Plan::Project {
+                input: Box::new(Plan::Scan("hangs".to_string())),
+                exprs: vec![col(0), col(1), col(2), cast_ts],
+            }),
+            keys: vec![(3, true)],
+        };
+        // select hash ... order by cast(timestamp as integer) desc limit 1
+        let select_hash = Plan::Limit {
+            input: Box::new(Plan::Project {
+                input: Box::new(sorted.clone()),
+                exprs: vec![col(1)],
+            }),
+            count: 1,
+            offset: 0,
+        };
+        assert_eq!(execute(&select_hash, &tables).unwrap(), vec![vec![t("h2")]]);
+        // LIMIT 1 OFFSET 1: the second-highest cast is 999 (h5), and the
+        // NULL timestamp sorts last under DESC just like SQLite.
+        let second = Plan::Limit {
+            input: Box::new(Plan::Project {
+                input: Box::new(sorted),
+                exprs: vec![col(1)],
+            }),
+            count: 1,
+            offset: 1,
+        };
+        assert_eq!(execute(&second, &tables).unwrap(), vec![vec![t("h5")]]);
     }
 
     #[test]
