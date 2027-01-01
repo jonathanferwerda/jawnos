@@ -1,0 +1,10 @@
+[package]
+name = "j-net"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J minimal IPv4/UDP packet codec: no_std, no-dependency, allocation-free Ethernet/IPv4/UDP parse and build over caller buffers"
+
+[lib]
+name = "j_net"
+crate-type = ["rlib"]

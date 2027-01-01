@@ -435,11 +435,7 @@ answers a capability-scoped request; the suite passes.
 
 **Estimate:** 1w
 
-**Status:** proposed — job 00001219; ready now, no slice 1 dependency. A `kernel/crates/j-net`
-no_std, no-dependency, allocation-free Ethernet/IPv4/UDP packet codec over caller buffers:
-parse and build the headers, verify and compute the IPv4 and UDP checksums, refuse bad IHL,
-fragments, truncation and malformed UDP lengths. Slice 4 integrates the codec into the
-virtio-net driver service and minimal stack behind the capability-gated socket/IPC endpoint.
+**Status:** built 2027-01-01 — `kernel/crates/j-net` (no_std, no dependencies, allocation-free): Ethernet parse/build (14-byte header, ethertype 0x0800), IPv4 parse/build (version/IHL including options, total length, protocol, src/dst, fragment refusal, header checksum verify/compute), UDP parse/build (ports, length, pseudo-header checksum verify/compute), and one complete Ethernet/IPv4/UDP `build_udp_frame`/`parse_udp_frame` round trip, all over caller buffers with bounds checks and a bounded `NetError` (TooSmall, NotEthernet, NotIPv4, BadIhl, Truncated, BadChecksum, Fragmented, BadUdpLength, NotUdp, TooLarge). Host tests `cargo test --offline --manifest-path kernel/Cargo.toml -p j-net` (13 tests: round trip, empty and large payloads, checksum verify and corruption refusal, zero UDP checksum, ethertype/version/IHL refusals, truncation, fragments, malformed UDP lengths, non-UDP protocol, builder bounds/oversize, checksum vector, IPv4 options) and `t/2358-j-net-ipv4-udp.t`. Slice 4 integrates the codec into the virtio-net driver service and minimal stack behind the capability-gated socket/IPC endpoint.
 
 - **Codec:** Ethernet (ethertype 0x0800), IPv4 (version/IHL, total length, protocol, src/dst, fragment refusal, header checksum) and UDP (ports, length, pseudo-header checksum) parse/build over caller buffers; bounded error enum; no allocation.
 - **Tests:** `t/2358-j-net-ipv4-udp.t` claims the crate and runs the host tests.
