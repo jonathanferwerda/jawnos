@@ -1,12 +1,13 @@
-// Design consultant panel (slice 9): the AI console pattern inside Design.
-// The consultant reads the structured design document (never a screenshot) and
-// answers with a JSON plan of design operations. The panel validates the plan
-// on the server, lists each operation with its summary and any
-// verify-with-a-professional badge, and plays the operations back ONE AT A TIME
-// on an undo stack: each applied operation snapshots the document first, saves
-// it through designSave and calls the consultant's apply op. A derived value
-// is never written here: the consultant's plan validation refuses it and the
-// plan carries no derived output edits.
+// Design consultant chat dock (slice 9, moved to the bottom of the Design
+// stage by the layout rework): the AI chat panel sits under the 2D/3D stage
+// with a visible chat log. The consultant reads the structured design document
+// (never a screenshot) and answers with a JSON plan of design operations. The
+// panel validates the plan on the server, lists each operation with its summary
+// and any verify-with-a-professional badge, and plays the operations back ONE
+// AT A TIME on an undo stack: each applied operation snapshots the document
+// first, saves it through designSave and calls the consultant's apply op. A
+// derived value is never written here: the consultant's plan validation refuses
+// it and the plan carries no derived output edits.
 
 var designConsultantState = {
 	ready: false,
@@ -55,25 +56,39 @@ function designConsultantSay(text) {
 	if (el) { el.textContent = String(text || ''); }
 }
 
+// Append one row to the chat log at the bottom of the Design stage and scroll
+// it into view. Kinds: ask (the person's prompt), answer (a reply or status),
+// plan (a proposed operation applied/undone) and error.
+function designConsultantLog(kind, text) {
+	var log = document.getElementById('design_consultant_log');
+	if (!log) { designConsultantSay(text); return null; }
+	var row = document.createElement('div');
+	row.className = 'design_chat_row ' + String(kind || 'answer');
+	row.setAttribute('data-kind', String(kind || 'answer'));
+	row.textContent = String(text == null ? '' : text);
+	log.appendChild(row);
+	log.scrollTop = log.scrollHeight;
+	return row;
+}
+
 function designConsultantEnsure() {
 	if (designConsultantState.ready) { return; }
-	var rail = document.getElementById('design_rail');
-	if (!rail) { return; }
-	if (!document.getElementById('design_consultant')) {
-		var html = ''
-			+ '<section id="design_consultant" class="design_group design_consultant" data-open="yes">'
-			+ '<button class="design_group_head" group="consultant"><span class="design_group_caret">&#9662;</span> ' + designConsultantEscape(designConsultantT('Consultant')) + '</button>'
-			+ '<div class="design_group_body">'
-			+ '<textarea id="design_consultant_prompt" class="design_consultant_prompt" rows="2" placeholder="' + designConsultantEscape(designConsultantT('Ask about the design or propose a change')) + '"></textarea>'
-			+ '<button class="button design_consultant_ask hover" hint="Ask the consultant for a plan">' + designConsultantEscape(designConsultantT('Ask')) + '</button>'
-			+ '<button class="button design_consultant_undo hover" hint="Undo the last applied operation">' + designConsultantEscape(designConsultantT('Undo')) + '</button>'
-			+ '<div class="design_hint_line" id="design_consultant_status" hint="Consultant status"></div>'
-			+ '<div id="design_consultant_plan" class="design_consultant_plan"></div>'
-			+ '<div class="design_hint_line" id="design_consultant_notes"></div>'
-			+ '</div></section>';
-		rail.insertAdjacentHTML('beforeend', html);
+	var log = document.getElementById('design_consultant_log');
+	if (!log) {
+		var chat = document.getElementById('design_chat');
+		if (chat) {
+			log = document.createElement('div');
+			log.id = 'design_consultant_log';
+			log.className = 'design_chat_log';
+			log.setAttribute('aria-live', 'polite');
+			chat.appendChild(log);
+		}
 	}
+	if (!log) { return; }
 	designConsultantState.ready = true;
+	if (!log.children.length) {
+		designConsultantLog('answer', designConsultantT('Ask about the design or propose a change. Proposed operations appear here to review, apply one at a time, or undo.'));
+	}
 	designConsultantLoadNotes();
 }
 
@@ -93,15 +108,24 @@ function designConsultantAsk() {
 	var question = box ? String(box.value || '').trim() : '';
 	if (!question) { designConsultantSay(designConsultantT('Type a question first.')); return; }
 	if (designConsultantState.busy) { return; }
+	designConsultantEnsure();
 	designConsultantState.busy = true;
+	designConsultantLog('ask', question);
+	if (box) { box.value = ''; }
+	var thinking = designConsultantLog('answer', designConsultantT('Asking') + ' ' + (designConsultantState.model || designConsultantState.role || '...'));
 	designConsultantSay(designConsultantT('Asking') + ' ' + (designConsultantState.model || designConsultantState.role || '...'));
 	designConsultantPost({ op: 'ask', question: question }, function (response) {
 		designConsultantState.busy = false;
-		if (!response) { designConsultantSay(designConsultantT('No answer.')); return; }
+		if (!response) {
+			if (thinking) { thinking.className = 'design_chat_row error'; thinking.textContent = designConsultantT('No answer.'); }
+			designConsultantSay(designConsultantT('No answer.'));
+			return;
+		}
 		if (response.model) { designConsultantState.model = response.model; }
 		if (response.role) { designConsultantState.role = response.role; }
 		if (!response.ok) {
 			var why = response.message || response.error || designConsultantT('The consultant refused the plan.');
+			if (thinking) { thinking.className = 'design_chat_row error'; thinking.textContent = String(why); }
 			designConsultantSay(why);
 			designConsultantRenderPlan(response.plan || null);
 			return;
@@ -109,7 +133,9 @@ function designConsultantAsk() {
 		designConsultantState.plan = response.plan || null;
 		designConsultantState.pending = (response.plan && response.plan.ops) ? response.plan.ops.slice() : [];
 		var text = (response.explanation || response.reply || '');
-		designConsultantSay((response.model ? response.model + ': ' : '') + String(text).slice(0, 220));
+		var line = (response.model ? response.model + ': ' : '') + String(text);
+		if (thinking) { thinking.textContent = line; }
+		designConsultantSay(line.slice(0, 220));
 		designConsultantRenderPlan(response.plan);
 		if (response.plan && response.plan.safety) {
 			var notes = document.getElementById('design_consultant_notes');
@@ -170,10 +196,13 @@ function designConsultantApplyAt(index) {
 	if (!plan || !plan.ops || !plan.ops[index]) { return; }
 	var op = plan.ops[index];
 	designConsultantState.busy = true;
+	designConsultantEnsure();
 	designConsultantPost({ op: 'apply', operation: op }, function (response) {
 		designConsultantState.busy = false;
 		if (!response || !response.ok) {
-			designConsultantSay((response && (response.message || response.error)) || designConsultantT('The operation was refused.'));
+			var why = (response && (response.message || response.error)) || designConsultantT('The operation was refused.');
+			designConsultantSay(why);
+			designConsultantLog('error', why);
 			return;
 		}
 		designConsultantState.undo.push(designConsultantSnapshot());
@@ -182,7 +211,9 @@ function designConsultantApplyAt(index) {
 		plan.ops.splice(index, 1);
 		designConsultantState.plan = plan;
 		designConsultantRenderPlan(plan);
-		designConsultantSay((response.summary || op.summary || '') + (response.verify ? ' \u2014 ' + designConsultantT('verify with a professional') : ''));
+		var summary = (response.summary || op.summary || '') + (response.verify ? ' \u2014 ' + designConsultantT('verify with a professional') : '');
+		designConsultantSay(summary);
+		designConsultantLog('plan', designConsultantT('Applied') + ': ' + summary);
 		if (typeof designAnalysisRefresh === 'function') { try { designAnalysisRefresh(); } catch (e) { /* ignore */ } }
 		if (typeof designDrawSketch === 'function') { try { designDrawSketch(); } catch (e) { /* ignore */ } }
 	});
@@ -212,6 +243,7 @@ function designConsultantUndo() {
 		if (typeof designDrawSketch === 'function') { try { designDrawSketch(); } catch (e) { /* ignore */ } }
 		if (typeof designAnalysisRefresh === 'function') { try { designAnalysisRefresh(); } catch (e) { /* ignore */ } }
 		designConsultantSay(designConsultantT('Undone.'));
+		designConsultantLog('plan', designConsultantT('Undone.'));
 	}
 }
 
@@ -229,6 +261,7 @@ $(document).on('click', '.design_consultant_reject', function () {
 	designConsultantState.plan = null;
 	designConsultantRenderPlan(null);
 	designConsultantSay(designConsultantT('Plan discarded.'));
+	designConsultantLog('answer', designConsultantT('Plan discarded.'));
 });
 $(document).on('click', '.design_consultant_undo', function () { designConsultantUndo(); });
 

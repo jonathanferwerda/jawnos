@@ -553,4 +553,72 @@ sub action_44907 {
 	$c->render(json => $out);
 }
 
+# POST /manager/design/project/save
+# Save the Design document as a named project in the Studio-style project
+# library: subs::design_project_save stores an appointments row (type 'design')
+# carrying the document and its shared Marker session, and updates the design's
+# last_project setting. A new project mints a uuid; an existing uuid updates.
+sub action_44908 {
+	my $c = shift;
+	my $raw = $c->param('document');
+	my $doc = eval { decode_json $raw } if defined $raw && !ref $raw;
+	$doc = $raw if ref $raw eq 'HASH';
+	return $c->render(json => { ok => 0, error => 'no_document' }) unless ref $doc eq 'HASH';
+	my $uuid = $c->param('uuid') || '';
+	my $name = $c->param('name') || '';
+	my $session = $c->param('session_uuid') || $c->param('session') || '';
+	my $timestamp = $c->param('timestamp') || &subs::rightNow();
+	my $out = eval { &subs::design_project_save($uuid, $name, $doc, session_uuid => $session, timestamp => $timestamp) };
+	my $err = $@;
+	$out = { ok => 0, error => 'project_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# GET /manager/design/projects
+# The saved design projects, newest first: uuid, name, timestamp and record
+# time, the list the shell's Open dialog and right-rail Projects group read.
+sub action_44909 {
+	my $c = shift;
+	my $projects = eval { &subs::design_project_list() };
+	my $err = $@;
+	$projects = [] unless ref $projects eq 'ARRAY';
+	my %answer = ( ok => 1, projects => $projects );
+	if ($err) { $answer{'error'} = 'project_failed'; $answer{'detail'} = "$err"; }
+	$c->render(json => \%answer);
+}
+
+# GET /manager/design/project/load
+# Open a saved design project: the document and its shared Marker session's
+# layers come back together so the underlay and the Marker handoff survive.
+sub action_44910 {
+	my $c = shift;
+	my $uuid = $c->param('uuid') || '';
+	my $out = eval { &subs::design_project_load($uuid) };
+	my $err = $@;
+	$out = { ok => 0, error => 'project_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# POST /manager/design/project/delete
+# Delete a saved design project row and return the remaining project list.
+sub action_44911 {
+	my $c = shift;
+	my $uuid = $c->param('uuid') || '';
+	my $out = eval { &subs::design_project_delete($uuid) };
+	my $err = $@;
+	$out = { ok => 0, error => 'project_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
+# GET /manager/design/last_project
+# The design project this machine saved or opened last, for the shell and the
+# Guide; no saved project is an honest zero.
+sub action_44912 {
+	my $c = shift;
+	my $out = eval { &subs::design_project_last() };
+	my $err = $@;
+	$out = { ok => 0, error => 'project_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;

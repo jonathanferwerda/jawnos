@@ -1,40 +1,13 @@
 <% use Mojo::JSON qw/encode_json/; %>
 <% my $unit = ref $document->{'units'} eq 'HASH' ? ($document->{'units'}->{'display'} || 'cm') : 'cm'; %>
 <div id="design" class="design">
-	<%# ---- the bar: the design's name, unit, pack and the handoff back to Marker %>
-	<div id="design_bar" class="design_bar">
-		<span id="design_title" class="design_title"><%= &subs::ui('Design') %></span>
-		<input type="text" id="design_name" class="design_name" value="<%= $document->{'name'} || 'Design' %>" hint="<%= &subs::ui('Design name') %>">
-		<button class="button design_save hover" id="design_save" hint="Save this design">Save</button>
-		<button class="button design_new hover" id="design_new" hint="Start a new design">New</button>
-		<button class="button design_open_drawing hover" id="design_open_drawing" hint="Open as drawing">Open as drawing</button>
-		<label class="design_field" for="design_units"><%= &subs::ui('Units') %></label>
-		<select id="design_units" class="design_units" hint="Design unit">
-			<% foreach my $u ( @{ $units || [ 'mm', 'cm', 'in' ] } ) { %>
-				<option value="<%= $u %>"<%== $unit eq $u ? ' selected' : '' %>><%= $u %></option>
-			<% } %>
-		</select>
-		<label class="design_field" for="design_pack"><%= &subs::ui('Pack') %></label>
-		<select id="design_pack" class="design_pack" hint="Design pack">
-			<option value=""<%== ( $document->{'pack'} || '' ) eq '' ? ' selected' : '' %>><%= &subs::ui('Generic') %></option>
-			<% foreach my $p (qw/house board network sewing vehicle/) { %>
-				<option value="<%= $p %>"<%== ( $document->{'pack'} || '' ) eq $p ? ' selected' : '' %>><%= &subs::format_name($p) %></option>
-			<% } %>
-		</select>
-	</div>
-
-	<div class="design_body">
-		<%# ---- the left rail: views, layers, entities, parameters, packs %>
-		<div id="design_rail" class="design_rail">
-			<section class="design_group" data-open="yes">
-				<button class="design_group_head" group="views"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Views') %></button>
-				<div class="design_group_body">
-					<button class="button design_view hover selected" view="sketch" hint="2D sketch">2D sketch</button>
-					<button class="button design_view hover" view="view3d" hint="3D view">3D view</button>
-					<button class="button design_view hover" view="sheet" hint="Sheet">Sheet</button>
-					<button class="button design_view hover" view="graph" hint="Graph">Graph</button>
-				</div>
-			</section>
+	<div id="design_workbench" class="design_workbench">
+		<%# ---- left rail: the sketch tools, layers, entities, parameters and packs ---- %>
+		<div id="design_rail" class="design_rail design_rail_left" data-open="yes">
+			<div class="design_rail_head">
+				<span class="design_rail_title"><%= &subs::ui('Tools') %></span>
+				<button class="button design_rail_toggle" id="design_toolbox_hide" hint="Hide the tools">&#171;</button>
+			</div>
 			<section class="design_group" data-open="yes">
 				<button class="design_group_head" group="sketch"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Sketch') %></button>
 				<div class="design_group_body">
@@ -93,24 +66,103 @@
 			</section>
 		</div>
 
-		<%# ---- the stage: the 2D sketch (underlay + sketch canvas), 3D, sheet and graph %>
-		<div id="design_stage" class="design_stage">
-			<div id="design_sketch_view" class="design_view_panel">
-				<canvas id="design_underlay" class="design_underlay"></canvas>
-				<canvas id="design_sketch_canvas" class="design_sketch_canvas"></canvas>
+		<%# ---- centre: the view tabs, the 2D/3D stage and the bottom AI chat dock ---- %>
+		<div id="design_center" class="design_center">
+			<div id="design_stage" class="design_stage">
+				<div id="design_view_bar" class="design_view_bar" role="tablist">
+					<button class="button design_view hover selected" view="sketch" hint="2D sketch">2D sketch</button>
+					<button class="button design_view hover" view="view3d" hint="3D view"><%= &subs::ui('3D view') %></button>
+					<button class="button design_view hover" view="sheet" hint="Sheet"><%= &subs::ui('Sheet') %></button>
+					<button class="button design_view hover" view="graph" hint="Graph"><%= &subs::ui('Graph') %></button>
+				</div>
+				<div id="design_sketch_view" class="design_view_panel design_sketch_view">
+					<canvas id="design_underlay" class="design_underlay"></canvas>
+					<canvas id="design_sketch_canvas" class="design_sketch_canvas"></canvas>
+				</div>
+				<div id="design_view3d" class="design_view_panel" style="display:none;"></div>
+				<div id="design_sheet" class="design_view_panel" style="display:none;"></div>
+				<div id="design_graph" class="design_view_panel" style="display:none;"></div>
+				<div id="design_status_bar" class="design_status_bar">
+					<span id="design_status_view" class="design_status_item" hint="Current view">2D sketch</span>
+					<span id="design_status_units" class="design_status_item" hint="Design unit"><%= $unit %></span>
+					<span id="design_status_session" class="design_status_item design_status_right" hint="Shared project session"><%= $session %></span>
+					<span id="design_status_message" class="design_status_item" hint="Status"></span>
+				</div>
 			</div>
-			<div id="design_view3d" class="design_view_panel" style="display:none;"></div>
-			<div id="design_sheet" class="design_view_panel" style="display:none;"></div>
-			<div id="design_graph" class="design_view_panel" style="display:none;"></div>
-			<div id="design_status_bar" class="design_status_bar">
-				<span id="design_status_view" class="design_status_item" hint="Current view">2D sketch</span>
-				<span id="design_status_units" class="design_status_item" hint="Design unit"><%= $unit %></span>
-				<span id="design_status_session" class="design_status_item design_status_right" hint="Shared project session"><%= $session %></span>
-				<span id="design_status_message" class="design_status_item" hint="Status"></span>
+
+			<div id="design_chat" class="design_chat" role="region" aria-label="<%= &subs::ui('AI chat') %>">
+				<div class="design_chat_bar">
+					<span class="design_chat_title"><%= &subs::ui('AI chat') %></span>
+					<span class="design_chat_sub" id="design_consultant_status" hint="Consultant status"></span>
+				</div>
+				<div id="design_consultant_log" class="design_chat_log" aria-live="polite"></div>
+				<div id="design_consultant_plan" class="design_consultant_plan"></div>
+				<div class="design_chat_input_row">
+					<textarea id="design_consultant_prompt" class="design_consultant_prompt" rows="2" placeholder="<%= &subs::ui('Ask about the design or propose a change') %>" hint="Ask about the design or propose a change"></textarea>
+					<button class="button design_consultant_ask hover" hint="Ask the consultant for a plan"><%= &subs::ui('Ask') %></button>
+					<button class="button design_consultant_undo hover" hint="Undo the last applied operation"><%= &subs::ui('Undo') %></button>
+				</div>
+				<div class="design_hint_line" id="design_consultant_notes"></div>
 			</div>
 		</div>
+
+		<%# ---- right rail: the design document, project library and domain panels ---- %>
+		<div id="design_rail_right" class="design_rail design_rail_right" data-open="yes">
+			<div class="design_rail_head">
+				<span class="design_rail_title"><%= &subs::ui('Project') %></span>
+				<button class="button design_rail_toggle" id="design_rail_right_hide" hint="Hide the project panel">&#187;</button>
+			</div>
+			<section class="design_group" data-open="yes">
+				<button class="design_group_head" group="project"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Project') %></button>
+				<div class="design_group_body">
+					<label class="design_field" for="design_name"><%= &subs::ui('Design name') %></label>
+					<input type="text" id="design_name" class="design_name" value="<%= $document->{'name'} || 'Design' %>" hint="Design name">
+					<label class="design_field" for="design_units"><%= &subs::ui('Units') %></label>
+					<select id="design_units" class="design_units" hint="Design unit">
+						<% foreach my $u ( @{ $units || [ 'mm', 'cm', 'in' ] } ) { %>
+							<option value="<%= $u %>"<%== $unit eq $u ? ' selected' : '' %>><%= $u %></option>
+						<% } %>
+					</select>
+					<label class="design_field" for="design_pack"><%= &subs::ui('Pack') %></label>
+					<select id="design_pack" class="design_pack" hint="Design pack">
+						<option value=""<%== ( $document->{'pack'} || '' ) eq '' ? ' selected' : '' %>><%= &subs::ui('Generic') %></option>
+						<% foreach my $p (qw/house board network sewing vehicle/) { %>
+							<option value="<%= $p %>"<%== ( $document->{'pack'} || '' ) eq $p ? ' selected' : '' %>><%= &subs::format_name($p) %></option>
+						<% } %>
+					</select>
+					<div class="design_button_row">
+						<button class="button design_save hover" id="design_save" hint="Save this design"><%= &subs::ui('Save') %></button>
+						<button class="button design_new hover" id="design_new" hint="Start a new design"><%= &subs::ui('New') %></button>
+					</div>
+					<div class="design_button_row">
+						<button class="button design_project_save hover" id="design_project_save" hint="Save this design as a project"><%= &subs::ui('Save project') %></button>
+						<button class="button design_project_open hover" id="design_project_open" hint="Open a saved design project"><%= &subs::ui('Open project') %></button>
+					</div>
+					<div class="design_button_row">
+						<button class="button design_open_drawing hover" id="design_open_drawing" hint="Open as drawing"><%= &subs::ui('Open as drawing') %></button>
+					</div>
+				</div>
+			</section>
+			<section class="design_group" data-open="yes">
+				<button class="design_group_head" group="projects"><span class="design_group_caret">&#9662;</span> <%= &subs::ui('Design projects') %></button>
+				<div class="design_group_body">
+					<div id="design_projects"></div>
+				</div>
+			</section>
+		</div>
+	</div>
+	<button class="button design_rail_show" id="design_toolbox_show" hint="Show the tools" style="position:absolute;left:2px;top:40px;display:none;z-index:120;">&#187;</button>
+	<button class="button design_rail_show" id="design_rail_right_show" hint="Show the project panel" style="position:absolute;right:2px;top:40px;display:none;z-index:120;">&#171;</button>
+
+	<div id="design_projects_dialog" class="design_dialog" style="display:none;" role="dialog" aria-modal="true" aria-label="<%= &subs::ui('Open a design project') %>">
+		<div class="design_dialog_bar">
+			<b><%= &subs::ui('Open a design project') %></b>
+			<button id="design_projects_close" class="hover" hint="Close this list"><%= &subs::ui('Close') %></button>
+		</div>
+		<div id="design_projects_list" class="design_dialog_list"></div>
 	</div>
 
 	<input type="hidden" id="design_session" value="<%= $session %>">
+	<input type="hidden" id="design_project" value="">
 	<script nonce="<%= &subs::csp_nonce() %>">var designStart = <%== encode_json($document) %>;</script>
 </div>

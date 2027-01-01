@@ -266,7 +266,7 @@ function designLibraryRefresh() {
 
 function designLibraryPanelEnsure() {
 	if ($('#design_library').length) { return; }
-	var $rail = $('#design_rail');
+	var $rail = $('#design_rail_right');
 	if (!$rail.length) { return; }
 	var html = ''
 		+ '<section id="design_library" class="design_group design_library" data-open="yes">'

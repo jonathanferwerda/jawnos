@@ -243,6 +243,10 @@ my $js = '';
 if (open my $fh, '<', $js_path) { local $/; $js = <$fh>; close $fh; }
 like( $js, qr{/manager/design/consultant}, 'the part calls the consultant route' ) if length $js;
 like( $js, qr/designConsultantAsk|designConsultantApply/, 'the part has the ask/apply functions' ) if length $js;
+like( $js, qr/function designConsultantLog\(/, 'the part appends to the bottom chat log' ) if length $js;
+like( $js, qr/design_chat_row/, 'the chat log renders chat rows' ) if length $js;
+like( $js, qr/design_consultant_log/, 'the chat log targets the bottom dock log' ) if length $js;
+unlike( $js, qr/rail\.insertAdjacentHTML/, 'the consultant no longer injects a side-rail fold' ) if length $js;
 unlike( $js, qr/new THREE|design_geometry/, 'the consultant part does no geometry' ) if length $js;
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;

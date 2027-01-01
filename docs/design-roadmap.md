@@ -5,6 +5,8 @@
 > the domain packs and the fabric/contract handoff packets. Bench instruments are their own
 > roadmap (`docs/bench-roadmap.md`); Marker owns raster painting; Studio owns audio.
 > **Not this season's critical path.** The season plan stays `docs/roadmap.md`.
+>
+> **Layout and projects (2027-01-01, job 00001228):** `templates/design.html.ep` and `public/js/manager/design/` follow Marker's two-rail pattern: a left Tools rail (Sketch, Layers, Entities, Parameters, Packs, underlay/trace), the 2D/3D/Sheet/Graph stage in the centre, a right Project rail (name, units, pack, Save/New/Save project/Open project/Open as drawing, Projects list, Analysis, Part library) and the AI consultant chat docked at the bottom of the stage with a visible chat log (`public/js/manager/design/07_projects.js`, `06_consultant.js`). Design projects save and open like Studio's songs through `lib/JawnOS/Domain/Design.pm` (`design_project_*`, appointments `type='design'`, `design last_project`) and routes `POST /manager/design/project/save` (action_44908), `GET /manager/design/projects` (44909), `GET /manager/design/project/load` (44910), `POST /manager/design/project/delete` (44911) and `GET /manager/design/last_project` (44912); the shared Marker session handoff is kept.
 
 A person draws a house, an e-bike, a circuit or a t-shirt on paper in **Marker**, and wants to
 turn it into something a contractor, fabricator or seamstress can **make** — with real units,

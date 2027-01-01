@@ -13,7 +13,8 @@
                     section and dollhouse, extrude add/cut, STL/OBJ/GLB export.
      04_analysis.js - the analysis, rules and variants panel
      05_library.js - the part library, spec capture and bill of materials panel
-     06_consultant.js - the consultant panel: prompt, validated plan, one-at-a-time apply with undo, scenarios
+     06_consultant.js - the consultant chat dock at the bottom of the stage: prompt, chat log, validated plan, one-at-a-time apply with undo, scenarios
+     07_projects.js - the Studio-style design project library: saved project list, Open dialog, Save project, Open and Delete
      02_ingest.js - the underlay picture, two-point calibration, deterministic trace and the candidate geometry list (accept/correct/discard)
      packs/vehicle.js - the vehicle pack: tube sweeps, assembly tree,
                     envelope clearance, fastener roll-up, mass/CG and analyses.

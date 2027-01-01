@@ -12,6 +12,8 @@ use strict;
 use warnings;
 use utf8;
 
+use JSON::PP ();
+
 # The display units a design may pick. Values are stored in SI (mm, kg, s, A,
 # J, W, N); the unit is only how a value is shown and typed.
 my %DESIGN_UNIT = map { $_ => 1 } qw(mm cm in);
@@ -275,6 +277,160 @@ sub design_pack_validate {
 		id => $id,
 		js_part => (length $js_part ? $js_part : (length $id ? "public/js/manager/design/packs/$id.js" : '')),
 		contract => $contract
+	};
+}
+
+# --- saved design projects (Studio-style project library) ---------------------
+# A Design project is a named, saved design document plus the Marker session it
+# shares with Marker for the drawing underlay handoff. Rows live in appointments
+# with type = 'design' (the same record store Studio uses for its songs), and
+# the last project opened or saved is kept in the design app's last_project
+# setting.
+sub design_project_list {
+	my $q = eval { &subs::db_query('select * from appointments where type = ? order by server_time desc', 'design') };
+	my @rows = $q && $q->hashes ? @{ $q->hashes } : ();
+	my @projects;
+	foreach my $row (@rows) {
+		next unless ref $row eq 'HASH';
+		next unless defined $row->{'uuid'} && length $row->{'uuid'};
+		push @projects, {
+			uuid => "$row->{'uuid'}",
+			name => defined $row->{'app'} && length $row->{'app'} ? "$row->{'app'}" : 'Design',
+			timestamp => $row->{'timestamp'},
+			server_time => $row->{'server_time'}
+		};
+	}
+	return \@projects;
+}
+
+sub design_project_row {
+	my ($uuid) = @_;
+	$uuid = '' unless defined $uuid && !ref $uuid;
+	$uuid = '' unless $uuid =~ /\A[A-Za-z0-9_.-]{1,90}\z/;
+	return undef unless length $uuid;
+	my $q = eval { &subs::db_query('select * from appointments where uuid = ? and type = ?', $uuid, 'design') };
+	my $row = $q && $q->hashes ? ($q->hashes->[0] || undef) : undef;
+	return ref $row eq 'HASH' ? $row : undef;
+}
+
+sub design_project_payload {
+	my ($row) = @_;
+	return {} unless ref $row eq 'HASH';
+	my $data = eval { JSON::PP::decode_json($row->{'data'} // '') };
+	$data = {} unless ref $data eq 'HASH';
+	my $document = ref $data->{'document'} eq 'HASH' ? $data->{'document'}
+		: (exists $data->{'version'} ? $data : {});
+	my $session = defined $data->{'session'} && !ref $data->{'session'} ? "$data->{'session'}" : '';
+	$session = '' unless $session =~ /\A[A-Za-z0-9_.-]{1,90}\z/;
+	return { document => $document, session => $session };
+}
+
+sub design_project_load {
+	my ($uuid) = @_;
+	my $row = design_project_row($uuid);
+	return { ok => 0, error => 'no_project' } unless $row;
+	my $payload = design_project_payload($row);
+	my $name = defined $row->{'app'} && length $row->{'app'} ? "$row->{'app'}" : 'Design';
+	my $doc = design_document_normalise($payload->{'document'});
+	$doc->{'name'} = $name unless defined $doc->{'name'} && length $doc->{'name'};
+	my $session = $payload->{'session'};
+	my $layers = [];
+	if (length $session) {
+		my $shared = design_load($session);
+		$layers = $shared->{'session'}{'layers'}
+			if ref $shared->{'session'} eq 'HASH' && ref $shared->{'session'}{'layers'} eq 'ARRAY';
+	}
+	$uuid = "$row->{'uuid'}";
+	&subs::setting_setter({ app => 'design', setting => 'last_project', value => $uuid });
+	return {
+		ok => 1,
+		uuid => $uuid,
+		name => $name,
+		document => $doc,
+		session => $session,
+		session_uuid => $session,
+		layers => $layers,
+		timestamp => $row->{'timestamp'},
+		server_time => $row->{'server_time'}
+	};
+}
+
+sub design_project_save {
+	my ($uuid, $name, $doc, %opt) = @_;
+	$uuid = '' unless defined $uuid && !ref $uuid;
+	$uuid = '' unless $uuid =~ /\A[A-Za-z0-9_.-]{1,90}\z/;
+	$name = '' unless defined $name && !ref $name;
+	$name =~ s/\A\s+|\s+\z//g;
+	$name = 'Design' unless length $name;
+	my $normalised = design_document_normalise($doc);
+	$normalised->{'name'} = $name;
+	my $session = defined $opt{'session_uuid'} && !ref $opt{'session_uuid'} ? "$opt{'session_uuid'}" : '';
+	$session = '' unless $session =~ /\A[A-Za-z0-9_.-]{1,90}\z/;
+	my $saved = eval { design_save($session, $normalised) };
+	if (ref $saved eq 'HASH' && ref $saved->{'document'} eq 'HASH') {
+		$normalised = $saved->{'document'};
+		$session = "$saved->{'session'}{'uuid'}"
+			if ref $saved->{'session'} eq 'HASH' && defined $saved->{'session'}{'uuid'};
+	}
+	$uuid = &subs::random_string_creator(20) unless length $uuid;
+	my $now = eval { &subs::rightNow() } || 0;
+	my $timestamp = defined $opt{'timestamp'} && $opt{'timestamp'} =~ /^\d+$/ ? "$opt{'timestamp'}" : "$now";
+	my $payload = JSON::PP::encode_json({ document => $normalised, session => $session });
+	my $write = {
+		app => $name,
+		type => 'design',
+		timestamp => $timestamp,
+		data => $payload,
+		file => '[]',
+		uuid => $uuid,
+		duration => '0',
+		server_time => "$now"
+	};
+	my $existing = design_project_row($uuid);
+	if ($existing) {
+		&subs::db_update('appointments', $write, { uuid => $uuid, type => 'design' });
+	}
+	else {
+		&Manager::appointment_writer(undef, $write);
+	}
+	&subs::setting_setter({ app => 'design', setting => 'last_project', value => $uuid });
+	return {
+		ok => 1,
+		uuid => $uuid,
+		name => $name,
+		document => $normalised,
+		session => $session,
+		session_uuid => $session,
+		projects => design_project_list()
+	};
+}
+
+sub design_project_delete {
+	my ($uuid) = @_;
+	$uuid = '' unless defined $uuid && !ref $uuid;
+	$uuid = '' unless $uuid =~ /\A[A-Za-z0-9_.-]{1,90}\z/;
+	return { ok => 0, error => 'no_project' } unless length $uuid;
+	my $row = design_project_row($uuid);
+	return { ok => 0, error => 'no_project' } unless $row;
+	&subs::db_delete('appointments', { uuid => $uuid, type => 'design' });
+	my $last = eval { &subs::setting_grabber({ app => 'design', setting => 'last_project' }) } || '';
+	if (defined $last && $last eq $uuid) {
+		&subs::setting_setter({ app => 'design', setting => 'last_project', value => '' });
+	}
+	return { ok => 1, uuid => $uuid, projects => design_project_list() };
+}
+
+sub design_project_last {
+	my $uuid = eval { &subs::setting_grabber({ app => 'design', setting => 'last_project' }) };
+	$uuid = defined $uuid && !ref $uuid ? "$uuid" : '';
+	my $row = design_project_row($uuid);
+	return { ok => 0, error => 'no_project' } unless $row;
+	return {
+		ok => 1,
+		uuid => "$row->{'uuid'}",
+		name => defined $row->{'app'} && length $row->{'app'} ? "$row->{'app'}" : 'Design',
+		timestamp => $row->{'timestamp'},
+		server_time => $row->{'server_time'}
 	};
 }
 

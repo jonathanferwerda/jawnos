@@ -86,7 +86,7 @@ function designKernelError(response) {
 // ---- the panel --------------------------------------------------------------
 function designAnalysisPanelEnsure() {
 	if ($('#design_analysis').length) { return; }
-	var $rail = $('#design_rail');
+	var $rail = $('#design_rail_right');
 	if (!$rail.length) { return; }
 	var html = ''
 		+ '<section id="design_analysis" class="design_group design_analysis" data-open="yes">'

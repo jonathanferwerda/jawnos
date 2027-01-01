@@ -1,4 +1,4 @@
-# tests-for: templates/design.html.ep public/js/manager/design.js public/js/manager/design/00_shell.js lib/JawnOS/Controller/manager_design.pm lib/JawnOS/Routes/manager_design.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl templates/start_menu/start_menu.html.ep perl/help/topics_apps.pl docs/roadmap.md
+# tests-for: templates/design.html.ep public/js/manager/design.js public/js/manager/design/00_shell.js public/js/manager/design/07_projects.js lib/JawnOS/Controller/manager_design.pm lib/JawnOS/Routes/manager_design.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl templates/start_menu/start_menu.html.ep perl/help/topics_apps.pl docs/roadmap.md
 # covers:    Design slice 1a: the Design app page shell (template, route, controller, JS shell,
 #            lazy maps, start-menu icon, registry and help topic) against the shared project record.
 
@@ -125,5 +125,18 @@ my %on_screen = map { $_ => 1 } (
 );
 my @missing = grep { !$on_screen{$_} } @controls;
 is_deeply(\@missing, [], 'every control the Design topic names is a fixed label on screen');
+
+# --- the layout rework and project library (job 00001228) --------------------
+like($template, qr/id="design_rail_right"/, 'the right project rail exists');
+like($template, qr/id="design_chat"/, 'the bottom AI chat dock exists');
+like($template, qr/id="design_consultant_log"/, 'the chat dock carries a chat log');
+like($template, qr/id="design_project_save"/, 'the template carries Save project');
+like($template, qr/id="design_project_open"/, 'the template carries Open project');
+like($template, qr/id="design_projects_dialog"/, 'the template carries the Studio-style Open dialog');
+like($index, qr/07_projects\.js/, 'the manifest names the projects part');
+my $proj_js = read_file("$root/public/js/manager/design/07_projects.js");
+like($proj_js, qr{/manager/design/project/save}, 'the projects part posts to the project save route');
+like($proj_js, qr{/manager/design/project/load}, 'the projects part opens a saved project');
+
 
 done_testing();

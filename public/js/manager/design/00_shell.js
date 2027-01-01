@@ -227,6 +227,7 @@ function designNew() {
 	designState.doc = designDefaultDoc();
 	designState.layers = [];
 	designSetSession('');
+	if (typeof designProjectSet === 'function') { designProjectSet(''); }
 	designSyncBar();
 	designRenderLayers();
 	designRenderUnderlay();
