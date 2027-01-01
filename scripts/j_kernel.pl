@@ -5,6 +5,8 @@
 #   --selftest  slice-1 self-tests: wait for "J: selftest done" and fail on a FAIL
 #   --seed-image slice-2 storage: build seed/state images, pass them with QEMU
 #               fw_cfg (opt/j/seed, opt/j/state) and wait for "J: storage done"
+#   --blk-image slice-2 storage: build a JSTATE1 state image on a legacy
+#               virtio-blk-pci disk and wait for "J: virtio-blk done ok"
 #   --build     build only
 # Exit 0 when the requested boot contract holds.
 use strict;
@@ -193,6 +195,9 @@ sub boot_qemu {
 		elsif (($mode // 'smoke') eq 'seedimage') {
 			last if $buffer =~ /J: storage done ok/ || $buffer =~ /J: storage boot FAIL/;
 		}
+		elsif (($mode // 'smoke') eq 'blkimage') {
+			last if $buffer =~ /J: virtio-blk done ok/ || $buffer =~ /J: virtio-blk FAIL/;
+		}
 		else {
 			last if $buffer =~ /J: boot/ && $buffer =~ /J: tick\s+1\b/;
 		}
@@ -209,6 +214,7 @@ while (my $arg = shift @ARGV) {
 	elsif ($arg eq '--run' || $arg eq '--smoke') { $mode = 'smoke'; }
 	elsif ($arg eq '--selftest') { $mode = 'selftest'; }
 	elsif ($arg eq '--seed-image') { $mode = 'seedimage'; }
+	elsif ($arg eq '--blk-image') { $mode = 'blkimage'; }
 	elsif ($arg eq '--timeout') {
 		my $value = shift @ARGV;
 		$timeout = (defined $value && $value =~ /\A\d+\z/) ? int($value) : 10;
@@ -274,9 +280,29 @@ if ($mode eq 'seedimage') {
 		'-fw_cfg', "name=opt/j/state,file=$image_dir/state.img";
 }
 
+if ($mode eq 'blkimage') {
+	$image_dir = tempdir(CLEANUP => 1);
+	my $state = build_state_image(64, 'seed boot record');
+	open my $fh, '>:raw', "$image_dir/state.img" or die "j_kernel: write state.img: $!\n";
+	print $fh $state;
+	close $fh;
+	push @extra,
+		'-drive', "file=$image_dir/state.img,format=raw,if=none,id=jstate",
+		'-device', 'virtio-blk-pci,drive=jstate,disable-modern=on';
+}
+
 my $output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode, \@extra);
 print $output;
 print "\n" if length($output) && $output !~ /\n\z/;
+if ($mode eq 'blkimage') {
+	my $ok = ($output =~ /^J: virtio-blk done ok$/m && $output !~ /^J: virtio-blk FAIL/m) ? 1 : 0;
+	if ($ok) {
+		print "j_kernel: virtio-blk state disk boot ok\n";
+		exit 0;
+	}
+	print STDERR "j_kernel: virtio-blk state disk boot failed\n";
+	exit 1;
+}
 if ($mode eq 'seedimage') {
 	my $ok = ($output =~ /^J: storage done ok$/m
 		&& $output =~ /^J: storage seed mount files=2$/m

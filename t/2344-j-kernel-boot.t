@@ -36,7 +36,9 @@ is_deeply(\@core_dep_lines, [
 	'j-hal = { path = "../j-hal" }',
 	'j-block = { path = "../j-block" }',
 	'j-fs = { path = "../j-fs" }',
-	'j-state = { path = "../j-state" }'],
+	'j-state = { path = "../j-state" }',
+		'j-pci = { path = "../j-pci" }',
+		'j-virtio-blk = { path = "../j-virtio-blk" }'],
 	'j-core depends only on internal j-* path crates');
 like(read_file("$root/kernel/crates/j-boot/Cargo.toml"), qr/^name = "j-boot"$/m,
 	'j-boot manifest names j-boot');

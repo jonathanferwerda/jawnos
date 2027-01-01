@@ -20,7 +20,9 @@ dependencies = [
  "j-block",
  "j-fs",
  "j-hal",
+ "j-pci",
  "j-state",
+ "j-virtio-blk",
 ]
 
 [[package]]

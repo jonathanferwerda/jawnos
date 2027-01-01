@@ -9,6 +9,8 @@
 //! a mock disk.
 #![cfg_attr(not(test), no_std)]
 
+pub mod legacy;
+
 use j_block::{BlockDevice, BlockError, BLOCK_SIZE};
 
 /// virtio-blk request type: read from the device into the driver.

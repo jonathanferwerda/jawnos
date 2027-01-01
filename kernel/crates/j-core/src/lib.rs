@@ -36,6 +36,7 @@ pub mod serial;
 pub mod smp;
 pub mod storage;
 pub mod tick;
+pub mod virtio_blk;
 
 use core::fmt::Write;
 
@@ -70,6 +71,7 @@ pub fn boot_with_region(region: Option<(u64, u64)>) -> ! {
 	ring3::init();
 	selftest::run_all();
 	storage::boot_if_present();
+	virtio_blk::boot_if_present();
 	idle_forever()
 }
 

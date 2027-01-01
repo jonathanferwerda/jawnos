@@ -14,3 +14,5 @@ j-hal = { path = "../j-hal" }
 j-block = { path = "../j-block" }
 j-fs = { path = "../j-fs" }
 j-state = { path = "../j-state" }
+j-pci = { path = "../j-pci" }
+j-virtio-blk = { path = "../j-virtio-blk" }

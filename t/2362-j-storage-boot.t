@@ -85,7 +85,7 @@ SKIP: {
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p j-virtio-blk -p j-block -p j-fs -p j-state 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-virtio-blk (and the storage crates) passes') or diag($out);
-	like($out, qr/test result: ok\. 5 passed; 0 failed/, 'the j-virtio-blk tests ran');
+	like($out, qr/test result: ok\. 10 passed; 0 failed/, 'the j-virtio-blk tests ran');
 	like($out, qr/block_device_reads_and_writes_through_the_transport/, 'block read/write over the transport is covered');
 	like($out, qr/state_journal_runs_over_the_virtio_block_device/, 'and the journal over the virtio block device');
 }
