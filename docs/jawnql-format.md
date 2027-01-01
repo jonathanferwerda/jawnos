@@ -398,9 +398,13 @@ house key (house-key root, 32 bytes)
   atomically, then destroy the old file. Rotation is an offline/maintenance job, never
   blocking interactive writes (decision 17).
 - **Device and member wrapping.** A leaf/phone may wrap its file DEK under a device key
-  (`house_key_wrap`, `Domain/Tunnel.pm`) with the house path as recovery; Shamir
+  (`house_key_wrap`, `Domain/Tunnel.pm`, alg 3 X25519 + ML-KEM-768 hybrid for a device that
+  registered both halves) with the house path as recovery; Shamir
   threshold shares (`Domain/House2.pm`) protect cold archives. Those envelopes are
   scoped to slices 6/8 and reuse `AAD_wrap` with a domain label for the wrapper type.
+  Peer request pins in `remote_machines` (`database/schema.sql`) carry `pubkey_kind` and
+  `pubkey_ml_dsa` beside `pubkey`, so the hybrid Ed25519 + ML-DSA-65 peer key is explicit
+  and dated (`docs/crypto-profile.md`).
 
 ### 6.1 Implementation notes (crate `jawnql-crypto`, slice 1)
 

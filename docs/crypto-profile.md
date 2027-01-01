@@ -70,7 +70,7 @@ What JawnOS does own is its **cryptographic profile**:
 | Peer TLS leaf key | ECDSA P-256 | `scripts/house_ca.pl:272-273` | migrating-out (named) | P-384 | ML-DSA-65/87, dual-trust window |
 | Fresh-install placeholder cert | RSA-2048 | `lib/JawnOS/Platform/TLS.pm:64` | interim only | P-384 | ML-DSA-65 |
 | HTTPS listener key exchange | explicit group list `X25519MLKEM768:P-384:X25519:P-256` (`lib/JawnOS/Platform/TLS.pm` `listener_group_list`), applied to the server-side TLS defaults before the server processes fork (`perl/President.pl:536-545`); listener TLS is set by the Mojo listen URL `?cert=…&key=…` in `perl/President.pl:306-307`, `:516-517` | in place (S5, 2027-01-01): hybrid first, P-384 next, classical fallback | — | `MLKEM768` + P-384 |
-| Peer request signing | Ed25519 (`~/.peer.key`) | `lib/JawnOS/Domain/Crypt.pm:950-982`; verify `:1026-1135`; `lib/JawnOS/Domain/People.pm:197-214` | migrating-out (named) | hybrid Ed25519 + ML-DSA-65 | ML-DSA-65 / ML-DSA-87 |
+| Peer request signing | Ed25519 primary + ML-DSA-65 half (hybrid); new peer keys are hybrid, pure Ed25519 is the fallback kind | `lib/JawnOS/Domain/Crypt.pm:950-1330`; verify `lib/JawnOS/Domain/People.pm:197-214` | hybrid current; Ed25519 accepted per peer through its recorded kind | pure ML-DSA-65 accepted too | ML-DSA-65 / ML-DSA-87 |
 | Crest record signing | Ed25519 | `lib/JawnOS/Domain/Crypt.pm:1341-1381`; `lib/JawnOS/Domain/Crypto.pm:614-661` | migrating-out (named) | hybrid Ed25519 + ML-DSA-65 | ML-DSA-65 / ML-DSA-87 |
 | House-key wrap, Shamir share wrap | alg 3 = ephemeral X25519 + FIPS 203 ML-KEM-768 (both shared secrets mixed under their own context, AES-256-GCM body); alg 1 = X25519, alg 2 = P-256 classical fallbacks | `lib/JawnOS/Domain/Tunnel.pm:604-899`; magic `perl/subroutines.pl:787`, registry `:812` | hybrid current; 1 and 2 fallback for a device holding only the classical half | server-side share transport landed (`share_pubkey_kem`, `house_key_share_wrap` alg 3); browser/desktop ML-KEM-768 share key remains | alg 4 = ML-KEM-768 (ML-KEM-1024 for CNSA) |
 | Browser login / desktop app key | Ed25519 (WebCrypto / desktop keyring); phone bio key EC P-256 | `lib/JawnOS/Controller/manager_device.pm:308-309`; `docs/app-only-access.md:38-47` | migrating-out | hybrid when the platform exposes ML-DSA | platform-driven |
@@ -119,23 +119,29 @@ What reads it today:
   so a wrong or missing half, a wrong-curve device, or an unknown, planned or retired id
   unwraps nothing. A bare Ed25519 key has no wrap row and is still refused rather than
   converted.
-- **The peer key-kind map.** `peer_key_paths`, `peer_key_kind` and `peer_verify_signature`
-  (`lib/JawnOS/Domain/Crypt.pm:950-982`, `:1089`) and `signature_verify`
-  (`lib/JawnOS/Domain/People.pm:197`): a new peer key is minted with the current
-  `peer_signature` row's `openssl_alg` (none when the row is retired), and a verifying key is
-  named from its own SPKI DER through the table. Ed25519 is `ed25519` (`current`); an RSA key
-  pinned by an older peer is `rsa-sha256` (`legacy`, read only); a P-256 browser key names
-  nothing and verifies nothing. A retired kind is refused before openssl or CryptX runs.
+- **The peer key-kind map.** `peer_key_paths` / `peer_mldsa_paths` / `peer_key_kind` /
+  `peer_key_map` / `peer_local_kind` / `peer_sign_request` / `peer_verify_signature` /
+  `peer_verify_hybrid` in `lib/JawnOS/Domain/Crypt.pm` and `signature_verify` in
+  `lib/JawnOS/Domain/People.pm`: new peer keys are the hybrid (Ed25519 primary at
+  `~/.peer.key` + ML-DSA-65 half at `~/.peer.mldsa.key`), signed as the two raw signatures one
+  after the other under `X-Peer-Key-Kind: ed25519+ml-dsa-65`, with the second public key
+  offered in `X-Peer-Key-MLDSA`. A row's `sig_len` splits the signature by component, and
+  `crypto_profile_hybrid_ok` requires both halves to verify. A first verified contact pins
+  `remote_machines.pubkey`, `pubkey_kind` and (hybrid) `pubkey_ml_dsa`; a pinned hybrid peer
+  can never downgrade to a single Ed25519 signature, while a peer whose recorded kind (or an old
+  row with no kind, read from the key's own SPKI) is `ed25519` still verifies its single
+  signature, and a pure `ml-dsa-65` peer verifies against its ML-DSA-65 key. A retired kind is
+  refused before openssl or CryptX runs.
 
 Slice 2's alg 3 (`x25519+mlkem768`) is live, with the openssl 3.5 CLI doing ML-KEM-768
 (`genpkey`, `pkeyutl -encap`/`-decap`, list-form without a shell) because CryptX 0.085 has no
-ML-KEM module. Alg 4 (`mlkem768`) and slice 3's `ed25519+ml-dsa-65` and `ml-dsa-65` are
-declared `planned`, so envelope selection and the hybrid-completeness rule exist before those
-primitives do. `crypto_profile_hybrid_ok` answers true only when every `components` half of a
-hybrid row is present and verified: the classical half alone is a downgrade, never the
-envelope. Slice 6 (a code-based KEM) and slice 7 (ML-DSA-87 or a hash-based root) add rows for
-the remaining assumption families; nothing in the wrap or verify paths names an algorithm of
-its own.
+ML-KEM module. Slice 3's `ed25519+ml-dsa-65` and `ml-dsa-65` are live for peer signatures the
+same way (ML-DSA-65 through `openssl pkeyutl -sign`/`-verify -rawin`), with `ed25519` moved to
+`fallback`; alg 4 (`mlkem768`) and `ml-dsa-87` are declared `planned`. `crypto_profile_hybrid_ok`
+answers true only when every `components` half of a hybrid row is present and verified: the
+classical half alone is a downgrade, never the envelope. Slice 6 (a code-based KEM) and slice 7
+(ML-DSA-87 or a hash-based root) add rows for the remaining assumption families; nothing in
+the wrap or verify paths names an algorithm of its own.
 
 Tests: `t/2376-crypto-profile-registry.t` pins the registry shape (unique ids, a dated
 retirement, a replacement row for every current, fallback or legacy row, hybrid rows with two
@@ -146,7 +152,11 @@ verify refuse a retired row) and the hybrid both-halves rule. `t/2378-crypto-wra
 round-trips alg 3 (blob layout, 44-byte ephemeral X25519 SPKI + 1088-byte ML-KEM-768
 ciphertext, raw/DER halves), pins the fallback to alg 1 for an X25519-only recipient and the
 round-trips of 1 and 2 beside it, refuses a wrong or missing half and a tampered ciphertext,
-and shows retiring 1 and 2 is a registry edit.
+and shows retiring 1 and 2 is a registry edit. `t/2380-crypto-peer-hybrid.t` pins the peer
+hybrid: registry rows and signature sizes, first-contact pinning of `pubkey_kind` and
+`pubkey_ml_dsa`, both-halves verification, refusal of a single-signature or wrong-half or
+wrong-length request by a pinned hybrid peer, no downgrade, pure Ed25519 (recorded or inferred
+kind) and pure ML-DSA-65 acceptance, and a `peer_sign_request` round trip.
 
 ---
 
@@ -200,12 +210,15 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    ephemeral and recipient X25519 keys and the KEM ciphertext (GCM AAD = that context). Alg 4
    (ML-KEM-768) needs **no magic change** either — the alg byte already selects the unwrap path.
    `house_key_unwrap` keeps accepting 1 and 2 until every stored wrap and share is re-wrapped.
-2. **Peer signature.** Today the signature is an opaque Ed25519 signature over
-   `peer_sign_message` (`lib/JawnOS/Domain/Crypt.pm:969-972`) verified with
-   `openssl pkeyutl -verify -rawin` (`lib/JawnOS/Domain/People.pm:195-211`). Add an algorithm tag
-   to the signed request (and to the pin) so verify accepts Ed25519, hybrid Ed25519 + ML-DSA-65, and
-   ML-DSA-65. `remote_machines.pubkey` already stores a PEM SPKI, which names its algorithm; add a
-   key-kind column beside it so the migration kind is explicit and dated.
+2. **Peer signature.** The signed request now carries `X-Peer-Key-Kind` (`ed25519`,
+   `ed25519+ml-dsa-65`, `ml-dsa-65`) and, for the hybrid, `X-Peer-Key-MLDSA` with the second
+   public key; `X-Peer-Signature` is the raw component signatures one after the other in the
+   row's `components` order, each split by its row's `sig_len` (64 + 3309 for the hybrid), so
+   `peer_verify_signature` accepts Ed25519 / ML-DSA-65 through `openssl pkeyutl -verify -rawin`
+   (RSA in-process for a legacy pinned key) and `peer_verify_hybrid` requires both halves.
+   `remote_machines.pubkey_kind` and `remote_machines.pubkey_ml_dsa` carry the pinned kind and
+   the ML-DSA-65 half beside `pubkey`. **Still to do:** Crest records (below) do not yet carry
+   an algorithm tag or a hybrid signature.
 3. **CA leaf.** The leaf's SPKI names its algorithm already; a dual-trust window means the house CA
    can hold both a classical key (P-384) and an ML-DSA key and issue leaves under either while older
    clients update. `ca_fingerprint` (`scripts/house_ca.pl:162`) is printed once, so a CA rotation is
@@ -227,7 +240,7 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
 |---|---|---|
 | 1 | **Registry and agility tests** — landed 2027-01-01 | One registry (algorithm id → use, primitive, status, replacement) drives the wrap alg map and the peer key-kind map; tests pin id ↔ implementation, version negotiation, downgrade refusal, hybrid needs both halves |
 | 2 | **House-key wrap alg 3** (X25519 + ML-KEM-768 hybrid) — landed 2027-01-01 | New wraps to a recipient holding both halves use alg 3; an X25519-only recipient falls back to alg 1; unwrap still accepts 1, 2 and 3; tests round-trip 1, 2 and 3; retiring 1 and 2 is a registry edit. Server-side share transport landed (job 00001329): `paired_devices.share_pubkey_kem` + the share key route + `house_key_share_wrap` write alg 3 when a device registers the ML-KEM-768 half. Remaining: the browser/desktop device generates the ML-KEM-768 share key, sends its SPKI DER and unwraps alg 3 (`public/js/universal/08_device_shares_shadow_mode.js`) |
-| 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window; Crest records carry an algorithm tag |
+| 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** — peer half landed 2027-01-01 | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window and pure ML-DSA-65; pins record the kind and the ML-DSA-65 half (`remote_machines.pubkey_kind`, `pubkey_ml_dsa`). **Remaining:** Crest records carry an algorithm tag and hybrid sign/verify (`crest_key_generate` / `crest_sign_record` / `crest_verify_record` in `Crypt.pm`, still 32-byte raw Ed25519) |
 | 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** | CA and leaf issue P-384 first (cheap, still accepted); then a dual-trust window with ML-DSA leaves and a printed new fingerprint; placeholder cert (`TLS.pm:64`) moves off RSA-2048 to P-384 |
 | 5 | **TLS listener group list** — landed 2027-01-01 (S5) | Explicit groups with `X25519MLKEM768` first, verified on the live listener (`openssl s_client`) |
 | 6 | **Second KEM family for the house-key wrap (HQC or Classic McEliece)** | A code-based KEM (HQC or Classic McEliece) hybridised with X25519/ML-KEM as a new alg id in the `JHKY1` blob, round-tripped by a test, so a lattice warning has a drop-in replacement instead of a redesign |

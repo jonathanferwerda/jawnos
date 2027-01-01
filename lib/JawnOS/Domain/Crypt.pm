@@ -951,10 +951,12 @@ sub peer_key_paths {
 	my $key = &home('~/.peer.key');
 	my $pub = &home('~/.peer.pub');
 	unless (-e $key && -s $key > 0) {
-		# The new key's algorithm is the registry's current peer_signature row,
-		# so retiring a kind never leaves this line naming an algorithm of its own.
-		my $row = &crypto_profile_write_row('peer_signature');
-		my $alg = ($row && ($row->{'openssl_alg'} // '')) || '';
+		# The primary stays Ed25519 (the row named here), so an older peer reading
+		# ~/.peer.pub still sees the key it knows; the hybrid's second half is
+		# minted beside it by peer_mldsa_paths.
+		my $row = &crypto_profile_row('peer_signature', 'ed25519');
+		my $status = $row ? ($row->{'status'} // '') : '';
+		my $alg = ($status eq 'current' || $status eq 'fallback') ? ($row->{'openssl_alg'} // '') : '';
 		if ($alg =~ /^[A-Z0-9-]+$/) {
 			`openssl genpkey -algorithm $alg -out "$key" 2>/dev/null`;
 			chmod 0600, $key;
@@ -966,6 +968,30 @@ sub peer_key_paths {
 	return ($key, $pub);
 }
 
+# The ML-DSA-65 half of this machine's peer key (the hybrid partner of
+# ~/.peer.key). Minted beside the primary when the registry has the ml-dsa-65
+# row and openssl supports it; a machine without openssl ML-DSA has no second
+# half and signs as pure Ed25519 (the fallback row).
+sub peer_mldsa_paths {
+	my $key = &home('~/.peer.mldsa.key');
+	my $pub = &home('~/.peer.mldsa.pub');
+	my $row = &crypto_profile_row('peer_signature', 'ml-dsa-65');
+	my $md_status = $row ? ($row->{'status'} // '') : '';
+	return () unless $md_status eq 'current' && length($row->{'openssl_alg'} // '');
+	my ($primary) = &peer_key_paths();
+	return () unless -e $primary && -s $primary > 0;
+	unless (-e $key && -s $key > 0) {
+		my $alg = $row->{'openssl_alg'} // '';
+		return () unless $alg =~ /^[A-Z0-9-]+$/;
+		return () unless system('openssl', 'genpkey', '-algorithm', $alg, '-out', $key) == 0;
+		chmod 0600, $key;
+	}
+	unless (-e $pub && -s $pub > 0) {
+		system('openssl', 'pkey', '-in', $key, '-pubout', '-out', $pub) == 0 or return ($key, '');
+	}
+	return ($key, $pub);
+}
+
 sub peer_pubkey {
 	my ($key, $pub) = &peer_key_paths();
 	return unless -e $pub;
@@ -973,12 +999,55 @@ sub peer_pubkey {
 }
 
 # The kind of a peer's PEM public key, read from its own SPKI through the
-# registry (ed25519 today). A key no readable row names answers undef and
-# proves nothing.
+# registry (ed25519, ml-dsa-65 or legacy rsa-sha256). A key no readable row
+# names answers undef and proves nothing.
 sub peer_key_kind {
 	my ($pubkey) = @_;
 	my $row = &crypto_profile_pem_row('peer_signature', $pubkey);
 	return $row ? $row->{'id'} : undef;
+}
+
+# The keys a peer request carries, mapped by their registry kind id from the
+# PEM keys given (the primary and, for a hybrid peer, the ML-DSA-65 half).
+sub peer_key_map {
+	my (@pems) = @_;
+	my %keys;
+	foreach my $pem ( @pems ) {
+		next unless defined $pem && length $pem;
+		my $row = &crypto_profile_pem_row('peer_signature', $pem);
+		next unless $row && length($row->{'id'} // '');
+		$keys{$row->{'id'}} //= $pem;
+	}
+	return \%keys;
+}
+
+# The signature kind this machine sends: the current hybrid row when the second
+# key is on file and valid, else the Ed25519 key alone.
+sub peer_local_kind {
+	my ($key, $pub) = &peer_key_paths();
+	my ($ekey, $epub) = &peer_mldsa_paths();
+	return 'ed25519' unless $ekey && $epub && -e $epub && -s $epub > 0;
+	my $primary_pem = (-e $pub && -s $pub > 0) ? read_file($pub) : '';
+	my $mldsa_pem = read_file($epub);
+	my $keys = &peer_key_map($primary_pem, $mldsa_pem);
+	return 'ed25519' unless $keys->{'ed25519'} && $keys->{'ml-dsa-65'};
+	my $row = &crypto_profile_row('peer_signature', 'ed25519+ml-dsa-65');
+	return ($row && $row->{'hybrid'}) ? $row->{'id'} : 'ed25519';
+}
+
+# Sign one message with one PEM private key through the openssl CLI (list form,
+# no shell). Returns the raw signature bytes or ''. 
+sub peer_sign_file {
+	my ($key, $msg) = @_;
+	return '' unless defined $key && length $key && -e $key && -s $key > 0;
+	return '' unless defined $msg;
+	my $msg_file = &peer_temp_file('sign_msg');
+	my $sig_file = &peer_temp_file('sign_sig');
+	write_file($msg_file, $msg);
+	system('openssl', 'pkeyutl', '-sign', '-inkey', $key, '-rawin', '-in', $msg_file, '-out', $sig_file) == 0;
+	my $sig = (-s $sig_file) ? read_file($sig_file) : '';
+	unlink $msg_file, $sig_file;
+	return $sig;
 }
 
 sub peer_sign_message {
@@ -1032,7 +1101,7 @@ sub peer_temp_file {
 
 sub peer_sign_request {
 	my ($req) = @_;
-	my ($key) = &peer_key_paths();
+	my ($key, $pub_file) = &peer_key_paths();
 	return unless -e $key && -s $key > 0;
 	# Time::HiRes overrides time() here, so whole seconds must be asked for:
 	# the verifier reads the header back with /^\d+$/ and a fractional stamp
@@ -1043,13 +1112,23 @@ sub peer_sign_request {
 	# on-path relay cannot swap the payload or replay it at another machine.
 	my $body_sha = &sha256_hex($req->body // '');
 	my $audience = $req->url->host // '';
-	my $msg_file = &peer_temp_file('sign_msg');
-	my $sig_file = &peer_temp_file('sign_sig');
-	write_file($msg_file, &peer_sign_message($req->method, $peer_canonical_path->($req->url), $ts, $nonce, $body_sha, $audience));
-	my $sign_command = 'openssl pkeyutl -sign -inkey ' . &subs::shell_quote($key) . ' -rawin -in ' . &subs::shell_quote($msg_file) . ' -out ' . &subs::shell_quote($sig_file) . ' 2>/dev/null';
-	`$sign_command`;
-	my $sig = (-s $sig_file) ? read_file($sig_file) : '';
+	my $msg = &peer_sign_message($req->method, $peer_canonical_path->($req->url), $ts, $nonce, $body_sha, $audience);
+	my $sig = &peer_sign_file($key, $msg);
 	my $pub = &peer_pubkey();
+	my $kind = 'ed25519';
+	my $mldsa_pub = '';
+	if ($sig && $pub && &peer_local_kind() eq 'ed25519+ml-dsa-65') {
+		my ($ekey, $epub_file) = &peer_mldsa_paths();
+		my $second = ($ekey && -e $ekey && -s $ekey > 0) ? &peer_sign_file($ekey, $msg) : '';
+		my $epub = ($epub_file && -e $epub_file && -s $epub_file > 0) ? read_file($epub_file) : '';
+		my $md_row = &crypto_profile_row('peer_signature', 'ml-dsa-65');
+		my $md_len = $md_row ? ($md_row->{'sig_len'} // 0) : 0;
+		if ($md_len && length($second) == $md_len && length($epub) && &peer_key_kind($epub) eq 'ml-dsa-65') {
+			$sig .= $second;
+			$mldsa_pub = $epub;
+			$kind = 'ed25519+ml-dsa-65';
+		}
+	}
 	if ($sig && $pub) {
 		$req->headers->header('X-Peer-Timestamp', $ts);
 		$req->headers->header('X-Peer-Nonce', $nonce);
@@ -1058,8 +1137,9 @@ sub peer_sign_request {
 		$req->headers->header('X-Peer-Audience', $audience);
 		$req->headers->header('X-Peer-Signature', encode_base64($sig, ''));
 		$req->headers->header('X-Peer-Key', encode_base64($pub, ''));
+		$req->headers->header('X-Peer-Key-Kind', $kind);
+		$req->headers->header('X-Peer-Key-MLDSA', encode_base64($mldsa_pub, '')) if length $mldsa_pub;
 	}
-	unlink $msg_file, $sig_file;
 	return 1;
 }
 
@@ -1116,6 +1196,31 @@ sub peer_verify_signature {
 	return $ok ? 1 : 0;
 }
 
+# Verify a hybrid peer signature: the raw component signatures one after the
+# other (in the row's components order), each against its own key's PEM, and
+# every half must verify (crypto_profile_hybrid_ok). One half alone, a short
+# signature or a failed half refuses the request.
+sub peer_verify_hybrid {
+	my ($row, $keys, $sig, $msg) = @_;
+	return 0 unless ref $row eq 'HASH' && $row->{'hybrid'};
+	return 0 unless ref $keys eq 'HASH' && defined $sig && defined $msg;
+	my $want = $row->{'components'};
+	return 0 unless ref $want eq 'ARRAY' && @{$want};
+	my %parts;
+	my $off = 0;
+	foreach my $id ( @{$want} ) {
+		my $crow = &crypto_profile_row('peer_signature', $id);
+		my $len = $crow ? ($crow->{'sig_len'} // 0) : 0;
+		my $key = $keys->{$id} // '';
+		return 0 unless $len && length $key;
+		return 0 unless length($sig) >= $off + $len;
+		$parts{$id} = &peer_verify_signature($key, substr($sig, $off, $len), $msg);
+		$off += $len;
+	}
+	return 0 unless $off == length $sig;
+	return &crypto_profile_hybrid_ok($row, \%parts) ? 1 : 0;
+}
+
 # The server half: is this request really from the peer it claims, is the body
 # the one that was signed, was it addressed here, and has the nonce not been
 # seen? A v2 signature binds method, path, stamp, nonce, body digest and
@@ -1168,25 +1273,46 @@ sub peer_verify {
 	return 0 unless $pubkey && index($pubkey, '-----BEGIN PUBLIC KEY-----') == 0;
 	my $sig = eval { decode_base64 $b64sig } || '';
 	return 0 unless length $sig;
+	# The peer's signature kind: the pinned row records it (a row written before
+	# the column existed is read from its pinned key's own SPKI); a first contact
+	# names it in X-Peer-Key-Kind or it is read from the offered key.
+	my $offered_kind = $c->req->headers->header('X-Peer-Key-Kind') // '';
+	my $b64mldsa = $c->req->headers->header('X-Peer-Key-MLDSA') // '';
+	my $offered_mldsa = length($b64mldsa) ? (eval { decode_base64 $b64mldsa } || '') : '';
+	my $stored_kind = $rm->{'pubkey_kind'} // '';
+	$stored_kind = &peer_key_kind($stored) || '' unless length $stored_kind;
+	my $kind = length($stored) ? $stored_kind : ($offered_kind || &peer_key_kind($pubkey) || '');
+	# No downgrade: a pinned peer keeps the kind its row records, so a hybrid
+	# peer cannot fall back to a single Ed25519 signature by saying so.
+	return 0 if length($stored_kind) && length($offered_kind) && $offered_kind ne $stored_kind;
+	my $row = &crypto_profile_row('peer_signature', $kind);
+	return 0 unless $row && &crypto_profile_allows($row, 'read');
+	my $mldsa = length($stored) ? ($rm->{'pubkey_ml_dsa'} // '') : $offered_mldsa;
+	my $keys = &peer_key_map($pubkey, $mldsa);
+	if ($row->{'hybrid'}) {
+		foreach my $half ( @{ $row->{'components'} || [] } ) {
+			return 0 unless $keys->{$half};
+		}
+	}
 	my $stamp = $rm->{'signatorial'} . ':' . $nonce;
 	# Claim the nonce before verifying. INSERT OR IGNORE on cache.uuid is one
 	# atomic step, so two workers handling a captured request cannot both pass.
 	my $claim = &db_query('insert or ignore into cache (uuid, context, app, server_time, timestamp) values (?,?,?,?,?)', $stamp, 'peer_nonce', '__president', &rightNow(), &rightNow());
 	return 0 unless $claim && $claim->rows;
 	my $canonical = $peer_canonical_path->($c->req->url);
-	my $ok = &peer_verify_signature(
-		$pubkey, $sig,
-		&peer_sign_message($c->req->method, $canonical, $ts, $nonce, $body_sha, $audience)
-	);
+	my $msg = &peer_sign_message($c->req->method, $canonical, $ts, $nonce, $body_sha, $audience);
+	my $ok = $row->{'hybrid'}
+		? &peer_verify_hybrid($row, $keys, $sig, $msg)
+		: &peer_verify_signature($pubkey, $sig, $msg);
 	unless ($ok) {
 		# A peer still signing the raw reconstructed path_query verifies
 		# until it updates; the canonical form above is what new peers sign.
 		my $legacy = $c->req->url->path_query;
 		if ($legacy ne $canonical) {
-			$ok = &peer_verify_signature(
-				$pubkey, $sig,
-				&peer_sign_message($c->req->method, $legacy, $ts, $nonce, $body_sha, $audience)
-			);
+			my $legacy_msg = &peer_sign_message($c->req->method, $legacy, $ts, $nonce, $body_sha, $audience);
+			$ok = $row->{'hybrid'}
+				? &peer_verify_hybrid($row, $keys, $sig, $legacy_msg)
+				: &peer_verify_signature($pubkey, $sig, $legacy_msg);
 		}
 	}
 	unless ($ok) {
@@ -1196,7 +1322,9 @@ sub peer_verify {
 	}
 	# the claim row is the spent nonce; the first verified contact pins the key
 	unless ($stored) {
-		&db_update('remote_machines', { pubkey => $pubkey }, { uuid => $rm->{'uuid'} });
+		my %pin = ( pubkey => $pubkey, pubkey_kind => $kind );
+		$pin{'pubkey_ml_dsa'} = $mldsa if length $mldsa && $row->{'hybrid'};
+		&db_update('remote_machines', \%pin, { uuid => $rm->{'uuid'} });
 	}
 	$c->stash('peer_verified_key' => $row_key) if $row_key;
 	return 1;

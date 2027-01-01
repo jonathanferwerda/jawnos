@@ -167,6 +167,11 @@ sub update_database($data) {
 		# docs/crypto-profile.md). Optional: a device without it still takes an
 		# alg 1 share through the fallback row.
 		'alter table paired_devices add column share_pubkey_kem TEXT',
+		# S3: the signature kind a peer is pinned at (ed25519, ed25519+ml-dsa-65,
+		# ml-dsa-65, rsa-sha256) and the ML-DSA-65 half of a hybrid peer key
+		# (docs/crypto-profile.md).
+		'alter table remote_machines add column pubkey_kind VARCHAR(40)',
+		'alter table remote_machines add column pubkey_ml_dsa LONGTEXT',
 		'create table if not exists house_key_shares (
 			uuid VARCHAR(255) unique,
 			set_id VARCHAR(255),
