@@ -609,6 +609,19 @@ row-scan fallback, program execution over the native source); pinned by
 00000723: the Perl policy/confirm call sites that feed allow/confirm lists and
 dispatch write app routes.
 
+**Slice 13 program execution closed (2026-12-31, job 00001029).** The
+service-side read-capability/program execution is complete in
+`origin/working`: v0.1.8330 lowered and executed read capabilities and
+compiled programs (`fallback`/`optional`/`retry`/`let`, `when` gate),
+v0.1.8335 persisted programs and added the closed `CapabilityPolicy`
+allow-list/confirmation dispatch, v0.1.8346 (job 00001041) resolved the
+lowered FTS plans over the native FTS/vector index, and the Perl wire ops
+and bridge landed under jobs 00001028/00001037. Verified with
+`cargo test -p jawnql-service -p jawnql-jawncode` (91 + 29 tests) and the
+`t/jawnql-service.t` / `t/jawnql-jawncode.t` pins. Child complete; parent
+00000723 remains open for the Perl policy/confirm call sites and write app
+routes.
+
 **Slice 10 service IrQuery executor (2026-12-31, job 00001046; branch
 `agent/jawnql-s13-program`).** `engine/crates/jawnql-service/src/ir_query.rs`
 decodes the `Opcode::IrQuery` envelope (`queue::decode_ir_body`) and the
@@ -832,8 +845,8 @@ surface/app/vector aware); `CapabilityRegistry::hit` exposes a row's
 compiled plan by name. `jawnql-service` depends on `jawnql-fts` for that
 native index. Tests: crate tests in
 `jawnql-fts`/`jawnql-service`/`jawnql-jawncode`, `t/jawnql-jawncode.t`.
-Partial slice-13 progress: executing compiled read capabilities/program
-steps and the socket/FFI bridge remain.
+Since completed: program execution (00001029), the socket bridge
+(00001028/00001037) and native retrieval (00001041) landed.
 
 **Slice 13 native-row importer — `from_json_line`/`apply_jsonl` (2026-12-30,
 job 00000786, partial; branch `agent/jawnql-jawncode-importer`).**

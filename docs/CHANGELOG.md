@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2027-01-01
+
+- v0.1.8365 - jawnql slice 13: close child 00001029 (program execution, policy dispatch, wire ops verified; native retrieval via 00001041)
+
 ## 2026-12-31
 
 - v0.1.8364 - IDE Claims Progress: real done percentage and a detail modal that fits the screen
