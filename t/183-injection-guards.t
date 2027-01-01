@@ -1,5 +1,5 @@
-# tests-for: lib/JawnOS/Controller/store_misc.pm lib/JawnOS/Manager/Part29.pm perl/watch.pl perl/Music.pl lib/JawnOS/Controller/box_office_misc.pm public/js/gate.js lib/JawnOS/Controller/manager_configure2.pm
-# covers:    Request data never reaches a shell or eval sink, and a value handed to encode_json keeps the keys that follow it.
+# tests-for: lib/ perl/ scripts/ public/js/gate.js
+# covers:    Request data never reaches a shell or eval sink (source guards for the five fixed shapes), and no Perl source under lib/, perl/ or scripts/ hands a bare value to encode_json with keys after it in the list. The tests-for line claims the trees the scan reads, so any change there runs these guards at landing.
 
 use strict;
 use warnings;

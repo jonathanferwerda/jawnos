@@ -1,4 +1,4 @@
-# tests-for: lib/ perl/
+# tests-for: lib/ perl/ scripts/
 # covers:    Cross-package sub calls and the require graph.
 
 use strict;

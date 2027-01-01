@@ -1,4 +1,4 @@
-# tests-for: perl/help.pl perl/help/topics_apps.pl perl/help/topics_people.pl templates/apps/
+# tests-for: perl/help/ perl/help.pl templates/apps/
 # suite: exclusive
 # covers:    The help registry (help.pl).
 
