@@ -889,6 +889,29 @@ test `daemon_imports_more_than_a_page_of_retrieval_rows_and_reopens` imports
 note. Follow-up: the 509 MB database growth from one page per row Commit is a
 known cost of per-row import.
 
+**Slice 11 native retrieval latency fix (2026-12-31, job 00001101).**
+`RetrievalIndex::search` now filters `index`/`action_kind` in the candidate pass
+(`DocMeta`/`RetrievalQuery`), scores matching docs with a precomputed BM25 pass
+(`fast_bm25_scores`: avgdl + per-term IDF/doc->tf maps once instead of
+`FtsIndex::bm25` rescanning postings per candidate), ranks and truncates to
+`query.limit` before building hits (uuid/excerpt only for the returned hits),
+and `RetrievalStore::search` passes the filters and a top-`want` limit instead
+of `usize::MAX/4`; the duplicate per-doc text map in `RetrievalIndex` was
+dropped (excerpts read `FtsIndex`'s stored fields). Re-measured with
+`retrieval_bench` on a fresh import (65,040 rows: memory 237 + code 64,375 +
+semantic 428; the live code index grew 422 rows since the before run):
+before p50 265.6 ms / p95 5,365.8 ms, VmHWM 221.2 MB (job 00001096 on 64,618
+rows); after p50 5.795 ms / p95 9.579 ms, VmHWM 204.9 MB, load 3,458.9 ms
+(per-index memory 4.175/8.214, code 4.725/13.977, semantic 4.354/9.249); the
+665-row subset p50 0.008 ms / p95 0.033 ms, 4.5 MB. Against the SQLite
+memory-local baseline (30.7/268.6 ms) the ratios are 0.189/0.036, so the
+retrieval latency parity cell is MET (`t/fixtures/jawnql-scorecard-budgets.json`
+`retrieval.budget`); memory 204.9 MB is under desktop 256 MB but over leaf
+96 MB. Code/semantic baselines stay pending; text-only queries still apply.
+Pinned by the crate tests
+(`retrieval_index_filter_applies_before_rank_limit_and_matches_fts_bm25`,
+`store_index_filter_before_limit_returns_requested_index_top_hit`).
+
 **Slice 13 FTS/vector persistence — `JawncodeFtsIndex` (2026-12-30, job 00000786,
 partial; branch `agent/jawnql-jawncode-fts`).**
 `engine/crates/jawnql-fts/src/jawncode_fts.rs` adds `JawncodeFtsIndex`, the

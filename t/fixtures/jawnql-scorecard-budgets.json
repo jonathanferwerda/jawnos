@@ -51,6 +51,7 @@
   "retrieval": {
     "measured_on": "2026-12-31",
     "job": "00001096",
+    "fix_job": "00001101",
     "method": "cargo run --release -p jawnql-service --example retrieval_bench -- PATH.jsonl 10 3; 10 representative queries x 3 passes (first discarded, 20 scored); text-only (no query vector)",
     "corpus": {
       "source": "scripts/jawnql_import_retrieval.pl --root ~/jawnos --write (derived local memory/code/semantic indexes)",
@@ -66,6 +67,17 @@
       "memory_filter": { "p50_ms": 383.557, "p95_ms": 6183.821 },
       "code_filter": { "p50_ms": 295.696, "p95_ms": 4095.206 },
       "semantic_filter": { "p50_ms": 117.201, "p95_ms": 2701.782 }
+    },
+    "in_process_full_corpus_after_fix_00001101": {
+      "docs": 65040,
+      "load_ms": 3458.9,
+      "vmhwm_mb": 204.9,
+      "vmrss_mb": 204.9,
+      "overall": { "scored": 20, "errors": 0, "hits": 172, "p50_ms": 5.795, "p95_ms": 9.579 },
+      "memory_filter": { "p50_ms": 4.175, "p95_ms": 8.214 },
+      "code_filter": { "p50_ms": 4.725, "p95_ms": 13.977 },
+      "semantic_filter": { "p50_ms": 4.354, "p95_ms": 9.249 },
+      "corpus_note": "fresh import of the derived indexes grew the live code index by 422 rows since the before run (64,618 -> 65,040)"
     },
     "in_process_memory_semantic_subset": {
       "docs": 665,
@@ -94,9 +106,9 @@
       "semantic_local": "pending"
     },
     "budget": {
-      "latency_cell": "not added: full-corpus native search regresses vs the recorded SQLite memory baseline (p50 265.6 ms / p95 5,365.8 ms vs 30.7 / 268.6 ms)",
-      "memory_desktop": "pass: 221.2 MB VmHWM <= 256 MB",
-      "memory_leaf": "not met: 221.2 MB > 96 MB"
+      "latency_cell": "met (job 00001101): full-corpus native search p50 5.795 ms / p95 9.579 ms vs SQLite memory-local 30.7 / 268.6 ms (ratios 0.189 / 0.036 <= 1.0); before fix p50 265.6 / p95 5,365.8 ms on 64,618 rows",
+      "memory_desktop": "pass: 204.9 MB VmHWM <= 256 MB (after fix; 221.2 MB before)",
+      "memory_leaf": "not met: 204.9 MB > 96 MB (after fix; 221.2 MB before)"
     }
   },
   "baseline_sqlite": {

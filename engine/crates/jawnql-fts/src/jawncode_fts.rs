@@ -76,6 +76,8 @@ impl JawncodeFtsIndex {
             uuid: name.to_string(),
             app: fts.app.clone(),
             doc_type: "jawncode".to_string(),
+            index: "jawncode".to_string(),
+            action_kind: String::new(),
             time_ms: 0,
             visibility: Visibility::House,
         };

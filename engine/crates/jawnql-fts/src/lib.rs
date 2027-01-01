@@ -1213,6 +1213,10 @@ pub struct DocMeta {
     pub app: String,
     /// Record type within the app.
     pub doc_type: String,
+    /// Index name (`memory`, `code`, `semantic`, `jawncode`).
+    pub index: String,
+    /// Read/write action kind for the semantic index (empty otherwise).
+    pub action_kind: String,
     /// Record time in unix milliseconds (filters compare against this).
     pub time_ms: i64,
     /// Visibility class.
@@ -1231,6 +1235,10 @@ pub struct RetrievalQuery {
     pub app: Option<String>,
     /// Exact type filter.
     pub doc_type: Option<String>,
+    /// Exact index filter (`memory`, `code`, `semantic`, `jawncode`).
+    pub index: Option<String>,
+    /// Exact action_kind filter.
+    pub action_kind: Option<String>,
     /// Inclusive lower time bound (unix ms).
     pub time_from_ms: Option<i64>,
     /// Inclusive upper time bound (unix ms).
@@ -1255,6 +1263,8 @@ impl RetrievalQuery {
             uuid: None,
             app: None,
             doc_type: None,
+            index: None,
+            action_kind: None,
             time_from_ms: None,
             time_to_ms: None,
             include_private: false,
@@ -1293,7 +1303,6 @@ pub struct RetrievalIndex {
     fts: FtsIndex,
     vectors: VectorIndex,
     meta: BTreeMap<DocId, DocMeta>,
-    texts: BTreeMap<DocId, Vec<String>>,
 }
 
 impl RetrievalIndex {
@@ -1328,10 +1337,6 @@ impl RetrievalIndex {
                 self.vectors.remove(doc_id);
             }
         }
-        self.texts.insert(
-            doc_id,
-            fields.iter().map(|field| field.to_string()).collect(),
-        );
         self.meta.insert(doc_id, meta);
     }
 
@@ -1339,7 +1344,6 @@ impl RetrievalIndex {
     pub fn remove(&mut self, doc_id: DocId) -> bool {
         self.fts.remove_document(doc_id);
         self.vectors.remove(doc_id);
-        self.texts.remove(&doc_id);
         self.meta.remove(&doc_id).is_some()
     }
 
@@ -1367,6 +1371,16 @@ impl RetrievalIndex {
                 return false;
             }
         }
+        if let Some(index) = &query.index {
+            if &meta.index != index {
+                return false;
+            }
+        }
+        if let Some(action_kind) = &query.action_kind {
+            if &meta.action_kind != action_kind {
+                return false;
+            }
+        }
         if let Some(from) = query.time_from_ms {
             if meta.time_ms < from {
                 return false;
@@ -1381,7 +1395,7 @@ impl RetrievalIndex {
     }
 
     fn excerpt_for(&self, doc_id: DocId, terms: &[String]) -> String {
-        let Some(fields) = self.texts.get(&doc_id) else {
+        let Some(fields) = self.fts.documents.get(&doc_id) else {
             return String::new();
         };
         for field in fields {
@@ -1409,15 +1423,65 @@ impl RetrievalIndex {
     /// Run a hybrid retrieval query. Candidates come from whichever
     /// modalities are present (text BM25 and/or vector cosine); scores
     /// are max-normalized per modality and blended by the query weights.
-    pub fn search(&self, query: &RetrievalQuery) -> Result<Vec<RetrievalHit>, FtsError> {
-        let mut bm25_scores: BTreeMap<DocId, f64> = BTreeMap::new();
-        if !query.text.trim().is_empty() {
-            // Fetch generously; blending/filters/limit apply after.
-            let limit = usize::MAX / 4;
-            for hit in self.fts.search(&query.text, limit)? {
-                bm25_scores.insert(hit.doc_id, hit.score);
-            }
+    /// BM25 scores for the query's positive terms over the matching docs,
+    /// precomputing the corpus average length, per-term IDF and document term
+    /// frequencies once per query instead of rescanning postings per candidate
+    /// (`FtsIndex::bm25` recomputes `term_docs` and the posting scan for every
+    /// candidate). Scores match `FtsIndex::search` exactly.
+    fn fast_bm25_scores(&self, query_str: &str) -> Result<BTreeMap<DocId, f64>, FtsError> {
+        let parsed = parse_query(query_str)?;
+        let docs = self.fts.matching_docs(&parsed);
+        let mut terms = Vec::new();
+        FtsIndex::collect_terms(&parsed, true, &mut terms);
+        let total_docs = self.fts.documents.len() as f64;
+        let mut out: BTreeMap<DocId, f64> = BTreeMap::new();
+        if total_docs == 0.0 {
+            return Ok(out);
         }
+        let total_len: usize = self.fts.doc_lengths.values().sum();
+        let avgdl = (total_len as f64 / total_docs).max(1.0);
+        struct TermStats {
+            idf: f64,
+            tfs: std::collections::HashMap<DocId, usize>,
+        }
+        let stats: Vec<TermStats> = terms
+            .iter()
+            .filter_map(|term| {
+                let list = self.fts.postings.get(term)?;
+                let mut tfs: std::collections::HashMap<DocId, usize> = std::collections::HashMap::new();
+                for posting in list {
+                    *tfs.entry(posting.doc_id).or_insert(0) += 1;
+                }
+                if tfs.is_empty() {
+                    return None;
+                }
+                let docs_with_term = tfs.len() as f64;
+                let idf = ((total_docs - docs_with_term + 0.5) / (docs_with_term + 0.5) + 1.0).ln();
+                Some(TermStats { idf, tfs })
+            })
+            .collect();
+        for doc_id in docs {
+            let doc_len = *self.fts.doc_lengths.get(&doc_id).unwrap_or(&0) as f64;
+            let mut score = 0.0;
+            for st in &stats {
+                let Some(&freq) = st.tfs.get(&doc_id) else {
+                    continue;
+                };
+                let freq = freq as f64;
+                let denom = freq + BM25_K1 * (1.0 - BM25_B + BM25_B * doc_len / avgdl);
+                score += st.idf * (freq * (BM25_K1 + 1.0)) / denom;
+            }
+            out.insert(doc_id, score);
+        }
+        Ok(out)
+    }
+
+    pub fn search(&self, query: &RetrievalQuery) -> Result<Vec<RetrievalHit>, FtsError> {
+        let bm25_scores: BTreeMap<DocId, f64> = if query.text.trim().is_empty() {
+            BTreeMap::new()
+        } else {
+            self.fast_bm25_scores(&query.text)?
+        };
         let mut vector_scores: BTreeMap<DocId, f64> = BTreeMap::new();
         if let Some(vector) = &query.vector {
             for hit in self.vectors.search(vector, usize::MAX / 4) {
@@ -1433,7 +1497,9 @@ impl RetrievalIndex {
         let bm25_max = bm25_scores.values().copied().fold(0.0f64, f64::max);
         let vector_max = vector_scores.values().copied().fold(0.0f64, f64::max);
         let terms = tokenize(&query.text);
-        let mut hits: Vec<RetrievalHit> = Vec::new();
+        // Score and filter first; build the ranked hits (uuid clone + excerpt)
+        // only for the returned top `limit`, not for every candidate.
+        let mut ranked: Vec<(DocId, f64, Option<f64>, Option<f64>)> = Vec::new();
         for doc_id in candidates {
             if !self.passes_filters(doc_id, query) {
                 continue;
@@ -1446,22 +1512,28 @@ impl RetrievalIndex {
             };
             let score = query.bm25_weight * normalized(bm25, bm25_max)
                 + query.vector_weight * normalized(vector, vector_max);
+            ranked.push((doc_id, score, bm25, vector));
+        }
+        ranked.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.0.cmp(&b.0))
+        });
+        ranked.truncate(query.limit.max(1));
+        let mut hits = Vec::with_capacity(ranked.len());
+        for (doc_id, score, bm25, vector) in ranked {
+            let Some(meta) = self.meta.get(&doc_id) else {
+                continue;
+            };
             hits.push(RetrievalHit {
                 doc_id,
-                uuid: self.meta[&doc_id].uuid.clone(),
+                uuid: meta.uuid.clone(),
                 score,
                 bm25,
                 vector,
                 excerpt: self.excerpt_for(doc_id, &terms),
             });
         }
-        hits.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.doc_id.cmp(&b.doc_id))
-        });
-        hits.truncate(query.limit.max(1));
         Ok(hits)
     }
 }
@@ -1967,6 +2039,8 @@ mod tests {
             uuid: uuid.to_string(),
             app: app.to_string(),
             doc_type: doc_type.to_string(),
+            index: String::new(),
+            action_kind: String::new(),
             time_ms,
             visibility,
         }
@@ -2045,6 +2119,44 @@ mod tests {
         let hits = index.search(&by_uuid).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].uuid, "u-2");
+    }
+
+    #[test]
+    fn retrieval_index_filter_applies_before_rank_limit_and_matches_fts_bm25() {
+        let mut index = RetrievalIndex::new();
+        let mut code_meta = meta("u-code", "code", "source", 1, Visibility::House);
+        code_meta.index = "code".to_string();
+        let mut mem_meta = meta("u-mem", "notes", "note", 2, Visibility::House);
+        mem_meta.index = "memory".to_string();
+        mem_meta.action_kind = "read".to_string();
+        index.add(1, code_meta, &["garden gate garden gate"], None);
+        index.add(2, mem_meta, &["garden gate path"], None);
+
+        let all = index.search(&RetrievalQuery::new("garden gate")).unwrap();
+        assert_eq!(all[0].doc_id, 1, "the code doc wins unfiltered BM25");
+
+        // The index filter runs in the candidate filter, so a limit of 1 with
+        // index = memory yields the memory doc instead of an empty page from
+        // truncating the unfiltered top-1 first.
+        let mut by_index = RetrievalQuery::new("garden gate");
+        by_index.index = Some("memory".to_string());
+        by_index.limit = 1;
+        let hits = index.search(&by_index).unwrap();
+        assert_eq!(hits.iter().map(|h| h.doc_id).collect::<Vec<_>>(), vec![2]);
+        assert!(hits[0].excerpt.to_lowercase().contains("garden"));
+
+        let mut by_action = RetrievalQuery::new("garden");
+        by_action.action_kind = Some("read".to_string());
+        assert_eq!(
+            index.search(&by_action).unwrap().iter().map(|h| h.doc_id).collect::<Vec<_>>(),
+            vec![2]
+        );
+
+        // The precomputed BM25 matches FtsIndex::search's score exactly.
+        let fts_hits = index.fts.search("garden gate", 10).unwrap();
+        let fts_score = fts_hits.iter().find(|h| h.doc_id == 1).unwrap().score;
+        let hit = all.iter().find(|h| h.doc_id == 1).unwrap();
+        assert!((hit.bm25.unwrap() - fts_score).abs() < 1e-12);
     }
 
     #[test]

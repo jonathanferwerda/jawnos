@@ -90,6 +90,8 @@ impl RetrievalDoc {
             uuid: self.uuid.clone(),
             app: self.app.clone(),
             doc_type: self.kind.clone(),
+            index: self.index.clone(),
+            action_kind: self.action_kind.clone(),
             time_ms: self.ts,
             visibility: self.visibility_class(),
         }
@@ -528,30 +530,21 @@ impl RetrievalStore {
         query.include_private = request.include_private;
         query.vector = request.vector.clone();
         let want = request.limit.max(1) as usize;
-        // Index/action_kind filters apply after the ranked scan, so ask for
-        // every candidate and truncate once they pass.
-        query.limit = usize::MAX / 4;
+        // Index/action_kind filters go into the indexed filter pass so the
+        // ranked scan only ranks matching documents, and the index returns
+        // the top `want` (excerpting only those hits).
+        query.index = request.index.clone().filter(|s| !s.is_empty());
+        query.action_kind = request.action_kind.clone().filter(|s| !s.is_empty());
+        query.limit = want;
         let hits = self
             .index
             .search(&query)
             .map_err(|e| ServiceError::Handler(format!("retrieval search failed: {e}")))?;
-        let want_index = request.index.as_deref().filter(|s| !s.is_empty());
-        let want_action = request.action_kind.as_deref().filter(|s| !s.is_empty());
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(hits.len());
         for hit in hits {
             let Some(doc) = self.docs.get(&hit.doc_id) else {
                 continue;
             };
-            if let Some(index) = want_index {
-                if doc.index != index {
-                    continue;
-                }
-            }
-            if let Some(action) = want_action {
-                if doc.action_kind != action {
-                    continue;
-                }
-            }
             let excerpt = if hit.excerpt.is_empty() {
                 doc.text.chars().take(120).collect()
             } else {
@@ -571,9 +564,6 @@ impl RetrievalStore {
                 bm25: hit.bm25,
                 vector: hit.vector,
             });
-            if out.len() >= want {
-                break;
-            }
         }
         Ok(out)
     }
@@ -671,6 +661,24 @@ mod tests {
         let hits = store.search(&request).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].pointer, "note:u-2");
+    }
+
+    #[test]
+    fn store_index_filter_before_limit_returns_requested_index_top_hit() {
+        let mut store = RetrievalStore::new();
+        store.upsert(doc("code", "file:a", "u-a", "code", "source", 2, "Code gate",
+            "garden gate garden gate"));
+        store.upsert(doc("memory", "note:b", "u-b", "notes", "note", 1, "Memory gate",
+            "garden gate path"));
+        let mut request = RetrievalSearchRequest::new("garden gate");
+        request.limit = 1;
+        let all = store.search(&request).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].pointer, "file:a");
+        request.index = Some("memory".to_string());
+        let hits = store.search(&request).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].pointer, "note:b");
     }
 
     #[test]

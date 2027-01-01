@@ -326,14 +326,21 @@ like($retrieval_bench, qr/retrieval search/, 'the retrieval bench carries the re
 like($retrieval_bench, qr/percentile\(&samples, 0\.95\)/, 'the retrieval bench reports p50/p95');
 my $scorecard_budgets = slurp("$root/t/fixtures/jawnql-scorecard-budgets.json");
 like($scorecard_budgets, qr/"retrieval": \{/, 'the scorecard budgets fixture carries the retrieval measurement section');
-like($scorecard_budgets, qr/"latency_cell": "not added: full-corpus native search regresses/, 'the retrieval latency budget cell records the honest non-parity note');
-like($scorecard_budgets, qr/"memory_desktop": "pass: 221\.2 MB VmHWM <= 256 MB"/, 'the retrieval desktop memory cell records the measurement');
-like($scorecard_budgets, qr/"memory_leaf": "not met: 221\.2 MB > 96 MB"/, 'the retrieval leaf memory cell records the measurement');
+like($scorecard_budgets, qr/"latency_cell": "met \(job 00001101\): full-corpus native search p50 5\.795 ms \/ p95 9\.579 ms/, 'the retrieval latency budget cell records the met parity note');
+like($scorecard_budgets, qr/"memory_desktop": "pass: 204\.9 MB VmHWM <= 256 MB/, 'the retrieval desktop memory cell records the after-fix measurement');
+like($scorecard_budgets, qr/"memory_leaf": "not met: 204\.9 MB > 96 MB/, 'the retrieval leaf memory cell records the after-fix measurement');
 like($scorecard_budgets, qr/fixed \(job 00001100\).*reopen scans the collection/, 'the retrieval durable import fix is recorded');
 like($embedded, qr/fn durable_retrieval_index_imports_many_rows_beyond_one_page_and_reopens/, 'a crate test imports more than a page of retrieval rows and reopens');
 like($embedded, qr/scan_table\(RETRIEVAL_INDEX\)/, 'reopen rebuilds the retrieval store by scanning the collection');
 my $daemon_cli_src = slurp($daemon_test);
 like($daemon_cli_src, qr/fn daemon_imports_more_than_a_page_of_retrieval_rows_and_reopens/, 'an end-to-end test imports more than a page of retrieval rows over the socket and reopens');
+
+my $retrieval_src = slurp("$root/engine/crates/jawnql-service/src/retrieval.rs");
+like($retrieval_src, qr/fn store_index_filter_before_limit_returns_requested_index_top_hit/, 'a crate test pins pre-limit index filtering');
+like($retrieval_src, qr/query\.index = request\.index\.clone\(\)/, 'the retrieval store pushes the index filter into the query');
+my $fts_lib_retrieval = slurp("$root/engine/crates/jawnql-fts/src/lib.rs");
+like($fts_lib_retrieval, qr/fn fast_bm25_scores/, 'the retrieval index scores with a precomputed BM25 pass');
+like($fts_lib_retrieval, qr/fn retrieval_index_filter_applies_before_rank_limit_and_matches_fts_bm25/, 'a crate test pins retrieval filtering and BM25 parity');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
