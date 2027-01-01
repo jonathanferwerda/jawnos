@@ -248,6 +248,17 @@ like( $js, qr/design_chat_row/, 'the chat log renders chat rows' ) if length $js
 like( $js, qr/design_consultant_log/, 'the chat log targets the bottom dock log' ) if length $js;
 unlike( $js, qr/rail\.insertAdjacentHTML/, 'the consultant no longer injects a side-rail fold' ) if length $js;
 unlike( $js, qr/new THREE|design_geometry/, 'the consultant part does no geometry' ) if length $js;
+like( $js, qr/function designConsultantRestoreLog\(/, 'the chat log restores from the saved design' ) if length $js;
+like( $js, qr/consultant_log/, 'the chat log rides the design document' ) if length $js;
+like( $js, qr/DESIGN_CONSULTANT_LOG_MAX\s*=\s*100/, 'the saved chat log is capped at 100 rows' ) if length $js;
+like( $js, qr/DESIGN_CONSULTANT_ROW_MAX\s*=\s*4096/, 'each saved chat row is bounded to 4 KiB' ) if length $js;
+like( $js, qr/designConsultantRemember\(/, 'logged rows are remembered in the document' ) if length $js;
+like( $js, qr/design_chat_time/, 'chat rows carry a quiet timestamp' ) if length $js;
+like( $js, qr/designConsultantSetRow\(thinking/, 'a pending row is updated in place rather than persisted twice' ) if length $js;
+require "$root/lib/JawnOS/Domain/Design.pm";
+my $logdoc = subs::design_document_normalise({ version => 1, name => 'Chat log fixture', consultant_log => [ { kind => 'ask', text => 'Thicker wall', at => 123 } ] });
+is( ref $logdoc->{'consultant_log'}, 'ARRAY', 'the document normaliser keeps the saved chat log' );
+is( $logdoc->{'consultant_log'}[0]{'text'}, 'Thicker wall', 'and the chat rows survive the document round trip' );
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 SKIP: {

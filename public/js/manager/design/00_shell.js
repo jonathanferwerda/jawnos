@@ -142,6 +142,7 @@ function designApplyLoaded(loaded) {
 	designRenderUnderlay();
 	designDrawSketch();
 	if (typeof designSketchSync === 'function') { designSketchSync(); }
+	if (typeof designConsultantRestoreLog === 'function') { designConsultantRestoreLog(); }
 }
 
 function designSyncBar() {
@@ -233,6 +234,7 @@ function designNew() {
 	designRenderUnderlay();
 	designDrawSketch();
 	if (typeof designSketchSync === 'function') { designSketchSync(); }
+	if (typeof designConsultantRestoreLog === 'function') { designConsultantRestoreLog(); }
 	designStatus(designT('New design.'));
 }
 

@@ -81,6 +81,9 @@ like($template, qr/id="design_projects_list"/, 'the dialog has a project list');
 
 # --- CSS: Marker-style rails, stage, chat dock, dialog ----------------------
 like($css, qr/\/\* ---- Design ---/, 'manager.css has the Design section');
+like($css, qr/#design button:focus-visible/, 'the Design rails keep a visible keyboard focus ring');
+like($css, qr/#design_projects_dialog button:focus-visible/, 'the project dialog keeps a visible keyboard focus ring');
+like($css, qr/\.design_chat_time \{ display: block; font-size: 10px/, 'chat rows carry a quiet timestamp line');
 for my $rule (qw(
 	.design_workbench
 	.design_rail_left
@@ -127,6 +130,7 @@ like($topic // '', qr/left Tools rail/, 'the help topic names the left tools rai
 like($topic // '', qr/right Project rail/, 'the help topic names the right project rail');
 like($topic // '', qr/AI chat panel docked at the bottom/, 'the help topic names the bottom AI chat panel');
 like($topic // '', qr/chat log/, 'the help topic names the chat log');
+like($topic // '', qr/kept with the design/, 'the help topic says the chat log is kept with the design');
 like($topic // '', qr/Save project/, 'the help topic names Save project');
 like($topic // '', qr/Open project/, 'the help topic names Open project');
 my ($controls) = ($topic // '') =~ /controls => \[ (.*?) \]/s;

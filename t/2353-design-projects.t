@@ -247,6 +247,10 @@ like($js, qr/function designProjectDelete\(/, 'the projects part defines designP
 like($js, qr/function designProjectsRefresh\(/, 'the projects part defines designProjectsRefresh');
 like($js, qr/design_projects_dialog/, 'the projects part wires the Open dialog');
 like($js, qr/design_project_open_button/, 'the right-rail project rows open a project');
+like($js, qr/aria-label="' \+ designProjectEscape\(del_label\)/, 'the project delete button has an accessible name');
+my $shell = read_file("$root/public/js/manager/design/00_shell.js");
+my $chat_restores = () = $shell =~ /designConsultantRestoreLog\(\)/g;
+cmp_ok($chat_restores, '>=', 2, 'the shell restores the chat log when a design loads and on New');
 
 my $manifest = read_file("$root/public/js/manager/design.js");
 like($manifest, qr/07_projects\.js/, 'the manifest names 07_projects.js');

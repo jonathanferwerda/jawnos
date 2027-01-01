@@ -51,7 +51,8 @@ function designProjectsRender() {
 				var name = designProjectEscape(project.name || project.uuid || '');
 				html += '<div class="design_project_row" data-uuid="' + uuid + '">';
 				html += '<button class="button design_project_open_button hover" data-uuid="' + uuid + '" hint="' + designProjectEscape(designProjectT('Open this design project')) + '">' + name + '</button>';
-				html += '<button class="button design_project_delete hover" data-uuid="' + uuid + '" hint="' + designProjectEscape(designProjectT('Delete this design project')) + '">&#10005;</button>';
+				var del_label = designProjectT('Delete this design project');
+				html += '<button class="button design_project_delete hover" data-uuid="' + uuid + '" aria-label="' + designProjectEscape(del_label) + '" title="' + designProjectEscape(del_label) + '" hint="' + designProjectEscape(del_label) + '">&#10005;</button>';
 				html += '</div>';
 			});
 		}

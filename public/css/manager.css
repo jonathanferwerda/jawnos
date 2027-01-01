@@ -7604,3 +7604,23 @@ body[data-assist-motion="on"] .jawnos_emerge_ghost { display: none !important; }
 	.design_rail_left { flex-basis: 140px; }
 	.design_rail_right { flex-basis: 160px; }
 }
+/* Focus and hover on the Design rails, stage and dialog: a visible keyboard ring
+   and a readable hover state in both themes (Ferwerda Charm bar). */
+#design button:focus-visible,
+#design select:focus-visible,
+#design input:focus-visible,
+#design textarea:focus-visible,
+#design_projects_dialog button:focus-visible {
+	outline: 2px solid var(--focus-ring, var(--ink, #111417));
+	outline-offset: 1px;
+}
+#design .design_button_row .button:hover,
+#design .design_group_head:hover,
+#design .design_rail_toggle:hover,
+#design_projects_dialog .button:hover {
+	background: var(--panel-2, rgba(255,255,255,0.78));
+}
+#design .design_group_head { color: var(--ink, inherit); }
+#design_projects_dialog .design_project_delete { color: #b42318; }
+.design_chat_text { display: block; }
+.design_chat_time { display: block; font-size: 10px; opacity: 0.6; margin-top: 1px; }

@@ -58,17 +58,87 @@ function designConsultantSay(text) {
 
 // Append one row to the chat log at the bottom of the Design stage and scroll
 // it into view. Kinds: ask (the person's prompt), answer (a reply or status),
-// plan (a proposed operation applied/undone) and error.
-function designConsultantLog(kind, text) {
+// plan (a proposed operation applied/undone) and error. The rows also ride the
+// design document (doc.consultant_log) so Save, Save project, project Open and a
+// reload restore the conversation.
+var DESIGN_CONSULTANT_LOG_MAX = 100;
+var DESIGN_CONSULTANT_ROW_MAX = 4096;
+
+function designConsultantLogRows() {
+	var doc = (typeof designDoc === 'function') ? designDoc() : null;
+	if (!doc || typeof doc !== 'object') { return []; }
+	if (!Array.isArray(doc.consultant_log)) { doc.consultant_log = []; }
+	return doc.consultant_log;
+}
+
+function designConsultantRemember(kind, text) {
+	var rows = designConsultantLogRows();
+	var value = String(text == null ? '' : text);
+	if (value.length > DESIGN_CONSULTANT_ROW_MAX) { value = value.slice(0, DESIGN_CONSULTANT_ROW_MAX); }
+	rows.push({ kind: String(kind || 'answer'), text: value, at: Date.now() });
+	while (rows.length > DESIGN_CONSULTANT_LOG_MAX) { rows.shift(); }
+	return rows;
+}
+
+function designConsultantClock(at) {
+	var d = at ? new Date(at) : new Date();
+	if (isNaN(d.getTime())) { return ''; }
+	return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+}
+
+function designConsultantAppendRow(kind, text, at) {
 	var log = document.getElementById('design_consultant_log');
-	if (!log) { designConsultantSay(text); return null; }
+	if (!log) { return null; }
 	var row = document.createElement('div');
 	row.className = 'design_chat_row ' + String(kind || 'answer');
 	row.setAttribute('data-kind', String(kind || 'answer'));
-	row.textContent = String(text == null ? '' : text);
+	var body = document.createElement('span');
+	body.className = 'design_chat_text';
+	body.textContent = String(text == null ? '' : text);
+	row.appendChild(body);
+	var clock = designConsultantClock(at);
+	if (clock) {
+		var when = document.createElement('span');
+		when.className = 'design_chat_time';
+		when.textContent = clock;
+		row.appendChild(when);
+	}
 	log.appendChild(row);
 	log.scrollTop = log.scrollHeight;
 	return row;
+}
+
+function designConsultantSetRow(row, kind, text) {
+	if (!row) { return; }
+	row.className = 'design_chat_row ' + String(kind || 'answer');
+	row.setAttribute('data-kind', String(kind || 'answer'));
+	var body = row.querySelector('.design_chat_text');
+	if (body) { body.textContent = String(text == null ? '' : text); }
+	else { row.textContent = String(text == null ? '' : text); }
+}
+
+function designConsultantLog(kind, text) {
+	var row = designConsultantAppendRow(kind, text, Date.now());
+	if (!row) { designConsultantSay(text); }
+	designConsultantRemember(kind, text);
+	return row;
+}
+
+// Render the saved conversation of the open design into the log, or the short
+// intro when the design has none yet. A fresh design (New) and an opened
+// project both come through here.
+function designConsultantRestoreLog() {
+	var log = document.getElementById('design_consultant_log');
+	if (!log) { return; }
+	log.innerHTML = '';
+	var rows = designConsultantLogRows();
+	rows.forEach(function (entry) {
+		if (!entry || typeof entry !== 'object') { return; }
+		designConsultantAppendRow(entry.kind || 'answer', entry.text == null ? '' : entry.text, entry.at);
+	});
+	if (!rows.length) {
+		designConsultantAppendRow('answer', designConsultantT('Ask about the design or propose a change. Proposed operations appear here to review, apply one at a time, or undo.'));
+	}
 }
 
 function designConsultantEnsure() {
@@ -86,9 +156,7 @@ function designConsultantEnsure() {
 	}
 	if (!log) { return; }
 	designConsultantState.ready = true;
-	if (!log.children.length) {
-		designConsultantLog('answer', designConsultantT('Ask about the design or propose a change. Proposed operations appear here to review, apply one at a time, or undo.'));
-	}
+	designConsultantRestoreLog();
 	designConsultantLoadNotes();
 }
 
@@ -112,12 +180,13 @@ function designConsultantAsk() {
 	designConsultantState.busy = true;
 	designConsultantLog('ask', question);
 	if (box) { box.value = ''; }
-	var thinking = designConsultantLog('answer', designConsultantT('Asking') + ' ' + (designConsultantState.model || designConsultantState.role || '...'));
+	var thinking = designConsultantAppendRow('answer', designConsultantT('Asking') + ' ' + (designConsultantState.model || designConsultantState.role || '...'));
 	designConsultantSay(designConsultantT('Asking') + ' ' + (designConsultantState.model || designConsultantState.role || '...'));
 	designConsultantPost({ op: 'ask', question: question }, function (response) {
 		designConsultantState.busy = false;
 		if (!response) {
-			if (thinking) { thinking.className = 'design_chat_row error'; thinking.textContent = designConsultantT('No answer.'); }
+			designConsultantSetRow(thinking, 'error', designConsultantT('No answer.'));
+			designConsultantRemember('error', designConsultantT('No answer.'));
 			designConsultantSay(designConsultantT('No answer.'));
 			return;
 		}
@@ -125,7 +194,8 @@ function designConsultantAsk() {
 		if (response.role) { designConsultantState.role = response.role; }
 		if (!response.ok) {
 			var why = response.message || response.error || designConsultantT('The consultant refused the plan.');
-			if (thinking) { thinking.className = 'design_chat_row error'; thinking.textContent = String(why); }
+			designConsultantSetRow(thinking, 'error', String(why));
+			designConsultantRemember('error', String(why));
 			designConsultantSay(why);
 			designConsultantRenderPlan(response.plan || null);
 			return;
@@ -134,7 +204,8 @@ function designConsultantAsk() {
 		designConsultantState.pending = (response.plan && response.plan.ops) ? response.plan.ops.slice() : [];
 		var text = (response.explanation || response.reply || '');
 		var line = (response.model ? response.model + ': ' : '') + String(text);
-		if (thinking) { thinking.textContent = line; }
+		designConsultantSetRow(thinking, 'answer', line);
+		designConsultantRemember('answer', line);
 		designConsultantSay(line.slice(0, 220));
 		designConsultantRenderPlan(response.plan);
 		if (response.plan && response.plan.safety) {
