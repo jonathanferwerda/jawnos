@@ -13,6 +13,7 @@ our @routes = (
 	[44896, 'post', '/manager/design/house', 'action_44896'],
 	[44897, 'post', '/manager/design/geometry', 'action_44897'],
 	[44898, 'post', '/manager/design/board', 'action_44898'],
+	[44899, 'post', '/manager/design/sewing', 'action_44899'],
 );
 
 sub routes { return @routes; }

@@ -452,6 +452,17 @@ configs and a diagram.
 
 **Estimate:** 4d
 
+**Status:** built — `lib/JawnOS/Domain/Design/Pack/Sewing.pm` (measurement profile
+with defaults, blocks t-shirt/trousers/backpack/bag, deterministic drafting with
+golden outlines, piece editor for outline/seam allowance/fold/cut count/grainline/
+notches/labels, seams, miter seam-allowance polygon offset, edge lengths, fabric
+consumption estimate, rules seam_length_mismatch / seam_allowance_too_wide /
+missing_grainline_label / fabric_consumption, snap) and
+`public/js/manager/design/packs/sewing.js` (registers `sewing`, Measurements/Draft/
+Piece select/Seam/Allowance/Rules/Fabric/Delete piece tools, pieces with cut
+outline, grainline, notches and labels). `POST /manager/design/sewing`
+(action_44899). Tests: `t/2343-design-sewing.t`.
+
 - **Pack schema:** a measurement profile (a person or size: chest, waist, hip, inseam, sleeve,
   neck, height, ease), garment blocks (t-shirt, trousers, backpack panels, simple bag),
   pieces (polygon/curve outline, grainline, notches, labels), seams (which edges join, seam

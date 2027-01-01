@@ -315,4 +315,42 @@ sub action_44898 {
 	$c->render(json => $out);
 }
 
+# POST /manager/design/sewing
+# The sewing pack dispatcher (slice 13): the request is a JSON object (param
+# 'request', or individual params) with op => schema | blocks | measurements |
+# normalise | set_measurement | draft | set_piece | delete | add_seam | offset |
+# lengths | fabric | rules | snap, the Design document (entities) and the op's
+# own fields. The blocks, drafting, seam allowance offset and rules live in
+# lib/JawnOS/Domain/Design/Pack/Sewing.pm.
+sub action_44899 {
+	my $c = shift;
+	my $raw = $c->param('request');
+	my $req = {};
+	if (defined $raw && !ref $raw) {
+		my $decoded = eval { decode_json $raw };
+		$req = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $raw eq 'HASH') { $req = { %$raw }; }
+	for my $k (qw(op block name id piece piece_a piece_b seam_type fold x y ease_mm seam_allowance_mm fabric_width_mm chest_mm waist_mm hip_mm inseam_mm sleeve_mm neck_mm height_mm cut_count edge_a edge_b grid radius)) {
+		$req->{$k} = $c->param($k) if !defined $req->{$k} && defined $c->param($k);
+	}
+	my $document = $c->param('document');
+	if (defined $document && !ref $document && length $document) {
+		my $decoded = eval { decode_json $document };
+		$req->{'document'} = $decoded if ref $decoded eq 'HASH';
+	}
+	elsif (ref $document eq 'HASH') { $req->{'document'} = $document; }
+	for my $k (qw(outline grainline notches labels)) {
+		next if defined $req->{$k} && ref $req->{$k};
+		my $v = $c->param($k);
+		next unless defined $v && !ref $v && length $v;
+		my $decoded = eval { decode_json $v };
+		$req->{$k} = $decoded if ref $decoded eq 'ARRAY' || ref $decoded eq 'HASH';
+	}
+	my $out = eval { &subs::design_sewing_handle($req) };
+	my $err = $@;
+	$out = { ok => 0, error => 'sewing_failed', detail => "$err" } unless ref $out eq 'HASH';
+	$c->render(json => $out);
+}
+
 1;
