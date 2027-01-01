@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc3.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Domain/Budget.pm lib/JawnOS/Domain/Headless.pm lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Appointment.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/File.pm lib/JawnOS/Controller/Root_misc.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Warehouse.pm public/js/manager/websocket/03_watchdog.js lib/JawnOS/Domain/Embedded2.pm lib/JawnOS/Controller/manager_misc7.pm
+# tests-for: lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc3.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Domain/Budget.pm lib/JawnOS/Domain/Headless.pm lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Appointment.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/File.pm lib/JawnOS/Controller/Root_misc.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Warehouse.pm public/js/manager/websocket/03_watchdog.js lib/JawnOS/Domain/Embedded2.pm lib/JawnOS/Controller/manager_misc7.pm lib/JawnOS/Domain/Device.pm
 # covers:    every optional row field these warnings came from is compared
 #            with a defined default. A row that lacks the column used to write
 #            a warning per call (26,662 in one phone log); the comparison now
@@ -35,6 +35,7 @@ foreach my $f (qw(
 	lib/JawnOS/Controller/manager_misc6.pm
 	lib/JawnOS/Domain/Warehouse.pm
 	lib/JawnOS/Domain/Embedded2.pm
+	lib/JawnOS/Domain/Device.pm
 	lib/JawnOS/Controller/manager_misc7.pm
 	public/js/manager/websocket/03_watchdog.js
 )) {
@@ -175,5 +176,18 @@ ok(has('lib/JawnOS/Domain/Embedded2.pm', "my \$wired_out = (\$gb::embedded_compo
 	'an embedded output row with no component reads as empty');
 ok(has_not('lib/JawnOS/Domain/Embedded2.pm', "\$op_d->{\$ko}->{'app'} eq \$op_d->{\$k}->{'app'}"),
 	'and the wiring app compare is defaulted');
+
+# The neighbour scan: rows with no tunnel flag or locked flag, and the grep
+# that matched neighbours on ip (1335 of the last 4000 QA-box log lines)
+ok(has('lib/JawnOS/Domain/Device.pm', "(\$n->{'tunnel'} // '') eq 'yes'"),
+	'a neighbour with no tunnel flag reads as not a tunnel');
+ok(has_not('lib/JawnOS/Domain/Device.pm', "\$n->{'tunnel'} eq 'yes'"),
+	'and the bare tunnel comparison is gone');
+ok(has('lib/JawnOS/Domain/Device.pm', "(\$_->{'ip'} // '') eq (\$n->{'ip'} // '')"),
+	'a neighbour ip that is absent matches as the empty string');
+ok(has('lib/JawnOS/Domain/Device.pm', "(\$g->{'locked'} // '') eq 'yes'"),
+	'a neighbour with no locked flag reads as unlocked');
+ok(has_not('lib/JawnOS/Domain/Device.pm', "\$g->{'locked'} eq 'yes'"),
+	'and the bare locked comparison is gone');
 
 done_testing();

@@ -227,7 +227,7 @@ sub device_scan {
 					elsif ($n->{'ip'} =~ /127\.0\.0/) { next; }
 					else { push @{$ip_addresses}, $n; }
 					foreach my $n ( @{$ip_addresses} ) {
-						if ( $n->{'ip'} && ($n->{'tunnel'} eq 'yes' || $alive =~ /ttl/gi )) { #&& $n->{'ip'} ne $address->{$nic}->{'ip'}) {
+						if ( $n->{'ip'} && (($n->{'tunnel'} // '') eq 'yes' || $alive =~ /ttl/gi )) { #&& $n->{'ip'} ne $address->{$nic}->{'ip'}) {
 							my $ua = Mojo::UserAgent->new();
 							# A neighbour that is not JawnOS (a printer, an appliance the sweep
 							# found) must not hold the scan for the full timeout: a LAN answer
@@ -236,7 +236,7 @@ sub device_scan {
 							# real but busy peer still has room to answer.
 							$ua->connect_timeout(2);
 							$ua->inactivity_timeout(5);
-							my $manager = $n->{'tunnel'} eq 'yes' ? 'https://127.0.0.1:' . ($n->{'PORT_DOCK'} || $ENV{PORT_DOCK}) .  '/manager'
+							my $manager = ($n->{'tunnel'} // '') eq 'yes' ? 'https://127.0.0.1:' . ($n->{'PORT_DOCK'} || $ENV{PORT_DOCK}) .  '/manager'
 								: 'https://' . $n->{'ip'} . ':' . ($n->{'PORT_DOCK'} || $ENV{PORT_DOCK}) .  '/manager';
 							# The manager port (or the hub-side tunnel port that forwards to it)
 							# carries the peer's public wildcard or generated local certificate;
@@ -279,7 +279,7 @@ sub device_scan {
 						}
 						foreach my $d (@{$devices}) {
 							foreach my $a (keys %{$d->{'address'}} ) {
-								foreach my $g (grep { $_->{'ip'} eq $n->{'ip'} || $_->{'ip_address'} eq $n->{'ip'} } @{$d->{'address'}->{$a}->{'neigh'}} ) {
+								foreach my $g (grep { ($_->{'ip'} // '') eq ($n->{'ip'} // '') || ($_->{'ip_address'} // '') eq ($n->{'ip'} // '') } @{$d->{'address'}->{$a}->{'neigh'}} ) {
 									$g->{'ip'} =~ /([0-9]+)$/gi;
 									my $last_d = $1;
 									$n->{'ip'} =~ /([0-9]+)$/gi;
@@ -293,7 +293,7 @@ sub device_scan {
 									if ($g->{'purpose'} && (!$n->{'purpose'} || $n->{'purpose'} eq 'hmmm')) {
 										$n->{'purpose'} = $g->{'purpose'};
 									}
-									if ($g->{'locked'} eq 'yes') {
+									if (($g->{'locked'} // '') eq 'yes') {
 										$g->{'uuid'} = $n->{'uuid'} unless $g->{'uuid'};
 										$n = $g;
 									}
