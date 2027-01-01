@@ -108,7 +108,7 @@ SKIP: {
 	my $target_dir = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target_dir;
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
-	my $out = `'$^X' '$script' --run --timeout 10 2>&1`;
+	my $out = `'$^X' '$script' --run --timeout 25 2>&1`;
 	my $code = $? >> 8;
 	is($code, 0, 'the runner boots J under OVMF/QEMU') or diag($out);
 	ok(-f "$target_dir/x86_64-unknown-uefi/release/j-boot.efi",

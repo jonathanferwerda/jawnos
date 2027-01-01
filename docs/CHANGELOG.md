@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8465 - test(j-kernel): allow 25s for the OVMF boot smoke under host load
+- J parallel slice 3a: PCI config-space enumerator (j-pci)
 - v0.1.8464 - fix(jawnjs): script-level var/function declarations define global-object properties (job 00001167) Root cause behind 00001152: a top-level var and function declaration lived only in jawnjs's global environment, not as a property of the global object (globalThis/window), so window.jawnos_app_scripts read undefined while bare jawnos_theme_chrome was an object. At script scope (env == global_env) mirror function declarations, hoisted var names (only when absent) and var assignments onto the global object, and keep a mirrored property in step when the bare identifier is assigned. Lexical let/const and function-local var stay off the global object. New jawnjs unit test + t/2121 pin + docs entry. Jawn-Job: 00001167
 - v0.1.8463 - docs: QA-box after-number for the v0.1.8457 start-menu favouritePaint cut (job 00001163) at v0.1.8460 — toggle click 3.69/1.92/1.86 s dispatch, render ~1.75-1.89 s, first pointerdown ~1.74 s while screensaver is up
 - v0.1.8462 - Design 9: consultant kernel (context, validated plans, scenarios, derived-write refusal)
