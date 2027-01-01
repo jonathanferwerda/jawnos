@@ -1278,7 +1278,112 @@ fn push_source(
 /// `Expr::Search` and becomes a [`Plan::Search`] over the scanned table; an
 /// AND keeps its other conjuncts as a Filter above the search. A search under
 /// OR or NOT is refused rather than guessed.
+/// Split a WHERE predicate at the AND boundary, flattening nested ANDs.
+fn split_and_conjuncts(expr: Expr, out: &mut Vec<Expr>) {
+    match expr {
+        Expr::Binary {
+            op: BinOp::And,
+            left,
+            right,
+        } => {
+            split_and_conjuncts(*left, out);
+            split_and_conjuncts(*right, out);
+        }
+        other => out.push(other),
+    }
+}
+
+fn join_and_conjuncts(mut conjuncts: Vec<Expr>) -> Option<Expr> {
+    let first = conjuncts.first().cloned()?;
+    Some(
+        conjuncts
+            .drain(1..)
+            .fold(first, |left, right| Expr::Binary {
+                op: BinOp::And,
+                left: Box::new(left),
+                right: Box::new(right),
+            }),
+    )
+}
+
+/// True when a conjunct references only qualified columns of sources that
+/// exist BEFORE a lateral `json_each` expansion (no column of the json_each
+/// alias, no unqualified name that could be one of its columns), and carries
+/// nothing that must stay above the expansion (aggregate, subquery, outer
+/// reference, search).
+fn pushable_below_json_each(expr: &Expr, json_alias: &str) -> bool {
+    fn walk(expr: &Expr, json_alias: &str) -> bool {
+        match expr {
+            Expr::Literal(_) | Expr::Param(_) => true,
+            Expr::Column(name) => match name.split_once('.') {
+                Some((prefix, _)) => !prefix.eq_ignore_ascii_case(json_alias),
+                None => false,
+            },
+            Expr::Binary { left, right, .. } => {
+                walk(left, json_alias) && walk(right, json_alias)
+            }
+            Expr::Unary { expr, .. } => walk(expr, json_alias),
+            Expr::Cast { expr, .. } => walk(expr, json_alias),
+            Expr::Function { args, .. } => args.iter().all(|arg| walk(arg, json_alias)),
+            Expr::Case {
+                when,
+                then,
+                otherwise,
+            } => {
+                walk(when, json_alias) && walk(then, json_alias) && walk(otherwise, json_alias)
+            }
+            Expr::PathExtract { doc, .. } => walk(doc, json_alias),
+            _ => false,
+        }
+    }
+    walk(expr, json_alias)
+}
+
+/// Evaluate the WHERE conjuncts that only read the rows built before a lateral
+/// `json_each(...)` expansion on those rows instead of on every emitted
+/// element. `FROM a, json_each(a.measures) j WHERE a.measures is not null and
+/// json_valid(a.measures)` otherwise re-checks the base-row guard for each
+/// array element (job 00001250: the steps_daily view).
+fn push_where_below_json_each(plan: Plan, predicate: Expr) -> (Plan, Expr) {
+    let Plan::JsonEach {
+        input,
+        value,
+        path,
+        alias,
+    } = plan
+    else {
+        return (plan, predicate);
+    };
+    let mut conjuncts = Vec::new();
+    split_and_conjuncts(predicate, &mut conjuncts);
+    let mut base = Vec::new();
+    let mut above = Vec::new();
+    for conjunct in conjuncts {
+        if pushable_below_json_each(&conjunct, &alias) {
+            base.push(conjunct);
+        } else {
+            above.push(conjunct);
+        }
+    }
+    let inner = match join_and_conjuncts(base) {
+        Some(predicate) => Plan::Filter {
+            input,
+            predicate,
+        },
+        None => *input,
+    };
+    let json_each = Plan::JsonEach {
+        input: Box::new(inner),
+        value,
+        path,
+        alias,
+    };
+    let remaining = join_and_conjuncts(above).unwrap_or(Expr::Literal(Value::Bool(true)));
+    (json_each, remaining)
+}
+
 fn apply_where(plan: Plan, predicate: Expr) -> Result<Plan, LowerError> {
+    let (plan, predicate) = push_where_below_json_each(plan, predicate);
     match predicate {
         Expr::Search { kind, query, table } => {
             if let Plan::Join {
@@ -2587,6 +2692,46 @@ mod tests {
         assert_eq!(value, Expr::Column("items.measures".to_string()));
         assert!(path.is_none());
         assert!(matches!(*input, Plan::Scan { .. }));
+    }
+
+    #[test]
+    fn pushes_base_row_conjuncts_below_json_each() {
+        // Job 00001250: the base-row guard must run once per input row, not
+        // once per emitted json_each element.
+        let statement = parse_statement(
+            "select count(*) as n from items a, json_each(a.measures) j where a.measures is not null and json_valid(a.measures) and json_extract(j.value, '$.steps') is not null",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let debug = format!("{plan:?}");
+        let json_at = debug.find("JsonEach {").expect("json_each plan node");
+        assert!(
+            debug[json_at..].starts_with("JsonEach { input: Filter { input: Scan {"),
+            "the JsonEach input should be the base-row Filter over the scan: {debug}"
+        );
+        let after = &debug[json_at..];
+        let pred_at = after.find("predicate:").expect("pushed predicate");
+        let pred_end = after.find("value:").unwrap_or(after.len());
+        let inner_pred = &after[pred_at..pred_end];
+        assert!(
+            inner_pred.contains("measures") && inner_pred.contains("json_valid"),
+            "the base-row conjuncts belong below the JsonEach expansion: {debug}"
+        );
+        assert!(
+            !inner_pred.contains("j.value"),
+            "an element (j) predicate must stay above the expansion: {debug}"
+        );
+        // The Filter above the JsonEach keeps only the element predicate.
+        let outer_pred_at = debug.rfind("predicate:").expect("outer predicate");
+        let outer_pred = &debug[outer_pred_at..];
+        assert!(
+            outer_pred.contains("j.value"),
+            "the element predicate stays above the JsonEach: {debug}"
+        );
+        assert!(
+            !outer_pred.contains("json_valid"),
+            "the base-row guard moved below the JsonEach: {debug}"
+        );
     }
 
     #[test]
