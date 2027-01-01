@@ -764,10 +764,17 @@ compiled programs through `Vm::run_program(program, caps, ctx)`: the
 structured `when` gates the run, calls pass through the
 `CapabilityHost`/`AllowList` gate, top-level `let` results bind into later
 `$result` arguments, and `fallback`/`optional`/`retry` wrap plain calls.
-Remaining for slice 13: wiring
-the registry store/search into the slice 5/6 service at the boundary
-(lookup opcode + FTS rows), executing compiled program steps/read
-capabilities in the service, and the Guide/voice one-call lookup there.
+Wiring the registry store/search into the slice 5/6 service (lookup
+opcode + FTS rows), executing compiled program steps/read capabilities in
+the service, and the Guide/voice one-call lookup there landed under
+jobs 00000993/00001028/00001029/00001037/00001041/00001085 (see
+`docs/jawnql.md` decision 24). **Slice 13 closeout (2026-12-31, job
+00001099):** acceptance verified and the lookup row recorded in
+`docs/jawnql-scorecard.md` (release one-call `lookup_best` over the
+339-row emitted registry: 412 us/lookup, test-process peak RSS 8.0 MB;
+the daemon-socket/durable program-step latency cells stay pending a
+`jawnql-bench` slice-13 profile). The leaf-recent/hub-full capability-index
+split named in decision 24 is follow-up job 00001102.
 
 Structured `when`/`every` and the schedule VM are at parity too:
 `Condition`/`Schedule` in the crate mirror `_cap_lang_condition` /

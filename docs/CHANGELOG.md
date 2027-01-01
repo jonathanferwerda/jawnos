@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8387 - jawnql slice 13 closeout: verify acceptance and record the native jawncode lookup latency/memory scorecard row (job 00001099; completes 00000723)
 - v0.1.8386 - jawnjs: retire the old 5000-object peak assertion now arguments arrays are lazy (job 00001049)
 - jawn-web: lazy arguments arrays and cached DOM helpers remove the transient 2M-object heap peak
 - v0.1.8385 - jawnql slice 11: record native retrieval latency/memory scorecard row (job 00001096)

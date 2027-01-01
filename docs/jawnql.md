@@ -732,6 +732,8 @@ confirmation decisions, surface policy, local enforcement and dispatch, service
 wire lists and dispatch, service refusal) and `t/jawnql-dbd-skeleton.t`
 (allowed/confirmed flags, `requires_confirmation` round-trip).
 
+**Slice 13 closeout (2026-12-31, job 00001099).** Acceptance re-verified on `origin/working` v0.1.8382: the Rust compiler/VM golden parity (`cargo test -p jawnql-jawncode --release` 29 passed; `t/jawnql-jawncode.t`), the service-side registry persistence, native FTS/index lookup, read/program execution with fallback/optional/retry and the closed `CapabilityPolicy` (`cargo test -p jawnql-service --release` 91 + 2 + 5 + 8 passed; `t/jawnql-service.t`), the Perl wire ops, the one-call Guide/AgentTools lookup (`jawncode_index_lookup_best`, `guide_capability_lookup`) and the policy/confirm call sites with write app-route dispatch (v0.1.8372). Scorecard row recorded in `docs/jawnql-scorecard.md`: release one-call `lookup_best` over the 339-row emitted registry 412 us/lookup, test-process peak RSS 8.0 MB; the end-to-end daemon-socket/durable program-step latency cells stay pending a `jawnql-bench` slice-13 profile. Gap named, not closed: decision 24's leaf-recent/hub-full capability-index split is follow-up job 00001102. Slice 13 (00000723) completes with this closeout.
+
 **Slice 11 Guide/voice retrieval migration (2026-12-30, job 00000889).**
 The Perl Guide/voice retrieval call sites now read through the retrieval
 seam landed in job 00000872: `semantic_scope` (Semantic.pm — the shared
