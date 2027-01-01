@@ -281,6 +281,13 @@ results stale, variants compare, and the summary sheet renders into a packet.
 
 **Estimate:** 4d
 
+**Status:** building — `lib/JawnOS/Domain/Design/Parts.pm` (`subs::design_parts_handle`, `design_part_*`)
+and the synced `parts` table in `database/schema.sql` (per-field provenance, source,
+revision, source date, starter packs, guarded URL/text/photo capture into a
+quote-carrying candidate, review acceptance, BOM, and a changed part marking its
+design's analyses stale through the analysis kernel); `public/js/manager/design/05_library.js`
+is the thin review panel.
+
 - **Library:** a synced `parts` table (category, manufacturer, MPN, description, photo,
   electrical/mechanical parameters with units, interfaces/pins, footprint, cost/supplier) with
   **per-field provenance** and source; a blank default plus small shipped starter packs

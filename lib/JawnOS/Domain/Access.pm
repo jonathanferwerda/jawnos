@@ -55,6 +55,7 @@ our %ACCESS_APP = (
 	clock        => [qw(clock time_jump time_preview)],
 	intelligence => [qw(intelligence)],
 	reading      => [qw(reading)],
+	design       => [qw(design)],
 );
 
 # Shared rails and the desktop shell: reachable by any resident who passes the

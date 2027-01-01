@@ -1486,3 +1486,29 @@ CREATE TABLE IF NOT EXISTS webui_presence (
 );
 CREATE INDEX IF NOT EXISTS idx1_webui_presence_device ON webui_presence (device, cast(started_at as integer));
 CREATE INDEX IF NOT EXISTS idx2_webui_presence_open ON webui_presence (device, browser_tab_id, ended_at);
+
+-- Design part library (slice 6): a synced library of parts with per-field
+-- provenance (JSON in provenance, source, parameters, interfaces, footprint,
+-- cost and data). server_time makes it a sync table; uuid is its unique key.
+CREATE TABLE IF NOT EXISTS "parts" (
+uuid VARCHAR(255) unique,
+category VARCHAR(500),
+manufacturer VARCHAR(500),
+mpn VARCHAR(500),
+description LONGTEXT,
+photo LONGTEXT,
+parameters DOCUMENT,
+interfaces DOCUMENT,
+footprint DOCUMENT,
+cost DOCUMENT,
+provenance DOCUMENT,
+source DOCUMENT,
+revision VARCHAR(255),
+source_date VARCHAR(25),
+data DOCUMENT,
+server_time VARCHAR(500),
+device VARCHAR(255),
+ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_parts_category ON parts (category);
+CREATE INDEX IF NOT EXISTS idx2_parts_mpn ON parts (mpn);

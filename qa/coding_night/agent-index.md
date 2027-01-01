@@ -22,7 +22,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - controller (topic controller): 5 file(s), 11 route(s)
 - controllers (topic controllers): 4 file(s), 17 route(s)
 - crypto (topic crypto): 33 file(s), 10 route(s)
-- design (topic design): 5 file(s), 6 route(s)
+- design (topic design): 6 file(s), 6 route(s)
 - display (topic display): 14 file(s), 9 route(s)
 - edit_app (no topic): 1 file(s), 2 route(s)
 - editor (topic editor): 2 file(s), 5 route(s)
@@ -85,7 +85,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-78 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+79 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - agent_conversation (11): uuid, kind, name, title, preview, host, turns, created_at, updated_at, server_time, ost
 - agent_run (17): uuid, id, kind, name, host, state, task, model, started, updated, finished, final, error, version, state_json, server_time, ost
 - agent_step (10): uuid, run_id, seq, action_json, observation, reasoning, subagent_json, created_at, server_time, ost
@@ -126,6 +126,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - option (25): app, name, price, characteristics, timestamp, server_time, uuid, files, cost, description, discount, markup, ost, manufacturer, def, quantity, unit, save_app, file, delay_start, delay_stop, def_month, def_day, def_hour, def_wday
 - option_category (27): supplier, app, name, multi, timestamp, server_time, uuid, characteristics, price, category, cost, description, discount, markup, ost, manufacturer, def, quantity, unit, save_app, file, delay_start, delay_stop, def_month, def_day, def_hour, def_wday
 - paired_devices (14): uuid, name, pubkey, bio_pubkey, privilege, status, timestamp, server_time, ost, last_seen, agent, kind, person_uuid, share_pubkey
+- parts (18): uuid, category, manufacturer, mpn, description, photo, parameters, interfaces, footprint, cost, provenance, source, revision, source_date, data, server_time, device, ost
 - pen_messages (16): uuid, timestamp, server_time, body, app, manager_file, status, contact, person, ost, subject, attachments, conversation_uuid, cc, seen, starred
 - people (14): uuid, name, privilege, status, created, ost, server_time, app, roles, pin_hash, pin_salt, pin_set_at, till_token_hash, till_token_at
 - persona (15): uuid, version, status, name, self_description, temperament, axes, examples, charter, agenda, created, created_by, promoted_by, server_time, ost

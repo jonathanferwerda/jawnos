@@ -3280,7 +3280,7 @@
             "name",
             "tbl_name"
          ],
-         "row_count" : 106,
+         "row_count" : 108,
          "rows" : [
             [
                [
@@ -3550,6 +3550,16 @@
                [
                   "text",
                   "office_revision"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx1_parts_category"
+               ],
+               [
+                  "text",
+                  "parts"
                ]
             ],
             [
@@ -3940,6 +3950,16 @@
                [
                   "text",
                   "office_document"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx2_parts_mpn"
+               ],
+               [
+                  "text",
+                  "parts"
                ]
             ],
             [
@@ -4343,7 +4363,7 @@
                ]
             ]
          ],
-         "sha256" : "6ad054f348da31b981508f181efea0d2356f95124a7fe1e4e2b612ec52f5da43"
+         "sha256" : "10c813d3fbc4427e0f28ed61bd31b81f2da141606f2472f2b772c9071f24fe17"
       },
       "schema_objects" : {
          "columns" : [
@@ -4359,7 +4379,7 @@
                ],
                [
                   "integer",
-                  "183"
+                  "186"
                ]
             ],
             [
@@ -4369,7 +4389,7 @@
                ],
                [
                   "integer",
-                  "95"
+                  "96"
                ]
             ],
             [
@@ -4383,7 +4403,7 @@
                ]
             ]
          ],
-         "sha256" : "ebcb8961ff652c88359beebcbd0d56ed376b1d17b31e18eb244a5479eacfb1e0"
+         "sha256" : "28210a4467012021c972dfe77fb542f96c87cf3ac24351ac05af39daf245953f"
       },
       "schema_partial_indexes" : {
          "columns" : [
@@ -4404,7 +4424,7 @@
          "columns" : [
             "name"
          ],
-         "row_count" : 95,
+         "row_count" : 96,
          "rows" : [
             [
                [
@@ -4745,6 +4765,12 @@
             [
                [
                   "text",
+                  "parts"
+               ]
+            ],
+            [
+               [
+                  "text",
                   "pen_messages"
                ]
             ],
@@ -4977,7 +5003,7 @@
                ]
             ]
          ],
-         "sha256" : "5eb1f690942d4153654a7f17070ee01c615df96ed1f3c1c5db17d0e49bfa1130"
+         "sha256" : "657416f6edc534ed73efbc2de6bf85d24f494e3ba46f0333a5808de7a5deae2d"
       },
       "schema_triggers" : {
          "columns" : [
@@ -5015,7 +5041,7 @@
          "sha256" : "de428c30d476d01b660777313d7834999ca7150f9fc770c6b7ac6ed34d6ad202"
       }
    },
-   "schema_sha256" : "fa0316dca648542e532270793eb119a3f274e282f787582b32675ab261329bb5",
-   "schema_statements_ok" : 192,
+   "schema_sha256" : "5394dece977a89f20b8d966836ba303a8f8ec71d89c1bcb319ddc80847f566ea",
+   "schema_statements_ok" : 195,
    "sqlite_version" : "3.46.1"
 }

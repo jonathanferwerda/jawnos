@@ -7,6 +7,7 @@
      01_sketch.js - the 2D sketch editor: tools, snap, constraints, undo/redo
                     and dimensions shown in the design unit.
      04_analysis.js - the analysis, rules and variants panel
+     05_library.js - the part library, spec capture and bill of materials panel
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 
