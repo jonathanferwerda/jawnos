@@ -385,8 +385,72 @@ sub shamir_open_shares {
 # recovering machine combines the answers itself. The server only relays opaque
 # blobs. At most one wrapped share is assigned per person, so one person with
 # five devices is not a threshold.
+# The ML-KEM-768 public half a device registered for its share key: base64 of
+# the SPKI DER (the share key route stores that), or the PEM itself. Pinned to
+# the exact FIPS 203 ML-KEM-768 SubjectPublicKeyInfo OpenSSL 3.5 exports -
+# SEQUENCE(1206) { SEQUENCE(11) { OID 2.16.840.1.101.3.4.4.2 } BIT STRING },
+# a 22-byte prefix and a 1206-byte length - so a malformed or oversized value,
+# or a DER with the OID buried elsewhere, is refused instead of handed to
+# openssl. Returns the PEM the wrap reads, or undef.
+sub house_key_share_kem_public {
+	my ($value) = @_;
+	return undef unless defined $value && length $value;
+	my $der;
+	if (index($value, '-----BEGIN ') >= 0) {
+		return undef unless $value =~ /-----BEGIN PUBLIC KEY-----(.+?)-----END PUBLIC KEY-----/s;
+		my $b64 = $1;
+		$b64 =~ s/\s+//g;
+		return undef unless length($b64) <= 2400;
+		$der = eval { decode_base64($b64) };
+	}
+	else {
+		$value =~ s/\s+//g;
+		return undef unless length($value) <= 2400;
+		$der = eval { decode_base64($value) };
+	}
+	return undef unless defined $der && length($der) == 1206;
+	return undef unless substr($der, 0, 22) eq pack('H*', '308204b2300b0609608648016503040402038204a100');
+	return "-----BEGIN PUBLIC KEY-----\n" . encode_base64($der, "\n") . "-----END PUBLIC KEY-----\n";
+}
+
+# The alg name recorded beside a wrapped share: the registry row the blob's alg
+# byte names (alg 3 -> x25519+mlkem768, alg 1 -> x25519).
+sub house_key_share_alg_name {
+	my ($wrapped) = @_;
+	my $raw = eval { decode_base64($wrapped // '') };
+	return 'x25519' unless defined $raw && length($raw) > 6 && substr($raw, 0, 5) eq 'JHKY1';
+	my $row = &subs::crypto_profile_row('house_key_wrap', unpack('C', substr($raw, 5, 1)));
+	return $row ? ($row->{'algo'} // '') : '';
+}
+
+# The device's share key as a wrap recipient: the X25519 half every device
+# registers, plus the ML-KEM-768 half when it registered one. A device with
+# both halves gets an alg 3 hybrid share; one with only X25519 gets the alg 1
+# fallback. A stored value that is not a valid ML-KEM-768 key returns undef,
+# so a corrupt row refuses the wrap instead of silently downgrading.
+sub house_key_share_recipient {
+	my ($device) = @_;
+	return undef unless ref $device eq 'HASH';
+	my $pubkey = $device->{'share_pubkey'} || '';
+	return undef unless length $pubkey;
+	my $raw = eval { decode_base64($pubkey) };
+	return undef unless defined $raw && length($raw) == 32;
+	require Crypt::PK::X25519;
+	my $pk = Crypt::PK::X25519->new();
+	return undef unless eval { $pk->import_key_raw($raw, 'public') };
+	my $kem = $device->{'share_pubkey_kem'};
+	return $pk unless defined $kem && length $kem;
+	my $kem_pem = &house_key_share_kem_public($kem);
+	return undef unless defined $kem_pem;
+	return { x25519 => $pk, mlkem768 => $kem_pem };
+}
+
+# house_key_share_wrap($share, $pubkey_b64, $kem_pubkey_b64?) -> the blob or undef
+# With the ML-KEM-768 half supplied the share is sealed as the alg 3 hybrid
+# (both halves required, docs/crypto-profile.md); without it, the classical
+# X25519 alg 1 fallback.
 sub house_key_share_wrap {
-	my ($share, $pubkey_b64) = @_;
+	my ($share, $pubkey_b64, $kem_pubkey_b64) = @_;
 	return undef unless defined $share && length $share;
 	return undef unless defined $pubkey_b64 && length $pubkey_b64;
 	my $raw = eval { decode_base64($pubkey_b64) };
@@ -394,6 +458,11 @@ sub house_key_share_wrap {
 	require Crypt::PK::X25519;
 	my $pk = Crypt::PK::X25519->new();
 	return undef unless eval { $pk->import_key_raw($raw, 'public') };
+	if (defined $kem_pubkey_b64 && length $kem_pubkey_b64) {
+		my $kem_pem = &house_key_share_kem_public($kem_pubkey_b64);
+		return undef unless defined $kem_pem;
+		return &house_key_wrap($share, { x25519 => $pk, mlkem768 => $kem_pem });
+	}
 	return &house_key_wrap($share, $pk);
 }
 
@@ -459,7 +528,7 @@ sub house_key_share_create_set {
 		last if $next >= scalar @{$shares};
 		my $share = $shares->[$next];
 		my $raw = pack('C', $share->{'x'}) . $share->{'y'};
-		my $wrapped = &house_key_share_wrap($raw, $pubkey);
+		my $wrapped = &house_key_share_wrap($raw, $pubkey, $device->{'share_pubkey_kem'});
 		unless ($wrapped) { push @skipped, { device => $device_uuid, why => 'wrap failed' }; next; }
 		my $made = eval {
 			&db_insert('house_key_shares', {
@@ -468,7 +537,7 @@ sub house_key_share_create_set {
 				share_index => $share->{'x'},
 				holder_person => $person,
 				holder_device => $device_uuid,
-				alg => 'x25519',
+				alg => &house_key_share_alg_name($wrapped),
 				wrapped => $wrapped,
 				status => 'active',
 				created => $now,

@@ -178,6 +178,16 @@ or with paper kept off-site. Do Part 1 first for that reason.
   alone and keeps non-extractable. A browser's login key is Ed25519 and cannot
   agree, so a separate key is not a convenience: it is the only way a browser
   can hold a share.
+- **Server side of the alg 3 hybrid (2027-01-01).** `paired_devices.share_pubkey_kem`
+  holds the device's ML-KEM-768 share-key half (base64 SPKI DER, validated and
+  bounded by `house_key_share_kem_public`; `POST /manager/security/shares/key`
+  accepts `share_pubkey_kem`, refuses a malformed one, clears on empty and leaves
+  it alone when absent). `house_key_share_recipient` turns a device row into the
+  wrap recipient, so `house_key_share_wrap` seals the share as alg 3 when the KEM
+  half is on file and as alg 1 without it — a corrupt KEM half refuses the wrap
+  rather than downgrading. `house_key_shares.alg` records the registry algo name
+  (`x25519+mlkem768` or `x25519`). The browser still generates and unwraps only
+  the X25519 half (follow-up job for the device side).
 - `house_key_shares` stores each share wrapped to that key
   (`house_key_share_wrap`). The server never sees a share in the clear; a copy
   of the database carries only blobs.

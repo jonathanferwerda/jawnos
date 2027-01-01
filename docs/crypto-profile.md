@@ -72,7 +72,7 @@ What JawnOS does own is its **cryptographic profile**:
 | HTTPS listener key exchange | explicit group list `X25519MLKEM768:P-384:X25519:P-256` (`lib/JawnOS/Platform/TLS.pm` `listener_group_list`), applied to the server-side TLS defaults before the server processes fork (`perl/President.pl:536-545`); listener TLS is set by the Mojo listen URL `?cert=…&key=…` in `perl/President.pl:306-307`, `:516-517` | in place (S5, 2027-01-01): hybrid first, P-384 next, classical fallback | — | `MLKEM768` + P-384 |
 | Peer request signing | Ed25519 (`~/.peer.key`) | `lib/JawnOS/Domain/Crypt.pm:950-982`; verify `:1026-1135`; `lib/JawnOS/Domain/People.pm:197-214` | migrating-out (named) | hybrid Ed25519 + ML-DSA-65 | ML-DSA-65 / ML-DSA-87 |
 | Crest record signing | Ed25519 | `lib/JawnOS/Domain/Crypt.pm:1341-1381`; `lib/JawnOS/Domain/Crypto.pm:614-661` | migrating-out (named) | hybrid Ed25519 + ML-DSA-65 | ML-DSA-65 / ML-DSA-87 |
-| House-key wrap, Shamir share wrap | alg 3 = ephemeral X25519 + FIPS 203 ML-KEM-768 (both shared secrets mixed under their own context, AES-256-GCM body); alg 1 = X25519, alg 2 = P-256 classical fallbacks | `lib/JawnOS/Domain/Tunnel.pm:604-899`; magic `perl/subroutines.pl:787`, registry `:812` | hybrid current; 1 and 2 fallback for a device holding only the classical half | device share keys carry the ML-KEM-768 half (follow-up job) | alg 4 = ML-KEM-768 (ML-KEM-1024 for CNSA) |
+| House-key wrap, Shamir share wrap | alg 3 = ephemeral X25519 + FIPS 203 ML-KEM-768 (both shared secrets mixed under their own context, AES-256-GCM body); alg 1 = X25519, alg 2 = P-256 classical fallbacks | `lib/JawnOS/Domain/Tunnel.pm:604-899`; magic `perl/subroutines.pl:787`, registry `:812` | hybrid current; 1 and 2 fallback for a device holding only the classical half | server-side share transport landed (`share_pubkey_kem`, `house_key_share_wrap` alg 3); browser/desktop ML-KEM-768 share key remains | alg 4 = ML-KEM-768 (ML-KEM-1024 for CNSA) |
 | Browser login / desktop app key | Ed25519 (WebCrypto / desktop keyring); phone bio key EC P-256 | `lib/JawnOS/Controller/manager_device.pm:308-309`; `docs/app-only-access.md:38-47` | migrating-out | hybrid when the platform exposes ML-DSA | platform-driven |
 | Passkey / WebAuthn credential | EC2 P-256 or OKP Ed25519 | `perl/webauthn.pl:229-266`, `:407` | accepted, platform-controlled | keep accepting; add ML-DSA when authenticators ship it | platform-driven |
 | Phone biometric unlock key | EC P-256 in Android Keystore, `SHA256withECDSA` | `android/app/src/main/java/com/jawnos/app/JawnBiometricKey.java:110`, `:243` | accepted, platform-controlled; lowest priority (local factor, not long-term data) | — | Android Keystore's own PQC support |
@@ -226,7 +226,7 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
 | # | Slice | Done when |
 |---|---|---|
 | 1 | **Registry and agility tests** — landed 2027-01-01 | One registry (algorithm id → use, primitive, status, replacement) drives the wrap alg map and the peer key-kind map; tests pin id ↔ implementation, version negotiation, downgrade refusal, hybrid needs both halves |
-| 2 | **House-key wrap alg 3** (X25519 + ML-KEM-768 hybrid) — landed 2027-01-01 | New wraps to a recipient holding both halves use alg 3; an X25519-only recipient falls back to alg 1; unwrap still accepts 1, 2 and 3; tests round-trip 1, 2 and 3; retiring 1 and 2 is a registry edit. Remaining: the device share key transport (`paired_devices.share_pubkey`, `house_key_share_wrap`, the browser `jawnosShareCrypto`) carries only the X25519 half, so live device shares still write alg 1 until that follow-up lands |
+| 2 | **House-key wrap alg 3** (X25519 + ML-KEM-768 hybrid) — landed 2027-01-01 | New wraps to a recipient holding both halves use alg 3; an X25519-only recipient falls back to alg 1; unwrap still accepts 1, 2 and 3; tests round-trip 1, 2 and 3; retiring 1 and 2 is a registry edit. Server-side share transport landed (job 00001329): `paired_devices.share_pubkey_kem` + the share key route + `house_key_share_wrap` write alg 3 when a device registers the ML-KEM-768 half. Remaining: the browser/desktop device generates the ML-KEM-768 share key, sends its SPKI DER and unwraps alg 3 (`public/js/universal/08_device_shares_shadow_mode.js`) |
 | 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window; Crest records carry an algorithm tag |
 | 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** | CA and leaf issue P-384 first (cheap, still accepted); then a dual-trust window with ML-DSA leaves and a printed new fingerprint; placeholder cert (`TLS.pm:64`) moves off RSA-2048 to P-384 |
 | 5 | **TLS listener group list** — landed 2027-01-01 (S5) | Explicit groups with `X25519MLKEM768` first, verified on the live listener (`openssl s_client`) |
@@ -281,9 +281,12 @@ Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
 - Retirement dates live in the registry rows (`retire_after`); `house_key_wrap` rows 1 and 2 are
   `fallback` now that alg 3 is current — retiring them is the same edit (status → `legacy`, then
   `retired`).
-- Device share keys: `paired_devices.share_pubkey` (VARCHAR(255)) holds only the 32-byte X25519
-  half and `public/js/universal/08_device_shares_shadow_mode.js` unwraps alg 1 only, so the
-  alg 3 writer is ready but live shares switch once the device generates and sends an ML-KEM-768
-  key too (follow-up job under the crypto roadmap).
+- Device share keys: the server side is done (job 00001329: `paired_devices.share_pubkey_kem`,
+  `POST /manager/security/shares/key` taking `share_pubkey_kem`, `house_key_share_recipient` /
+  `house_key_share_wrap` writing alg 3, `house_key_shares.alg` from the registry). What remains
+  is the browser/desktop device half: generate an ML-KEM-768 share key beside the X25519 one,
+  send its SPKI DER base64 as `share_pubkey_kem`, and unwrap alg 3
+  (`public/js/universal/08_device_shares_shadow_mode.js`), plus optionally an ML-KEM-768 half on
+  the recovery asker so the release re-wrap is alg 3 too.
 - The statement is USG guidance; re-check NIST's transition page (`csrc.nist.gov/projects/crypto-transitions`)
   when slice 1 fixes the registry's status column.

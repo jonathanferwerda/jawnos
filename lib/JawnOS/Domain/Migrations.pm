@@ -162,6 +162,11 @@ sub update_database($data) {
 		# device generates for this alone (its login key may be signing-only); the
 		# server wraps the share to it and never sees the share in the clear.
 		'alter table paired_devices add column share_pubkey VARCHAR(255)',
+		# The ML-KEM-768 half of a device's share key (base64 SPKI DER), so a new
+		# stored share is wrapped as the alg 3 hybrid (X25519 + ML-KEM-768;
+		# docs/crypto-profile.md). Optional: a device without it still takes an
+		# alg 1 share through the fallback row.
+		'alter table paired_devices add column share_pubkey_kem TEXT',
 		'create table if not exists house_key_shares (
 			uuid VARCHAR(255) unique,
 			set_id VARCHAR(255),

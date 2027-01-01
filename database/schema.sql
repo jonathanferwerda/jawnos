@@ -188,7 +188,8 @@ CREATE TABLE IF NOT EXISTS paired_devices (
 	agent VARCHAR(500),
 	kind VARCHAR(25),
 	person_uuid VARCHAR(255),
-	share_pubkey VARCHAR(255)
+	share_pubkey VARCHAR(255),
+	share_pubkey_kem TEXT
 );
 CREATE TABLE IF NOT EXISTS people (
 	uuid VARCHAR(255) unique,

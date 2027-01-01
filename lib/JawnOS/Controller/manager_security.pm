@@ -322,7 +322,25 @@ sub action_38234 {
 	unless ($device_uuid) { $c->render(json => { ok => 0, error => 'no device' }); return; }
 	my $raw = eval { decode_base64($c->param('share_pubkey') // '') };
 	unless (defined $raw && length($raw) == 32) { $c->render(json => { ok => 0, error => 'bad key' }); return; }
-	&subs::db_update('paired_devices', { share_pubkey => encode_base64($raw, ''), server_time => &subs::rightNow() }, { uuid => $device_uuid });
+	my $update = { share_pubkey => encode_base64($raw, ''), server_time => &subs::rightNow() };
+	# The ML-KEM-768 half of the share key, when the device generates one: stored
+	# as base64 SPKI DER after the same shape check the wrap reads. An empty value
+	# clears it; an absent parameter leaves what is on file. A malformed value is
+	# refused rather than stored as a key that would refuse every share wrap.
+	my $kem_param = $c->param('share_pubkey_kem');
+	if (defined $kem_param) {
+		if (length $kem_param) {
+			my $pem = &subs::house_key_share_kem_public($kem_param);
+			unless (defined $pem) { $c->render(json => { ok => 0, error => 'bad kem key' }); return; }
+			my ($b64) = $pem =~ /-----BEGIN PUBLIC KEY-----(.+?)-----END PUBLIC KEY-----/s;
+			$b64 =~ s/\s+//g;
+			$update->{'share_pubkey_kem'} = $b64;
+		}
+		else {
+			$update->{'share_pubkey_kem'} = '';
+		}
+	}
+	&subs::db_update('paired_devices', $update, { uuid => $device_uuid });
 	$c->render(json => { ok => 1 });
 }
 

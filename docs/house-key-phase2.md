@@ -106,9 +106,14 @@ once the throwaway half is gone.
 - The blob for alg 3 keeps the `JHKY1` head and adds a 2-byte length + the 1088-byte ML-KEM-768
   ciphertext after the ephemeral X25519 key: magic | alg(3) | len | eph_pub | kct_len | kem_ct |
   iv | tag | ct. The alg byte still selects the unwrap path.
-- Still to come (follow-up job): `paired_devices.share_pubkey` and the browser
-  `jawnosShareCrypto` hold only an X25519 key and writes/reads alg 1, so live device shares
-  switch to alg 3 when the device also generates and sends an ML-KEM-768 key.
+- Still to come: the **browser/desktop device side** of the algorithm. The server now accepts and stores a device's ML-KEM-768 share-key half and wraps stored shares as alg 3 when it is on file
+  (`paired_devices.share_pubkey_kem`, `POST /manager/security/shares/key`,
+  `house_key_share_wrap` / `house_key_share_recipient` / `house_key_share_create_set`), while
+  `public/js/universal/08_device_shares_shadow_mode.js` still generates only the X25519 share key
+  and unwraps only alg 1. So live device shares still write alg 1 until the browser/desktop
+  generates an ML-KEM-768 key, sends its SPKI DER as `share_pubkey_kem`, and unwraps alg 3
+  (both halves required). The recovery release path (holder re-wraps to the asker's ephemeral
+  X25519 key in the browser) is unaffected and still alg 1.
 
 ### Implemented 2026-10-20 (v0.1.940–v0.1.941)
 
@@ -170,9 +175,11 @@ OpenSSL lacks Argon2, the seal records `scrypt` instead and still opens.
   `vault_read`, `note_encrypter` / `note_decrypter`, `seal_file` / `open_file`,
   `rotate_house_key`, `recovery_code_*`, `peer_*` lease helpers.
 - `database/schema.sql`: `paired_devices` (`pubkey`, `app_pubkey`, `bio_pubkey`,
-  `kind`, `share_pubkey`), and `house_key_shares` / `house_key_share_requests` /
+  `kind`, `share_pubkey`, `share_pubkey_kem`), and `house_key_shares` / `house_key_share_requests` /
   `house_key_share_releases` for threshold recovery. A stored share is always
-  wrapped to a device's X25519 key; the server never holds one in the clear.
+  wrapped to a device's X25519 key — as the alg 3 hybrid (X25519 + ML-KEM-768) when the device
+  also registered its ML-KEM-768 share-key half in `share_pubkey_kem`, else the alg 1
+  fallback; the server never holds one in the clear.
 - Backup/sync: `backup_now`, `rsync_*`, `vault_share`, `key_push`, and the
   "newest wins" rule for the recovery blob.
 - Help: `security`, `devices_and_mesh`, `sealing_files`; add labels in all sixteen
