@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8628 - docs_gate: accepted reasons for the board VERSION files in the 0.2 version bump (inventory references only)
+- version: bump the house version to the 0.2 line (0.2.0; lands v0.2.1)
 - v0.1.8627 - jawn-web QA-box after-number: native jQuery click dispatch 0.53-0.60 s (v0.1.8623, job 00001165)
 - v0.1.8626 - Add the team-manager skill: the Manager seat over many teams
 - v0.1.8625 - vpn(docs): tailnet parity inventory (job 00001314)

@@ -396,5 +396,8 @@
    "lib/JawnOS/Sco/Client.pm" : "defined-&subs:: lazy Loader guard fix (job 00001233 wave 3): the guard now asks subs::provides instead of defined &subs::name; no documented behaviour in this file changes, the docs name it as an engine or inventory reference.",
    "t/2360-autoload-guard-pin.t" : "defined-&subs:: lazy Loader guard fix (job 00001233 wave 3): the guard now asks subs::provides instead of defined &subs::name; no documented behaviour in this file changes, the docs name it as an engine or inventory reference."
    ,
-   "t/2348-design-consultant.t" : "job 00001233 wave 3: the propose_part test fixture now gives every stated candidate field provenance, because the live design_part_candidate_validate refuses a field with none; docs/design-roadmap.md names the test only as the consultant suite, no design behaviour changed."
+   "t/2348-design-consultant.t" : "job 00001233 wave 3: the propose_part test fixture now gives every stated candidate field provenance, because the live design_part_candidate_validate refuses a field with none; docs/design-roadmap.md names the test only as the consultant suite, no design behaviour changed.",
+   "jw/VERSION" : "job 00001349 house version 0.2 line: fw_bump --sync moved every board to the <major>.<minor>.0 scheme (0.2.0); docs/AGENTS-firmware.md and docs/transcription-roadmap.md name the board VERSION files as inventory only, no documented board behaviour changed.",
+   "jt/VERSION" : "job 00001349 house version 0.2 line: fw_bump --sync moved every board to the <major>.<minor>.0 scheme (0.2.0); docs/AGENTS-firmware.md and docs/transcription-roadmap.md name the board VERSION files as inventory only, no documented board behaviour changed.",
+   "jp/alarmclock/VERSION" : "job 00001349 house version 0.2 line: fw_bump --sync moved every board to the <major>.<minor>.0 scheme (0.2.0); docs/AGENTS-firmware.md names the board VERSION files as inventory only, no documented board behaviour changed."
 }
