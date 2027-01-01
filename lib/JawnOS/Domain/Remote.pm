@@ -731,10 +731,16 @@ sub peer_port_for {
 }
 
 sub peer_ca_file {
+	# Prefer the house trust bundle (current CA plus the previous CA while the
+	# crypto-profile S4 rotation window lasts); fall back to the plain CA cert.
 	for my $candidate (
+		(&subs::server_dir() . '/house-ca-bundle.pem'),
+		($ENV{'JAWNOS_ROOT'} ? $ENV{'JAWNOS_ROOT'} . '/server/house-ca-bundle.pem' : ()),
 		(&subs::server_dir() . '/house-ca.pem'),
 		($ENV{'JAWNOS_ROOT'} ? $ENV{'JAWNOS_ROOT'} . '/server/house-ca.pem' : ()),
+		'server/house-ca-bundle.pem',
 		'server/house-ca.pem',
+		'./server/house-ca-bundle.pem',
 		'./server/house-ca.pem',
 	) {
 		return $candidate if -s $candidate;

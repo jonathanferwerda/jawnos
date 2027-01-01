@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8634 - crypto profile S4 step 1: house CA and leaf P-384, placeholder off RSA-2048, dual-trust rotation (job 00001213)
 - v0.1.8633 - docs: QA-box after-number for first mousemove hide / DOM-change click on current trunk (job 00000981 partial)
 - v0.1.8632 - crypto-profile S3: refresh the factory seed after rebase
 - crypto-profile S3: refresh the factory seed on the rebased trunk

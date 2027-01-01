@@ -280,6 +280,14 @@ certificate side against a listener it starts itself. Its roster block copies
 `lib/JawnOS/DB.pm` into the temp tree with `scripts/house_ca.pl`, because the
 script opens `remote_machines` through the JawnOS::DB adapter.
 
+`t/187-house-ca.t` also pins crypto profile S4 (docs/crypto-profile.md): the house CA and every peer
+leaf key are ECDSA P-384 (`secp384r1`) signed with SHA-384, the fresh-install placeholder in
+`lib/JawnOS/Platform/TLS.pm` is ECDSA P-384 rather than RSA-2048, `house_ca.pl init --force` rotates
+the CA, keeps the outgoing certificate at `house-ca-previous.pem` and writes the trust bundle
+`house-ca-bundle.pem` that `subs::peer_ca_file` prefers during the dual-trust window, `verify`
+trusts a pre-rotation leaf against the previous CA, and `retire-previous` drops the previous CA and
+rewrites the bundle to the current CA only.
+
 `t/75` cannot fail by assertion (it ends in `done_testing`), so a run with no
 `not ok` had a child that stopped before its plan - and the fork engine lost the
 reason, because TAP went to a block-buffered STDOUT. That is fixed: the child's

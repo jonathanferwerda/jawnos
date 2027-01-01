@@ -20,13 +20,20 @@ use JawnOS::Platform::TLS;
 my $root = repo_root();
 
 SKIP: {
-	skip 'openssl is not installed', 3 unless JawnOS::Platform::TLS::openssl();
+	skip 'openssl is not installed', 6 unless JawnOS::Platform::TLS::openssl();
 
 	my $dir = tempdir(CLEANUP => 1);
 	my $made = JawnOS::Platform::TLS::ensure_local_cert(dir => $dir);
 	ok($made->{'created'}, 'the fresh-install pair is written');
 	ok(JawnOS::Platform::TLS::is_bootstrap_cert("$dir/fullchain.pem"),
 		'the placeholder is recognised by its self-signed CN=jawnos-local');
+
+	# Crypto profile S4: the placeholder is ECDSA P-384, not RSA-2048.
+	my $pkey = `openssl pkey -in '$dir/privkey.pem' -noout -text 2>&1`;
+	like($pkey, qr/(?:NIST CURVE:\s*P-384|ASN1 OID:\s*secp384r1)/, 'the placeholder key is ECDSA P-384');
+	my $cert = `openssl x509 -in '$dir/fullchain.pem' -noout -text 2>&1`;
+	like($cert, qr/(?:NIST CURVE:\s*P-384|ASN1 OID:\s*secp384r1)/, 'the placeholder certificate is ECDSA P-384');
+	unlike($cert, qr/rsaEncryption/, 'the placeholder is no longer RSA');
 
 	# ensure_local_cert with another name still self-signs; the CN is what marks
 	# the placeholder, so a machine-named pair must not be mistaken for it.

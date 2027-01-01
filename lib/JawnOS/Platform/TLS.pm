@@ -60,8 +60,12 @@ basicConstraints = CA:TRUE
 CNF
 	close $cfh;
 
+	# Crypto profile S4: the fresh-install placeholder is ECDSA P-384
+	# (secp384r1) under SHA-384, not RSA-2048. It is only ever a self-signed
+	# bootstrap pair; the house CA's leaf replaces it.
 	my @cmd = (
-		$openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+		$openssl, 'req', '-x509', '-newkey', 'ec',
+		'-pkeyopt', 'ec_paramgen_curve:secp384r1', '-nodes', '-sha384',
 		'-keyout', $key, '-out', $cert, '-days', $days, '-config', $conf,
 	);
 	my $rc = system(@cmd);

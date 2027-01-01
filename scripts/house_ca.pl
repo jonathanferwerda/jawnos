@@ -46,10 +46,18 @@ if (eval { require JawnOS::Platform::Paths; 1 }) {
 }
 my $CA_KEY    = "$SERVER/house-ca.key";
 my $CA_CERT   = "$SERVER/house-ca.pem";
+my $CA_PREV   = "$SERVER/house-ca-previous.pem";
+my $CA_BUNDLE = "$SERVER/house-ca-bundle.pem";
 my $LEAF_CERT = "$SERVER/peer-fullchain.pem";
 my $LEAF_KEY  = "$SERVER/peer-privkey.pem";
 my $CA_DAYS   = 3650;
 my $LEAF_DAYS = 825;
+# Crypto profile S4: the house CA and every peer leaf are ECDSA P-384
+# (secp384r1), the interim prime curve the USG statement still accepts, and
+# they sign under SHA-384. A CA rotation keeps the outgoing certificate at
+# $CA_PREV so verify dual-trusts leaves issued before the changeover.
+my $CURVE     = 'secp384r1';
+my $DIGEST    = 'sha384';
 
 $| = 1;
 
@@ -58,6 +66,7 @@ sub usage {
 usage: perl scripts/house_ca.pl <command>
 
   init                      create the house CA (the store's server/house-ca.{key,pem})
+                            --force rotates it, keeping the old cert at house-ca-previous.pem
   issue --name NAME         issue a peer leaf (the store's server/peer-{fullchain,privkey}.pem)
         --ip ADDR             an address the peer may be dialled by (repeatable)
         --dns NAME            a name the peer may be dialled by (repeatable)
@@ -69,6 +78,7 @@ usage: perl scripts/house_ca.pl <command>
        --out DIR             staging directory (default server/peers)
   verify --cert FILE        check a leaf against the house CA and show its SANs
   show                      print the CA and the installed leaf
+  retire-previous           drop the kept previous CA and end the dual-trust window
 
 The CA key is never copied anywhere. A peer only needs server/house-ca.pem (the
 public certificate) to trust the others, and its own leaf to be trusted.
@@ -127,10 +137,38 @@ sub ca_cert_ready {
 
 sub ca_fingerprint {
 	return '' unless -s $CA_CERT;
-	my $out = capture('openssl', 'x509', '-in', $CA_CERT, '-noout', '-fingerprint', '-sha256');
+	my $out = capture('openssl', 'x509', '-in', $CA_CERT, '-noout', '-fingerprint', "-$DIGEST");
 	$out =~ s/^.*=//;
 	$out =~ s/\s+$//;
 	return $out;
+}
+
+# Write the client trust bundle subs::peer_ca_file reads: the current CA cert,
+# then the kept previous CA cert while the dual-trust window lasts.
+sub ca_bundle_write {
+	my ($with_prev) = @_;
+	open(my $bf, '>', $CA_BUNDLE) or fail("cannot write $CA_BUNDLE: $!");
+	for my $file ($CA_CERT, ($with_prev && -s $CA_PREV) ? $CA_PREV : ()) {
+		open(my $in, '<', $file) or fail("cannot read $file: $!");
+		print {$bf} $_ while <$in>;
+		close $in;
+	}
+	close $bf;
+	chmod 0644, $CA_BUNDLE;
+	return 1;
+}
+
+sub cmd_retire_previous {
+	my $had = -s $CA_PREV ? 1 : 0;
+	unlink $CA_PREV if -e $CA_PREV;
+	ca_bundle_write(0) if -s $CA_CERT;
+	if ($had) {
+		print "removed $CA_PREV; the dual-trust window is closed\n";
+	} else {
+		print "house_ca: no previous CA at $CA_PREV\n";
+	}
+	print "$CA_BUNDLE holds the current CA only\n" if -s $CA_CERT;
+	return 0;
 }
 
 sub cmd_init {
@@ -142,11 +180,22 @@ sub cmd_init {
 		print "house_ca: a CA already exists at $CA_CERT (use --force to replace it)\n";
 		return 0;
 	}
+	# A rotation keeps the outgoing certificate; verify trusts it as a second
+	# CA during the dual-trust window (S4) so leaves issued before the
+	# changeover still verify on a client that has updated its CA cert.
+	my $previous = (-s $CA_CERT) ? 1 : 0;
+	if ($previous) {
+		copy($CA_CERT, $CA_PREV) or fail("cannot keep the previous CA at $CA_PREV: $!");
+		chmod 0644, $CA_PREV;
+	} elsif (-e $CA_PREV) {
+		# A fresh CA has no window: drop a stale previous certificate.
+		unlink $CA_PREV;
+	}
 	my $tmp = tempdir(CLEANUP => 1);
 	my $key = "$tmp/ca.key";
 	my $crt = "$tmp/ca.pem";
 	sh('openssl', 'req', '-x509', '-newkey', 'ec',
-		'-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+		'-pkeyopt', "ec_paramgen_curve:$CURVE", '-nodes',
 		'-keyout', $key, '-out', $crt,
 		'-days', $CA_DAYS,
 		'-subj', '/CN=JawnOS House CA/O=JawnOS',
@@ -158,8 +207,13 @@ sub cmd_init {
 	copy($crt, $CA_CERT) or fail("cannot write $CA_CERT: $!");
 	chmod 0600, $CA_KEY;
 	chmod 0644, $CA_CERT;
-	print "created $CA_CERT\n";
-	print '  sha256 ', ca_fingerprint(), "\n";
+	# The client trust bundle: the current CA plus the previous one while the
+	# dual-trust window lasts, so every verifier that reads one CA file
+	# (subs::peer_ca_file) trusts both.
+	ca_bundle_write($previous ? 1 : 0);
+	print "created $CA_CERT ($CURVE)\n";
+	print '  ', $DIGEST, ' ', ca_fingerprint(), "\n";
+	print "  previous CA kept at $CA_PREV for the dual-trust window\n" if $previous;
 	print "Keep $CA_KEY on the house; hand only $CA_CERT to the other machines.\n";
 	return 0;
 }
@@ -270,12 +324,12 @@ sub issue_one {
 	close $ef;
 
 	sh('openssl', 'req', '-new', '-newkey', 'ec',
-		'-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+		'-pkeyopt', "ec_paramgen_curve:$CURVE", '-nodes',
 		'-keyout', $key, '-out', $csr, '-subj', "/CN=$name")
 		or fail('openssl could not create the leaf request');
 	sh('openssl', 'x509', '-req', '-in', $csr,
 		'-CA', $CA_CERT, '-CAkey', $CA_KEY, '-CAcreateserial',
-		'-days', $LEAF_DAYS, '-sha256', '-extfile', $ext, '-out', $leaf)
+		'-days', $LEAF_DAYS, "-$DIGEST", '-extfile', $ext, '-out', $leaf)
 		or fail('openssl could not sign the leaf');
 
 	open(my $of, '>', "$tmp/fullchain.pem") or fail("cannot write the chain: $!");
@@ -390,6 +444,15 @@ sub cmd_verify {
 	print {$lf} $first;
 	close $lf;
 	my $ok = sh('openssl', 'verify', '-CAfile', $CA_CERT, "$tmp/leaf.pem");
+	my $via = $CA_CERT;
+	# Dual-trust window: a leaf issued before the CA rotation still verifies
+	# against the previous house CA kept beside the current one.
+	if (!$ok && -s $CA_PREV) {
+		if (sh('openssl', 'verify', '-CAfile', $CA_PREV, "$tmp/leaf.pem")) {
+			$ok = 1;
+			$via = $CA_PREV;
+		}
+	}
 	my $subject = capture('openssl', 'x509', '-in', "$tmp/leaf.pem", '-noout', '-subject');
 	my $issuer  = capture('openssl', 'x509', '-in', "$tmp/leaf.pem", '-noout', '-issuer');
 	my $sans    = capture('openssl', 'x509', '-in', "$tmp/leaf.pem", '-noout', '-ext', 'subjectAltName');
@@ -397,7 +460,14 @@ sub cmd_verify {
 	for ($subject, $issuer, $notafter) { s/\s+$// }
 	$sans =~ s/^\s+|\s+$//g;
 	$sans =~ s/\n+/, /g;
-	print $ok ? "ok: the chain verifies against $CA_CERT\n" : "FAILED: the chain does not verify against $CA_CERT\n";
+	if ($ok) {
+		print $via eq $CA_CERT
+			? "ok: the chain verifies against $CA_CERT\n"
+			: "ok: the chain verifies against the previous house CA $CA_PREV (dual-trust window)\n";
+	} else {
+		print "FAILED: the chain does not verify against $CA_CERT"
+			. (-s $CA_PREV ? " or the previous CA $CA_PREV" : '') . "\n";
+	}
 	print "  $subject\n  $issuer\n  $notafter\n  $sans\n";
 	return $ok ? 0 : 1;
 }
@@ -408,7 +478,9 @@ sub cmd_show {
 		return 1;
 	}
 	print "CA   $CA_CERT\n";
-	print '     sha256 ', ca_fingerprint(), "\n";
+	print '     ', $DIGEST, ' ', ca_fingerprint(), "\n";
+	print 'prev ', $CA_PREV, (-s $CA_PREV ? ' (present, trusted on verify)' : ' (absent)'), "\n";
+	print 'bundle ', $CA_BUNDLE, (-s $CA_BUNDLE ? ' (present, peer trust bundle)' : ' (absent)'), "\n";
 	print 'key  ', (-s $CA_KEY ? 'present (this machine can issue)' : 'absent (this machine is a client)'), "\n";
 	for my $file ( $LEAF_CERT, $LEAF_KEY ) {
 		my $state = -e $file ? 'present' : 'missing';
@@ -424,4 +496,5 @@ if ($command eq 'issue')  { exit cmd_issue() }
 if ($command eq 'peer')   { exit cmd_peer() }
 if ($command eq 'verify') { exit cmd_verify() }
 if ($command eq 'show')   { exit cmd_show() }
+if ($command eq 'retire-previous') { exit cmd_retire_previous() }
 usage();

@@ -75,6 +75,64 @@ SKIP: {
 	isnt($? >> 8, 0, 'the leaf is not trusted by the public roots');
 }
 
+# --- crypto profile S4: the CA and leaf are ECDSA P-384, the fingerprint is
+# SHA-384, and a CA rotation keeps the outgoing CA for dual-trust verify -----
+SKIP: {
+	skip 'openssl is not installed', 24 unless $openssl && length $openssl && -x $openssl;
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/scripts");
+	copy("$root/scripts/house_ca.pl", "$tmp/scripts/house_ca.pl") or die $!;
+
+	my $init = `cd '$tmp' && $perl scripts/house_ca.pl init 2>&1`;
+	is($? >> 8, 0, 'init creates the P-384 CA') or diag($init);
+	like($init, qr/\(secp384r1\)/, 'init names the P-384 curve');
+	like($init, qr/sha384 [0-9A-F:]{40,}/, 'and prints the CA fingerprint under SHA-384');
+	my $ca_text = `$openssl x509 -in '$tmp/server/house-ca.pem' -noout -text 2>&1`;
+	like($ca_text, qr/(?:NIST CURVE:\s*P-384|ASN1 OID:\s*secp384r1)/, 'the CA certificate is ECDSA P-384');
+	my $ca_key = `$openssl pkey -in '$tmp/server/house-ca.key' -noout -text 2>&1`;
+	like($ca_key, qr/(?:NIST CURVE:\s*P-384|ASN1 OID:\s*secp384r1)/, 'the CA key is ECDSA P-384');
+
+	my $issue = `cd '$tmp' && $perl scripts/house_ca.pl issue --name dev --ip 10.20.0.10 2>&1`;
+	is($? >> 8, 0, 'issue creates a P-384 leaf') or diag($issue);
+	my $leaf_key = `$openssl pkey -in '$tmp/server/peer-privkey.pem' -noout -text 2>&1`;
+	like($leaf_key, qr/(?:NIST CURVE:\s*P-384|ASN1 OID:\s*secp384r1)/, 'the leaf key is ECDSA P-384');
+	my $leaf_text = `$openssl x509 -in '$tmp/server/peer-fullchain.pem' -noout -text 2>&1`;
+	like($leaf_text, qr/(?:NIST CURVE:\s*P-384|ASN1 OID:\s*secp384r1)/, 'the leaf certificate is ECDSA P-384');
+	like($leaf_text, qr/ecdsa-with-SHA384/i, 'the leaf signature hash is SHA-384');
+
+	# Rotate the CA: the outgoing certificate is kept at house-ca-previous.pem
+	# and the pre-rotation leaf still verifies during the dual-trust window.
+	my $rotate = `cd '$tmp' && $perl scripts/house_ca.pl init --force 2>&1`;
+	is($? >> 8, 0, 'init --force rotates the CA') or diag($rotate);
+	like($rotate, qr/previous CA kept at/, 'and announces the kept previous CA');
+	ok(-s "$tmp/server/house-ca-previous.pem", 'the outgoing CA certificate is kept');
+	ok(-s "$tmp/server/house-ca-bundle.pem", 'and a client trust bundle is written');
+	my $bundle = slurp("$tmp/server/house-ca-bundle.pem");
+	is(scalar(() = $bundle =~ /-----BEGIN CERTIFICATE-----/g), 2, 'the bundle holds the current and the previous CA');
+	my $old_verify = `cd '$tmp' && $perl scripts/house_ca.pl verify 2>&1`;
+	is($? >> 8, 0, 'verify still accepts the pre-rotation leaf (dual-trust window)') or diag($old_verify);
+	like($old_verify, qr/previous house CA/, 'and says it verified against the previous CA');
+	{ my $chain = slurp("$tmp/server/peer-fullchain.pem");
+	  my ($first) = $chain =~ /(-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----)/s;
+	  write_file("$tmp/oldleaf.pem", $first);
+	  is(system($openssl, 'verify', '-CAfile', "$tmp/server/house-ca-bundle.pem", "$tmp/oldleaf.pem") >> 8, 0,
+		'a peer verifier reading the trust bundle accepts the pre-rotation leaf'); }
+	unlink "$tmp/server/house-ca-previous.pem" if 0;
+	my $retire = `cd '$tmp' && $perl scripts/house_ca.pl retire-previous 2>&1`;
+	is($? >> 8, 0, 'retire-previous ends the dual-trust window') or diag($retire);
+	like($retire, qr/dual-trust window is closed/, 'and says the window is closed');
+	ok(!-s "$tmp/server/house-ca-previous.pem", 'the kept previous CA is removed');
+	my $bundle1 = slurp("$tmp/server/house-ca-bundle.pem");
+	is(scalar(() = $bundle1 =~ /-----BEGIN CERTIFICATE-----/g), 1, 'the trust bundle then holds only the current CA');
+	my $none_verify = `cd '$tmp' && $perl scripts/house_ca.pl verify 2>&1`;
+	isnt($? >> 8, 0, 'after the window a leaf from the old CA is refused');
+
+	my $reissue = `cd '$tmp' && $perl scripts/house_ca.pl issue --name dev --ip 10.20.0.10 --force 2>&1`;
+	is($? >> 8, 0, 'a leaf issues under the rotated CA') or diag($reissue);
+	my $new_verify = `cd '$tmp' && $perl scripts/house_ca.pl verify 2>&1`;
+	is($? >> 8, 0, 'the new leaf verifies against the current CA') or diag($new_verify);
+}
+
 # --- a real handshake: the CA leaf verifies by IP ---------------------------
 SKIP: {
 	skip 'openssl is not installed', 2 unless $openssl && length $openssl && -x $openssl;
@@ -225,6 +283,15 @@ require Mojo::UserAgent;
 my $ua = Mojo::UserAgent->new;
 ok(subs::peer_tls_verify($ua), 'peer_tls_verify reports the CA');
 is($ua->tls_options->{'SSL_ca_file'}, "$tmp/server/house-ca.pem", 'and points the agent at it');
+
+# During the S4 rotation window the house writes a trust bundle holding the
+# current and previous CA; every peer verifier reads it instead of the plain CA.
+write_file("$tmp/server/house-ca-bundle.pem", "two certificates\n");
+is(subs::peer_ca_file(), "$tmp/server/house-ca-bundle.pem", 'the peer trust bundle wins over the plain CA when present');
+my $bua = Mojo::UserAgent->new;
+ok(subs::peer_tls_verify($bua), 'peer_tls_verify reports the bundle');
+is($bua->tls_options->{'SSL_ca_file'}, "$tmp/server/house-ca-bundle.pem", 'and points the agent at the bundle');
+unlink "$tmp/server/house-ca-bundle.pem";
 
 # A socket that answers is not enough: the leaf has to prove the address the
 # peer will be dialled by, or the verified request dies in the handshake. A bare
