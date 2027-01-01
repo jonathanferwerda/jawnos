@@ -34,6 +34,8 @@ my $src = slurp($script);
 like($src, qr/schema\s+=>\s+'jawnql-usability\/1'/, 'the report schema is pinned');
 like($src, qr/^my \@PROBES = \(/m, 'the probe matrix is declared');
 like($src, qr/--check\b.*fail/m, 'the --check accounting contract is documented');
+like($src, qr/sub store_write_results/, 'the store-path writes pass is pinned (bench --writes dml/group-commit)');
+like($src, qr/alarm \$timeout/, 'the bench write pass has a bounded timeout guard');
 like($src, qr/gap\s+=>\s+'00001283'/, 'a declared gap job is pinned (LIKE ESCAPE)');
 like($src, qr/allowed non-pass answers|declares the gap job/,
 	'the harness documents that every non-pass probe names its gap job');
@@ -85,6 +87,10 @@ SKIP: {
 	is(scalar @bad, 0, 'every probe result carries name, sql and a known status');
 	my @pass = grep { $_->{status} =~ /^pass/ } @{ $rep->{results} || [] };
 	cmp_ok(scalar @pass, '>=', 30, 'at least 30 read/catalog probes pass on the engine');
+	my @store = grep { $_->{store_write} } @{ $rep->{results} || [] };
+	cmp_ok(scalar @store, '>=', 7, 'the store-path writes pass reported its 7 probes');
+	my @store_pass = grep { $_->{status} eq 'pass' } @store;
+	cmp_ok(scalar @store_pass, '>=', 7, 'the verified store DML shapes and group-commit measurements pass');
 	my @gaps = grep { $_->{status} eq 'gap' || $_->{status} eq 'diff' || $_->{status} eq 'error' } @{ $rep->{results} || [] };
 	my @missing_gap = grep { !defined $_->{gap} } @gaps;
 	ok(scalar @missing_gap == 0, 'every gap/diff/error probe names the gap job that owns it');

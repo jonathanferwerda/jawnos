@@ -1,11 +1,12 @@
 #!/usr/bin/perl
 # jawnql_usability.pl - call-type usability matrix for jawnql (job 00001312).
 #
-#   perl scripts/jawnql_usability.pl                 # 45-probe matrix, summary
+#   perl scripts/jawnql_usability.pl                 # full 87-probe matrix, summary
 #   perl scripts/jawnql_usability.pl --json          # machine-readable result
 #   perl scripts/jawnql_usability.pl --report FILE   # write a dated markdown table
 #   perl scripts/jawnql_usability.pl --check         # exit 1 on an unaccounted failure
 #   perl scripts/jawnql_usability.pl --only filter   # one category
+#   perl scripts/jawnql_usability.pl --writes 4      # store-path writes pass ops
 #
 # Owner direction (job 00001312): jawnql must be usable, so every type of
 # database call the house makes is exercised against the engine, not only the
@@ -29,6 +30,12 @@
 #                corpus classification, job 00001277/00001312)
 #   unavailable  no jawnql binary on this host (set --jawnql-bin / JAWNQL_BIN)
 #
+# The store-path writes pass (`--writes N`, default 4) runs `jawnql bench
+# --writes N` over the fixture and turns its verified sampled DML shapes
+# (settings upsert, appointments insert/update/delete, cache put/delete) and
+# its durable group-commit measurements (insert/update/delete ops, single
+# commit latency) into additional write probes (job 00001337).
+#
 # Every non-pass probe declares the gap job that owns it. --check fails when a
 # probe fails without a declared gap job, or when a probe declared as a gap
 # now passes (the job id is stale) - so a failure is never hidden and a fix is
@@ -47,11 +54,13 @@ use Digest::SHA qw(sha256_hex);
 use DBI;
 use File::Basename qw(dirname);
 use File::Spec;
-use File::Temp qw(tempdir);
+use File::Temp qw(tempdir tempfile);
 use FindBin;
 use IPC::Open2 qw(open2);
+use IPC::Open3 qw(open3);
 use JSON::PP ();
 use Getopt::Long qw(GetOptionsFromArray);
+use Symbol qw(gensym);
 
 my $ROOT = abs_path("$FindBin::Bin/..");
 my $json = JSON::PP->new->canonical;
@@ -59,7 +68,7 @@ my $json = JSON::PP->new->canonical;
 my %opt;
 my $ok = GetOptionsFromArray(\@ARGV, \%opt,
 	'json', 'report=s', 'check', 'only=s', 'db=s', 'jawnql-bin=s',
-	'adapter=s', 'help|h');
+	'adapter=s', 'writes=i', 'help|h');
 
 sub usage {
 	print <<'USAGE';
@@ -76,6 +85,8 @@ usage: perl scripts/jawnql_usability.pl [OPTIONS]
                      text, rowid, from, values, const, catalog, fts, write)
   --json             print the machine-readable report only
   --report FILE      write a dated markdown table to FILE
+  --writes N         ops per store-write shape for the `jawnql bench --writes`
+                     store-path writes pass (default 4; 0 disables it)
   --check            exit 1 on an unaccounted failure or a stale gap job id
   -h, --help         this text
 USAGE
@@ -273,15 +284,43 @@ my @PROBES = (
 	{ cat => 'write', name => 'insert_or_replace', write => 1,
 	  sql => q{INSERT OR REPLACE INTO settings (setting, value, app, device, uuid) VALUES ('probe', 'x', 'usability', 'all', 'u-probe')},
 	  gap => '00001292' },
+	{ cat => 'write', name => 'update_simple', write => 1,
+	  sql => q{UPDATE settings SET value = 'y' WHERE setting = 'pos'} },
 	{ cat => 'write', name => 'update_returning', write => 1,
 	  sql => q{UPDATE settings SET value = 'y' WHERE setting = 'probe' RETURNING uuid},
 	  gap => '00001292' },
+	{ cat => 'write', name => 'insert_multi_row', write => 1,
+	  sql => q{INSERT INTO settings (setting, value, app, device, uuid) VALUES ('probe', 'x', 'usability', 'all', 'u-probe-1'), ('probe', 'y', 'usability', 'all', 'u-probe-2')} },
+	{ cat => 'write', name => 'insert_select', write => 1,
+	  sql => q{INSERT INTO settings (setting, value, app, device, uuid) SELECT setting, value, app, device, uuid FROM settings WHERE id = 1},
+	  gap => '00001295' },
+	{ cat => 'write', name => 'insert_default_values', write => 1,
+	  sql => q{INSERT INTO settings DEFAULT VALUES},
+	  gap => '00001295' },
 	{ cat => 'write', name => 'delete', write => 1,
 	  sql => q{DELETE FROM settings WHERE setting = 'probe'} },
 	{ cat => 'write', name => 'transaction_begin', write => 1,
 	  sql => q{BEGIN} },
+	{ cat => 'write', name => 'transaction_rollback', write => 1,
+	  sql => q{ROLLBACK} },
+	{ cat => 'write', name => 'savepoint', write => 1,
+	  sql => q{SAVEPOINT usab_sp} },
 	{ cat => 'write', name => 'ddl_create_table', write => 1,
 	  sql => q{CREATE TABLE usability_probe (id INTEGER PRIMARY KEY, note TEXT)} },
+	{ cat => 'write', name => 'ddl_alter_table', write => 1,
+	  sql => q{ALTER TABLE usability_probe ADD COLUMN note2 TEXT} },
+	{ cat => 'write', name => 'ddl_drop_table', write => 1,
+	  sql => q{DROP TABLE usability_probe} },
+	{ cat => 'write', name => 'ddl_create_trigger', write => 1,
+	  sql => q{CREATE TRIGGER usability_trig AFTER INSERT ON settings BEGIN SELECT 1; END},
+	  gap => '00001340' },
+	{ cat => 'write', name => 'ddl_create_index', write => 1,
+	  sql => q{CREATE INDEX usability_value_idx ON settings (value)} },
+	{ cat => 'write', name => 'fts_rebuild', write => 1,
+	  sql => q{INSERT INTO appointments_fts (appointments_fts) VALUES ('rebuild')} },
+	{ cat => 'write', name => 'pragma_integrity_check', write => 1,
+	  sql => q{PRAGMA integrity_check},
+	  gap => '00001339' },
 );
 
 my %CATEGORIES = map { $_ => 1 } @PROBES;
@@ -422,6 +461,20 @@ sub sqlite_run {
 my $engine_bin = $opt{'jawnql-bin'} // $ENV{'JAWNQL_BIN'};
 my $adapter = $opt{adapter} // File::Spec->catfile($ROOT, 'scripts', 'jawnql_dualread_adapter.pl');
 
+# Resolve the engine binary the same way the adapter does when no path is
+# given: JAWNQL_BIN / JAWNQL, the staged perl/jawnql/jawnql, then the release
+# or debug engine build.
+sub resolve_engine_bin {
+	return $engine_bin if defined $engine_bin && length $engine_bin;
+	for my $v ($ENV{'JAWNQL_BIN'}, $ENV{'JAWNQL'}) {
+		return $v if defined $v && length $v;
+	}
+	for my $c ("$ROOT/perl/jawnql/jawnql", "$ROOT/engine/target/release/jawnql", "$ROOT/engine/target/debug/jawnql") {
+		return $c if -f $c && -x $c;
+	}
+	return undef;
+}
+
 sub jawnql_run {
 	my ($db, $sql) = @_;
 	my @cmd = ($^X, $adapter, '--jawnql-db', $db);
@@ -452,6 +505,137 @@ sub rows_from_adapter {
 sub result_sha {
 	my ($cols, $rows) = @_;
 	return sha256_hex($json->utf8->encode([$cols, $rows]));
+}
+
+# --- store-path writes pass ------------------------------------------------
+
+my $WRITES_OPS = defined $opt{writes} ? $opt{writes} : 4;
+
+sub run_capture {
+	my ($timeout, @cmd) = @_;
+	my ($in, $out, $err);
+	$err = gensym;
+	my $pid = eval { open3($in, $out, $err, @cmd) };
+	return (undef, "cannot start @cmd: $@", -1) unless $pid;
+	close $in if $in;
+	my ($stdout, $stderr);
+	my $finished = eval {
+		local $SIG{ALRM} = sub { die "timeout after ${timeout}s\n" };
+		alarm $timeout;
+		$stdout = do { local $/; <$out> };
+		$stderr = do { local $/; <$err> };
+		alarm 0;
+		1;
+	};
+	alarm 0;
+	if (!$finished) {
+		my $why = $@ || 'unknown';
+		chomp $why;
+		kill 'KILL', $pid if $pid;
+		waitpid $pid, 0;
+		return (undef, "command failed or timed out: $why", -1);
+	}
+	close $out if $out;
+	close $err if $err;
+	waitpid $pid, 0;
+	return ($stdout // '', $stderr // '', $? >> 8);
+}
+
+# `jawnql bench --writes N` runs the sampled DML shapes (settings upsert,
+# appointments insert/update/delete, cache put/delete; final state verified per
+# shape) and the durable group-commit store insert/update/delete ops plus the
+# single-commit latency (engine/crates/jawnql-bench/src/bench.rs
+# run_sampled_dml / run_writes). Every verified shape and positive throughput
+# measurement is a store write-path probe result.
+sub store_write_results {
+	my ($db, $ops) = @_;
+	return () unless $ops;
+	my %STORE_GAP = ();
+	my $mk = sub {
+		my ($name, $status, $detail) = @_;
+		my %r = (
+			category => 'write',
+			name     => $name,
+			sql      => "jawnql bench --writes $ops (durable store write path)",
+			status   => $status,
+			detail   => $detail,
+			store_write => 1,
+		);
+		$r{gap} = $STORE_GAP{$name} if $STORE_GAP{$name};
+		return \%r;
+	};
+	my @names = qw(
+		store_dml_settings_upsert store_dml_appointments_crud store_dml_cache_put_delete
+		store_group_commit_insert store_group_commit_update store_group_commit_delete
+		store_single_commit
+	);
+	my $bin = resolve_engine_bin();
+	unless (defined $bin && -f $bin && -x $bin) {
+		return map { $mk->($_, 'unavailable', 'no jawnql engine binary on this host') } @names;
+	}
+	my ($fh, $qfile) = tempfile('jawnql-usability-writes-XXXXXX', SUFFIX => '.json', UNLINK => 1);
+	print {$fh} $json->encode({
+		schema => 'jawnql-usability-writes/1',
+		profiles => { single => { queries => [
+			{ name => 'q1', kind => 'query', sql => 'SELECT count(*) AS n FROM appointments' },
+		] } },
+	});
+	close $fh;
+	my ($out, $err, $exit) = run_capture(120, $bin, 'bench', '--db', $db, '--queries', $qfile,
+		'--profile', 'single', '--repeat', '1', '--writes', $ops, '--json');
+	if ($exit != 0) {
+		my $msg = ($err // '') . ' ' . ($out // '');
+		$msg =~ s/\s+/ /g;
+		$msg = substr($msg, 0, 200);
+		return map { $mk->($_, 'error', "bench --writes failed: $msg") } @names;
+	}
+	my $rep = eval { $json->decode($out) };
+	if (ref $rep ne 'HASH') {
+		return map { $mk->($_, 'error', 'bench --writes returned invalid JSON') } @names;
+	}
+	my $dml = $rep->{dml} // {};
+	my $shapes = $dml->{shapes} // {};
+	my $writes = $rep->{writes} // {};
+	my @results;
+	for my $pair (
+		[settings_upsert => 'store_dml_settings_upsert'],
+		[appointments_insert_update_delete => 'store_dml_appointments_crud'],
+		[cache_put_delete => 'store_dml_cache_put_delete'],
+	) {
+		my ($shape, $name) = @$pair;
+		my $s = $shapes->{$shape};
+		if (ref $s eq 'HASH' && $s->{verified} && ($dml->{status} // '') eq 'ok') {
+			push @results, $mk->($name, 'pass', sprintf('verified ops=%s ops_per_sec=%.0f',
+				$s->{ops} // '?', $s->{ops_per_sec} // 0));
+		} else {
+			push @results, $mk->($name, 'diff', "sampled DML shape $shape not verified (dml status="
+				. ($dml->{status} // 'none') . ')');
+		}
+	}
+	for my $pair (
+		[insert_ops_per_sec => 'store_group_commit_insert'],
+		[update_ops_per_sec => 'store_group_commit_update'],
+		[delete_ops_per_sec => 'store_group_commit_delete'],
+	) {
+		my ($metric, $name) = @$pair;
+		my $v = $writes->{$metric};
+		if (defined $v && $v > 0) {
+			push @results, $mk->($name, 'pass', sprintf('ops_per_sec=%.0f fsyncs_per_commit_batch=%s writes_status=%s',
+				$v, (defined $writes->{fsyncs_per_commit_batch} ? $writes->{fsyncs_per_commit_batch} : '?'),
+				($writes->{status} // '?')));
+		} else {
+			push @results, $mk->($name, 'diff', "no positive $metric in the bench writes result (writes status="
+				. ($writes->{status} // 'none') . ')');
+		}
+	}
+	my $single = $writes->{single_commit};
+	if (ref $single eq 'HASH' && defined $single->{p50_ms}) {
+		push @results, $mk->('store_single_commit', 'pass', sprintf('single commit p50=%.3f ms p95=%.3f ms runs=%s',
+			$single->{p50_ms}, $single->{p95_ms} // 0, $single->{runs} // '?'));
+	} else {
+		push @results, $mk->('store_single_commit', 'diff', 'no single_commit latency in the bench writes result');
+	}
+	return @results;
 }
 
 # --- run the matrix ----------------------------------------------------------
@@ -590,6 +774,22 @@ for my $p (@probes) {
 		push @unaccounted, "$r{name}: $r{status}" . (defined $r{detail} ? " ($r{detail})" : '');
 	}
 	push @results, \%r;
+}
+
+# Store-path writes: run the bench --writes pass for the write category (or the
+# whole matrix when no --only filter is given).
+if (!$opt{only} || $opt{only} eq 'write') {
+	for my $s (store_write_results($sqlite_db, $WRITES_OPS)) {
+		$counts{$s->{status}}++;
+		if ($s->{status} eq 'unavailable' || $s->{status} eq 'pass' || $s->{status} eq 'pass_allowed') {
+			# nothing to account for
+		} elsif ($s->{status} eq 'write_path') {
+			push @unaccounted, "$s->{name}: write_path on a store write probe";
+		} elsif (!$s->{gap}) {
+			push @unaccounted, "$s->{name}: $s->{status}" . (defined $s->{detail} ? " ($s->{detail})" : '');
+		}
+		push @results, $s;
+	}
 }
 
 my $report = {
