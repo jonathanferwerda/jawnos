@@ -1,0 +1,13 @@
+[package]
+name = "j-media-router"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J media router: system media graph, capability-gated endpoints, buffer routing and capture consent"
+
+[lib]
+name = "j_media_router"
+crate-type = ["rlib"]
+
+[dependencies]
+j-media = { path = "../j-media" }

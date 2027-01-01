@@ -637,6 +637,167 @@ impl DmaRing {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Slice 6: device power states and the media clock.
+// ---------------------------------------------------------------------------
+
+/// Power state of a granted media device or service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerState {
+	/// The device is clocked and serving streams.
+	Active,
+	/// No stream for a tick, still clocked.
+	Idle,
+	/// Idle past the suspend window: the device clock is stopped.
+	Suspended,
+}
+
+impl PowerState {
+	/// Stable short name for kernel log lines and tests.
+	pub fn name(self) -> &'static str {
+		match self {
+			PowerState::Active => "active",
+			PowerState::Idle => "idle",
+			PowerState::Suspended => "suspended",
+		}
+	}
+}
+
+/// The media device power policy: activity keeps the device Active, an idle
+/// timer moves it through Idle to Suspended, and any activity or an explicit
+/// resume brings the clock back.
+#[derive(Clone, Copy, Debug)]
+pub struct DevicePower {
+	state: PowerState,
+	idle_ticks: u32,
+	idle_suspend_after: u32,
+	transitions: u32,
+}
+
+impl DevicePower {
+	/// A device that suspends after `idle_suspend_after` idle ticks.
+	pub fn new(idle_suspend_after: u32) -> Result<DevicePower, MediaError> {
+		if idle_suspend_after == 0 {
+			return Err(MediaError::BadRange);
+		}
+		Ok(DevicePower {
+			state: PowerState::Active,
+			idle_ticks: 0,
+			idle_suspend_after,
+			transitions: 0,
+		})
+	}
+
+	/// Current power state.
+	pub fn state(&self) -> PowerState {
+		self.state
+	}
+
+	/// Idle ticks since the last activity.
+	pub fn idle_ticks(&self) -> u32 {
+		self.idle_ticks
+	}
+
+	/// State changes made so far.
+	pub fn transitions(&self) -> u32 {
+		self.transitions
+	}
+
+	fn enter(&mut self, next: PowerState) {
+		if next != self.state {
+			self.state = next;
+			self.transitions = self.transitions.saturating_add(1);
+		}
+	}
+
+	/// Mark stream activity: the device is Active and the idle timer resets.
+	pub fn activity(&mut self) -> PowerState {
+		self.idle_ticks = 0;
+		self.enter(PowerState::Active);
+		self.state
+	}
+
+	/// Advance one tick with no activity; returns the new state.
+	pub fn tick(&mut self) -> PowerState {
+		if self.state == PowerState::Suspended {
+			return self.state;
+		}
+		self.idle_ticks = self.idle_ticks.saturating_add(1);
+		if self.idle_ticks >= self.idle_suspend_after {
+			self.enter(PowerState::Suspended);
+		}
+		else {
+			self.enter(PowerState::Idle);
+		}
+		self.state
+	}
+
+	/// Suspend explicitly (e.g. device close); a suspended device stays so.
+	pub fn suspend(&mut self) -> PowerState {
+		self.enter(PowerState::Suspended);
+		self.state
+	}
+
+	/// Resume explicitly; the device is Active with the idle timer reset.
+	pub fn resume(&mut self) -> PowerState {
+		self.idle_ticks = 0;
+		self.enter(PowerState::Active);
+		self.state
+	}
+}
+
+/// A monotonic media clock: sample rate plus the frame position the streams
+/// have advanced to.
+#[derive(Clone, Copy, Debug)]
+pub struct MediaClock {
+	rate_hz: u32,
+	frame: u64,
+	transitions: u32,
+}
+
+impl MediaClock {
+	/// A clock at `rate_hz` frames per second, at frame 0.
+	pub fn new(rate_hz: u32) -> Result<MediaClock, MediaError> {
+		if rate_hz == 0 {
+			return Err(MediaError::BadRange);
+		}
+		Ok(MediaClock { rate_hz, frame: 0, transitions: 0 })
+	}
+
+	/// Frame rate in Hz.
+	pub fn rate_hz(&self) -> u32 {
+		self.rate_hz
+	}
+
+	/// Current frame position.
+	pub fn frame(&self) -> u64 {
+		self.frame
+	}
+
+	/// Advance by `frames` and return the new position.
+	pub fn advance(&mut self, frames: u32) -> u64 {
+		self.frame = self.frame.saturating_add(frames as u64);
+		self.transitions = self.transitions.saturating_add(1);
+		self.frame
+	}
+
+	/// Nanoseconds `frames` frames last at this rate.
+	pub fn duration_ns(&self, frames: u32) -> u64 {
+		((frames as u64).saturating_mul(1_000_000_000)) / (self.rate_hz as u64)
+	}
+
+	/// Frames covering `nanoseconds` at this rate.
+	pub fn frames_for_ns(&self, nanoseconds: u64) -> u64 {
+		(nanoseconds.saturating_mul(self.rate_hz as u64)) / 1_000_000_000
+	}
+
+	/// Restart at frame 0.
+	pub fn reset(&mut self) {
+		self.frame = 0;
+		self.transitions = self.transitions.saturating_add(1);
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -943,5 +1104,69 @@ mod tests {
 		}
 		assert_eq!(total, 15);
 		assert_eq!((ring.read_pos(), ring.write_pos()), (3, 3));
+	}
+}
+
+#[cfg(test)]
+mod slice6_tests {
+	use super::*;
+
+	#[test]
+	fn power_state_idles_then_suspends_and_resumes() {
+		assert_eq!(DevicePower::new(0).unwrap_err(), MediaError::BadRange);
+		let mut power = DevicePower::new(3).expect("power");
+		assert_eq!(power.state(), PowerState::Active);
+		assert_eq!(power.state().name(), "active");
+		assert_eq!(power.idle_ticks(), 0);
+		assert_eq!(power.tick(), PowerState::Idle);
+		assert_eq!(power.idle_ticks(), 1);
+		// Activity resets the idle timer and keeps the device active.
+		assert_eq!(power.activity(), PowerState::Active);
+		assert_eq!(power.idle_ticks(), 0);
+		// Three idle ticks suspend the device; further ticks leave it so.
+		assert_eq!(power.tick(), PowerState::Idle);
+		assert_eq!(power.tick(), PowerState::Idle);
+		assert_eq!(power.tick(), PowerState::Suspended);
+		assert_eq!(power.tick(), PowerState::Suspended);
+		assert_eq!(power.state().name(), "suspended");
+		let suspended_transitions = power.transitions();
+		assert_eq!(power.tick(), PowerState::Suspended);
+		assert_eq!(power.transitions(), suspended_transitions);
+		// Resume (or activity) brings the clock back with a transition.
+		assert_eq!(power.resume(), PowerState::Active);
+		assert_eq!(power.idle_ticks(), 0);
+		assert!(power.transitions() > suspended_transitions);
+		// Explicit suspend counts once; a repeat is a no-op.
+		let before = power.transitions();
+		assert_eq!(power.suspend(), PowerState::Suspended);
+		assert_eq!(power.suspend(), PowerState::Suspended);
+		assert_eq!(power.transitions(), before + 1);
+		assert_eq!(power.activity(), PowerState::Active);
+	}
+
+	#[test]
+	fn media_clock_advances_and_converts_frames_and_nanoseconds() {
+		assert_eq!(MediaClock::new(0).unwrap_err(), MediaError::BadRange);
+		let mut clock = MediaClock::new(48000).expect("clock");
+		assert_eq!(clock.rate_hz(), 48000);
+		assert_eq!(clock.frame(), 0);
+		assert_eq!(clock.duration_ns(48000), 1_000_000_000);
+		assert_eq!(clock.duration_ns(960), 20_000_000);
+		assert_eq!(clock.frames_for_ns(1_000_000_000), 48000);
+		assert_eq!(clock.frames_for_ns(20_000_000), 960);
+		assert_eq!(clock.advance(480), 480);
+		assert_eq!(clock.advance(480), 960);
+		assert_eq!(clock.frame(), 960);
+		// A 44.1 kHz clock converts independently of the frame position.
+		let hi = MediaClock::new(44100).expect("clock");
+		assert_eq!(hi.duration_ns(441), 10_000_000);
+		assert_eq!(hi.frames_for_ns(10_000_000), 441);
+		clock.reset();
+		assert_eq!(clock.frame(), 0);
+		// Saturation: a huge advance never wraps.
+		let mut big = MediaClock::new(1).expect("clock");
+		big.advance(u32::MAX);
+		big.advance(u32::MAX);
+		assert!(big.frame() >= u32::MAX as u64);
 	}
 }

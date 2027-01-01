@@ -88,6 +88,13 @@ name = "j-media"
 version = "0.1.0"
 
 [[package]]
+name = "j-media-router"
+version = "0.1.0"
+dependencies = [
+ "j-media",
+]
+
+[[package]]
 name = "j-net"
 version = "0.1.0"
 

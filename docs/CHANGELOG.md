@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8617 - j-kernel slice 6 (host half): media router crate + device power state/media clock
 - v0.1.8616 - crypto-profile S2 follow-up: refresh the factory seed on the rebased trunk
 - crypto-profile S2 follow-up: rebuild the factory seed and the jawnql differential golden for share_pubkey_kem
 - crypto-profile S2 follow-up: server-side device share key transport carries the ML-KEM-768 half

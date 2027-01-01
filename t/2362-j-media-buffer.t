@@ -91,7 +91,7 @@ SKIP: {
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p j-media 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-media passes') or diag($out);
-	like($out, qr/test result: ok\. 10 passed; 0 failed/, 'the j-media tests ran');
+	like($out, qr/test result: ok\. 12 passed; 0 failed/, 'the j-media tests ran');
 	like($out, qr/buffer_descriptor_grant_check_revoke_across_services/, 'descriptor grant/check/revoke across services is covered');
 	like($out, qr/dma_ring_fill_consume_wrap_and_errors/, 'and the DMA ring fill/consume/wrap refusals');
 }
