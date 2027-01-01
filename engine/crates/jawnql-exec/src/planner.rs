@@ -1176,6 +1176,37 @@ fn compile_join(
             right_key,
             join_type,
         },
+        None if join_type == JoinType::Inner => {
+            // An ANDed ON clause with a cross-side equality plus other
+            // conjuncts (e.g. `on a.uuid = w.app_uuid and a.app = '…'`) used to
+            // fall to the nested-loop join (job 00001280). For an inner join,
+            // one equality drives the hash join and the remaining conjuncts
+            // filter the joined rows: L ⋈(k AND r) R = σ_r(L ⋈k R).
+            match split_hash_join(&predicate, left_width, right_width) {
+                Some((left_key, right_key, residual)) => {
+                    let join = Plan::Join {
+                        left: Box::new(left_node.plan),
+                        right: Box::new(right_node.plan),
+                        left_key,
+                        right_key,
+                        join_type,
+                    };
+                    match residual {
+                        Some(predicate) => Plan::Filter {
+                            input: Box::new(join),
+                            predicate,
+                        },
+                        None => join,
+                    }
+                }
+                None => Plan::JoinLoop {
+                    left: Box::new(left_node.plan),
+                    right: Box::new(right_node.plan),
+                    join_type,
+                    predicate,
+                },
+            }
+        }
         None => Plan::JoinLoop {
             left: Box::new(left_node.plan),
             right: Box::new(right_node.plan),
@@ -1983,6 +2014,50 @@ fn hash_join_keys(predicate: &Expr, left_width: usize, right_width: usize) -> Op
     } else {
         None
     }
+}
+
+/// Split an ANDed join predicate into the first cross-side column equality
+/// (the hash join key) and the remaining conjuncts (applied as a Filter over
+/// the joined rows). `None` when the predicate is a single conjunct or has no
+/// cross-side column equality.
+fn split_hash_join(
+    predicate: &Expr,
+    left_width: usize,
+    right_width: usize,
+) -> Option<(usize, usize, Option<Expr>)> {
+    fn collect<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
+        match expr {
+            Expr::Binary(left, BinOp::And, right) => {
+                collect(left, out);
+                collect(right, out);
+            }
+            other => out.push(other),
+        }
+    }
+    let mut conjuncts = Vec::new();
+    collect(predicate, &mut conjuncts);
+    if conjuncts.len() < 2 {
+        return None;
+    }
+    let key_index = conjuncts
+        .iter()
+        .position(|conjunct| hash_join_keys(conjunct, left_width, right_width).is_some())?;
+    let (left_key, right_key) = hash_join_keys(conjuncts[key_index], left_width, right_width)?;
+    let mut residual: Option<Expr> = None;
+    for (idx, conjunct) in conjuncts.iter().enumerate() {
+        if idx == key_index {
+            continue;
+        }
+        residual = Some(match residual {
+            Some(existing) => Expr::Binary(
+                Box::new(existing),
+                BinOp::And,
+                Box::new((*conjunct).clone()),
+            ),
+            None => (*conjunct).clone(),
+        });
+    }
+    Some((left_key, right_key, residual))
 }
 
 pub(crate) fn convert_value(value: &PlanValue) -> Result<Value, ExecError> {
@@ -3181,6 +3256,68 @@ mod tests {
                 .code(),
             "EXEC_UNBOUND_PARAMETER"
         );
+    }
+
+    #[test]
+    fn inner_join_with_extra_on_equality_uses_hash_join_and_residual_filter() {
+        // Job 00001280: `on a.k = b.k and <other predicate>` must drive the
+        // hash join from the cross-side equality and filter joined rows, not
+        // run a nested loop over both tables.
+        let catalog = catalog();
+        let tables = [users(), orders()];
+        let sql = "select u.name, o.oid from users u join orders o on o.user_id = u.id and o.total > 20 order by o.oid";
+        assert_eq!(
+            run_sql(sql, &catalog, &tables),
+            vec![
+                vec![t("amy"), Value::Int(10)],
+                vec![t("amy"), Value::Int(11)]
+            ]
+        );
+        let compiled = compile_plan(&plan_sql(sql).unwrap(), &catalog).unwrap();
+        let debug = format!("{:?}", compiled.plan);
+        assert!(debug.contains("Join {"), "expected a hash join, got {debug}");
+        assert!(!debug.contains("JoinLoop"), "expected no nested loop, got {debug}");
+
+        // Two cross-side equalities: one hash key, the other filters pairs.
+        let two = "select u.name, o.oid from users u join orders o on o.user_id = u.id and o.total = 25 order by o.oid";
+        assert_eq!(
+            run_sql(two, &catalog, &tables),
+            vec![vec![t("amy"), Value::Int(11)]]
+        );
+        let compiled = compile_plan(&plan_sql(two).unwrap(), &catalog).unwrap();
+        assert!(format!("{:?}", compiled.plan).contains("Join {"));
+
+        // LEFT JOIN keeps the ON condition semantics (a non-matching right row
+        // must not drop the left row but pad it), so it stays a nested loop.
+        let left = "select u.name, o.oid from users u left join orders o on o.user_id = u.id and o.total > 20 order by u.name, o.oid";
+        assert_eq!(
+            run_sql(left, &catalog, &tables),
+            vec![
+                vec![t("amy"), Value::Int(10)],
+                vec![t("amy"), Value::Int(11)],
+                vec![t("bo"), Value::Null],
+                vec![t("cy"), Value::Null],
+                vec![t("di"), Value::Null],
+            ]
+        );
+        let compiled = compile_plan(&plan_sql(left).unwrap(), &catalog).unwrap();
+        assert!(format!("{:?}", compiled.plan).contains("JoinLoop"));
+
+        // An OR over a cross-side equality is not split into a hash key.
+        assert_eq!(
+            run_sql(
+                "select count(*) from users u join orders o on o.user_id = u.id or o.total = 9",
+                &catalog,
+                &tables
+            ),
+            vec![vec![Value::Int(6)]]
+        );
+        let compiled = compile_plan(
+            &plan_sql("select count(*) from users u join orders o on o.user_id = u.id or o.total = 9").unwrap(),
+            &catalog,
+        )
+        .unwrap();
+        assert!(format!("{:?}", compiled.plan).contains("JoinLoop"));
     }
 
     #[test]

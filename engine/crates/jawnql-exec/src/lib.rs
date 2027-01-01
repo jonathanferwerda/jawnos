@@ -2248,6 +2248,236 @@ where
     Ok(out)
 }
 
+/// Borrowed join key with the same equality classes as
+/// [`join_key`] (numeric unification: an integral REAL equals the same
+/// INTEGER) without allocating a String per row.
+#[derive(Debug, Hash, PartialEq, Eq)]
+enum JoinKeyRef<'a> {
+    Int(i64),
+    Real(u64),
+    Text(&'a str),
+    Blob(&'a [u8]),
+}
+
+impl<'a> JoinKeyRef<'a> {
+    /// NULL keys never match in a join, so they yield `None`.
+    fn of(value: &'a Value) -> Option<JoinKeyRef<'a>> {
+        match value {
+            Value::Null => None,
+            Value::Int(number) => Some(JoinKeyRef::Int(*number)),
+            Value::Real(number) => {
+                if number.fract() == 0.0
+                    && *number >= i64::MIN as f64
+                    && *number <= i64::MAX as f64
+                {
+                    Some(JoinKeyRef::Int(*number as i64))
+                } else {
+                    Some(JoinKeyRef::Real(number.to_bits()))
+                }
+            }
+            Value::Text(text) => Some(JoinKeyRef::Text(text.as_str())),
+            Value::Blob(bytes) => Some(JoinKeyRef::Blob(bytes.as_slice())),
+        }
+    }
+}
+
+/// One input side of a hash join, read without materializing projected rows
+/// when the side is a plain table scan or a fixed column projection of a scan.
+enum JoinSide<'a> {
+    /// Rows borrowed from a loaded table, all columns.
+    Scan {
+        rows: &'a [Vec<Value>],
+        width: usize,
+    },
+    /// Rows borrowed from a loaded table with a fixed column projection
+    /// (projected column index into the source row for each output column).
+    Projected {
+        rows: &'a [Vec<Value>],
+        picks: Vec<usize>,
+    },
+    /// Rows borrowed from a loaded table with its implicit rowid column
+    /// appended (`Plan::Rowid { input: Plan::Scan }`).
+    Rowid {
+        rows: &'a [Vec<Value>],
+        width: usize,
+        rowids: &'a Option<Vec<i64>>,
+    },
+    /// Materialized rows (any other subplan).
+    Owned {
+        rows: Vec<Vec<Value>>,
+        width: usize,
+    },
+}
+
+impl<'a> JoinSide<'a> {
+    fn len(&self) -> usize {
+        match self {
+            JoinSide::Scan { rows, .. }
+            | JoinSide::Projected { rows, .. }
+            | JoinSide::Rowid { rows, .. } => rows.len(),
+            JoinSide::Owned { rows, .. } => rows.len(),
+        }
+    }
+
+    fn width(&self) -> usize {
+        match self {
+            JoinSide::Scan { width, .. } => *width,
+            JoinSide::Projected { picks, .. } => picks.len(),
+            JoinSide::Rowid { width, .. } => width + 1,
+            JoinSide::Owned { width, .. } => *width,
+        }
+    }
+
+    fn rowid_at(&self, idx: usize) -> i64 {
+        match self {
+            JoinSide::Rowid { rowids, .. } => rowids
+                .as_ref()
+                .and_then(|ids| ids.get(idx).copied())
+                .unwrap_or(idx as i64 + 1),
+            _ => idx as i64 + 1,
+        }
+    }
+
+    fn is_borrowed(&self) -> bool {
+        !matches!(self, JoinSide::Owned { .. })
+    }
+
+    /// The join key of one cell, borrowed from the table row without
+    /// allocation. `None` means the cell is SQL NULL (a join key that never
+    /// matches) or the side is owned (not tied to the table lifetime).
+    fn key_ref(&self, idx: usize, col: usize) -> Result<Option<JoinKeyRef<'a>>, ExecError> {
+        match self {
+            JoinSide::Scan { rows, .. } => {
+                let row = rows.get(idx).ok_or(ExecError::ColumnOutOfRange(col))?;
+                let cell = row.get(col).ok_or(ExecError::ColumnOutOfRange(col))?;
+                Ok(JoinKeyRef::of(cell))
+            }
+            JoinSide::Projected { rows, picks } => {
+                let source = *picks.get(col).ok_or(ExecError::ColumnOutOfRange(col))?;
+                let row = rows.get(idx).ok_or(ExecError::ColumnOutOfRange(source))?;
+                let cell = row.get(source).ok_or(ExecError::ColumnOutOfRange(source))?;
+                Ok(JoinKeyRef::of(cell))
+            }
+            JoinSide::Rowid {
+                rows,
+                width,
+                rowids,
+            } => {
+                if col == *width {
+                    let rowid = rowids
+                        .as_ref()
+                        .and_then(|ids| ids.get(idx).copied())
+                        .unwrap_or(idx as i64 + 1);
+                    Ok(Some(JoinKeyRef::Int(rowid)))
+                } else {
+                    let row = rows.get(idx).ok_or(ExecError::ColumnOutOfRange(col))?;
+                    let cell = row.get(col).ok_or(ExecError::ColumnOutOfRange(col))?;
+                    Ok(JoinKeyRef::of(cell))
+                }
+            }
+            JoinSide::Owned { .. } => Ok(None),
+        }
+    }
+
+    /// All rows as owned vectors (the fallback when a side is not borrowed).
+    fn all_rows(&self) -> Vec<Vec<Value>> {
+        match self {
+            JoinSide::Scan { rows, .. } => rows.to_vec(),
+            JoinSide::Owned { rows, .. } => rows.clone(),
+            JoinSide::Projected { rows, picks } => rows
+                .iter()
+                .map(|row| picks.iter().map(|&source| row[source].clone()).collect())
+                .collect(),
+            JoinSide::Rowid { rows, .. } => rows
+                .iter()
+                .enumerate()
+                .map(|(idx, row)| {
+                    let mut out = row.clone();
+                    out.push(Value::Int(self.rowid_at(idx)));
+                    out
+                })
+                .collect(),
+        }
+    }
+
+    fn materialize(&self, idx: usize, out: &mut Vec<Value>) {
+        match self {
+            JoinSide::Scan { rows, .. } => out.extend(rows[idx].iter().cloned()),
+            JoinSide::Projected { rows, picks } => {
+                let row = &rows[idx];
+                for source in picks {
+                    out.push(row[*source].clone());
+                }
+            }
+            JoinSide::Rowid { rows, .. } => {
+                out.extend(rows[idx].iter().cloned());
+                out.push(Value::Int(self.rowid_at(idx)));
+            }
+            JoinSide::Owned { rows, .. } => out.extend(rows[idx].iter().cloned()),
+        }
+    }
+}
+
+fn join_side<'a>(
+    plan: &'a Plan,
+    tables: &'a [Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
+) -> Result<JoinSide<'a>, ExecError> {
+    match plan {
+        Plan::Scan(name) => {
+            let table = find_table(tables, name)?;
+            Ok(JoinSide::Scan {
+                rows: &table.rows,
+                width: table.columns.len(),
+            })
+        }
+        Plan::Rowid { input } => {
+            if let Plan::Scan(name) = input.as_ref() {
+                let table = find_table(tables, name)?;
+                return Ok(JoinSide::Rowid {
+                    rows: &table.rows,
+                    width: table.columns.len(),
+                    rowids: &table.rowids,
+                });
+            }
+            let (rows, width) = execute_inner(plan, tables, bindings, outer)?;
+            Ok(JoinSide::Owned { rows, width })
+        }
+        Plan::Project { input, exprs } => {
+            if let Plan::Scan(name) = input.as_ref() {
+                let mut picks = Vec::with_capacity(exprs.len());
+                let mut pure = true;
+                for expr in exprs {
+                    match expr {
+                        Expr::Column(idx) => picks.push(*idx),
+                        _ => {
+                            pure = false;
+                            break;
+                        }
+                    }
+                }
+                if pure {
+                    let table = find_table(tables, name)?;
+                    let in_range = picks.iter().all(|idx| *idx < table.columns.len());
+                    if in_range {
+                        return Ok(JoinSide::Projected {
+                            rows: &table.rows,
+                            picks,
+                        });
+                    }
+                }
+            }
+            let (rows, width) = execute_inner(plan, tables, bindings, outer)?;
+            Ok(JoinSide::Owned { rows, width })
+        }
+        other => {
+            let (rows, width) = execute_inner(other, tables, bindings, outer)?;
+            Ok(JoinSide::Owned { rows, width })
+        }
+    }
+}
+
 fn execute_inner(
     plan: &Plan,
     tables: &[Table],
@@ -2397,9 +2627,63 @@ fn execute_inner(
             right_key,
             join_type,
         } => {
-            let (left_rows, left_width) = execute_inner(left, tables, bindings, outer)?;
-            let (right_rows, right_width) = execute_inner(right, tables, bindings, outer)?;
-            let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            // Read both sides without materializing them when they are a plain
+            // scan or a fixed column projection of a scan (the bench/projected
+            // scan shape): only matched pairs build joined rows, and a borrowed
+            // join key avoids a String allocation per row (job 00001280).
+            let left_side = join_side(left, tables, bindings, outer)?;
+            let right_side = join_side(right, tables, bindings, outer)?;
+            let left_width = left_side.width();
+            let right_width = right_side.width();
+            let mut out = Vec::new();
+            if left_side.is_borrowed() && right_side.is_borrowed() {
+                let mut index: HashMap<JoinKeyRef<'_>, Vec<usize>> =
+                    HashMap::with_capacity(right_side.len());
+                for idx in 0..right_side.len() {
+                    let Some(key) = right_side.key_ref(idx, *right_key)? else {
+                        continue;
+                    };
+                    match index.entry(key) {
+                        std::collections::hash_map::Entry::Vacant(slot) => {
+                            slot.insert(vec![idx]);
+                        }
+                        std::collections::hash_map::Entry::Occupied(mut slot) => {
+                            slot.get_mut().push(idx);
+                        }
+                    }
+                }
+                for idx in 0..left_side.len() {
+                    let matches = match left_side.key_ref(idx, *left_key)? {
+                        Some(key) => index.get(&key),
+                        None => None,
+                    };
+                    match matches {
+                        Some(matches) => {
+                            for match_idx in matches {
+                                let mut joined = Vec::with_capacity(left_width + right_width);
+                                left_side.materialize(idx, &mut joined);
+                                right_side.materialize(*match_idx, &mut joined);
+                                out.push(joined);
+                            }
+                        }
+                        None => {
+                            if *join_type == JoinType::Left {
+                                let mut joined = Vec::with_capacity(left_width + right_width);
+                                left_side.materialize(idx, &mut joined);
+                                joined.extend(std::iter::repeat(Value::Null).take(right_width));
+                                out.push(joined);
+                            }
+                        }
+                    }
+                }
+                return Ok((out, left_width + right_width));
+            }
+            // One side is an arbitrary subplan: materialize both and use the
+            // String-keyed index.
+            let left_rows = left_side.all_rows();
+            let right_rows = right_side.all_rows();
+            let mut index: HashMap<String, Vec<usize>> =
+                HashMap::with_capacity(right_rows.len());
             for (idx, row) in right_rows.iter().enumerate() {
                 let key_value = column(row, *right_key)?;
                 if key_value.is_null() {
@@ -2407,7 +2691,6 @@ fn execute_inner(
                 }
                 index.entry(join_key(&key_value)).or_default().push(idx);
             }
-            let mut out = Vec::new();
             for left_row in &left_rows {
                 let key_value = column(left_row, *left_key)?;
                 let matches = if key_value.is_null() {
@@ -2418,15 +2701,17 @@ fn execute_inner(
                 match matches {
                     Some(matches) => {
                         for match_idx in matches {
-                            let mut joined = left_row.clone();
+                            let mut joined = Vec::with_capacity(left_width + right_width);
+                            joined.extend(left_row.iter().cloned());
                             joined.extend(right_rows[*match_idx].iter().cloned());
                             out.push(joined);
                         }
                     }
                     None => {
                         if *join_type == JoinType::Left {
-                            let mut joined = left_row.clone();
-                            joined.extend(vec![Value::Null; right_width]);
+                            let mut joined = Vec::with_capacity(left_width + right_width);
+                            joined.extend(left_row.iter().cloned());
+                            joined.extend(std::iter::repeat(Value::Null).take(right_width));
                             out.push(joined);
                         }
                     }
@@ -3914,6 +4199,46 @@ mod tests {
         let rows = execute(&like_plan, &[users()]).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0][1], t("amy"));
+    }
+
+    #[test]
+    fn join_key_ref_matches_join_key_equality() {
+        let cases = [
+            Value::Int(1),
+            Value::Real(1.0),
+            Value::Real(1.5),
+            Value::Int(2),
+            Value::Text("x".to_string()),
+            Value::Text("y".to_string()),
+            Value::Blob(vec![1, 2]),
+            Value::Null,
+        ];
+        for (i, a) in cases.iter().enumerate() {
+            for (j, b) in cases.iter().enumerate() {
+                let by_ref = match (JoinKeyRef::of(a), JoinKeyRef::of(b)) {
+                    (None, None) => true,
+                    (Some(x), Some(y)) => x == y,
+                    _ => false,
+                };
+                let by_key = match (JoinKeyRef::of(a), JoinKeyRef::of(b)) {
+                    (None, None) => true,
+                    (Some(_), Some(_)) => join_key(a) == join_key(b),
+                    _ => false,
+                };
+                assert_eq!(by_ref, by_key, "case {i} vs {j}");
+            }
+        }
+        // Integral REAL and INTEGER unify, and hash alike.
+        let int = JoinKeyRef::of(&Value::Int(1)).unwrap();
+        let real = JoinKeyRef::of(&Value::Real(1.0)).unwrap();
+        assert_eq!(int, real);
+        use std::hash::{Hash, Hasher};
+        let hash = |key: &JoinKeyRef<'_>| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&int), hash(&real));
     }
 
     #[test]
