@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8532 - t/91: claim the whole lib/JawnOS/Domain/ tree so an unmapped domain sub cannot red the trunk
 - v0.1.8531 - jawnql(vfs): real Linux FUSE 3 session ring loop in vfs_fuse, rootless mount plan in jawnos-vfsd and live laptop measurement
 - v0.1.8530 - budget: split e-transfer fee is always filed under the bank vendor
 - v0.1.8529 - v0.1.xxxx - J slice 2 (partial): storage mechanisms - virtio-blk first block driver, kernel seed/state storage path, torn-tail recovery selftest

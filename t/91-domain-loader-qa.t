@@ -1,5 +1,5 @@
-# tests-for: lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Design/Analysis.pm lib/JawnOS/Domain/Design.pm lib/JawnOS/Domain/Design/Sketch.pm
-# covers:    A domain helper exists for nobody until lib/JawnOS/Domain/Loader.pm maps it: the loader's %DOMAIN_MODULE is wh...
+# tests-for: lib/JawnOS/Domain/
+# covers:    A domain helper exists for nobody until lib/JawnOS/Domain/Loader.pm maps it: the loader's %DOMAIN_MODULE is which module owns which sub, so every sub any lib/JawnOS/Domain module defines must be in the map (and every map row must be defined by its module). The tests-for line claims the whole Domain tree so a new sub landing without its Loader row runs this test at landing (the 3D viewport cache helpers landed unmapped and reddened the trunk until the next design landing).
 
 use strict;
 use warnings;
