@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8632 - crypto-profile S3: refresh the factory seed after rebase
+- crypto-profile S3: refresh the factory seed on the rebased trunk
 - v0.1.8631 - jawnql usability slice 3: real JawnOS paths pass (job 00001346, child of 00001312)
 - v0.1.8630 - feat(j-dns): house DNS wire codec crate (job 00001324)
 - v0.1.8629 - feat(vpn): Tunnel relay VPN channel kind with UDP hole punching and relay fallback
