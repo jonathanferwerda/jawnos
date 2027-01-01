@@ -448,7 +448,6 @@ sub semantic_documents {
 # scope so the prompt can name the canonical feeling, kind and zone without a
 # second lookup.
 sub semantic_health_vocabulary_documents {
-	return [] unless defined &subs::health_vocabulary_terms;
 	my $terms = eval { &subs::health_vocabulary_terms() } || [];
 	my @docs;
 	foreach my $term ( @{$terms} ) {

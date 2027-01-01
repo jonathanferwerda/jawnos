@@ -349,15 +349,14 @@ sub model {
 		: '';
 	my $store = _store_settings(%opt);
 	my $labels = _labels(%opt);
-	my $image_mode = 'none';
-	if (defined &subs::paper_image_mode) {
-		$image_mode = &subs::paper_image_mode();
-	}
+	# paper_image_mode, paper_image_source, paper_image_cache, paper_image_for_model
+	# and log_writer are lazy Domain Loader names (PaperImage.pm, Generate.pm);
+	# defined &subs::x never triggers AUTOLOAD, so call them inside eval.
+	my $image_mode = eval { &subs::paper_image_mode() } // 'none';
 	my ($single_colour, $single_gray);
 	my ($logo_colour, $logo_gray);
 	my $logo_value = $store->{'logo'};
-	if (defined $logo_value && length $logo_value
-		&& defined &subs::paper_image_source && defined &subs::paper_image_cache) {
+	if (defined $logo_value && length $logo_value) {
 		my $source = eval { &subs::paper_image_source($logo_value, 'me') };
 		if (defined $source && length $source) {
 			my $paths = eval { &subs::paper_image_cache($source) };
@@ -366,12 +365,11 @@ sub model {
 				$logo_gray = _image_info($paths->{'gray'}) || $logo_colour;
 			}
 		}
-		elsif (defined &subs::log_writer) {
+		else {
 			eval { &subs::log_writer('paper image: the Store logo could not be read'); 1 };
 		}
 	}
-	if ($page_type ne 'receipt' && $image_mode ne 'none'
-		&& defined &subs::paper_image_for_model && defined &subs::paper_image_cache) {
+	if ($page_type ne 'receipt' && $image_mode ne 'none') {
 		for my $line (@lines) {
 			my $uuid = $line->{'uuid'} || '';
 			next unless length $uuid;

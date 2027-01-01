@@ -656,11 +656,9 @@ sub _base_dir {
 	if (defined $ENV{'JAWNOS_VIDEO_OVERLAY_DIR'} && length $ENV{'JAWNOS_VIDEO_OVERLAY_DIR'}) {
 		push @candidates, $ENV{'JAWNOS_VIDEO_OVERLAY_DIR'};
 	}
-	if (defined &subs::home) {
-		my $president = eval { subs::home('~/.president') };
-		push @candidates, File::Spec->catdir($president, 'video-overlay')
-			if defined $president && length $president;
-	}
+	my $president = eval { &subs::home('~/.president') };
+	push @candidates, File::Spec->catdir($president, 'video-overlay')
+		if defined $president && length $president;
 	if (defined $ENV{'HOME'} && length $ENV{'HOME'}) {
 		push @candidates, File::Spec->catdir($ENV{'HOME'}, '.president', 'video-overlay');
 	}

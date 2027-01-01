@@ -3459,8 +3459,7 @@ sub _app_verify_followup_notice($text, $payload) {
 	if ($speak) {
 		my $chip = $payload->{'chip_id'} // '';
 		if (length $chip) {
-			eval { &subs::watch_reply({ chip_id => $chip }, $text) }
-				if defined &subs::watch_reply;
+			eval { &subs::watch_reply({ chip_id => $chip }, $text) };
 		}
 		else {
 			eval { &subs::say_speak($text) };
