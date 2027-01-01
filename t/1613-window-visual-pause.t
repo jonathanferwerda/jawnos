@@ -110,6 +110,10 @@ try {
 	eval(grab('jawnosWindowVisibleBox'));
 	eval(grab('jawnosWindowActuallyVisible'));
 	check(jawnosWindowActuallyVisible(fakeWin) === true, 'the window itself on top is visible');
+var centerCalls = 0;
+document.elementFromPoint = function () { centerCalls++; return fakeWin; };
+check(jawnosWindowActuallyVisible(fakeWin) === true && centerCalls === 1, 'a plainly visible window answers from its centre sample');
+document.elementFromPoint = function () { return fakeWin; };
 	document.elementFromPoint = function (x, y) { return (y >= 50) ? fakeWin : {}; };
 	check(jawnosWindowActuallyVisible(fakeWin) === true, 'a partly covered window keeps drawing through its exposed half');
 	document.elementFromPoint = function () { return {}; };
@@ -142,6 +146,7 @@ JS
 }
 
 like($js, qr/document\.querySelector\('\.wind\.jawnos_effect_travel'\)/, 'the sweep checks travel state natively');
+like($js, qr/var centerHit = document\.elementFromPoint\(\(rect\.left \+ rect\.right\) \/ 2, \(rect\.top \+ rect\.bottom\) \/ 2\)/, 'a plainly visible window is answered from one centre sample before the edge walk');
 like($js, qr/!document\.querySelector\('\.wind'\)\) \{ return; \}/, 'and skips the jQuery each on an empty desk');
 like($js, qr/document\.querySelectorAll\('\.wind\[view="left"\], \.wind\[view="right"\]'\)/, 'the background adjuster reads edge windows natively');
 

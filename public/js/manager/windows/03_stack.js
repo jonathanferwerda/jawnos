@@ -978,6 +978,10 @@ function jawnosWindowActuallyVisible(win) {
 	if (($win.attr('ws_visible') || '') === 'no') { return false; }
 	var rect = jawnosWindowVisibleBox(win);
 	if (!rect) { return false; }
+	// The common case is an uncovered window whose middle is on top: answer from
+	// one sample instead of building and probing the whole edge walk every tick.
+	var centerHit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+	if (centerHit && (centerHit === win || win.contains(centerHit) || (centerHit.closest && centerHit.closest('.wind') === win))) { return true; }
 	// Walk the whole visible box, edges included. One sampled point of the
 	// window itself on top is enough: a window a panel or another window only
 	// partly covers is still seen, and keeps drawing; only a window with no

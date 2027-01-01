@@ -659,6 +659,14 @@ start takes the engine path.
   sheet building in the background no longer competes with the rest of the UI for the browser's
   per-host connections.
 
+- **A paused Music window stops paying the 1 s display tick and the 3 s geometry walk.**
+  The 1 s Music display interval skips its DOM walk while no Music window is playing
+  (`MUSIC_DISPLAY_PAUSED_MS = 4000`; the first paused tick still runs and resume resets the
+  cadence). The 3 s native state heartbeat (`musicNativeVideoPoll`) still sends the route state,
+  but skips the forced behind/rect posts when the run is paused and its rect already landed;
+  the window MutationObserver, resize and scroll paths still repost a move. Pinned by
+  `t/2343-music-paused-timers.t` and `t/1606-music-native-page.t`.
+
 - **The window is bounded in bytes and the night is logged.** The queue now stops at 30 fragments
   or 48 MB (`MUSIC_MSE_QUEUE_BYTES`), the played tail at 20 s (`MUSIC_MSE_KEEP`) and the buffered
   span at 60 s (`MUSIC_MSE_BUFFER_MAX`). A reset, a bound/drop and a stream change are logged, and a

@@ -100,8 +100,12 @@ like($js, qr/if \(!nv\.port\) \{\s*\n\s*nv\.last_error = 'native show has no sin
 	'a bare show with no sink port denies native and asks for the relay once');
 like($js, qr/if \(!sent\) \{\s*\n\s*nv\.pending = false;[\s\S]*?musicNativeVideoFallback\(\);/,
 	'a show the bridge could not take also falls back');
-like($js, qr/musicNativeVideoSync\(true\);\s*\n\s*nv\.state_seq = \(nv\.state_seq \|\| 0\) \+ 1;/,
-	'the poll heartbeat resends a dropped rect/behind frame');
+like($js, qr/if \(!\(musicNativeVideoPaused\(\) && nv\.rect_key\)\) \{ musicNativeVideoSync\(true\); \}\s*\n\s*nv\.state_seq = \(nv\.state_seq \|\| 0\) \+ 1;/,
+	'the poll heartbeat resends a dropped rect/behind frame, and skips the geometry walk while a paused run already sent its rect');
+like($js, qr/function musicNativeVideoPaused\(\) \{[\s\S]*?if \(nv\.clock\) \{ return !!nv\.clock\.paused; \}[\s\S]*?return !musicWindowAnyPlaying\(\);/,
+	'a paused native run is recognised from its own clock, else no Music window playing');
+like($js, qr/if \(typeof musicWindowAnyPlaying == 'function'\) \{ return !musicWindowAnyPlaying\(\); \}\s*\n\s*return false;/,
+	'a page without the window helper falls back to not skipping');
 
 # ----------------------------------------------------------- 4. stream identity
 # The sink port alone is not the run: a seek/rebind keeps the port and changes

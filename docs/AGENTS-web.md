@@ -43,6 +43,14 @@ Read this when a change is visible in the WebUI.
   are cached per window, a MutationObserver marks the cache stale when its content
   changes, and a 500 ms floor bounds rescans. The dead `.transaction_autocomplete`
   `:visible` check is gone too. Pinned by `t/1613-window-visual-pause.t`.
+- **Covered-window sweep and paused Music timers.** `jawnosWindowActuallyVisible` answers a
+  plainly visible window from one centre sample before the edge walk, so the 1 Hz sweep no longer
+  probes dozens of points for the front window. The Music display tick skips its heavy DOM walk
+  while no Music window is playing (`MUSIC_DISPLAY_PAUSED_MS = 4000`; the first paused tick still
+  runs and resuming resets the cadence), and the paused native state poll keeps its route state
+  heartbeat without forcing the behind/rect geometry walk once its rect landed (the window
+  MutationObserver still follows moves). Pinned by `t/1613-window-visual-pause.t` and
+  `t/2343-music-paused-timers.t`.
 - **Companion obstacle roots.** `thejawnCompanionObstacles`
   (`public/js/manager/thejawn_companion/02_speech_bubble.js`) collects DOM roots outside
   `.wind`/`.assistant_view`/`#start_menu`/its own bubble and queries only those, with a

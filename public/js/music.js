@@ -7918,6 +7918,18 @@ function mediaMaker(data) {
 	// can fire long after another window has become the working one, so each
 	// callback rebinds its window before it reads tree/plays/seeks.
 	var win_id = musicWindowCurrent;
+	// A paused track does not need the full display tick every second: the clock is
+	// not moving and the same bar value is repainted. Run the heavy DOM walk once
+	// every few seconds while paused (the first tick after a pause still runs, and
+	// resuming resets the cadence), which is where the Music-open CPU burn was.
+	var MUSIC_DISPLAY_PAUSED_MS = 4000;
+	function musicDisplayPausedTickSkip(state, paused, now) {
+		if (!paused) { state.paused_at = 0; return false; }
+		if (state.paused_at && (now - state.paused_at) < MUSIC_DISPLAY_PAUSED_MS) { return true; }
+		state.paused_at = now;
+		return false;
+	}
+	var display_tick_state = { paused_at: 0 };
 	var in_window = function (fn) {
 		return function () {
 			if (win_id && typeof musicWindowBind == 'function') { musicWindowBind(win_id); }
@@ -8265,6 +8277,7 @@ function mediaMaker(data) {
 					}
 					clearInterval(interval);
 					interval = setInterval(in_window(function(){
+						if (musicDisplayPausedTickSkip(display_tick_state, !musicWindowAnyPlaying(), Date.now())) { return; }
 						// The native child is positioned in widget coordinates; a layout
 						// change the window listeners did not see still gets corrected here.
 						if (musicWindowIsActive(win_id)) { try { musicVideoEmbedRectSync(); } catch (e) {} }
@@ -14740,13 +14753,25 @@ function musicNativeVideoPollStart() {
 	if (nv.state_timer && nv.state_timer.unref) { try { nv.state_timer.unref(); } catch (e) {} }
 }
 
+// A paused native run still needs the state heartbeat (a rebound sink or a
+// stopped audio master must reach the page), but forcing the geometry posts
+// every beat costs a layout walk for a picture that is not moving: the window
+// observer already follows a move or resize, and a geometry the bridge has not
+// acknowledged yet is still resent here until it lands.
+function musicNativeVideoPaused() {
+	var nv = music_native_video;
+	if (nv.clock) { return !!nv.clock.paused; }
+	if (typeof musicWindowAnyPlaying == 'function') { return !musicWindowAnyPlaying(); }
+	return false;
+}
+
 function musicNativeVideoPoll() {
 	var nv = music_native_video;
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
 	if (!nv.showing || !m || !m.active || !m.native) { musicNativeVideoPollStop(); return; }
 	// Resend the current geometry even when it has not changed: a rect or
 	// behind frame dropped before the bridge was ready otherwise never lands.
-	musicNativeVideoSync(true);
+	if (!(musicNativeVideoPaused() && nv.rect_key)) { musicNativeVideoSync(true); }
 	nv.state_seq = (nv.state_seq || 0) + 1;
 	musicVideoMseControl('state', { seq: nv.state_seq, native: nv.port });
 }
