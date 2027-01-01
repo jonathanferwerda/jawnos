@@ -452,8 +452,10 @@ var startMenuIconApps = {
 function startMenuHidePrivate(main) {
 	var hidden = (main.attr('hidden_apps') || '').split('|');
 	if (!hidden.length || (hidden.length == 1 && !hidden[0])) { return; }
+	var wanted = {};
+	for (var h = 0; h < hidden.length; h++) { if (hidden[h]) { wanted[hidden[h]] = true; } }
 	$.each(startMenuIconApps, function (id, app) {
-		if ($.inArray(app, hidden) < 0) { return; }
+		if (!wanted[app]) { return; }
 		main.find('#' + id).each(function () {
 			var img = $(this);
 			var row = img.closest('.start_menu_item');
@@ -465,54 +467,48 @@ function startMenuHidePrivate(main) {
 	});
 }
 
+var startMenuRowTemplate = null;
+
 function startMenuListify() {
 	var main = $('.start_menu_main_display');
 	if (main.length == 0) { return; }
 	startMenuHidePrivate(main);
 	main.find('br').remove();
 	var forget_label = ($('#start_menu').attr('data-forget-label') || '').trim() || 'Forget';
-	main.find('img').each(function () {
-		var img = $(this);
-		if (img.closest('.start_menu_item').length > 0) { return; }
+	var group = main.find('.start_menu_all_group');
+	if (!group.length) { group = main; }
+	if (!startMenuRowTemplate) {
+		startMenuRowTemplate = $('<div class="start_menu_item"><button type="button" class="start_menu_item_open start_menu_list"><span class="start_menu_item_text"></span></button><button type="button" class="start_menu_recent_clear"></button><button type="button" class="start_menu_favourite_toggle"></button></div>');
+		startMenuRowTemplate.find('.start_menu_recent_clear').text('✕');
+		startMenuRowTemplate.find('.start_menu_favourite_toggle').text('☆');
+	}
+	var imgs = main.find('img').get();
+	var fragment = document.createDocumentFragment();
+	for (var i = 0; i < imgs.length; i++) {
+		var img = $(imgs[i]);
+		if (img.closest('.start_menu_item').length > 0) { continue; }
 		// the leave and site-type buttons are absolutely placed in the top corner;
 		// wrapping them in a row would move them
-		if (/position\s*:\s*absolute/i.test(img.attr('style') || '')) { return; }
+		if (/position\s*:\s*absolute/i.test(img.attr('style') || '')) { continue; }
 		var label = (img.attr('hint') || '').trim();
-		var item = $('<div class="start_menu_item"></div>');
-		// the row itself is a real button, so tab and Enter land on it; the icon
-		// inside keeps every id, class and hint its own handler listens for
-		var open = $('<button type="button" class="start_menu_item_open start_menu_list"></button>');
+		// the row template is parsed once; each icon clones it instead of
+		// parsing five fresh HTML strings per icon on every menu open (job 00001110)
+		var item = startMenuRowTemplate.clone();
+		var open = item.children('.start_menu_item_open');
 		if (label) { open.attr('aria-label', label); }
-		// the name beside the button already reads the app, so the picture is
-		// decoration to a screen reader
 		img.attr('aria-hidden', 'true');
-		open.append(img);
-		if (label) {
-			open.append($('<span class="start_menu_item_text"></span>').text(label));
-		}
-		item.append(open);
-		// the X takes the app back off the recent list; startMenuView() shows
-		// it only over the recents, and it sits apart from the row's own press
-		var clear = $('<button type="button" class="start_menu_recent_clear"></button>');
-		clear.attr('aria-label', (forget_label + (label ? ' ' + label : '')).trim());
-		clear.text('✕');
-		item.append(clear);
-		// the star pins this app in the Favourites group above Recent; it lives
-		// on the catalogue row, and startMenuView() reads its state from there
-		var fav = $('<button type="button" class="start_menu_favourite_toggle"></button>');
-		fav.text('☆');
-		item.append(fav);
-		// the catalogue row's key survives a copy: the Recent group finds this
-		// row by it, so an icon with no id of its own can still be pressed there
-		var key = startMenuRowKey(item);
+		open.prepend(img);
+		var span = open.children('.start_menu_item_text');
+		if (label) { span.text(label); } else { span.remove(); }
+		var key = img.attr('data-start-menu-target') || img.attr('id') || img.attr('hint') || label || '';
 		if (key) { item.attr('data-start-menu-key', key); }
-		// the rows are parked in the All apps group; the view copies the recents up
-		var group = main.find('.start_menu_all_group');
-		if (group.length) { group.append(item); } else { main.append(item); }
-	});
+		item.attr('data-start-menu-label', label || '');
+		item.children('.start_menu_recent_clear').attr('aria-label', (forget_label + (label ? ' ' + label : '')).trim());
+		fragment.appendChild(item[0]);
+	}
+	group.append(fragment);
 	// lockdown keeps only the Security row and its note standing
 	main.find('.start_menu_item').has('#security_toggle').addClass('start_menu_lockdown_keep');
-	startMenuSort(main);
 	startMenuView();
 	startMenuNativeLoad();
 	startMenuNativeSync();
@@ -521,6 +517,8 @@ function startMenuListify() {
 // The label a row reads: its own text when the template drew one, else the
 // hint the icon carries. Used by the sort and by the filter.
 function startMenuRowLabel(item) {
+	var cached = item.attr('data-start-menu-label');
+	if (cached !== undefined && cached !== null) { return String(cached).trim(); }
 	var text = item.find('.start_menu_item_text').first().text();
 	if (text && text.trim()) { return text.trim(); }
 	return (item.find('img').first().attr('hint') || '').trim();
@@ -532,13 +530,23 @@ function startMenuSort(main) {
 	if (!group.length) { group = main; }
 	var items = group.find('.start_menu_item').get();
 	if (items.length < 2) { return; }
-	items.sort(function (a, b) {
-		var at = startMenuRowLabel($(a)).toLowerCase();
-		var bt = startMenuRowLabel($(b)).toLowerCase();
-		if (at == bt) { return 0; }
-		return at < bt ? -1 : 1;
+	var keyed = new Array(items.length);
+	for (var i = 0; i < items.length; i++) {
+		var el = items[i];
+		var label = '';
+		if (el && typeof el.getAttribute == 'function') {
+			label = el.getAttribute('data-start-menu-label') || '';
+		}
+		if (!label) { label = startMenuRowLabel($(el)); }
+		keyed[i] = { el: el, label: String(label).toLowerCase() };
+	}
+	keyed.sort(function (a, b) {
+		if (a.label == b.label) { return 0; }
+		return a.label < b.label ? -1 : 1;
 	});
-	$(items).appendTo(group);
+	var sorted = new Array(keyed.length);
+	for (var j = 0; j < keyed.length; j++) { sorted[j] = keyed[j].el; }
+	$(sorted).appendTo(group);
 }
 // the name is part of the button: pressing it presses the icon next to it
 $(document).on('click', '.start_menu_item_text', function () {
@@ -621,7 +629,8 @@ function startMenuNativeSync() {
 		var name = String(app.name || id);
 		var item = $('<div class="start_menu_item"></div>')
 			.attr('data-native-id', id)
-			.attr('data-start-menu-key', startMenuNativeKey(id));
+			.attr('data-start-menu-key', startMenuNativeKey(id))
+			.attr('data-start-menu-label', name);
 		var open = $('<button type="button" class="start_menu_item_open start_menu_list"></button>')
 			.attr('aria-label', name);
 		if (app.comment) { open.attr('title', String(app.comment)); }
@@ -792,6 +801,16 @@ function startMenuView() {
 	startMenuSort(main);
 	startMenuFavouritePaint();
 	var category = $('.start_menu_category.selected').attr('category') || 'all';
+	// one row-key map for the Favourites and Recent lookups; scanning every
+	// catalogue row per favourite/recent key was the quadratic part (job 00001110)
+	var row_els = rows.get();
+	var by_key = {};
+	for (var ri = 0; ri < row_els.length; ri++) {
+		var rel = row_els[ri];
+		var rkey = (rel && typeof rel.getAttribute == 'function') ? (rel.getAttribute('data-start-menu-key') || '') : '';
+		if (!rkey) { rkey = startMenuRowKey($(rel)); }
+		if (rkey && !by_key[rkey]) { by_key[rkey] = rel; }
+	}
 	// only the whole catalogue has Favourites and Recent sections
 	var show_recent = (category === 'all');
 	if (show_recent && favourites_group.length) {
@@ -799,14 +818,13 @@ function startMenuView() {
 		var copied_fav = 0;
 		$.each(startMenuFavourites(), function (i, key) {
 			if (copied_fav >= 5 || seen_fav[key]) { return; }
-			var row = all_group.find('.start_menu_item').filter(function () {
-				return startMenuRowKey($(this)) === key;
-			}).first();
-			if (!row.length) { return; }
+			var found = by_key[key];
+			if (!found) { return; }
 			seen_fav[key] = true;
 			// the copy carries the catalogue row's key and presses that row's
 			// icon; it drops the catalogue-only controls and wears its icon
 			// above the name
+			var row = $(found);
 			var copy = row.clone();
 			copy.removeAttr('data-start-menu-key');
 			copy.find('[id]').removeAttr('id');
@@ -823,14 +841,13 @@ function startMenuView() {
 			if (copied >= 5 || seen[key]) { return; }
 			// a favourite stays in Favourites alone
 			if (startMenuFavouriteHas(key)) { return; }
-			var row = all_group.find('.start_menu_item').filter(function () {
-				return startMenuRowKey($(this)) === key;
-			}).first();
-			if (!row.length) { return; }
+			var found = by_key[key];
+			if (!found) { return; }
 			seen[key] = true;
 			// the copy has no id of its own: it carries the catalogue row's key
 			// and, on a press, presses that row's icon (the app's handlers hang
 			// off that id, and it must stay unique in the page)
+			var row = $(found);
 			var copy = row.clone();
 			copy.removeAttr('data-start-menu-key');
 			copy.find('[id]').removeAttr('id');
@@ -841,17 +858,18 @@ function startMenuView() {
 		});
 	}
 	// a row stays when it is in the chosen shelf
+	var all_visible = 0;
 	rows.each(function () {
 		var row = $(this);
 		var visible = (category === 'all' || startMenuRowCategory(row) === category);
 		row.toggle(visible);
+		if (visible) { all_visible++; }
 	});
 	// the X is the recents' own: a catalogue row or a shelf's rows do not wear it
 	recent_group.find('.start_menu_recent_clear').show();
 	all_group.find('.start_menu_recent_clear').hide();
-	var favourites_visible = favourites_group.length ? favourites_group.find('.start_menu_item').filter(function () { return startMenuShown($(this)); }).length : 0;
-	var recent_visible = recent_group.length ? recent_group.find('.start_menu_item').filter(function () { return startMenuShown($(this)); }).length : 0;
-	var all_visible = all_group.find('.start_menu_item').filter(function () { return startMenuShown($(this)); }).length;
+	var favourites_visible = favourites_group.length ? favourites_group.find('.start_menu_item').length : 0;
+	var recent_visible = recent_group.length ? recent_group.find('.start_menu_item').length : 0;
 	favourites_group.children('.start_menu_group_label').toggle(show_recent && favourites_visible > 0);
 	recent_group.children('.start_menu_group_label').toggle(show_recent && recent_visible > 0);
 	all_group.children('.start_menu_group_label').toggle(show_recent && all_visible > 0);

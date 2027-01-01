@@ -47,4 +47,25 @@ like($src, qr/error: function\(\) \{.*?startMenuShowShipped\(st, focus_on_open\)
 my $lazy = read_file("$root/public/js/manager/lazy.js");
 like($lazy, qr/var stub = function \(\) \{/, 'lazy.js installs app-entry stubs as functions');
 
+# job 00001110: start-menu open cost (3.66 s dispatch) -- listify uses one cached
+# row template (clone per icon), labels and keys are precomputed, the sort reads
+# the cached label via direct getAttribute instead of jQuery queries per compare,
+# and the view builds one key map instead of scanning every row per favourite or
+# recent key.
+my ($listify) = $src =~ /(^function startMenuListify\(\) \{.*?^\})/ms;
+my ($sort) = $src =~ /(^function startMenuSort\(main\) \{.*?^\})/ms;
+like($listify, qr/startMenuRowTemplate\.clone\(\)/, 'listify clones one cached row template per icon');
+unlike($listify, qr/\$\('<div class="start_menu_item"><\/div>'\)/, 'listify no longer parses a fresh row HTML string per icon');
+unlike($listify, qr/\$\('<button type="button" class="start_menu_item_open/, 'listify no longer parses per-icon button HTML');
+like($listify, qr/data-start-menu-label/, 'listify precomputes the row label attribute');
+like($listify, qr/document\.createDocumentFragment\(\)/, 'listify appends rows through one fragment');
+unlike($listify, qr/startMenuSort\(main\);/, 'listify leaves the single sort to startMenuView');
+like($sort, qr/keyed\[i\] = \{ el: el, label: String\(label\)\.toLowerCase\(\) \}/, 'sort precomputes each row label once');
+like($sort, qr/getAttribute\('data-start-menu-label'\)/, 'sort reads the cached label with getAttribute');
+like($src, qr/var by_key = \{\};/, 'startMenuView builds one row-key map');
+like($src, qr/var found = by_key\[key\];/, 'favourites and recent lookups use the row-key map');
+unlike($src, qr/all_group\.find\('\.start_menu_item'\)\.filter\(function \(\) \{\s*return startMenuRowKey/, 'no per-key full row scan remains');
+like($src, qr/if \(!wanted\[app\]\) \{ return; \}/, 'hide-private only queries the hidden app ids');
+like($src, qr/data-start-menu-label/, 'startMenuNativeSync sets the cached row label too');
+
 done_testing();
