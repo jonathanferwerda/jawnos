@@ -73,7 +73,7 @@ my $entry = read_file("$root/kernel/crates/j-boot/src/main.rs");
 like($entry, qr/^#!\[no_std\]$/m, 'the boot crate is no_std');
 like($entry, qr/^#!\[no_main\]$/m, 'with no Rust main');
 like($entry, qr/extern "efiapi" fn efi_main/, 'the x86_64 UEFI entry is efi_main');
-like($entry, qr/j_core::boot_with_region\(/, 'which hands control to j-core');
+like($entry, qr/j_core::boot_with_(?:region|framebuffer)\(/, 'which hands control to j-core');
 
 ok(-f $script, 'scripts/j_kernel.pl exists');
 my $runner = -f $script ? read_file($script) : '';

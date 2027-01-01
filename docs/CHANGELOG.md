@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8611 - t/2344: boot hands control through boot_with_framebuffer
+- j-kernel slice 5: display/input mechanisms, ring-3 compositor service and QEMU display proof
+- j-kernel slice 5 (host half): display framebuffer/flip/cursor, virtio-input decode, compositor window/damage model
 - v0.1.8610 - jawnql usability matrix harness: call-type probe matrix on a fixture (job 00001312, partial)
 - v0.1.8609 - feat(j-kernel): slice 1 remainder closed - ELF64 ring-3 user programs
 - v0.1.8608 - crypto-profile S2: house-key wrap alg 3, the X25519 + ML-KEM-768 hybrid

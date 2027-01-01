@@ -35,11 +35,8 @@ dependencies = [
  "j-fs",
  "j-hal",
  "j-handoff",
-<<<<<<< HEAD
- "j-net",
-=======
  "j-input",
->>>>>>> 06c2c950d (j-kernel slice 5: display/input mechanisms, ring-3 compositor service and QEMU display proof)
+ "j-net",
  "j-pci",
  "j-reload",
  "j-route",
