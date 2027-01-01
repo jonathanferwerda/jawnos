@@ -23,6 +23,27 @@ Today `scripts/taste_gate.pl` has one hard source rule, `no-private-in-suggestio
 product slice is therefore a visible review and feedback loop, not another invisible
 audit.
 
+## Charm rules
+
+The promoted rules a landing blocks on (`scripts/charm_gate.pl`), stated as the house
+standard:
+
+- **error copy is a person, not a form** — `no-flat-error-copy` and
+  `no-corporate-error-copy`: a changed user-facing string says what happened and what
+  to do next; never a bare failure or a corporate apology. The rest of the voice
+  corpus stays advisory in `scripts/voice_charm_eval.pl`.
+- **delete is armed, not a dialog** — `delete-armed-not-dialog`: a delete button never
+  opens a dialog box. The first press arms it — it turns red (`.jawnos_armed` in
+  `public/css/manager.css`), its label says `Press again to delete`, and `aria-pressed`
+  is set — and the second press inside 2.4 s is the confirm (`jawnosArmDelete` and
+  `jawnosDisarmDelete` in `public/js/manager/dialog.js`). Escape, a blur, the timeout
+  or another armed button disarms it; a disabled button never arms; Enter/Space work
+  on any element; a refused request disarms and keeps the row. The armed state is
+  never colour-only and the button's original text and aria-label come back. The
+  dialog stays for questions that need an answer (a rename, a password, a real
+  choice); a delete is two beats of the same button, the same on the phone, the
+  desktop and a browser.
+
 ## Slice 1 — Charter and board seed
 
 Goal: write the shared rubric and put the epic and slices on the persistent job board.

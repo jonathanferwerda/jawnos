@@ -314,6 +314,76 @@ function jawnosPasswordPrompt(message, on_yes, options) {
 	jawnosPrompt(message, '', on_yes, options);
 }
 
+// The armed delete (Ferwerda Charm). A delete button does not open a dialog:
+// the first press arms it - it turns red and says so in its own label - and a
+// second press inside the window is the confirm. Escape, a blur, the timeout
+// (2.4 s) or another armed button disarms it, and nothing is deleted until that
+// second press. The dialog stays for questions that need an answer; a delete
+// is two beats of the same button instead of a box that looks different on
+// every machine.
+//
+//   $(document).on('click', '.thing_delete', function() {
+//       jawnosArmDelete(this, do_delete);
+//   });
+//
+// Returns true when this press was the confirm, false when it armed (or when a
+// disabled button was pressed). options: label (armed text, translated through
+// jawnosDialogT; default 'Press again to delete'), timeout (ms, default 2400),
+// on_arm and on_disarm callbacks. The armed state is not colour-only: the
+// label changes, aria-pressed is set, and the original aria-label/text is kept
+// and put back on disarm.
+function jawnosArmDelete(button, on_confirm, options) {
+	options = options || {};
+	var b = (button && button.jquery) ? button : $(button);
+	if (!b.length) {
+		if (typeof on_confirm === 'function') { on_confirm(); }
+		return true;
+	}
+	if (b.prop('disabled') || b.is(':disabled')) { return false; }
+	if (b.attr('armed') === 'yes' || b.hasClass('jawnos_armed')) {
+		jawnosDisarmDelete(b, options);
+		if (typeof on_confirm === 'function') { on_confirm(); }
+		return true;
+	}
+	// only one delete is armed at a time: arming another button puts the first back
+	$('.jawnos_armed').not(b).each(function() { jawnosDisarmDelete($(this)); });
+	var label = jawnosDialogT(options.label || 'Press again to delete');
+	var prev = { text: b.text(), aria: b.attr('aria-label'), labeled: 1 };
+	prev.timer = setTimeout(function() { jawnosDisarmDelete(b, options); }, options.timeout || 2400);
+	b.data('jawnos_arm', prev);
+	b.attr('armed', 'yes').attr('aria-pressed', 'true').addClass('jawnos_armed').text(label);
+	if (prev.aria !== undefined) { b.attr('aria-label', label); }
+	// a div or an anchor without href does not fire a click on Enter/Space the
+	// way a button does, so this press pair works for any element
+	b.on('keydown.jawnosArm', function(e) {
+		if (e.key === 'Escape') { e.preventDefault(); jawnosDisarmDelete(b, options); return; }
+		if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+			e.preventDefault();
+			b.trigger('click');
+		}
+	});
+	b.on('blur.jawnosArm', function() { jawnosDisarmDelete(b, options); });
+	if (typeof options.on_arm === 'function') { options.on_arm(b); }
+	return false;
+}
+
+// Put an armed delete button back the way it was: unarmed, its own text and
+// aria-label, and the timer cleared so a late timer cannot disarm a new arming.
+function jawnosDisarmDelete(button, options) {
+	var b = (button && button.jquery) ? button : $(button);
+	if (!b.length) { return; }
+	var prev = b.data('jawnos_arm');
+	if (prev && prev.timer) { clearTimeout(prev.timer); }
+	b.off('.jawnosArm');
+	b.removeAttr('armed').removeAttr('aria-pressed').removeClass('jawnos_armed');
+	if (prev) {
+		if (prev.text !== undefined) { b.text(prev.text); }
+		if (prev.aria !== undefined) { b.attr('aria-label', prev.aria); }
+	}
+	b.removeData('jawnos_arm');
+	if (options && typeof options.on_disarm === 'function') { options.on_disarm(b); }
+}
+
 // A usual press can match more than one kind. The server answers with the
 // candidates instead of writing; this asks which one, in the Alert's shell, so
 // the phone and the desktop ask the same way. The signature is what the

@@ -7642,3 +7642,23 @@ body[data-assist-motion="on"] .jawnos_emerge_ghost { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
 	#design *, #design_projects_dialog * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* The armed delete (Ferwerda Charm): a delete button does not open a dialog. The
+   first press arms it and turns it red; the second press confirms. The class is
+   added and removed by jawnosArmDelete() in public/js/manager/dialog.js, and the
+   red must win over an app's own button tint, so it is deliberate here. */
+button.jawnos_armed,
+.button.jawnos_armed,
+input.jawnos_armed,
+a.jawnos_armed {
+	background-color: var(--danger, #c53030) !important;
+	border-color: var(--danger, #c53030) !important;
+	color: #ffffff !important;
+}
+button.jawnos_armed:hover,
+.button.jawnos_armed:hover,
+input.jawnos_armed:hover,
+a.jawnos_armed:hover {
+	background-color: #a82620 !important;
+	border-color: #a82620 !important;
+}

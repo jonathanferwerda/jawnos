@@ -15,6 +15,10 @@
 #   no-corporate-error-copy a changed user-facing string must not be a corporate
 #                           apology or ritual ("We apologize for the inconvenience",
 #                           "Please be advised", "we are unable to", "as an AI", ...)
+#   delete-armed-not-dialog a delete button must not ask in a dialog: the Ferwerda
+#                           Charm armed delete turns red on the first press and the
+#                           second press confirms (jawnosArmDelete in
+#                           public/js/manager/dialog.js; .jawnos_armed in manager.css)
 # Sarcasm, humor and the rest of the Slice 4 voice corpus stay advisory in
 # scripts/voice_charm_eval.pl - they are not a blocking regex.
 #
@@ -105,6 +109,12 @@ my @PROMOTED_RULES = (
 		re => qr/\b(?:we apologize for the inconvenience|please be advised|we are unable to|we were unable to|we appreciate your patience|at your earliest convenience|reach out to our team|as an ai)\b/i,
 		detail => 'corporate apology or ritual instead of a person saying what happened next',
 		fix => 'replace the corporate apology with the concrete cause and the next step',
+	},
+	{
+		rule => 'delete-armed-not-dialog',
+		re => qr/(?:jawnosConfirm|(?<![\w\$])confirm)\s*\(\s*(?:[A-Za-z_\$][\w\$]*T\s*\(\s*)?['"](?:delete|remove|discard|purge|erase|forget|clear\s+all|wipe|throw\s+[^'"]{0,30}?\baway)\b/i,
+		detail => 'a delete button asks in a dialog instead of arming red on the first press and confirming on the second',
+		fix => 'use jawnosArmDelete(button, do_delete) from public/js/manager/dialog.js: the first press turns the button red and arms it, the second press deletes',
 	},
 );
 
@@ -551,9 +561,12 @@ charm_gate.pl - the promoted Ferwerda Charm landing comparator
                    (never launches a browser/UI probe)
   --today DATE   YYYY-MM-DD for baseline expiry (default today)
 
-Promoted blocking rules: no-flat-error-copy and no-corporate-error-copy (stable
-error-copy rules only; humor/sarcasm and the rest of the voice corpus stay
-advisory in scripts/voice_charm_eval.pl). Promoted report rules (visual_flat_palette,
+Promoted blocking rules: no-flat-error-copy, no-corporate-error-copy and
+delete-armed-not-dialog (stable error-copy and delete-press rules only;
+humor/sarcasm and the rest of the voice corpus stay advisory in
+scripts/voice_charm_eval.pl). A delete button never opens a dialog: the first
+press arms it red and the second press confirms (jawnosArmDelete in
+public/js/manager/dialog.js). Promoted report rules (visual_flat_palette,
 copy_help_bloat, low_contrast, focus_not_visible) block new findings from an
 existing Oracle findings or oracle_baselines report with the same expiring baseline. New or changed violations are refused;
 accepted baseline entries pass with their reason and expiry, and expired entries

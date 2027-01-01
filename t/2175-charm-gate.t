@@ -28,6 +28,7 @@ is(system($^X, '-c', $gate), 0, 'the charm gate compiles');
 my $gate_src = read_file($gate);
 like($gate_src, qr/no-flat-error-copy/, 'the gate promotes the flat-error rule');
 like($gate_src, qr/no-corporate-error-copy/, 'and the corporate-error rule');
+like($gate_src, qr/delete-armed-not-dialog/, 'and the armed-delete rule (no delete dialog)');
 like($gate_src, qr/voice_charm_eval\.pl/, 'the rest of the voice work stays advisory');
 unlike($gate_src, qr/(?:oracle_probe|oracle_parity|webkit_probe|probe\.js|qtwebengine|chromium)/i,
 	'the fast source gate never launches a browser or UI oracle probe');
