@@ -1886,6 +1886,30 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   migration and `jawncode_index_fts` table — folded per rowid through
   `FtsMaintainer` and migrated from the three legacy content tables —
   landed with job 00000881 above).
+
+  **Slice 5 acceptance verification (2026-12-31, job 00001109, Farah).** Verified
+  against landed work at v0.1.8391 (f0261669c): unicode61 tokenizer, positional
+  inverted index/phrase order, BM25 + block-max pruning, `optimize` rebuild,
+  delta-varint compressed postings with corruption refusal, trigger-free
+  auto-maintenance (`database/schema.sql` carries none of the six legacy
+  triggers; `Migrations.pm` persists `legacy_fts_trigger_free`; the `Key.pm` DAL
+  drives `legacy_fts_maintain`; `maintenance.rs` `FtsMaintainer`/`FtsChangeFeed`/
+  `FtsIndexSet`), the three content migrations (`fts_migration.rs`:
+  notes_fts/appointments_fts/jawncode_index_fts), the `Notes.pm` bridge/maintainer/
+  feed hooks, and the MATCH lowering/exec scan (00001047). Tests:
+  `cargo test -p jawnql-fts` 53 passed; Perl pins `t/jawnql-fts.t` (61
+  assertions), `t/jawnql-fts-bm25.t`, `t/665-find-fts.t`, `t/774-notes-fts.t`,
+  `t/jawnql-fts-vector-migration.t`, `t/jawnql-fts-perl-vector-fallback.t`
+  (305 assertions), `t/jawnql-exec.t`, `t/jawnql-planner.t`, `t/jawnql-bench.t`
+  green. Acceptance gap tracked on the board as job 00001112 and pinned as a
+  TODO in `t/jawnql-fts.t`: the SQL FTS5 surface (`bm25()`/`ORDER BY bm25(...)`,
+  `snippet()/highlight()`, the `('optimize')` command) is still deferred in
+  `scripts/jawnql_sql_corpus.pl:168-170` although the call sites (`Notes.pm:422`,
+  `Manager/Part01.pm:607`, `AgentTools.pm:2167`, `CodeIndex.pm:1964`,
+  `MemoryIndex.pm:966`) use `ORDER BY bm25(...)`; the scorecard FTS fixtures are
+  bare `MATCH ... LIMIT n`. Search latency parity budget/gate and the core FTS
+  scorecard row remain with job 00001103; slice 5 (00000705) stays open until
+  that lands.
 - **Slice 8b cold (714, v0.1.7848):** `jawnql-cold` — columnar segments
   (dictionary/RLE/delta/bitpacked/plain by measured size), null bitmaps,
   zone maps with scan pruning, projection reads, delta overlay, segment

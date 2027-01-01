@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8395 - jawnql slice 5 acceptance verification (job 00001109): pin trigger-free auto-maintenance and the deferred SQL bm25()/snippet()/optimize gap (follow-up 00001112) in t/jawnql-fts.t, plus a dated verification note in docs/jawnql.md; verified cargo test -p jawnql-fts 53 passed and the Perl FTS pins green; slice 5 (00000705) stays open until 00001103 lands
 - v0.1.8394 - jawnql slice 10: default engine flip - prefer jawnql when a run_ir backend or JAWNOS_JAWNQL_SOCKET is configured and connects (job 00001105, partial: runtime SQLite removal still gated)
 - v0.1.8393 - jawnql #698 root closeout audit: slice statuses, tracked gaps and final status (job 00001106)
 - v0.1.8392 - jawnql slice 11: durable retrieval_index import drops per-Put manifest rewrite (job 00001100)

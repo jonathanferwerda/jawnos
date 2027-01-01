@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-fts/src/simd.rs engine/crates/jawnql-fts/src/fts_scan.rs engine/crates/jawnql-fts/src/fts_migration.rs engine/crates/jawnql-fts/src/maintenance.rs
+# tests-for: engine/crates/jawnql-fts/ engine/crates/jawnql-fts/src/lib.rs engine/crates/jawnql-fts/src/segment_store.rs engine/crates/jawnql-fts/src/jawncode_fts.rs engine/crates/jawnql-fts/src/simd.rs engine/crates/jawnql-fts/src/fts_scan.rs engine/crates/jawnql-fts/src/fts_migration.rs engine/crates/jawnql-fts/src/maintenance.rs database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Notes.pm scripts/jawnql_sql_corpus.pl
 # covers:    jawnql slice 5 (job 705) parts 1-2 + slice 11 part 1 (job 716) +
 #            the multi-page segment placement and segment-id/page map (job 842):
 #            storage page/WAL segment placement bridge (single-page fast path and
@@ -103,6 +103,31 @@ SKIP: {
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnql-fts 2>&1`;
 	is($? >> 8, 0, 'cargo test --offline -p jawnql-fts passes') or diag($out);
 	like($out, qr/test result: ok\. \d+ passed/, 'the fts crate unit tests passed');
+}
+
+# --- slice 5 acceptance: trigger-free auto-maintenance -------------------------
+my $schema = slurp("$root/database/schema.sql");
+unlike($schema, qr/CREATE TRIGGER IF NOT EXISTS appointments_fts_(?:ai|ad|au)\b/,
+	'the legacy appointments FTS triggers are absent from schema.sql (DAL-maintained)');
+unlike($schema, qr/CREATE TRIGGER IF NOT EXISTS notes_fts_(?:ai|ad|au)\b/,
+	'the legacy notes FTS triggers are absent from schema.sql (DAL-maintained)');
+my $migrations = slurp("$root/lib/JawnOS/Domain/Migrations.pm");
+like($migrations, qr/legacy_fts_trigger_free/,
+	'the migration persists the trigger-free DAL switch before dropping triggers');
+my $notes_pm = slurp("$root/lib/JawnOS/Domain/Notes.pm");
+like($notes_pm, qr/our \$NOTES_FTS_FEED;/, 'Notes.pm records legacy FTS writes on the native change feed');
+
+# TODO: the SQL FTS5 surface is still deferred for slice 5, not just the crate
+# ranking: bm25(), snippet()/highlight() and INSERT ... ('optimize') are marked
+# deferred in scripts/jawnql_sql_corpus.pl:168-170 and are not lowered by
+# jawnql-planner/jawnql-exec, while the call sites use ORDER BY bm25(...)
+# (Notes.pm:422, Manager/Part01.pm:607, AgentTools.pm:2167, CodeIndex.pm:1964,
+# MemoryIndex.pm:966). The crate-level BM25/optimize/ranked paths are pinned above.
+TODO: {
+	local $TODO = 'slice 5 gap: SQL bm25()/snippet()/optimize are still deferred (scripts/jawnql_sql_corpus.pl:168-170)';
+	my $corpus_src = slurp("$root/scripts/jawnql_sql_corpus.pl");
+	unlike($corpus_src, qr/'fts_bm25'[^\n]*'deferred'/,
+		'the SQL corpus no longer defers the bm25() FTS5 function');
 }
 
 done_testing();
