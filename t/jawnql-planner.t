@@ -44,6 +44,7 @@ like($lib, qr/pub struct TableOptions \{/, 'table options (TEMP/WITHOUT ROWID/ST
 like($lib, qr/pub enum TableConstraintDef \{/, 'table constraint metadata is public');
 like($lib, qr/pub struct ColumnConstraintMeta \{/, 'column constraint metadata is public');
 like(slurp("$crate/src/catalog.rs"), qr/pub fn create_table_with\(/, 'create_table_with records constraint metadata');
+like(slurp("$crate/src/catalog.rs"), qr/pub fn set_sqlite_master_rows\(/, 'verbatim sqlite_master rows can replace the synthesized shim');
 like(slurp("$crate/src/catalog.rs"), qr/pub fn table_options\(/, 'table options are readable');
 like(slurp("$crate/src/catalog.rs"), qr/pub fn table_constraints\(/, 'table constraints are readable');
 like(slurp("$crate/src/catalog.rs"), qr/pub fn column_constraints\(/, 'column constraints are readable');

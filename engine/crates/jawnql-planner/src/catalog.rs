@@ -80,6 +80,12 @@ pub struct Catalog {
     indexes: BTreeMap<String, IndexDef>,
     views: BTreeMap<String, ViewDef>,
     generation: u64,
+    /// Verbatim `sqlite_master` rows from a source database (type, name,
+    /// tbl_name, rootpage, sql). When set, `sqlite_master_rows` returns these
+    /// instead of synthesizing them from the catalog definition, so the bench's
+    /// SQLite-copy schema map matches SQLite exactly (internal/virtual tables,
+    /// autoindexes with NULL sql, all views).
+    master_rows: Option<Vec<Vec<Value>>>,
 }
 
 impl Catalog {
@@ -137,9 +143,20 @@ impl Catalog {
         Ok(())
     }
 
+    /// Replace the synthesized `sqlite_master` shim rows with verbatim rows
+    /// read from a source database. Pass an empty list to go back to the
+    /// synthesized rows.
+    pub fn set_sqlite_master_rows(&mut self, rows: Vec<Vec<Value>>) {
+        self.master_rows = if rows.is_empty() { None } else { Some(rows) };
+    }
+
     /// Synthesized `sqlite_master` rows (type, name, tbl_name, rootpage, sql)
-    /// over the catalog's tables, indexes and views for the compatibility shim.
+    /// over the catalog's tables, indexes and views for the compatibility shim,
+    /// or the verbatim rows installed with [`Catalog::set_sqlite_master_rows`].
     pub fn sqlite_master_rows(&self) -> Vec<Vec<Value>> {
+        if let Some(rows) = &self.master_rows {
+            return rows.clone();
+        }
         let mut rows = Vec::new();
         for definition in self.tables.values() {
             let columns: Vec<String> = definition
@@ -1700,5 +1717,47 @@ mod tests {
 
         cache.invalidate();
         assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn verbatim_sqlite_master_rows_replace_the_synthesized_shim() {
+        let mut catalog = Catalog::new();
+        catalog.create_table(table()).unwrap();
+        let synthesized = catalog.sqlite_master_rows();
+        assert_eq!(synthesized.len(), 1);
+        assert_eq!(synthesized[0][0], Value::Text("table".to_string()));
+
+        // Source rows include sqlite_autoindex entries (NULL sql) and internal
+        // or virtual tables the catalog does not model as TableDefs.
+        catalog.set_sqlite_master_rows(vec![
+            vec![
+                Value::Text("table".to_string()),
+                Value::Text("items".to_string()),
+                Value::Text("items".to_string()),
+                Value::Int(2),
+                Value::Text("CREATE TABLE items (id INTEGER PRIMARY KEY)".to_string()),
+            ],
+            vec![
+                Value::Text("index".to_string()),
+                Value::Text("sqlite_autoindex_items_1".to_string()),
+                Value::Text("items".to_string()),
+                Value::Int(3),
+                Value::Null,
+            ],
+            vec![
+                Value::Text("table".to_string()),
+                Value::Text("sqlite_sequence".to_string()),
+                Value::Text("sqlite_sequence".to_string()),
+                Value::Int(4),
+                Value::Text("CREATE TABLE sqlite_sequence(name,seq)".to_string()),
+            ],
+        ]);
+        let rows = catalog.sqlite_master_rows();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1][4], Value::Null);
+        assert_eq!(rows[2][1], Value::Text("sqlite_sequence".to_string()));
+
+        catalog.set_sqlite_master_rows(Vec::new());
+        assert_eq!(catalog.sqlite_master_rows(), synthesized);
     }
 }

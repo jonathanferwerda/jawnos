@@ -37,6 +37,8 @@ like(slurp("$crate/src/sqlite.rs"), qr/pub rowids: Vec<i64>/, 'loaded tables car
 like(slurp("$crate/src/bench.rs"), qr/for schema in schemas\.values\(\)/, 'bench catalog adds unreferenced SQLite tables for schema probes');
 like(slurp("$crate/src/bench.rs"), qr/fn sql_referenced_tables\(/, 'bench scans every SQL table source, not only the outer FROM');
 like(slurp("$crate/src/bench.rs"), qr/sql_referenced_tables\(&sql\)/, 'pass 1 loads subquery and comma-FROM tables');
+like(slurp("$crate/src/sqlite.rs"), qr/pub fn master_rows\(/, 'the reader keeps every sqlite_master row verbatim');
+like(slurp("$crate/src/bench.rs"), qr/set_sqlite_master_rows\(master_rows\)/, 'the bench schema map installs the source sqlite_master rows');
 like(slurp("$crate/src/bench.rs"), qr/Table::with_rowids\(&loaded\.name, &column_refs, loaded\.rows, loaded\.rowids\)/, 'loaded tables preserve their SQLite rowids');
 
 my $cargo = $ENV{'CARGO'} || '';

@@ -1331,6 +1331,7 @@ fn build_catalog(
     schemas: &BTreeMap<String, crate::sqlite::TableSchema>,
     views: &BTreeMap<String, crate::sqlite::ViewSchema>,
     indexes: &BTreeMap<String, crate::sqlite::IndexSchema>,
+    master: &[crate::sqlite::MasterRow],
 ) -> Result<Catalog, String> {
     let mut catalog = Catalog::new();
     let mut loaded: BTreeSet<String> = BTreeSet::new();
@@ -1411,6 +1412,15 @@ fn build_catalog(
             let _ = jawnql_planner::lowering::apply_ddl(&mut catalog, &statement);
         }
     }
+    // The schema-probe shim sees the source file's sqlite_master verbatim:
+    // every table (internal and virtual ones included), every index (autoindex
+    // rows with NULL sql and expression-index SQL), and every view, so schema
+    // probes match SQLite instead of the catalog subset the loader models.
+    let master_rows: Vec<Vec<jawnql_types::Value>> = master
+        .iter()
+        .map(|row| row.to_catalog_row())
+        .collect();
+    catalog.set_sqlite_master_rows(master_rows);
     Ok(catalog)
 }
 
@@ -1427,6 +1437,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
     let schemas: BTreeMap<String, crate::sqlite::TableSchema> = reader.tables().clone();
     let views = reader.views().clone();
     let indexes = reader.indexes().clone();
+    let master_rows = reader.master_rows().to_vec();
 
     // Pass 1: which tables and columns the fixture touches.
     let mut table_words: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -1543,7 +1554,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
         tables.push(table);
     }
 
-    let catalog = build_catalog(&tables, &schemas, &views, &indexes)?;
+    let catalog = build_catalog(&tables, &schemas, &views, &indexes, &master_rows)?;
 
     // Run the fixture queries.
     let mut query_results = Map::new();
@@ -1981,6 +1992,100 @@ mod tests {
     }
 
     #[test]
+    fn verbatim_sqlite_master_rows_drive_schema_probes() {
+        let mut schemas = BTreeMap::new();
+        schemas.insert(
+            "appointments".to_string(),
+            crate::sqlite::TableSchema {
+                name: "appointments".to_string(),
+                root_page: 2,
+                virtual_table: false,
+                sql: "CREATE TABLE appointments (uuid TEXT, app TEXT)".to_string(),
+                columns: vec![
+                    crate::sqlite::ColumnInfo {
+                        name: "uuid".to_string(),
+                        declared: "TEXT".to_string(),
+                        rowid_alias: false,
+                    },
+                    crate::sqlite::ColumnInfo {
+                        name: "app".to_string(),
+                        declared: "TEXT".to_string(),
+                        rowid_alias: false,
+                    },
+                ],
+            },
+        );
+        let master = vec![
+            crate::sqlite::MasterRow {
+                kind: "table".to_string(),
+                name: "appointments".to_string(),
+                table_name: "appointments".to_string(),
+                root_page: Some(2),
+                sql: Some("CREATE TABLE appointments (uuid TEXT, app TEXT)".to_string()),
+            },
+            crate::sqlite::MasterRow {
+                kind: "index".to_string(),
+                name: "idx_appointments_lower_app".to_string(),
+                table_name: "appointments".to_string(),
+                root_page: Some(3),
+                sql: Some("CREATE INDEX idx_appointments_lower_app ON appointments (lower(app))".to_string()),
+            },
+            crate::sqlite::MasterRow {
+                kind: "index".to_string(),
+                name: "sqlite_autoindex_appointments_1".to_string(),
+                table_name: "appointments".to_string(),
+                root_page: Some(4),
+                sql: None,
+            },
+            crate::sqlite::MasterRow {
+                kind: "table".to_string(),
+                name: "sqlite_sequence".to_string(),
+                table_name: "sqlite_sequence".to_string(),
+                root_page: Some(5),
+                sql: Some("CREATE TABLE sqlite_sequence(name,seq)".to_string()),
+            },
+            crate::sqlite::MasterRow {
+                kind: "view".to_string(),
+                name: "unlowerable_view".to_string(),
+                table_name: "unlowerable_view".to_string(),
+                root_page: Some(0),
+                sql: Some("CREATE VIEW unlowerable_view AS SELECT 1 AS x".to_string()),
+            },
+        ];
+        // No structured indexes or lowerable views: the probes see the source
+        // file's sqlite_master verbatim (autoindex NULL sql, expression SQL,
+        // internal tables and views the catalog cannot model).
+        let catalog = build_catalog(&[], &schemas, &BTreeMap::new(), &BTreeMap::new(), &master).unwrap();
+        let tables: Vec<Table> = Vec::new();
+        let run = |sql: &str| -> Vec<Vec<Value>> {
+            let statement = parse_statement(sql).unwrap();
+            let plan = lower_statement(&statement).unwrap();
+            let compiled = compile_plan(&plan, &catalog).unwrap();
+            execute(&compiled.plan, &tables).unwrap()
+        };
+        let total = run("select count(*) from sqlite_master");
+        assert_eq!(total[0][0], Value::Int(5));
+        let grouped = run("select type, count(*) from sqlite_master group by type order by type");
+        assert_eq!(
+            grouped,
+            vec![
+                vec![text("index"), Value::Int(2)],
+                vec![text("table"), Value::Int(2)],
+                vec![text("view"), Value::Int(1)],
+            ]
+        );
+        let expression = run(
+            "select name from sqlite_master where type = 'index' and sql like '%lower(%' order by name",
+        );
+        assert_eq!(expression, vec![vec![text("idx_appointments_lower_app")]]);
+        let autoindex = run("select name from sqlite_master where sql is null");
+        assert_eq!(autoindex, vec![vec![text("sqlite_autoindex_appointments_1")]]);
+        // The structured catalog still answers pragma_table_info for the loaded table.
+        let columns = run("select name from pragma_table_info('appointments') order by cid");
+        assert_eq!(columns, vec![vec![text("uuid")], vec![text("app")]]);
+    }
+
+    #[test]
     fn referenced_tables_include_subquery_join_and_comma_sources() {
         assert_eq!(
             sql_referenced_tables(
@@ -2167,7 +2272,7 @@ mod tests {
         );
         // No fixture-referenced tables loaded: the schema probes still see the
         // SQLite copy's full catalog instead of returning 0 rows.
-        let catalog = build_catalog(&[], &schemas, &views, &indexes).unwrap();
+        let catalog = build_catalog(&[], &schemas, &views, &indexes, &[]).unwrap();
         let tables: Vec<Table> = Vec::new();
         let run = |sql: &str| -> Vec<Vec<Value>> {
             let statement = parse_statement(sql).unwrap();

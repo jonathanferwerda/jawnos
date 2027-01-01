@@ -56,6 +56,40 @@ pub struct TableSchema {
     pub sql: String,
 }
 
+/// One verbatim `sqlite_master` row (type, name, tbl_name, rootpage, sql),
+/// kept for the bench's schema-map compatibility probes so `select ... from
+/// sqlite_master` matches SQLite's catalog exactly (all tables including
+/// internal/virtual ones, all indexes including autoindexes, all views).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MasterRow {
+    pub kind: String,
+    pub name: String,
+    pub table_name: String,
+    pub root_page: Option<i64>,
+    pub sql: Option<String>,
+}
+
+impl MasterRow {
+    /// The row as a `jawnql-types` value row (the planner catalog's
+    /// `sqlite_master_rows` shape).
+    pub fn to_catalog_row(&self) -> Vec<jawnql_types::Value> {
+        use jawnql_types::Value as CatalogValue;
+        vec![
+            CatalogValue::Text(self.kind.clone()),
+            CatalogValue::Text(self.name.clone()),
+            CatalogValue::Text(self.table_name.clone()),
+            match self.root_page {
+                Some(value) => CatalogValue::Int(value),
+                None => CatalogValue::Null,
+            },
+            match &self.sql {
+                Some(sql) => CatalogValue::Text(sql.clone()),
+                None => CatalogValue::Null,
+            },
+        ]
+    }
+}
+
 /// One decoded SQLite cell (storage class preserved).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
@@ -98,6 +132,7 @@ pub struct SqliteReader {
     tables: BTreeMap<String, TableSchema>,
     views: BTreeMap<String, ViewSchema>,
     indexes: BTreeMap<String, IndexSchema>,
+    master: Vec<MasterRow>,
 }
 
 fn read_u16_be(bytes: &[u8], at: usize) -> Option<u16> {
@@ -456,6 +491,7 @@ impl SqliteReader {
             tables: BTreeMap::new(),
             views: BTreeMap::new(),
             indexes: BTreeMap::new(),
+            master: Vec::new(),
         };
         let mut header = [0u8; 100];
         reader
@@ -490,6 +526,33 @@ impl SqliteReader {
                 Some(Cell::Text(value)) => value.as_str(),
                 _ => continue,
             };
+            // Keep every sqlite_master row verbatim for the schema-map probes
+            // (sqlite_ autoindexes, internal and virtual tables, every view),
+            // independent of the structured schema the loader registers below.
+            let master_sql = match cells.get(4) {
+                Some(Cell::Text(value)) => Some(value.clone()),
+                _ => None,
+            };
+            let master_name = match cells.get(1) {
+                Some(Cell::Text(value)) => value.clone(),
+                _ => String::new(),
+            };
+            let master_table = match cells.get(2) {
+                Some(Cell::Text(value)) => value.clone(),
+                _ => String::new(),
+            };
+            if !kind.is_empty() && !master_name.is_empty() {
+                reader.master.push(MasterRow {
+                    kind: kind.to_string(),
+                    name: master_name,
+                    table_name: master_table,
+                    root_page: match cells.get(3) {
+                        Some(Cell::Int(value)) => Some(*value),
+                        _ => None,
+                    },
+                    sql: master_sql,
+                });
+            }
             if !matches!(kind, "table" | "view" | "index") {
                 continue;
             }
@@ -566,6 +629,12 @@ impl SqliteReader {
     /// The parsed `sqlite_master` indexes.
     pub fn indexes(&self) -> &BTreeMap<String, IndexSchema> {
         &self.indexes
+    }
+
+    /// Every `sqlite_master` row read from the file, verbatim (type, name,
+    /// tbl_name, rootpage, sql).
+    pub fn master_rows(&self) -> &[MasterRow] {
+        &self.master
     }
 
     pub fn table(&self, name: &str) -> Option<&TableSchema> {
