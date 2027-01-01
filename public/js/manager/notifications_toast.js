@@ -121,7 +121,13 @@ function jawnosNotificationOpener(app, timestamp, conversation) {
 	timestamp = parseInt(timestamp, 10) || Date.now();
 	conversation = conversation ? String(conversation) : '';
 	if (app == 'scan' && typeof scanOpener === 'function') { scanOpener(); return; }
-	if (app && typeof appointmentGrabber === 'function') {
+	// A notice about one conversation opens the app's own window, not the
+	// appointment wrapper a plain notice deals (an ide appointment_wrapper
+	// window has no IDE in it), then the conversation inside it.
+	if (app && conversation && typeof appWindowOpener === 'function') {
+		appWindowOpener(app, timestamp, { visible: 'yes' });
+	}
+	else if (app && typeof appointmentGrabber === 'function') {
 		appointmentGrabber(app, timestamp, 'notification');
 	}
 	else if (typeof appWindowOpener === 'function') {

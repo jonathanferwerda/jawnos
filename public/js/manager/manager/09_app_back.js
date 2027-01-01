@@ -1119,7 +1119,12 @@ $(function () {
 		u.searchParams.delete('conversation');
 		history.replaceState(null, '', u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : ''));
 	} catch (e) { }
-	if (typeof appointmentGrabber === 'function') { appointmentGrabber(app, timestamp, 'notification'); }
+	// A notice about one conversation opens the app's own window (the IDE app,
+	// not the appointment wrapper a plain notice deals), then the conversation.
+	if (conversation && typeof appWindowOpener === 'function') {
+		appWindowOpener(app, timestamp || jawnosWindowTimestamp(), { visible: 'yes' });
+	}
+	else if (typeof appointmentGrabber === 'function') { appointmentGrabber(app, timestamp, 'notification'); }
 	if (conversation) {
 		var convTries = 0;
 		var convTimer = setInterval(function () {

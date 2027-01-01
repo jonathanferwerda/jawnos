@@ -1814,6 +1814,10 @@ function ideClaimsPanelPaint(win) {
 	var section = (name === 'land') ? 'land' : 'claims';
 	if (($('#ide').attr('data-workspace-section') || '') !== section) { ideRosterSectionSync(section); }
 	if (typeof landQueueMaybeStart === 'function') { landQueueMaybeStart(w); }
+	// The Message button lives in the IDE toolbar (the Files icons' slot); the
+	// board partial carries the unread count for the badge after every swap.
+	var unread = parseInt(String(pane.find('.claim_board_inner').first().attr('data-person-unread') || ''), 10);
+	if (!isNaN(unread)) { ideClaimMessagePaintBadge(unread); }
 }
 function ideClaimsPanelSet(name, win) {
 	if (!ideClaimsPanelNames[name]) { return; }
@@ -3742,17 +3746,37 @@ function ideClaimMessageTargets(box) {
 		return { value: t.id, label: t.leader ? (t.id + ' · ' + t.leader) : t.id };
 	}), ideAgentT('Choose a team'));
 }
+// The Conversations dropdown picks the target kind, and the active
+// conversation (when one is open) overrides it: All conversations and All
+// send to all agents, Individual reveals the Agent list, Team and Team leader
+// reveal the Team list (the leader is the team's current one). No radio
+// buttons repeat the dropdown.
+function ideClaimMessageTarget(box) {
+	var active = String(box.attr('data-conversation') || '');
+	var convs = box.data('ide_claim_convs') || {};
+	var c = active && active !== 'none' ? convs[active] : null;
+	if (c) {
+		return c.kind === 'agent' ? 'agent' : c.kind === 'team' ? 'team' : c.kind === 'leader' ? 'leader' : 'all';
+	}
+	var f = String(box.find('.ide_claim_message_filter_select').val() || 'everything');
+	return (f === 'agent' || f === 'team' || f === 'leader') ? f : 'all';
+}
 function ideClaimMessageSync(box) {
-	var target = box.find('input[name="target"]:checked').val() || 'all';
+	var target = ideClaimMessageTarget(box);
 	box.find('.ide_claim_message_target_field').each(function () {
 		var kinds = String($(this).attr('data-target-for') || '').split(/\s+/);
 		$(this).prop('hidden', kinds.indexOf(target) < 0);
 	});
 }
+function ideClaimMessageNewVisibility(box) {
+	var token = String(box.attr('data-conversation') || '');
+	var text = String(box.find('textarea[name="text"]').val() || '').replace(/^\s+|\s+$/g, '');
+	box.find('.ide_claim_message_conv_new').prop('hidden', token === 'none' && !text);
+}
 var ideClaimMessageTimer = null;
 function ideClaimMessagePaintBadge(count) {
 	count = parseInt(count, 10) || 0;
-	$('#ide_claims .ide_claim_message_btn').each(function () {
+	$('.ide_claim_message_btn').each(function () {
 		var badge = $(this).find('.ide_claim_message_badge');
 		if (!badge.length) { return; }
 		badge.text(count > 99 ? '99+' : String(count));
@@ -3857,9 +3881,6 @@ function ideClaimMessagePickerFromConversation(box) {
 	var c = token && token !== 'none' ? convs[token] : null;
 	if (!c) { return; }
 	var kind = c.kind === 'agent' ? 'agent' : c.kind === 'team' ? 'team' : c.kind === 'leader' ? 'leader' : 'all';
-	box.find('input[name="target"]').each(function () {
-		$(this).prop('checked', ($(this).val() || '') === kind);
-	});
 	if (kind === 'agent' && c.agent) { box.find('select[name="agent"]').val(c.agent); }
 	if ((kind === 'team' || kind === 'leader') && c.team) { box.find('select[name="team"]').val(c.team); }
 	ideClaimMessageSync(box);
@@ -3895,6 +3916,7 @@ function ideClaimMessageLogPaint(box, data) {
 		: (token === 'none' ? ideAgentT('New message') : ideAgentT('All conversations')));
 	box.find('.ide_claim_message_composer_who').text(activeConv
 		? (ideAgentT('Message') + ' ' + activeConv.name) : ideAgentT('New message'));
+	ideClaimMessageNewVisibility(box);
 	box.find('.ide_claim_message_conv_title').attr('data-conversation', token);
 	var listEl = list[0];
 	var oldTop = listEl ? listEl.scrollTop : 0;
@@ -4171,7 +4193,7 @@ function ideClaimMessageNotice(conversation) {
 function ideClaimMessageSubmit(form) {
 	form = $(form);
 	var box = form.closest('#ide_claim_message');
-	var target = box.find('input[name="target"]:checked').val() || 'all';
+	var target = ideClaimMessageTarget(box);
 	var text = String(box.find('textarea[name="text"]').val() || '').replace(/^\s+|\s+$/g, '');
 	if (!text) {
 		ideClaimMessageStatus(box, ideAgentT('A message is required.'), true);
@@ -4232,16 +4254,26 @@ function ideClaimMessageSubmit(form) {
 		complete: function () { if (!btn.hasClass('is_sent')) { btn.prop('disabled', false); } }
 	});
 }
-$(document).on('click', '#ide_claims .ide_claim_message_btn', function (e) {
+$(document).on('click', '.ide_claim_message_btn', function (e) {
 	e.preventDefault();
 	ideClaimMessageOpen($(this).closest('.wind'));
 });
 $(document).on('change', '#ide_claim_message .ide_claim_message_filter_select', function () {
 	var box = $(this).closest('#ide_claim_message');
-	ideClaimMessageConvPaint(box, {
+	var f = String($(this).val() || 'everything');
+	var convs = box.data('ide_claim_convs') || {};
+	var active = String(box.attr('data-conversation') || '');
+	var c = active && active !== 'none' ? convs[active] : null;
+	if (f !== 'everything' && (!c || c.kind !== f)) {
+		box.attr('data-conversation', 'none');
+		box.data('ide_claim_picker_conv', 'none');
+	}
+	ideClaimMessageSync(box);
+	ideClaimMessageLogPaint(box, {
 		messages: box.data('ide_claim_messages') || [],
 		name: box.data('ide_claim_name') || '',
-		unread: box.data('ide_claim_unread')
+		unread: box.data('ide_claim_unread'),
+		keepScroll: false
 	});
 });
 $(document).on('click', '#ide_claim_message .ide_claim_message_conv', function () {
@@ -4268,7 +4300,6 @@ $(document).on('click', '#ide_claim_message .ide_claim_message_conv_new', functi
 	var box = $(this).closest('#ide_claim_message');
 	box.attr('data-conversation', 'none');
 	box.find('.ide_claim_message_filter_select').val('everything');
-	box.find('input[name="target"][value="all"]').prop('checked', true);
 	ideClaimMessageSync(box);
 	ideClaimMessageLogPaint(box, {
 		messages: box.data('ide_claim_messages') || [],
@@ -4278,10 +4309,8 @@ $(document).on('click', '#ide_claim_message .ide_claim_message_conv_new', functi
 	});
 	box.find('textarea[name="text"]').trigger('focus');
 });
-$(document).on('change', '#ide_claim_message input[name="target"]', function () {
-	var box = $(this).closest('#ide_claim_message');
-	box.data('ide_claim_picker_conv', String(box.attr('data-conversation') || 'none'));
-	ideClaimMessageSync($(this).closest('#ide_claim_message'));
+$(document).on('keyup', '#ide_claim_message textarea[name="text"]', function () {
+	ideClaimMessageNewVisibility($(this).closest('#ide_claim_message'));
 });
 $(document).on('click', '#ide_claim_message .ide_claim_message_close, #ide_claim_message .ide_claim_message_cancel', function (e) {
 	e.preventDefault();

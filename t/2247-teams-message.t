@@ -48,11 +48,13 @@ my $domain = slurp("$root/lib/JawnOS/Domain/Intelligence.pm");
 like($domain, qr/sub intelligence_claim_message_send\b/, 'the domain defines the message sub');
 
 my $board = slurp("$root/templates/apps/intelligence/claim_board.html.ep");
-like($board, qr/ide_claim_message_btn/, 'the pill row carries the Message button');
-like($board, qr/data-claim-message="open"/, 'the Message button opens the overlay');
+like($board, qr/data-person-unread=/, 'the board carries the unread count for the toolbar Message badge');
 my $ide = slurp("$root/templates/ide.html.ep");
+like($ide, qr/ide_claim_message_btn/, 'the IDE toolbar carries the Message button');
+like($ide, qr/data-claim-message="open"/, 'the Message button opens the overlay');
 like($ide, qr/id="ide_claim_message"/, 'the message overlay lives beside the board');
-like($ide, qr/name="target"/, 'the overlay has a target field');
+like($ide, qr/name="conversation_filter"/, 'the overlay has a Conversation dropdown that picks the target');
+unlike($ide, qr/name="target"/, 'no radio target field remains (the dropdown picks it)');
 like($ide, qr/value="all"/, 'the overlay can send to all agents');
 like($ide, qr/value="agent"/, 'the overlay can send to an individual');
 like($ide, qr/value="team"/, 'the overlay can send to a team');

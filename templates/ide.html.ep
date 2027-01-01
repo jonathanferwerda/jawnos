@@ -239,10 +239,10 @@
 	#ide_claims .ide_claim_pill_count { font-size:11.5px; opacity:.75; font-variant-numeric:tabular-nums; }
 	#ide_claims .ide_claim_report_btn { margin-left:auto; display:inline-flex; align-items:center; gap:5px; padding:3px 12px; border:1px solid var(--line); border-radius:999px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:13px; line-height:1.25; cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .ide_claim_report_btn:hover { border-color:var(--ide-accent); background:var(--panel); }
-	#ide_claims .ide_claim_message_btn { display:inline-flex; align-items:center; gap:5px; padding:3px 12px; border:1px solid var(--line); border-radius:999px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:13px; line-height:1.25; cursor:var(--jawnos-cursor-pointer, pointer); }
-	#ide_claims .ide_claim_message_btn:hover { border-color:var(--ide-accent); background:var(--panel); }
-	#ide_claims .ide_claim_message_badge { display:inline-flex; align-items:center; justify-content:center; min-width:16px; height:16px; padding:0 4px; margin-left:4px; border-radius:999px; background:#d93025; color:#fff; font-size:10.5px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
-	#ide_claims .ide_claim_message_badge[hidden] { display:none; }
+	#ide .ide_claim_message_btn { display:inline-flex; align-items:center; gap:5px; padding:3px 12px; border:1px solid var(--line); border-radius:999px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:13px; line-height:1.25; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide .ide_claim_message_btn:hover { border-color:var(--ide-accent); background:var(--panel); }
+	#ide .ide_claim_message_badge { display:inline-flex; align-items:center; justify-content:center; min-width:16px; height:16px; padding:0 4px; margin-left:4px; border-radius:999px; background:#d93025; color:#fff; font-size:10.5px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+	#ide .ide_claim_message_badge[hidden] { display:none; }
 	#ide_claims .claim_priority_chip { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); background:var(--panel); white-space:nowrap; }
 	#ide_claims .claim_priority_critical { border-color:var(--danger, #c53030); color:var(--danger, #c53030); font-weight:600; }
 	#ide_claims .claim_priority_high { border-color:var(--warning, #b7791f); color:var(--warning, #b7791f); }
@@ -715,6 +715,7 @@
 	#ide_claim_message .ide_claim_message_filter > span { font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; opacity:.6; }
 	#ide_claim_message .ide_claim_message_conv_new { flex:0 0 auto; text-align:left; font:inherit; font-size:12.5px; padding:5px 8px; border:1px dashed var(--line); border-radius:8px; background:transparent; color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claim_message .ide_claim_message_conv_new:hover { border-color:var(--ide-accent); }
+	#ide_claim_message .ide_claim_message_conv_new[hidden] { display:none; }
 	#ide_claim_message .ide_claim_message_conv_list { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:4px; padding:2px 0; }
 	#ide_claim_message .ide_claim_message_conv { display:flex; flex-direction:column; gap:2px; width:100%; box-sizing:border-box; text-align:left; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:13px; line-height:1.3; cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claim_message .ide_claim_message_conv:hover { border-color:var(--ide-accent); }
@@ -780,12 +781,15 @@
 <div id="ide" class="theme_surface ide_root" data-ide-mode="<%= $ide_mode %>" data-workspace-section="<%= $ide_mode %>" data-ide-sidebar="open" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
 	<div id="ide_navbar" class="ide_navbar">
 		<span class="ide_tools">
-			<img id="ide_hamburger" class="ide_icon hover" src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu">
-			<img class="ide_icon hover" src="<%= &subs::icon_for('/images/decipherable/file.png') %>" hint="New file" id="ide_new">
-			<img class="ide_icon hover" src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" hint="Save" id="ide_save">
 			<% if ($ide_mode eq 'files') { %>
+				<img id="ide_hamburger" class="ide_icon hover" src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu">
+				<img class="ide_icon hover" src="<%= &subs::icon_for('/images/decipherable/file.png') %>" hint="New file" id="ide_new">
+				<img class="ide_icon hover" src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" hint="Save" id="ide_save">
 				<button type="button" class="ide_history" hint="<%= &subs::ui('History') %>">↺</button>
 				<img class="ide_icon hover coding_chat_toggle" mount="ide" src="<%= &subs::icon_for('/images/decipherable/code.png') %>" hint="Coding agent">
+			<% } elsif ($ide_mode eq 'claims') { %>
+				<% my $navbar_unread = int($claim_board->{'person_unread'} || 0); %>
+				<button type="button" class="ide_claim_message_btn" data-claim-message="open" hint="<%= &subs::ui('Send a message to running agents') %>"><%= &subs::ui('Message') %><span class="ide_claim_message_badge" data-count="<%= $navbar_unread %>"<% if (!$navbar_unread) { %> hidden<% } %>><%= $navbar_unread > 99 ? '99+' : $navbar_unread %></span></button>
 			<% } %>
 		</span>
 		<span id="ide_open_tabs" class="ide_open_tabs">
@@ -934,13 +938,6 @@
 									<option value="leader"><%= &subs::ui('Team leader') %></option>
 								</select>
 							</label>
-							<fieldset class="ide_claim_message_kind">
-								<legend><%= &subs::ui('Send to') %></legend>
-								<label><input type="radio" name="target" value="all" form="ide_claim_message_form" checked> <%= &subs::ui('All agents') %></label>
-								<label><input type="radio" name="target" value="agent" form="ide_claim_message_form"> <%= &subs::ui('Individual') %></label>
-								<label><input type="radio" name="target" value="team" form="ide_claim_message_form"> <%= &subs::ui('Team') %></label>
-								<label><input type="radio" name="target" value="leader" form="ide_claim_message_form"> <%= &subs::ui('Team leader') %></label>
-							</fieldset>
 							<label class="ide_claim_message_field ide_claim_message_target_field" data-target-for="agent" hidden>
 								<span><%= &subs::ui('Agent') %></span>
 								<select name="agent" form="ide_claim_message_form"></select>
@@ -957,7 +954,7 @@
 									<option value="emergency"><%= &subs::ui('Emergency') %></option>
 								</select>
 							</label>
-							<button type="button" class="ide_claim_message_conv_new" hint="<%= &subs::ui('Start a new message') %>">+ <%= &subs::ui('New message') %></button>
+							<button type="button" class="ide_claim_message_conv_new" aria-label="<%= &subs::ui('New message') %>" hint="<%= &subs::ui('Start a new message') %>">+ <%= &subs::ui('New message') %></button>
 							<div class="ide_claim_message_conv_list" role="listbox" aria-label="<%= &subs::ui('Conversations') %>"></div>
 							<div class="ide_claim_message_conv_empty intelligence_sub" hidden><%= &subs::ui('No conversations yet.') %></div>
 						</aside>
