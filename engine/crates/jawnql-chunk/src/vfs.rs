@@ -380,6 +380,29 @@ pub struct PutOutcome {
     pub chunks_deduped: usize,
 }
 
+/// Outcome of a compare-and-swap commit (`parent_revision` + content hash)
+/// under the phase-2 conflict policy (docs/jawnql.md decision 25).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitOutcome {
+    /// The parent revision matched (or a new path with `parent_revision == 0`):
+    /// the file was written in place.
+    Written(PutOutcome),
+    /// The parent revision was stale but the content already matches: no write.
+    NoOp {
+        /// The live node that already holds the same content.
+        node: VfsNode,
+    },
+    /// The parent revision was stale with different content: the new content
+    /// was written as an explicit conflict copy beside the original, and the
+    /// original is left untouched.
+    Conflict {
+        /// Path of the explicit conflict copy (`<name> (conflict <machine> <mtime>)`).
+        conflict_path: String,
+        /// The written conflict-copy outcome.
+        written: PutOutcome,
+    },
+}
+
 fn manifest_from_node(node: &VfsNode, refs: &[VfsChunkRef]) -> Manifest {
     Manifest {
         chunks: refs
@@ -749,6 +772,102 @@ impl PooledVfs {
             .ok_or_else(|| VfsError::NotFound(path.to_string()))?;
         let manifest = manifest_from_node(node, refs);
         self.store.read_blob(&manifest).map_err(VfsError::Chunk)
+    }
+
+    /// The canonical path of a node id (`vfs_node.path_id`), if known.
+    pub fn node_path(&self, id: &PathId) -> Option<&str> {
+        self.paths
+            .iter()
+            .find(|(_, mapped)| **mapped == *id)
+            .map(|(path, _)| path.as_str())
+    }
+
+    /// Update a live node's `local_only` and `pinned_until` flags (phase-2
+    /// leaf outbox/pinning); bumps the node revision.
+    pub fn set_node_flags(
+        &mut self,
+        path: &str,
+        local_only: bool,
+        pinned_until: i64,
+    ) -> Result<VfsNode, VfsError> {
+        let canonical = canonical_path(path)?;
+        let id = *self
+            .paths
+            .get(&canonical)
+            .ok_or_else(|| VfsError::NotFound(canonical.clone()))?;
+        let mut node = self
+            .nodes
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| VfsError::NotFound(canonical.clone()))?;
+        if node.tombstone {
+            return Err(VfsError::NotFound(canonical));
+        }
+        node.local_only = local_only;
+        node.pinned_until = pinned_until;
+        node.revision = self.next_revision();
+        self.nodes.insert(id, node.clone());
+        Ok(node)
+    }
+
+    /// Compare-and-swap commit: a write carries the `parent_revision` it was
+    /// based on and its content hash. Same revision writes in place; a stale
+    /// revision with equal content is a no-op; a stale revision with different
+    /// content writes an explicit conflict copy named
+    /// `<name> (conflict <machine> <mtime>)` beside the original and leaves the
+    /// original node untouched (never a silent last-write-wins on content).
+    pub fn put_file_cas(
+        &mut self,
+        path: &str,
+        data: &[u8],
+        attrs: &NodeAttrs,
+        parent_revision: u64,
+        conflict_machine: &str,
+        conflict_mtime_ms: i64,
+    ) -> Result<CommitOutcome, VfsError> {
+        let canonical = canonical_path(path)?;
+        if canonical == "/" {
+            return Err(VfsError::IsDirectory(canonical));
+        }
+        let current = self.resolve(&canonical).cloned();
+        let new_hash = content_hash(data);
+        match current {
+            Some(node) => {
+                if node.kind == VfsNodeKind::Dir {
+                    return Err(VfsError::IsDirectory(canonical));
+                }
+                if node.revision == parent_revision {
+                    let written = self.put_file(&canonical, data, attrs)?;
+                    return Ok(CommitOutcome::Written(written));
+                }
+                if node.content_hash == Some(new_hash) {
+                    return Ok(CommitOutcome::NoOp { node });
+                }
+                let dir = parent_of(&canonical);
+                let name = name_of(&canonical);
+                let machine = conflict_machine.trim();
+                let machine = if machine.is_empty() { "machine" } else { machine };
+                let conflict_name = format!("{} (conflict {} {})", name, machine, conflict_mtime_ms);
+                let conflict_path = if dir == "/" {
+                    format!("/{}", conflict_name)
+                } else {
+                    format!("{}/{}", dir, conflict_name)
+                };
+                let written = self.put_file(&conflict_path, data, attrs)?;
+                Ok(CommitOutcome::Conflict {
+                    conflict_path,
+                    written,
+                })
+            }
+            None => {
+                if parent_revision == 0 {
+                    let written = self.put_file(&canonical, data, attrs)?;
+                    Ok(CommitOutcome::Written(written))
+                } else {
+                    Err(VfsError::NotFound(canonical))
+                }
+            }
+        }
     }
 
     /// Tombstone a node and release its chunk references.

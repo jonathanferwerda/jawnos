@@ -324,6 +324,28 @@ encryption overhead and FUSE projection are outside this phase-1 measurement, an
 sweep (`256 KiB`/`1 MiB`/`4 MiB`) is job 00001137. Pins: `t/jawnql-vfs.t` and `cargo test -p jawnql-chunk`.
 **PowerLog typed-writer hook (2026-12-31, job 00001136).** `subs::power_log_upsert_bucket` now writes through `JawnOS::DB` on the default jawnql engine: it builds the typed row with `subs::power_log_typed_bucket` (epoch_ms/duration_ms/integer -> integers, reals -> reals, JSON/text preserved), reads the bucket by `uuid`, sends a typed `insert` plan for a new bucket or a typed `update` plan for an existing one, and keeps the SQLite `insert or replace` path when the engine is SQLite or when the jawnql write is refused (the lazy SQLite rollback handle on the same adapter). `t/jawnql-power-cold-fixture.t` pins the typed insert/update plans (bucket_start 1,799,971,200,000 integer, samples 3 integer, battery_avg 49.5 real, plan_seconds JSON text) and the SQLite fallback row. The house-copy measurement stays the 2026-12-31 profile (4,083 rows, cold/plain 0.4520, 54.8% saved, 734,195 segment bytes, 0 pruned rows, `enable_candidate`). Residual: the running jawnqld service still refuses `insert`/`update` IR plans (`SVC_UNSUPPORTED` in `jawnql-service` `ir_query`), so a live daemon-backed end-to-end write falls back to SQLite until the service write opcode and `ColdEnablement::live()` wiring land; the auto block is not hand-edited.
 
+## Pooled VFS phase-2 measurement (decision 25, job 00001134) — 2026-12-31
+
+Phase-2 policy measurement with `engine/crates/jawnql-chunk/src/vfs_pool.rs` and
+`cargo run --offline --manifest-path engine/Cargo.toml -p jawnql-chunk --example vfs_phase2`
+(debug build, this host; deterministic scenario, unencrypted store).
+
+| measure | value |
+|---|---:|
+| placement (leaf, `LeafCache` policy, media) | hub authority `hub`; fallback `hub,laptop`; chunk targets `hub,archive,laptop`; archive provider `archive`; recent window 30 days |
+| outbox queued | 3 entries, 1.570 MiB (photo 0.500 MiB, video 1.000 MiB, notes 0.070 MiB) |
+| offline / battery deferral | 3 deferred; 0 hub files; local outbox readable |
+| mains + Wi-Fi sync | 3 synced, 0 conflicts; hub 3 files, 1.500 MiB stored |
+| CAS stale conflict | 1 conflict copy `/media/2026-12/IMG_0001.jpg (conflict phone <mtime>)`; hub original preserved |
+| leaf retention (recent 30d) | keep 3 (recent 1, pinned 1, outbox 1); evictable 1 (`/archive/cold.jpg`) |
+| leaf cold eviction | 78 chunks evicted; recent/outbox readable offline, cold read offline error |
+| phone recording floor | 128.000 GiB -> 12.800 GiB = min(10%, 20 GiB); 78 chunks evicted, 384.0 KiB freed, 127 protected, met |
+
+The phone-space guarantee is the same `min(10% storage, 20 GiB)` floor now enforced through `LeafPolicy`
+(recent/pinned/outbox protected; cold unpinned, duplicated, non-recent chunks evicted, metadata stays).
+`lib/JawnOS/Domain/Archive.pm` and `File.pm` are unchanged; FUSE projection stays phase 3.
+Pins: `t/jawnql-vfs.t` and `cargo test -p jawnql-chunk`.
+
 ## Per-slice scorecard rows
 
 Every slice adds a row with `--slice <n> --record` (the harness replaces the row with the

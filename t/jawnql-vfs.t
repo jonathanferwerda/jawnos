@@ -1,4 +1,4 @@
-# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/examples/vfs_prototype.rs
+# tests-for: docs/jawnql.md docs/AGENTS-facts.md docs/jawnql-scorecard.md engine/crates/jawnql-chunk/src/vfs.rs engine/crates/jawnql-chunk/src/vfs_pool.rs engine/crates/jawnql-chunk/examples/vfs_prototype.rs engine/crates/jawnql-chunk/examples/vfs_phase2.rs
 # covers:    the pooled virtual filesystem design (decision 25, job 00001082) and
 #            phase-1 prototype (job 00001132): namespace, vfs_node/vfs_chunk_ref
 #            schema, slice-8 chunk-store reuse, pooled placement and leaf eviction,
@@ -26,7 +26,9 @@ my $doc = slurp('docs/jawnql.md');
 my $facts = slurp('docs/AGENTS-facts.md');
 my $scorecard = slurp('docs/jawnql-scorecard.md');
 my $vfs_rs = slurp('engine/crates/jawnql-chunk/src/vfs.rs');
+my $vfs_pool_rs = slurp('engine/crates/jawnql-chunk/src/vfs_pool.rs');
 my $example = slurp('engine/crates/jawnql-chunk/examples/vfs_prototype.rs');
+my $example2 = slurp('engine/crates/jawnql-chunk/examples/vfs_phase2.rs');
 
 like($doc, qr/^25\. \*\*Pooled virtual filesystem \(VFS\) over jawnql chunks/m,
 	'decision 25 records the pooled VFS');
@@ -94,5 +96,29 @@ like($doc, qr/vfs_hardlink\(group_id, path_id\)/, 'the hardlink follow-up shape 
 like($doc, qr/one small `VfsClient` seam/, 'the minimal projection seam is named');
 like($facts, qr/Phase-3 prep \(job 00001139\)/, 'the facts summary carries the phase 3 prep');
 like($scorecard, qr/VFS phase 3 projection cost estimate \(design, job 00001139\)/, 'the scorecard records the projection cost estimate');
+# --- phase 2 (job 00001134): placement, leaf policy, outbox sync and CAS -----------------
+like($vfs_rs, qr/pub enum CommitOutcome/, 'the CAS commit outcome is public');
+like($vfs_rs, qr/pub fn put_file_cas/, 'the CAS commit is implemented');
+like($vfs_rs, qr/pub fn set_node_flags/, 'node flags can be updated after sync');
+like($vfs_rs, qr/pub fn node_path/, 'node paths can be resolved');
+like($vfs_pool_rs, qr/pub struct CapacityProvider/, 'capacity providers are public');
+like($vfs_pool_rs, qr/pub fn rank_capacity_providers/, 'capacity providers are ranked');
+like($vfs_pool_rs, qr/pub fn plan_placement/, 'placement planning is implemented');
+like($vfs_pool_rs, qr/pub struct LeafPolicy/, 'the leaf retention policy is public');
+like($vfs_pool_rs, qr/pub struct LeafRetention/, 'leaf retention classification is public');
+like($vfs_pool_rs, qr/pub struct VfsOutbox/, 'the offline outbox is public');
+like($vfs_pool_rs, qr/pub struct OutboxEntry/, 'outbox entries are public');
+like($vfs_pool_rs, qr/pub struct SyncConditions/, 'sync conditions are public');
+like($vfs_pool_rs, qr/pub struct SyncReport/, 'the sync report is public');
+like($vfs_pool_rs, qr/conflict <machine> <mtime>/, 'the explicit conflict-copy naming is documented');
+like($vfs_pool_rs, qr/fn outbox_defers_when_offline_or_battery_and_syncs_on_mains_wifi/, 'the outbox defer/sync test exists');
+like($example2, qr/vfs_phase2_prototype/, 'the phase-2 example prints its measurements');
+like($doc, qr/Pooled virtual filesystem phase 2 \(2026-12-31, job 00001134/, 'the implementation note records the phase-2 land');
+like($doc, qr/targets `hub,archive,laptop`/, 'the phase-2 placement measurement is recorded');
+like($doc, qr/3 queued outbox files \(1\.570 MiB\)/, 'the phase-2 outbox measurement is recorded');
+like($doc, qr/384\.0 KiB freed, 127 protected/, 'the phase-2 recording-floor measurement is recorded');
+like($scorecard, qr/^## Pooled VFS phase-2 measurement \(decision 25, job 00001134\)/m, 'the scorecard carries the VFS phase-2 measurement section');
+like($scorecard, qr/3 synced, 0 conflicts; hub 3 files, 1\.500 MiB stored/, 'the scorecard records the phase-2 sync measurement');
+like($scorecard, qr/12\.800 GiB = min\(10%, 20 GiB\); 78 chunks evicted, 384\.0 KiB freed, 127 protected, met/, 'the scorecard records the phase-2 phone floor');
 
 done_testing;
