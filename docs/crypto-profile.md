@@ -84,6 +84,42 @@ PQC primitive today (no `ML-KEM`, `ML-DSA` or `SLH-DSA` mention outside vendor J
 
 ---
 
+## Durability tiers and alternate families
+
+"Standing the test of time" is two failure modes: the **math breaks** (Shor retired RSA, DH and
+ECDSA; SIKE and Rainbow fell in 2022) or **policy retires** the algorithm (P-256 and Ed25519 today;
+ML-KEM and ML-DSA one day). Policy retirement is the common one, so rank candidates by the age and
+breadth of the assumption they rest on, not by how new they are.
+
+| Tier | Family | Examples | Why it ages well | Catch |
+|---|---|---|---|---|
+| Most durable | Symmetric and hashes | AES-256-GCM, SHA-384/SHA-512, BLAKE2/3, HMAC, Argon2id | No hard-problem assumption; quantum only halves the margin (Grover), so a 256-bit key keeps about 128-bit quantum security | Key management, not the primitive, is where these fail |
+| Very durable assumption | Hash-based signatures | SLH-DSA (FIPS 205), LMS/XMSS (SP 800-208; CNSA 2.0 for firmware and boot) | Security reduces to hash collision/preimage resistance, the best-understood assumption in cryptography, unbroken in 40+ years | Large signatures, slow; LMS/XMSS are stateful — right for firmware and root signing, wrong for every TLS handshake |
+| Very durable assumption | Code-based KEMs | Classic McEliece (1978; the oldest unbroken public-key scheme), HQC (NIST-selected 2025 as an explicit non-lattice hedge) | Decades of attack without a break; no lattice-style algebraic structure | Large keys (McEliece roughly 200 KB to 1 MB); HQC is newer and larger than ML-KEM |
+| Good today, single-family risk | Lattice | ML-KEM-768/1024, ML-DSA-65/87, FN-DSA (Falcon) | Best-studied PQC family, NIST-standardised (FIPS 203/204), fast and small | ML-KEM, ML-DSA and FN-DSA all rest on Module-LWE/SIS; one advance hits the family — the reason NIST also selected HQC |
+| Interim only | NIST prime curves | P-384, P-521 | Not yet on the accelerated list; simple and well-analysed | Same math family as P-256 — the statement draws a policy line, not a mathematical one. Ed448/X448 are prime-field too and are not P-384/P-521, so they are no refuge |
+| Out | Isogeny, multivariate, pairing | SIKE, Rainbow | — | Broken or named for migration |
+
+Two consequences for the profile:
+
+- **The Shamir split is already information-theoretic.** `shamir_split` / `shamir_combine` in GF(256)
+  have no algorithm assumption at all; only the wrap of each share (X25519/P-256 today, alg 3
+  afterwards) has an expiry date.
+- **Mixing assumption families is the durability mechanism**, not picking one better algorithm. Seed
+  the registry with at least one symmetric/hash, one lattice, one code-based and one hash-based row
+  so no single mathematical advance holds everything up.
+
+Rules that follow for this profile:
+
+- Prefer the top CNSA level (**ML-DSA-87**, **ML-KEM-1024**) for long-lived roots and records that are
+  kept for years and sign rarely; keep level 3 (ML-DSA-65, ML-KEM-768) for per-request traffic where
+  latency matters.
+- **SHA-384** rather than SHA-256 wherever the house derives a key or fingerprints a key; **AES-256**,
+  never AES-128, for long-lived data.
+- No classical-only refuge: Ed448/X448/Curve448 are prime-field and on nobody's "stays" list.
+
+---
+
 ## Versioning seams to extend (the envelope pattern)
 
 The pattern already exists in the house-key wrap blob; the other three surfaces copy it.
@@ -118,18 +154,23 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
 | 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window; Crest records carry an algorithm tag |
 | 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** | CA and leaf issue P-384 first (cheap, still accepted); then a dual-trust window with ML-DSA leaves and a printed new fingerprint; placeholder cert (`TLS.pm:64`) moves off RSA-2048 to P-384 |
 | 5 | **TLS listener group list** | Explicit groups with `X25519MLKEM768` first, verified on the live listener (`openssl s_client`) |
-| 6 | **Track only: passkeys, phone key, SSH** | Nothing to build until platform authenticators / Android Keystore / OpenSSH ship PQC; accept-list already permits adding ML-DSA |
+| 6 | **Second KEM family for the house-key wrap (HQC or Classic McEliece)** | A code-based KEM (HQC or Classic McEliece) hybridised with X25519/ML-KEM as a new alg id in the `JHKY1` blob, round-tripped by a test, so a lattice warning has a drop-in replacement instead of a redesign |
+| 7 | **Higher-margin root and record signing (ML-DSA-87 or SLH-DSA/XMSS)** | After S4: the house CA root and long-lived record signatures (Crest, recovery records) move to ML-DSA-87 or a hash-based root, while leaf and per-request signatures stay on ML-DSA-65 |
+| 8 | **Track only: passkeys, phone key, SSH** | Nothing to build until platform authenticators / Android Keystore / OpenSSH ship PQC; accept-list already permits adding ML-DSA |
 
-Slices 1–5 are the whole house-side job; slice 6 is a reminder to revisit, not work.
+Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
 
 ---
 
 ## Facts measured on the box (2027-01-01, v0.1.8502)
 
 - `openssl version` → **OpenSSL 3.5.10 (1 Dec 2026)**; `openssl list -signature-algorithms` shows
-  ML-DSA-44/65/87 and SLH-DSA-SHA2-128s/128f; `openssl list -kem-algorithms` shows ML-KEM-512/768/1024;
-  `openssl list -tls-groups` includes `X25519MLKEM768`, `SecP256r1MLKEM768`, `MLKEM768`, `MLKEM1024`,
-  `SecP384r1MLKEM1024`.
+  ML-DSA-44/65/87 and the full SLH-DSA family (SHA2 and SHAKE, 128/192/256, s/f);
+  `openssl list -kem-algorithms` shows ML-KEM-512/768/1024 and the hybrids `X25519MLKEM768`,
+  `X448MLKEM1024`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`; `openssl list -tls-groups` includes
+  `X25519MLKEM768`, `SecP256r1MLKEM768`, `MLKEM768`, `MLKEM1024`, `SecP384r1MLKEM1024`. **Not
+  present in this OpenSSL build:** any HQC or Classic McEliece KEM, and any LMS/XMSS signature —
+  slices 6 and 7 have to bring their own provider or binding.
 - `Net::SSLeay 1.94` is linked against the same OpenSSL 3.5.10.
 - `CryptX 0.085` has **no** `Crypt::PK::MLKEM*` / `MLDSA*` / `SLHDSA` / `PQC` module, so the first
   slices use the `openssl` CLI the code already shells out to (`openssl genpkey -algorithm ED25519`,
