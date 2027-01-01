@@ -23,3 +23,10 @@ version = "0.1.0"
 dependencies = [
  "j-block",
 ]
+
+[[package]]
+name = "j-state"
+version = "0.1.0"
+dependencies = [
+ "j-block",
+]

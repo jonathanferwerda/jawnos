@@ -3,7 +3,7 @@
 # boot skeleton: x86_64 UEFI entry, COM1 serial, panic path and a tick.
 [workspace]
 resolver = "2"
-members = ["crates/j-core", "crates/j-boot", "crates/j-block", "crates/j-fs"]
+members = ["crates/*"]
 
 [profile.dev]
 panic = "abort"

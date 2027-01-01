@@ -160,6 +160,19 @@ preempted by a timer; QEMU tests pass.
 
 Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-block -p j-fs` passes and `t/2345-j-seed-fs.t` passes.
 
+### Parallel slice — Writable state-partition journal (2b)
+
+**Estimate:** 1w
+
+**Status:** built 2026-12-31 — `kernel/crates/j-state` (append-only commit journal over the `j-block` seam: block 0 superblock as the atomic commit point, one-block commit records with sequence, payload length, FNV-1a payload and record-header checksums, `format`/`append`/`header`/`recover`, no allocation, bounded `StateError`; recovery replays committed records and discards an uncommitted or torn tail). Deterministic tests over `MemBlockDevice` simulate a power cut at every block boundary and refuse oversize payloads, a full device, an uncommitted tail, and bad magic/version/block size/checksum/sequence. `cargo test --offline --manifest-path kernel/Cargo.toml -p j-state` and `t/2346-j-state-journal.t`. The kernel workspace now uses the `crates/*` member glob so parallel crates join without editing the shared manifest (parallel slice 0b).
+
+- **Superblock:** block 0 (`JSTATE1`, v1, 512-byte blocks, committed blocks, last sequence, record count, FNV-1a header checksum); writing it is the commit point.
+- **Record:** one block (`JREC`, v1, sequence, record blocks, payload length, payload checksum, header checksum, payload <= 480 bytes).
+- **Recovery:** validate the superblock, replay blocks 1..committed in sequence order, refuse a bad committed record, and ignore every block past the committed region (an uncommitted/torn tail).
+- **Tests:** `t/2346-j-state-journal.t` claims the crate and runs the host tests; the power-cut test cuts at each write boundary and replays exactly the committed prefix.
+
+Exit: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-state` passes and `t/2346-j-state-journal.t` passes.
+
 ### Slice 2 — Storage mechanism and the seed filesystem
 
 **Estimate:** 6w

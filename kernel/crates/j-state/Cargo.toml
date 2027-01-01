@@ -1,0 +1,13 @@
+[package]
+name = "j-state"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J writable state-partition journal: append-only commit records over the j-block seam"
+
+[lib]
+name = "j_state"
+crate-type = ["rlib"]
+
+[dependencies]
+j-block = { path = "../j-block" }

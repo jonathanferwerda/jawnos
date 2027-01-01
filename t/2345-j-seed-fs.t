@@ -16,8 +16,9 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $manifest = "$root/kernel/Cargo.toml";
 my $workspace = read_file($manifest);
-like($workspace, qr/"crates\/j-block"/, 'j-block is a kernel workspace member');
-like($workspace, qr/"crates\/j-fs"/, 'j-fs is a kernel workspace member');
+like($workspace, qr/members\s*=\s*\[\s*"crates\/\*"\s*\]/, 'the kernel workspace uses the crates/* member glob');
+ok(-f "$root/kernel/crates/j-block/Cargo.toml" && -f "$root/kernel/crates/j-fs/Cargo.toml",
+	'j-block and j-fs are workspace crates under the glob');
 
 my $block_manifest = read_file("$root/kernel/crates/j-block/Cargo.toml");
 like($block_manifest, qr/^name = "j-block"$/m, 'j-block manifest names j-block');
