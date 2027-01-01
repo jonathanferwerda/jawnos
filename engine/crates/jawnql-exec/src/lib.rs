@@ -1550,6 +1550,10 @@ where
         values: Vec<Vec<Value>>,
     }
     let mut groups: Vec<Group> = Vec::new();
+    // Encoded-key index: an O(1) lookup per row instead of re-encoding every
+    // existing group's key on each row (O(rows x groups) on big group counts).
+    let mut group_index: std::collections::HashMap<Vec<String>, usize> =
+        std::collections::HashMap::new();
     {
         let mut visit = |row: &[Value]| -> Result<(), ExecError> {
             if let Some(predicate) = predicate {
@@ -1559,19 +1563,17 @@ where
             }
             let key = key_of(row)?;
             let encoded: Vec<String> = key.iter().map(join_key).collect();
-            let pos = match groups
-                .iter()
-                .position(|g| g.key.iter().map(join_key).collect::<Vec<_>>() == encoded)
-            {
-                Some(pos) => pos,
-                None => {
-                    groups.push(Group {
-                        key,
-                        counts: vec![0; funcs.len()],
-                        values: vec![Vec::new(); funcs.len()],
-                    });
-                    groups.len() - 1
-                }
+            let pos = if let Some(&pos) = group_index.get(&encoded) {
+                pos
+            } else {
+                let pos = groups.len();
+                groups.push(Group {
+                    key,
+                    counts: vec![0; funcs.len()],
+                    values: vec![Vec::new(); funcs.len()],
+                });
+                group_index.insert(encoded, pos);
+                pos
             };
             for (i, is_star) in is_count_star.iter().enumerate() {
                 if *is_star {
@@ -1930,18 +1932,21 @@ fn execute_inner(
             let (rows, _) = execute_inner(input, tables, bindings, outer)?;
             // (group key values, member rows) in first-seen order.
             let mut groups: Vec<(Vec<Value>, Vec<Vec<Value>>)> = Vec::new();
+            // Encoded-key index: O(1) per row instead of re-encoding every group.
+            let mut group_index: std::collections::HashMap<Vec<String>, usize> =
+                std::collections::HashMap::new();
             for row in rows {
                 let key: Vec<Value> = group_by
                     .iter()
                     .map(|col| column(&row, *col))
                     .collect::<Result<Vec<_>, _>>()?;
                 let encoded: Vec<String> = key.iter().map(join_key).collect();
-                match groups
-                    .iter_mut()
-                    .find(|(existing_key, _)| existing_key.iter().map(join_key).collect::<Vec<_>>() == encoded)
-                {
-                    Some((_, members)) => members.push(row),
-                    None => groups.push((key, vec![row])),
+                if let Some(&pos) = group_index.get(&encoded) {
+                    groups[pos].1.push(row);
+                } else {
+                    let pos = groups.len();
+                    groups.push((key, vec![row]));
+                    group_index.insert(encoded, pos);
                 }
             }
             if group_by.is_empty() && groups.is_empty() {

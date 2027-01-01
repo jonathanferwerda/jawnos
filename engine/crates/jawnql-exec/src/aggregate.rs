@@ -30,18 +30,21 @@ pub fn aggregate_rows_ctx(
 ) -> Result<Vec<Vec<Value>>, ExecError> {
     // (group key values, member row indexes) in first-seen group order.
     let mut groups: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
+    // Encoded-key index: O(1) per row instead of re-encoding every group.
+    let mut group_index: std::collections::HashMap<Vec<String>, usize> =
+        std::collections::HashMap::new();
     for (row_idx, row) in rows.iter().enumerate() {
         let mut key = Vec::with_capacity(group_by.len());
         for expr in group_by {
             key.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
         }
         let encoded: Vec<String> = key.iter().map(join_key).collect();
-        match groups
-            .iter_mut()
-            .find(|(existing, _)| existing.iter().map(join_key).collect::<Vec<_>>() == encoded)
-        {
-            Some((_, members)) => members.push(row_idx),
-            None => groups.push((key, vec![row_idx])),
+        if let Some(&pos) = group_index.get(&encoded) {
+            groups[pos].1.push(row_idx);
+        } else {
+            let pos = groups.len();
+            groups.push((key, vec![row_idx]));
+            group_index.insert(encoded, pos);
         }
     }
     if group_by.is_empty() && groups.is_empty() {
@@ -134,5 +137,34 @@ mod tests {
         assert_eq!(rows, vec![vec![Value::Int(0), Value::Null]]);
         // With a GROUP BY there are no groups at all.
         assert!(aggregate_rows(&[], &[Expr::Column(3)], &specs).unwrap().is_empty());
+    }
+
+    #[test]
+    fn many_groups_use_a_hash_index_and_keep_first_seen_order() {
+        // 20,000 rows across 5,000 groups: the old linear group scan
+        // re-encoded every existing group key per row (O(rows x groups)); the
+        // hash index keeps this well under the bound even in a debug build.
+        let rows: Vec<Vec<Value>> = (0..20_000i64)
+            .map(|i| vec![Value::Int(i % 5_000), Value::Int(1)])
+            .collect();
+        let specs = vec![AggArg {
+            func: "sum".to_string(),
+            arg: Some(Expr::Column(1)),
+        }];
+        let start = std::time::Instant::now();
+        let out = aggregate_rows(&rows, &[Expr::Column(0)], &specs).unwrap();
+        let elapsed = start.elapsed();
+        assert_eq!(out.len(), 5_000, "one group per distinct key");
+        assert_eq!(
+            out.first().unwrap(),
+            &vec![Value::Int(0), Value::Int(4)],
+            "first-seen order with four rows per key"
+        );
+        assert_eq!(out.last().unwrap(), &vec![Value::Int(4_999), Value::Int(4)]);
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "hash-indexed grouping should be fast, took {:?}",
+            elapsed
+        );
     }
 }

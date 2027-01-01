@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-01
 
+- v0.1.8451 - jawnql GROUP BY/aggregate: hash-index groups to remove O(rows*groups) (job 00001157)
 - v0.1.8450 - fix(jawn-web): lazy app maps resolve through bare identifier + window (job 00001152) jawnjs keeps a top-level `var` from the layout inline script in the global environment rather than on the window object, so lazy.js reading window.jawnos_app_scripts got {} and lazy app chunks never loaded. lazy.js now reads the bare identifier first with the window property as fallback (jawnosWindowMap); the manager layout and printer widget also expose the maps on window. Tests: t/1218 pins the reads and template assignments. Follow-up job 00001167 tracks the jawnjs global-object var root cause. Jawn-Job: 00001152
 - v0.1.8449 - jawnql pooled VFS phase 3: VfsClient seam, FUSE 3 dispatcher and photo/video path (job 00001148)
 - v0.1.8448 - docs(engine-a): QA-box targeted interaction on v0.1.8444 — start menu opens, menu scroll no-op, Escape close ~3.9 s, timeline dblclick unconfirmed (job 00000996) - Manjaro QA box 69e6fedb5 v0.1.8444 fresh traced host 1366x738: start-menu click diff 832,406 px (0.793457) dispatch=117,866 us frame 291.2 ms; 3 menu wheel clicks diff 0 px; Escape close dispatch=3,931,413 us frame 4,038.5 ms; timeline wheel 4 notches 819,410 px then 80 ms double-click 0 px, two further runs 704.78/6.43 px with no dispatched dblclick trace; idle 101.60% one core PSS 337,220 kB. Jawn-Job: 00000996
