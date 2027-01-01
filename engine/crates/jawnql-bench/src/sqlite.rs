@@ -9,8 +9,8 @@
 //!
 //! Scope (docs/jawnql-scorecard.md slice 3 bench): standard SQLite 3 files
 //! (TEXT cells are kept byte-exact: valid UTF-8 as `Cell::Text`, non-UTF-8
-//! bytes as `Cell::Blob` so the row bytes and hashes match SQLite — job
-//! 00001256), rowid tables and ordinary table b-trees (leaf 0x0d,
+//! bytes as `Cell::RawText` so the row bytes, storage class and hashes match
+//! SQLite — jobs 00001256/00001272), rowid tables and ordinary table b-trees (leaf 0x0d,
 //! interior 0x05), including overflow payload chains. Index b-trees, WITHOUT
 //! ROWID tables, virtual tables and UTF-16 databases are not read; a query
 //! that needs one is reported as pending by the bench instead of crashing.
@@ -99,6 +99,8 @@ pub enum Cell {
     Int(i64),
     Real(f64),
     Text(String),
+    /// TEXT with non-UTF-8 bytes (Value::RawText, job 00001272).
+    RawText(Vec<u8>),
     Blob(Vec<u8>),
 }
 
@@ -109,6 +111,7 @@ impl Cell {
             Cell::Int(value) => Value::Int(*value),
             Cell::Real(value) => Value::Real(*value),
             Cell::Text(value) => Value::Text(value.clone()),
+            Cell::RawText(value) => Value::RawText(value.clone()),
             Cell::Blob(value) => Value::Blob(value.clone()),
         }
     }
@@ -239,10 +242,10 @@ fn decode_record(payload: &[u8]) -> Result<Vec<Cell>, String> {
                     match String::from_utf8(bytes.to_vec()) {
                         Ok(text) => Cell::Text(text),
                         // SQLite TEXT is a byte string: non-UTF-8 bytes are
-                        // kept byte-exact as a Blob cell instead of being
-                        // replaced with U+FFFD, so values and row hashes match
-                        // SQLite for binary-in-TEXT columns (job 00001256).
-                        Err(_) => Cell::Blob(bytes.to_vec()),
+                        // kept byte-exact as a RawText cell (TEXT storage
+                        // class) instead of U+FFFD, so typeof/rank/compare and
+                        // row hashes match SQLite (jobs 00001256/00001272).
+                        Err(_) => Cell::RawText(bytes.to_vec()),
                     }
                 } else {
                     Cell::Blob(bytes.to_vec())
@@ -971,6 +974,7 @@ mod tests {
             },
             Cell::Real(value) => (7u64, value.to_bits().to_be_bytes().to_vec()),
             Cell::Text(text) => (13 + 2 * text.len() as u64, text.as_bytes().to_vec()),
+            Cell::RawText(bytes) => (13 + 2 * bytes.len() as u64, bytes.clone()),
             Cell::Blob(bytes) => (12 + 2 * bytes.len() as u64, bytes.clone()),
         }
     }
@@ -1202,15 +1206,16 @@ mod tests {
     }
 
     #[test]
-    fn non_utf8_text_records_keep_raw_bytes_as_a_blob_cell() {
+    fn non_utf8_text_records_keep_raw_bytes_as_raw_text() {
         // A record whose single TEXT column holds invalid UTF-8 bytes (serial
-        // type 17 = 2-byte TEXT) is carried byte-exact instead of losing the
-        // bytes to U+FFFD (job 00001256); valid UTF-8 stays Cell::Text.
+        // type 17 = 2-byte TEXT) is carried byte-exact with TEXT storage class
+        // (Value::RawText) instead of losing the bytes to U+FFFD (jobs
+        // 00001256/00001272); valid UTF-8 stays Cell::Text.
         let record = [0x02u8, 17, 0xff, 0xfe];
-        assert_eq!(
-            decode_record(&record).unwrap(),
-            vec![Cell::Blob(vec![0xff, 0xfe])]
-        );
+        let cells = decode_record(&record).unwrap();
+        assert_eq!(cells, vec![Cell::RawText(vec![0xff, 0xfe])]);
+        assert_eq!(cells[0].to_value(), Value::RawText(vec![0xff, 0xfe]));
+        assert_eq!(cells[0].to_value().type_name(), "text");
         let record = [0x02u8, 15, b'h'];
         assert_eq!(
             decode_record(&record).unwrap(),

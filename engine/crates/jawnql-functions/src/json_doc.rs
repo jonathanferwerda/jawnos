@@ -70,6 +70,9 @@ pub fn sql_to_document(value: &Value) -> Result<DocValue, FuncError> {
             }
         }
         Value::Text(text) => jdoc_ops::from_json_text(text).map_err(codec_error),
+        Value::RawText(bytes) => {
+            jdoc_ops::from_json_text(&String::from_utf8_lossy(bytes)).map_err(codec_error)
+        }
         Value::Blob(bytes) => {
             if is_jdoc(value) {
                 jdoc::decode_document(bytes).map_err(codec_error)
@@ -158,6 +161,7 @@ fn sql_arg_to_doc(value: &Value) -> Result<DocValue, FuncError> {
             }
         }
         Value::Text(text) => Ok(DocValue::Text(text.clone())),
+        Value::RawText(bytes) => Ok(DocValue::Text(String::from_utf8_lossy(bytes).into_owned())),
         Value::Blob(bytes) => Ok(DocValue::Text(String::from_utf8_lossy(bytes).into_owned())),
     }
 }

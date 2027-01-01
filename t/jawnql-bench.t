@@ -42,13 +42,17 @@ like(slurp("$crate/src/bench.rs"), qr/set_sqlite_master_rows\(master_rows\)/, 't
 like(slurp("$crate/src/bench.rs"), qr/Table::with_rowids\(&loaded\.name, &column_refs, loaded\.rows, loaded\.rowids\)/, 'loaded tables preserve their SQLite rowids');
 
 # Non-UTF-8 TEXT byte fidelity (job 00001256).
-like(slurp("$crate/src/sqlite.rs"), qr/Err\(_\) => Cell::Blob\(bytes\.to_vec\(\)\)/, 'non-UTF-8 TEXT is carried byte-exact as a Blob cell, not U+FFFD');
-like(slurp("$crate/src/sqlite.rs"), qr/fn non_utf8_text_records_keep_raw_bytes_as_a_blob_cell/, 'a crate test pins byte-exact non-UTF-8 TEXT decoding');
+like(slurp("$crate/src/sqlite.rs"), qr/Err\(_\) => Cell::RawText\(bytes\.to_vec\(\)\)/, 'non-UTF-8 TEXT is carried byte-exact as a RawText cell (TEXT storage class), not U+FFFD');
+like(slurp("$crate/src/sqlite.rs"), qr/fn non_utf8_text_records_keep_raw_bytes_as_raw_text/, 'a crate test pins byte-exact non-UTF-8 TEXT decoding as RawText');
+like(slurp("$crate/src/sqlite.rs"), qr/Value::RawText\(value\.clone\(\)\)/, 'the reader exposes non-UTF-8 TEXT as Value::RawText');
+like(slurp("$crate/src/bench.rs"), qr/Value::RawText\(bytes\) => Json::String\(latin1_string\(bytes\)\)/, 'RawText exports Latin-1 in rows_to_json');
+like(slurp("$crate/src/bench.rs"), qr/Value::RawText\(bytes\) => format!/, 'RawText hashes byte-exact in canonical JSON');
 like(slurp("$crate/src/bench.rs"), qr/fn latin1_string\(/, 'non-UTF-8 bytes and BLOBs export Latin-1 like Perl byte strings');
 like(slurp("$crate/src/bench.rs"), qr/fn binary_text_bytes_stay_byte_exact_in_canonical_json_and_rows/, 'a crate test pins byte-exact canonical JSON and row export');
 my $text_scorecard = slurp("$root/docs/jawnql-scorecard.md");
 like($text_scorecard, qr/jawnql-bench non-UTF-8 TEXT byte fidelity \(job 00001256\)/, 'the scorecard records the non-UTF-8 TEXT fidelity row');
 like($text_scorecard, qr/1a071aef5bef0f2d3cd92a36f3550ae695868c214200a894a7771b5ade82d770/, 'the scorecard records the matching cache digest');
+like($text_scorecard, qr/non-UTF-8 TEXT byte-text Value \(job 00001272\)/, 'the scorecard records the byte-text Value row');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

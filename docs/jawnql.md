@@ -2750,6 +2750,15 @@ storage/IR-backed remainder lands. Crate headers carry the detail.
   `binary_text_bytes_stay_byte_exact_in_canonical_json_and_rows` plus
   `t/jawnql-bench.t` pin it; the BLOB storage-class caveat for `typeof()` is a
   follow-up job.
+  **jawnql non-UTF-8 TEXT byte-text Value (2027-01-01, job 00001272, Worf).**
+  `jawnql_functions::Value` gains `RawText(Vec<u8>)` — SQLite TEXT whose bytes are
+  not valid UTF-8, with TEXT storage class (`type_name` text, rank 2, bytewise
+  comparison, `length` over UTF-8 characters, byte-exact `CAST ... AS TEXT`,
+  Latin-1 JSON export and `\u00xx` digest bytes). The bench SQLite reader maps
+  non-UTF-8 TEXT to `RawText` (not `Blob`); `jawnql-service` `json_from_exec`
+  exports it Latin-1; the cache digest stays `1a071aef5bef...` and
+  `typeof(data)` is `text` like SQLite. Crate test
+  `raw_text_is_byte_exact_text_storage` pins typeof/rank/compare/length/cast.
 - **Slice 9 scripts CLI sites (709 children 803 + 808, 2026-12-29):** the
   `sqlite3` binary leaves the scripts lane — `appointments_time_repair.pl`
   runs its ATTACH/plan/apply SQL through DBI (803, v0.1.7907);

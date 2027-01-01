@@ -168,6 +168,7 @@ fn value_to_canonical_json(value: &Value) -> String {
             }
         }
         Value::Text(text) => format!("\"{}\"", escape_jsonpp_ascii(text.as_bytes())),
+        Value::RawText(bytes) => format!("\"{}\"", escape_jsonpp_ascii(bytes)),
         Value::Blob(bytes) => format!("\"{}\"", escape_jsonpp_ascii(bytes)),
     }
 }
@@ -224,6 +225,7 @@ pub fn rows_to_json(rows: &[Vec<Value>]) -> Json {
                 // Non-UTF-8 text bytes (and BLOBs) are exported Latin-1 so
                 // the JSON value matches the Perl byte string SQLite returns
                 // instead of losing the bytes to U+FFFD (job 00001256).
+                Value::RawText(bytes) => Json::String(latin1_string(bytes)),
                 Value::Blob(bytes) => Json::String(latin1_string(bytes)),
             });
         }
@@ -845,6 +847,16 @@ fn sql_literal(cell: &Cell, format: Option<&str>) -> Result<String, String> {
         Cell::Int(value) => Ok(value.to_string()),
         Cell::Real(value) => Ok(format!("{}", value)),
         Cell::Blob(bytes) => {
+            let mut hex = String::with_capacity(bytes.len() * 2);
+            for byte in bytes {
+                use std::fmt::Write as _;
+                let _ = write!(hex, "{:02x}", byte);
+            }
+            Ok(format!("X'{}'", hex))
+        }
+        Cell::RawText(bytes) => {
+            // Non-UTF-8 TEXT samples bind as a byte literal (X'..') so the
+            // bytes stay exact (job 00001272).
             let mut hex = String::with_capacity(bytes.len() * 2);
             for byte in bytes {
                 use std::fmt::Write as _;
@@ -1667,6 +1679,7 @@ pub fn run_bench(opts: &BenchOptions) -> Result<String, String> {
                                 Some(Value::Int(v)) => Cell::Int(*v),
                                 Some(Value::Real(v)) => Cell::Real(*v),
                                 Some(Value::Text(v)) => Cell::Text(v.clone()),
+                                Some(Value::RawText(v)) => Cell::RawText(v.clone()),
                                 Some(Value::Blob(v)) => Cell::Blob(v.clone()),
                             });
                             break;
@@ -1973,11 +1986,11 @@ mod tests {
 
     #[test]
     fn binary_text_bytes_stay_byte_exact_in_canonical_json_and_rows() {
-        // SQLite TEXT with invalid UTF-8 is carried as Value::Blob bytes: the
-        // canonical JSON (hash input) escapes them as \u00xx and the exported
-        // row value is Latin-1, matching what Perl's SQLite byte strings see
-        // through JSON::PP ascii (job 00001256).
-        let rows = vec![vec![Value::Blob(vec![0xff, 0x00, 0xfe])]];
+        // SQLite TEXT with invalid UTF-8 is carried as Value::RawText bytes
+        // (TEXT storage class, job 00001272): the canonical JSON (hash input)
+        // escapes them as \u00xx and the exported row value is Latin-1,
+        // matching what Perl's SQLite byte strings see through JSON::PP ascii.
+        let rows = vec![vec![Value::RawText(vec![0xff, 0x00, 0xfe])]];
         assert_eq!(
             rows_canonical_json(&rows),
             "[[\"\\u00ff\\u0000\\u00fe\"]]"

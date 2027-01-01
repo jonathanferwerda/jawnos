@@ -64,4 +64,11 @@ SKIP: {
 	like($out, qr/test result: ok\. \d+ passed/, 'the functions crate unit tests passed');
 }
 
+# Non-UTF-8 TEXT byte-text Value (job 00001272).
+like($lib, qr/RawText\(Vec<u8>\)/, 'the byte-text Value variant is declared');
+like($lib, qr/Value::Text\(_\) \| Value::RawText\(_\) => 2/, 'RawText has TEXT rank');
+like($lib, qr/Value::RawText\(bytes\) => Value::RawText\(bytes\.clone\(\)\)/, 'CAST AS TEXT keeps RawText bytes byte-exact');
+like($lib, qr/fn raw_text_is_byte_exact_text_storage/, 'a crate test pins RawText typeof/rank/compare/length/cast');
+like(slurp("$root/docs/jawnql-scorecard.md"), qr/non-UTF-8 TEXT byte-text Value \(job 00001272\)/, 'the scorecard records the RawText row');
+
 done_testing();

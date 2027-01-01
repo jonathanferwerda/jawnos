@@ -1294,6 +1294,11 @@ pub(crate) fn join_key(value: &Value) -> String {
             }
         }
         Value::Text(text) => format!("T{}:{};", text.len(), text),
+        Value::RawText(bytes) => format!(
+            "T{}:{};",
+            bytes.len(),
+            bytes.iter().map(|b| format!("{:02x}", b)).collect::<String>()
+        ),
         Value::Blob(bytes) => format!(
             "B{}:{};",
             bytes.len(),
@@ -1333,6 +1338,11 @@ fn group_key_value_hash(value: &Value, hash: &mut u64) {
             mix(&text.len().to_le_bytes());
             mix(text.as_bytes());
         }
+        Value::RawText(bytes) => {
+            mix(b"T");
+            mix(&bytes.len().to_le_bytes());
+            mix(bytes);
+        }
         Value::Blob(bytes) => {
             mix(b"B");
             mix(&bytes.len().to_le_bytes());
@@ -1358,6 +1368,9 @@ fn group_key_value_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Null, Value::Null) => true,
         (Value::Text(x), Value::Text(y)) => x == y,
+        (Value::Text(x), Value::RawText(y)) => x.as_bytes() == y.as_slice(),
+        (Value::RawText(x), Value::Text(y)) => x.as_slice() == y.as_bytes(),
+        (Value::RawText(x), Value::RawText(y)) => x == y,
         (Value::Blob(x), Value::Blob(y)) => x == y,
         _ => match (as_integral(a), as_integral(b)) {
             (Some(x), Some(y)) => x == y,
@@ -2415,6 +2428,7 @@ enum JoinKeyRef<'a> {
     Int(i64),
     Real(u64),
     Text(&'a str),
+    RawText(&'a [u8]),
     Blob(&'a [u8]),
 }
 
@@ -2435,6 +2449,7 @@ impl<'a> JoinKeyRef<'a> {
                 }
             }
             Value::Text(text) => Some(JoinKeyRef::Text(text.as_str())),
+            Value::RawText(bytes) => Some(JoinKeyRef::RawText(bytes.as_slice())),
             Value::Blob(bytes) => Some(JoinKeyRef::Blob(bytes.as_slice())),
         }
     }
@@ -3578,6 +3593,7 @@ fn value_fts_text(value: &Value) -> String {
         Value::Int(n) => n.to_string(),
         Value::Real(f) => format!("{f}"),
         Value::Text(text) => text.clone(),
+        Value::RawText(bytes) => String::from_utf8_lossy(bytes).into_owned(),
         Value::Blob(bytes) => String::from_utf8_lossy(bytes).into_owned(),
     }
 }

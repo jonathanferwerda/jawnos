@@ -874,6 +874,9 @@ fn json_from_exec(value: &ExecValue) -> Json {
             .map(Json::Number)
             .unwrap_or(Json::Null),
         ExecValue::Text(text) => Json::String(text.clone()),
+        // Non-UTF-8 TEXT bytes are carried as Latin-1 chars (one per byte) — the
+        // shape the bench JSON export and Perl byte strings use (job 00001272).
+        ExecValue::RawText(bytes) => Json::String(bytes.iter().map(|&b| b as char).collect()),
         ExecValue::Blob(bytes) => Json::String(String::from_utf8_lossy(bytes).into_owned()),
     }
 }

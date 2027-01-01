@@ -60,6 +60,10 @@ pub enum Value {
     Real(f64),
     /// TEXT.
     Text(String),
+    /// TEXT whose bytes are not valid UTF-8 (SQLite keeps TEXT as bytes):
+    /// carried byte-exact with TEXT storage class so typeof/rank/compare and
+    /// text functions match SQLite (job 00001272).
+    RawText(Vec<u8>),
     /// BLOB.
     Blob(Vec<u8>),
 }
@@ -71,7 +75,7 @@ impl Value {
             Value::Null => "null",
             Value::Int(_) => "integer",
             Value::Real(_) => "real",
-            Value::Text(_) => "text",
+            Value::Text(_) | Value::RawText(_) => "text",
             Value::Blob(_) => "blob",
         }
     }
@@ -87,7 +91,7 @@ impl Value {
             Value::Null => None,
             Value::Int(v) => Some(*v as f64),
             Value::Real(v) => Some(*v),
-            Value::Text(_) | Value::Blob(_) => match cast_value(self, "REAL") {
+            Value::Text(_) | Value::RawText(_) | Value::Blob(_) => match cast_value(self, "REAL") {
                 Ok(Value::Real(v)) => Some(v),
                 _ => None,
             },
@@ -107,6 +111,7 @@ impl Value {
                 }
             }
             Value::Text(s) => s.clone(),
+            Value::RawText(bytes) => String::from_utf8_lossy(bytes).into_owned(),
             Value::Blob(bytes) => String::from_utf8_lossy(bytes).into_owned(),
         }
     }
@@ -117,7 +122,7 @@ impl Value {
             Value::Null => None,
             Value::Int(v) => Some(*v != 0),
             Value::Real(v) => Some(*v != 0.0),
-            Value::Text(_) | Value::Blob(_) => match cast_value(self, "INTEGER") {
+            Value::Text(_) | Value::RawText(_) | Value::Blob(_) => match cast_value(self, "INTEGER") {
                 Ok(Value::Int(v)) => Some(v != 0),
                 _ => Some(false),
             },
@@ -129,7 +134,7 @@ fn rank(value: &Value) -> u8 {
     match value {
         Value::Null => 0,
         Value::Int(_) | Value::Real(_) => 1,
-        Value::Text(_) => 2,
+        Value::Text(_) | Value::RawText(_) => 2,
         Value::Blob(_) => 3,
     }
 }
@@ -148,6 +153,9 @@ pub fn cmp_values(a: &Value, b: &Value) -> Ordering {
         (Value::Int(x), Value::Real(y)) => (*x as f64).total_cmp(y),
         (Value::Real(x), Value::Int(y)) => x.total_cmp(&(*y as f64)),
         (Value::Text(x), Value::Text(y)) => x.as_bytes().cmp(y.as_bytes()),
+        (Value::Text(x), Value::RawText(y)) => x.as_bytes().cmp(y.as_slice()),
+        (Value::RawText(x), Value::Text(y)) => x.as_slice().cmp(y.as_bytes()),
+        (Value::RawText(x), Value::RawText(y)) => x.cmp(y),
         (Value::Blob(x), Value::Blob(y)) => x.cmp(y),
         _ => Ordering::Equal,
     }
@@ -230,6 +238,9 @@ pub fn apply_affinity(affinity: Affinity, value: &Value) -> Value {
         },
         Affinity::Integer | Affinity::Real | Affinity::Numeric => match value {
             Value::Text(text) => parse_sqlite_number(text).unwrap_or_else(|| value.clone()),
+            Value::RawText(bytes) => {
+                parse_sqlite_number(&String::from_utf8_lossy(bytes)).unwrap_or_else(|| value.clone())
+            }
             other => other.clone(),
         },
     }
@@ -396,6 +407,10 @@ pub fn cast_value(value: &Value, type_name: &str) -> Result<Value, FuncError> {
                     .parse::<f64>()
                     .map(|f| f.trunc().clamp(i64::MIN as f64, i64::MAX as f64) as i64)
                     .unwrap_or(0),
+                Value::RawText(bytes) => numeric_prefix(&String::from_utf8_lossy(bytes))
+                    .parse::<f64>()
+                    .map(|f| f.trunc().clamp(i64::MIN as f64, i64::MAX as f64) as i64)
+                    .unwrap_or(0),
                 Value::Blob(bytes) => numeric_prefix(&String::from_utf8_lossy(bytes))
                     .parse::<f64>()
                     .map(|f| f.trunc().clamp(i64::MIN as f64, i64::MAX as f64) as i64)
@@ -409,6 +424,9 @@ pub fn cast_value(value: &Value, type_name: &str) -> Result<Value, FuncError> {
                 Value::Int(v) => *v as f64,
                 Value::Real(v) => *v,
                 Value::Text(text) => numeric_prefix(text).parse::<f64>().unwrap_or(0.0),
+                Value::RawText(bytes) => numeric_prefix(&String::from_utf8_lossy(bytes))
+                    .parse::<f64>()
+                    .unwrap_or(0.0),
                 Value::Blob(bytes) => numeric_prefix(&String::from_utf8_lossy(bytes))
                     .parse::<f64>()
                     .unwrap_or(0.0),
@@ -428,9 +446,21 @@ pub fn cast_value(value: &Value, type_name: &str) -> Result<Value, FuncError> {
             }
         }
         "TEXT" | "CHAR" | "CHARACTER" | "VARCHAR" | "VARYING CHARACTER" | "NCHAR"
-        | "NATIVE CHARACTER" | "NVARCHAR" => Ok(Value::Text(value.to_text())),
+        | "NATIVE CHARACTER" | "NVARCHAR" => Ok(match value {
+            // SQLite CAST keeps the bytes: valid UTF-8 stays Text, any other
+            // byte string (a BLOB or RawText) becomes byte-exact TEXT (job
+            // 00001272).
+            Value::Text(text) => Value::Text(text.clone()),
+            Value::RawText(bytes) => Value::RawText(bytes.clone()),
+            Value::Blob(bytes) => match String::from_utf8(bytes.clone()) {
+                Ok(text) => Value::Text(text),
+                Err(_) => Value::RawText(bytes.clone()),
+            },
+            other => Value::Text(other.to_text()),
+        }),
         "BLOB" | "CLOB" => Ok(match value {
             Value::Text(text) => Value::Blob(text.as_bytes().to_vec()),
+            Value::RawText(bytes) => Value::Blob(bytes.clone()),
             Value::Blob(bytes) => Value::Blob(bytes.clone()),
             other => Value::Blob(other.to_text().into_bytes()),
         }),
@@ -885,6 +915,7 @@ fn resolve_time_value(value: &Value, modifiers: &[Value]) -> Option<(i64, usize)
             Value::Int(v) => *v as f64,
             Value::Real(v) => *v,
             Value::Text(text) => text.trim().parse::<f64>().ok()?,
+            Value::RawText(bytes) => String::from_utf8_lossy(bytes).trim().parse::<f64>().ok()?,
             _ => return None,
         };
         return Some(((seconds * 1_000.0).round() as i64, start));
@@ -893,6 +924,7 @@ fn resolve_time_value(value: &Value, modifiers: &[Value]) -> Option<(i64, usize)
         Value::Int(v) => unix_ms_from_julian_day(*v as f64),
         Value::Real(v) => unix_ms_from_julian_day(*v),
         Value::Text(text) => parse_time_string(text)?,
+        Value::RawText(bytes) => parse_time_string(&String::from_utf8_lossy(bytes))?,
         Value::Blob(bytes) => parse_time_string(&String::from_utf8_lossy(bytes))?,
         Value::Null => return None,
     };
@@ -1352,6 +1384,10 @@ fn substr_value(value: &Value, start: i64, count: Option<i64>) -> Value {
             let (begin, end) = substr_range(bytes.len(), start, count);
             Value::Blob(bytes[begin..end].to_vec())
         }
+        Value::RawText(bytes) => {
+            let (begin, end) = substr_range(bytes.len(), start, count);
+            Value::RawText(bytes[begin..end].to_vec())
+        }
         other => substr_value(&Value::Text(other.to_text()), start, count),
     }
 }
@@ -1509,6 +1545,9 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
                 Value::Null => Value::Null,
                 Value::Blob(bytes) => Value::Int(bytes.len() as i64),
                 Value::Text(text) => Value::Int(text.chars().count() as i64),
+                Value::RawText(bytes) => Value::Int(
+                    bytes.iter().filter(|b| (**b & 0xC0) != 0x80).count() as i64,
+                ),
                 other => Value::Int(other.to_text().chars().count() as i64),
             })
         }
@@ -1696,6 +1735,7 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
             let valid = match &args[0] {
                 Value::Null => false,
                 Value::Text(text) => Json::parse(text).is_ok(),
+                Value::RawText(bytes) => Json::parse(&String::from_utf8_lossy(bytes)).is_ok(),
                 Value::Blob(bytes) => {
                     Json::parse(&String::from_utf8_lossy(bytes)).is_ok()
                 }
@@ -1863,6 +1903,7 @@ fn json_from_value(value: &Value) -> Json {
             _ => Json::Text(text.clone()),
         },
         Value::Blob(bytes) => Json::Text(String::from_utf8_lossy(bytes).into_owned()),
+        Value::RawText(bytes) => Json::Text(String::from_utf8_lossy(bytes).into_owned()),
     }
 }
 
@@ -2047,6 +2088,8 @@ pub enum DistinctKey {
     Real(u64),
     /// Text, kept distinct from numeric spellings.
     Text(String),
+    /// Non-UTF-8 TEXT bytes (Value::RawText), keyed distinct from valid text.
+    TextBytes(Vec<u8>),
     /// Blob bytes, kept distinct from text.
     Blob(Vec<u8>),
 }
@@ -2066,6 +2109,7 @@ pub fn distinct_value_key(value: &Value) -> Option<DistinctKey> {
             }
         }
         Value::Text(s) => Some(DistinctKey::Text(s.clone())),
+        Value::RawText(bytes) => Some(DistinctKey::TextBytes(bytes.clone())),
         Value::Blob(bytes) => Some(DistinctKey::Blob(bytes.clone())),
     }
 }
@@ -2105,6 +2149,10 @@ fn distinct_value_hash(value: &Value) -> Option<u64> {
             mix(&[b't']);
             mix(s.as_bytes());
         }
+        Value::RawText(bytes) => {
+            mix(&[b't']);
+            mix(bytes);
+        }
         Value::Blob(bytes) => {
             mix(&[b'b']);
             mix(bytes);
@@ -2128,6 +2176,7 @@ fn distinct_key_matches_value(key: &DistinctKey, value: &Value) -> bool {
         }
         (DistinctKey::Real(k), Value::Real(v)) => !v.is_nan() && *k == v.to_bits(),
         (DistinctKey::Text(k), Value::Text(s)) => k == s,
+        (DistinctKey::TextBytes(k), Value::RawText(bytes)) => k == bytes,
         (DistinctKey::Blob(k), Value::Blob(b)) => k == b,
         _ => false,
     }
@@ -2255,6 +2304,33 @@ mod tests {
 
     fn t(text: &str) -> Value {
         Value::Text(text.to_string())
+    }
+
+    #[test]
+    fn raw_text_is_byte_exact_text_storage() {
+        let raw = Value::RawText(vec![b'a', 0xff, b'b']);
+        assert_eq!(raw.type_name(), "text");
+        assert_eq!(rank(&raw), 2);
+        assert_eq!(rank(&Value::Text("x".to_string())), 2);
+        assert_eq!(cmp_values(&Value::Text("aa".to_string()), &raw), Ordering::Less);
+        assert_eq!(cmp_values(&raw, &Value::Text("aa".to_string())), Ordering::Greater);
+        assert_eq!(
+            eval_scalar("length", &[raw.clone()]).unwrap(),
+            Value::Int(3)
+        );
+        assert_eq!(
+            eval_scalar("typeof", &[raw.clone()]).unwrap(),
+            Value::Text("text".to_string())
+        );
+        assert_eq!(cast_value(&raw, "TEXT").unwrap(), raw);
+        assert_eq!(
+            cast_value(&Value::Blob(vec![0xff]), "TEXT").unwrap(),
+            Value::RawText(vec![0xff])
+        );
+        assert!(matches!(
+            distinct_value_key(&raw),
+            Some(DistinctKey::TextBytes(_))
+        ));
     }
 
     #[test]
