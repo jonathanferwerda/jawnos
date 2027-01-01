@@ -191,6 +191,7 @@ seed_accounts();
 Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
 	{ action => 'record', amount => -6.00, principal_amount => -4.50, fee_amount => -1.50,
 	  timestamp => $t, movement => 'transfer', app => 'e-transfer',
+	  vendor => 'e-Transfer - Out, Koho including Service Charge of $-1.50',
 	  description => 'e-Transfer - Out, Koho including Service Charge of $-1.50' }
 ]);
 my $split_rows = $db->query("select account, movement, total, vendor, app from warehouse where kind='money' order by movement, total")->hashes;
@@ -210,6 +211,7 @@ add_warehouse(uuid => 'k-4', account => 'koho', movement => 'transfer', app => '
 Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
 	{ action => 'record', amount => -6.00, principal_amount => -4.50, fee_amount => -1.50,
 	  timestamp => $t, movement => 'transfer', app => 'e-transfer',
+	  vendor => 'e-Transfer - Out, Koho including Service Charge of $-1.50',
 	  description => 'e-Transfer - Out, Koho including Service Charge of $-1.50' }
 ]);
 my $linked = $db->query("select account, movement, total, source_uuid, uuid from warehouse where kind='money' order by movement")->hashes;

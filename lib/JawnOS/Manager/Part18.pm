@@ -2173,11 +2173,8 @@ sub budget_reconcile_apply {
 				# The bank's service charge is its own expense, filed under the
 				# bank named by the account (libro_chequing -> libro), as the
 				# earlier e-transfer fees are.
-				my $bank_vendor = $base->{'vendor'};
-				if (!length $bank_vendor) {
-					$bank_vendor = &subs::unformat_name($account);
-					$bank_vendor =~ s/_.*$//;
-				}
+				my $bank_vendor = &subs::unformat_name($account);
+				$bank_vendor =~ s/_.*$//;
 				$write_leg->($line, 'expense', { app => $app, item => '', vendor => $bank_vendor, account => $account, amount => $split_fee, uuid => &subs::random_string_creator(40) });
 			}
 		}
