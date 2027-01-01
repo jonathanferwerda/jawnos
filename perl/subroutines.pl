@@ -786,9 +786,141 @@ our $lan_reply_beacon;
 our %lan_reply_at;
 our $house_key_wrap_magic = 'JHKY1';
 our $house_key_wrap_context = 'jawnos/house-key/v1';
-our %house_key_wrap_alg = ('Crypt::PK::X25519' => 1, 'Crypt::PK::ECC' => 2);
 our $house_key_password_magic = 'JHKP2';
 our $house_key_password_context = 'jawnos/house-key/recovery/v1';
+
+# --- cryptographic profile: one algorithm registry ----------------------------
+# docs/crypto-profile.md owns the prose, this table owns the facts. Every
+# algorithm the house names on the wire or in a stored blob has one row: the id
+# it travels under, what it is used for, the primitive behind it and the
+# assumption family it rests on, whether the house may write it today, and the
+# id that replaces it. Nothing in the wrap or verify paths names an algorithm
+# of its own, so retiring a primitive is an edit to one row.
+#
+#   status  current  written and read; the writer's choice
+#           legacy   read only - still accepted while stored blobs and pinned
+#                    keys last, never chosen for a new write
+#           retired  refused on read and on write
+#           planned  declared for a later slice; neither written nor read
+#
+# Slices 2 (wrap alg 3/4), 3 (peer and Crest signatures), 6 (a second KEM
+# family) and 7 (a higher-margin root) add rows; they do not add maps.
+our @crypto_profile = (
+	# the house-key wrap (JHKY1 blob): the id is the blob's alg byte
+	{ use => 'house_key_wrap', id => 1, primitive => 'X25519', family => 'ec',
+	  algo => 'x25519', key_class => 'Crypt::PK::X25519',
+	  status => 'current', replacement => 3, retire_after => '2028-06-30' },
+	{ use => 'house_key_wrap', id => 2, primitive => 'P-256', family => 'ec',
+	  algo => 'ecdh-p256', key_class => 'Crypt::PK::ECC',
+	  status => 'current', replacement => 3, retire_after => '2028-06-30' },
+	{ use => 'house_key_wrap', id => 3, primitive => 'X25519 + ML-KEM-768', family => 'lattice',
+	  algo => 'x25519+mlkem768', hybrid => 1, components => [ 'x25519', 'mlkem768' ],
+	  key_class => 'Crypt::PK::X25519',
+	  status => 'planned', replacement => 4, retire_after => '2032-12-31' },
+	{ use => 'house_key_wrap', id => 4, primitive => 'ML-KEM-768', family => 'lattice',
+	  algo => 'mlkem768', key_class => 'Crypt::PK::X25519',
+	  status => 'planned', replacement => '', retire_after => '2032-12-31' },
+	# peer request signing and the paired-device challenge (Ed25519 PEM keys)
+	{ use => 'peer_signature', id => 'ed25519', primitive => 'Ed25519', family => 'ec',
+	  algo => 'ED25519', openssl_alg => 'ED25519',
+	  spki_prefix => '302a300506032b6570032100', spki_len => 44,
+	  status => 'current', replacement => 'ed25519+ml-dsa-65', retire_after => '2029-12-31' },
+	{ use => 'peer_signature', id => 'ed25519+ml-dsa-65', primitive => 'Ed25519 + ML-DSA-65',
+	  family => 'lattice', hybrid => 1, components => [ 'ed25519', 'ml-dsa-65' ],
+	  status => 'planned', replacement => 'ml-dsa-65', retire_after => '2032-12-31' },
+	{ use => 'peer_signature', id => 'ml-dsa-65', primitive => 'ML-DSA-65', family => 'lattice',
+	  algo => 'ML-DSA-65',
+	  status => 'planned', replacement => 'ml-dsa-87', retire_after => '2032-12-31' },
+	{ use => 'peer_signature', id => 'rsa-sha256', primitive => 'RSA PKCS#1 v1.5 SHA-256', family => 'rsa',
+	  spki_oid => '06092a864886f70d010101',
+	  status => 'legacy', replacement => 'ed25519', retire_after => '2028-06-30' },
+);
+
+# One row of the registry by use and id (the id an envelope carries). An
+# unknown id or use is undef: a blob or a key naming an algorithm the house
+# does not know is refused, never guessed at.
+sub crypto_profile_row {
+	my ($use, $id) = @_;
+	return undef unless defined $use && defined $id;
+	foreach my $row (@crypto_profile) {
+		next unless ($row->{'use'} // '') eq $use;
+		next unless defined $row->{'id'};
+		return $row if "$row->{'id'}" eq "$id";
+	}
+	return undef;
+}
+
+sub crypto_profile_rows {
+	my ($use) = @_;
+	return [ grep { ($_->{'use'} // '') eq ($use // '') } @crypto_profile ];
+}
+
+# May this row be written / read now? Writing is new-only; reading keeps
+# accepting a legacy row until every stored blob and pinned key is replaced.
+sub crypto_profile_allows {
+	my ($row, $mode) = @_;
+	return 0 unless ref $row eq 'HASH';
+	my $status = $row->{'status'} // '';
+	return 1 if $status eq 'current';
+	return 1 if ($mode // 'read') ne 'write' && $status eq 'legacy';
+	return 0;
+}
+
+# The row a new write of this use uses: a current row, narrowed to the device
+# key class when one is given. A legacy, retired or planned row is never a
+# writer's choice - that is the downgrade refusal.
+sub crypto_profile_write_row {
+	my ($use, $key_class) = @_;
+	foreach my $row (@crypto_profile) {
+		next unless ($row->{'use'} // '') eq ($use // '');
+		next unless &crypto_profile_allows($row, 'write');
+		next if defined $key_class && ($row->{'key_class'} // '') ne $key_class;
+		return $row;
+	}
+	return undef;
+}
+
+# The registry row a PEM public key names, from the key's own SPKI DER: an
+# exact prefix and length for a fixed-shape key (Ed25519), or a DER OID for a
+# family (RSA). A key no readable row names answers undef and proves nothing.
+sub crypto_profile_pem_row {
+	my ($use, $pem) = @_;
+	return undef unless defined $use && defined $pem && length $pem;
+	return undef unless $pem =~ /-----BEGIN PUBLIC KEY-----(.+?)-----END PUBLIC KEY-----/s;
+	my $b64 = $1;
+	$b64 =~ s/\s+//g;
+	my $der = eval { MIME::Base64::decode_base64($b64) };
+	return undef unless defined $der && length $der;
+	foreach my $row (@crypto_profile) {
+		next unless ($row->{'use'} // '') eq $use;
+		next unless &crypto_profile_allows($row, 'read');
+		if (defined $row->{'spki_prefix'}) {
+			next unless defined $row->{'spki_len'} && length($der) == $row->{'spki_len'};
+			my $prefix = pack('H*', $row->{'spki_prefix'});
+			return $row if substr($der, 0, length $prefix) eq $prefix;
+		}
+		elsif (defined $row->{'spki_oid'}) {
+			my $oid = pack('H*', $row->{'spki_oid'});
+			return $row if index($der, $oid) >= 0;
+		}
+	}
+	return undef;
+}
+
+# A hybrid envelope counts only when every half the row names is present and
+# verified: the classical half alone is a downgrade, not the envelope.
+sub crypto_profile_hybrid_ok {
+	my ($row, $parts) = @_;
+	return 0 unless ref $row eq 'HASH' && $row->{'hybrid'};
+	my $want = $row->{'components'};
+	return 0 unless ref $want eq 'ARRAY' && @{$want};
+	return 0 unless ref $parts eq 'HASH';
+	foreach my $component ( @{$want} ) {
+		return 0 unless $parts->{$component};
+	}
+	return 1;
+}
+
 our $shamir_paper_prefix = 'PS1';
 our $crockford_alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 our $crest_peer_list_cache;

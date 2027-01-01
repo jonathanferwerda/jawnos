@@ -1,7 +1,6 @@
 # Cryptographic profile — algorithm registry, versions and migration
 
-**Status:** design note, 2027-01-01 (tree at v0.1.8502). No code changes yet; the work is on the
-job board as the roadmap item below. **Read with:** `docs/house-key-phase2.md`,
+**Status:** design note, 2027-01-01 (tree at v0.1.8502); slice 1 (the registry and its agility tests) landed 2027-01-01. Slices 2–8 are on the job board as the roadmap item below. **Read with:** `docs/house-key-phase2.md`,
 `docs/house-key-roles-and-shamir.md`, `docs/app-only-access.md`, `docs/sync-transport.md`,
 `scripts/house_ca.pl`, `perl/webauthn.pl`, `help.pl` → `security`.
 
@@ -71,9 +70,9 @@ What JawnOS does own is its **cryptographic profile**:
 | Peer TLS leaf key | ECDSA P-256 | `scripts/house_ca.pl:272-273` | migrating-out (named) | P-384 | ML-DSA-65/87, dual-trust window |
 | Fresh-install placeholder cert | RSA-2048 | `lib/JawnOS/Platform/TLS.pm:64` | interim only | P-384 | ML-DSA-65 |
 | HTTPS listener key exchange | whatever OpenSSL 3.5.10 offers by default — no explicit group list in the repo; listener TLS is set by the Mojo listen URL `?cert=…&key=…` in `perl/President.pl:306-307`, `:516-517` | migrating-out (X25519 and P-256 are both classical ECDHE) | explicit group list, `X25519MLKEM768` first | `MLKEM768` + P-384 |
-| Peer request signing | Ed25519 (`~/.peer.key`) | `lib/JawnOS/Domain/Crypt.pm:944-961`; verify `:1030-1095`; `lib/JawnOS/Domain/People.pm:195-211` | migrating-out (named) | hybrid Ed25519 + ML-DSA-65 | ML-DSA-65 / ML-DSA-87 |
+| Peer request signing | Ed25519 (`~/.peer.key`) | `lib/JawnOS/Domain/Crypt.pm:950-982`; verify `:1026-1135`; `lib/JawnOS/Domain/People.pm:197-214` | migrating-out (named) | hybrid Ed25519 + ML-DSA-65 | ML-DSA-65 / ML-DSA-87 |
 | Crest record signing | Ed25519 | `lib/JawnOS/Domain/Crypt.pm:1341-1381`; `lib/JawnOS/Domain/Crypto.pm:614-661` | migrating-out (named) | hybrid Ed25519 + ML-DSA-65 | ML-DSA-65 / ML-DSA-87 |
-| House-key wrap, Shamir share wrap | ephemeral X25519 (alg 1) or P-256 (alg 2) ECDH + SHA-256 derivation + AES-256-GCM | `lib/JawnOS/Domain/Tunnel.pm:605-679`; magic and alg map `perl/subroutines.pl:787-789` | migrating-out (named) | alg 3 = X25519 + ML-KEM-768 hybrid write, keep reading 1 and 2 | alg 4 = ML-KEM-768 (ML-KEM-1024 for CNSA) |
+| House-key wrap, Shamir share wrap | ephemeral X25519 (alg 1) or P-256 (alg 2) ECDH + SHA-256 derivation + AES-256-GCM | `lib/JawnOS/Domain/Tunnel.pm:604-691`; magic `perl/subroutines.pl:787`, registry `:808` | migrating-out (named) | alg 3 = X25519 + ML-KEM-768 hybrid write, keep reading 1 and 2 | alg 4 = ML-KEM-768 (ML-KEM-1024 for CNSA) |
 | Browser login / desktop app key | Ed25519 (WebCrypto / desktop keyring); phone bio key EC P-256 | `lib/JawnOS/Controller/manager_device.pm:308-309`; `docs/app-only-access.md:38-47` | migrating-out | hybrid when the platform exposes ML-DSA | platform-driven |
 | Passkey / WebAuthn credential | EC2 P-256 or OKP Ed25519 | `perl/webauthn.pl:229-266`, `:407` | accepted, platform-controlled | keep accepting; add ML-DSA when authenticators ship it | platform-driven |
 | Phone biometric unlock key | EC P-256 in Android Keystore, `SHA256withECDSA` | `android/app/src/main/java/com/jawnos/app/JawnBiometricKey.java:110`, `:243` | accepted, platform-controlled; lowest priority (local factor, not long-term data) | — | Android Keystore's own PQC support |
@@ -81,6 +80,61 @@ What JawnOS does own is its **cryptographic profile**:
 
 **Not present anywhere in the tree:** DSA, deprecated DH groups, pairing-based cryptography, and any
 PQC primitive today (no `ML-KEM`, `ML-DSA` or `SLH-DSA` mention outside vendor JavaScript).
+
+---
+
+## The registry in code (slice 1, landed 2027-01-01)
+
+`@crypto_profile` in `perl/subroutines.pl:808` is the one registry. A row is:
+
+| Field | Meaning |
+|---|---|
+| `use` | what the algorithm is for: `house_key_wrap` (the `JHKY1` alg byte) or `peer_signature` (a peer/device PEM key kind) |
+| `id` | the value the envelope or the key carries: the wrap blob's alg byte (1, 2, …) or the key-kind name (`ed25519`) |
+| `primitive` | the standard primitive (`X25519`, `P-256`, `Ed25519`, `X25519 + ML-KEM-768`, …) |
+| `family` | the assumption family it rests on (`ec`, `lattice`, `rsa`, …) |
+| `algo` / `key_class` | id ↔ implementation: the implementation the wrap path runs and the CryptX key class that runs it |
+| `openssl_alg`, `spki_prefix` + `spki_len`, `spki_oid` | for a signature kind: how a new key is generated and how a PEM key's own DER is read back to the row |
+| `hybrid`, `components` | a hybrid row names every half the envelope must carry |
+| `status` | `current` (write and read), `legacy` (read only), `retired` (refused on read and write), `planned` (declared for a later slice; neither) |
+| `replacement`, `retire_after` | the id that takes over and the date the row retires |
+
+Helpers (all in `package subs`, `perl/subroutines.pl:842-926`): `crypto_profile_row($use, $id)`,
+`crypto_profile_rows($use)`, `crypto_profile_allows($row, $mode)`,
+`crypto_profile_write_row($use, $key_class?)`, `crypto_profile_pem_row($use, $pem)` and
+`crypto_profile_hybrid_ok($row, \%parts)`.
+
+What reads it today:
+
+- **The house-key wrap map.** `house_key_wrap_alg` / `house_key_wrap` / `house_key_unwrap`
+  (`lib/JawnOS/Domain/Tunnel.pm:604-691`): the writer asks for the current `house_key_wrap`
+  row for the device key's class, so a legacy or retired row never mints a wrap; unwrap
+  resolves the blob's alg byte to a row that may be read and whose key class matches the
+  device, so a blob minted to another curve, or naming an unknown, planned or retired id,
+  unwraps nothing. A bare Ed25519 key has no wrap row and is still refused rather than
+  converted.
+- **The peer key-kind map.** `peer_key_paths`, `peer_key_kind` and `peer_verify_signature`
+  (`lib/JawnOS/Domain/Crypt.pm:950-982`, `:1089`) and `signature_verify`
+  (`lib/JawnOS/Domain/People.pm:197`): a new peer key is minted with the current
+  `peer_signature` row's `openssl_alg` (none when the row is retired), and a verifying key is
+  named from its own SPKI DER through the table. Ed25519 is `ed25519` (`current`); an RSA key
+  pinned by an older peer is `rsa-sha256` (`legacy`, read only); a P-256 browser key names
+  nothing and verifies nothing. A retired kind is refused before openssl or CryptX runs.
+
+Slice 2's alg 3 (`x25519+mlkem768`) and alg 4 (`mlkem768`), and slice 3's
+`ed25519+ml-dsa-65` and `ml-dsa-65`, are already declared `planned`, so envelope selection
+and the hybrid-completeness rule exist before the primitives do. `crypto_profile_hybrid_ok`
+answers true only when every `components` half of a hybrid row is present and verified: the
+classical half alone is a downgrade, never the envelope. Slice 6 (a code-based KEM) and
+slice 7 (ML-DSA-87 or a hash-based root) add rows for the remaining assumption families;
+nothing in the wrap or verify paths names an algorithm of its own.
+
+Tests: `t/2376-crypto-profile-registry.t` pins the registry shape (unique ids, a dated
+retirement, a replacement row for every current or legacy row, hybrid rows with two distinct
+components), id ↔ implementation (alg 1 ↔ X25519 and alg 2 ↔ P-256 round-trips; the Ed25519
+SPKI prefix and length against a real key), version negotiation from the blob's alg byte and
+the key's SPKI, downgrade refusal (a legacy or retired row never writes; unwrap and verify
+refuse a retired row) and the hybrid both-halves rule.
 
 ---
 
@@ -125,8 +179,9 @@ Rules that follow for this profile:
 The pattern already exists in the house-key wrap blob; the other three surfaces copy it.
 
 1. **House-key wrap blob.** `JHKY1` magic + 1-byte alg + 2-byte sender-pubkey length + sender public
-   key + IV + tag + ciphertext (`lib/JawnOS/Domain/Tunnel.pm:640`), alg map in
-   `perl/subroutines.pl:789` (`Crypt::PK::X25519` → 1, `Crypt::PK::ECC` → 2; documented in
+   key + IV + tag + ciphertext (`lib/JawnOS/Domain/Tunnel.pm:640`), selected by the registry
+   rows `perl/subroutines.pl:808` (`use => 'house_key_wrap'`: id 1 `x25519` /
+   `Crypt::PK::X25519`, id 2 `ecdh-p256` / `Crypt::PK::ECC`; documented in
    `docs/house-key-phase2.md:82`). New ids 3 (X25519 + ML-KEM-768 hybrid) and 4 (ML-KEM-768) need
    **no magic change** — the alg byte already selects the unwrap path. `house_key_unwrap` keeps
    accepting 1 and 2 until every stored wrap and share has been re-wrapped.
@@ -149,7 +204,7 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
 
 | # | Slice | Done when |
 |---|---|---|
-| 1 | **Registry and agility tests** | One registry (algorithm id → use, primitive, status, replacement) drives the wrap alg map and the peer key-kind map; tests pin id ↔ implementation, version negotiation, downgrade refusal, hybrid needs both halves |
+| 1 | **Registry and agility tests** — landed 2027-01-01 | One registry (algorithm id → use, primitive, status, replacement) drives the wrap alg map and the peer key-kind map; tests pin id ↔ implementation, version negotiation, downgrade refusal, hybrid needs both halves |
 | 2 | **House-key wrap alg 3** (X25519 + ML-KEM-768 hybrid) | New wraps and re-wrapped shares use alg 3; unwrap still accepts 1 and 2; test round-trips 1, 2 and 3; retiring 1 and 2 is a registry edit |
 | 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window; Crest records carry an algorithm tag |
 | 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** | CA and leaf issue P-384 first (cheap, still accepted); then a dual-trust window with ML-DSA leaves and a printed new fingerprint; placeholder cert (`TLS.pm:64`) moves off RSA-2048 to P-384 |
@@ -192,7 +247,7 @@ Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
   the result here.
 - Find every place the listener's TLS context is built (`perl/President.pl:306-307`, `:516-517`) and
   add the group list in one place.
-- Write the retirement dates into the registry table when slice 1 lands, instead of leaving them in
-  prose.
+- Retirement dates live in the registry rows (`retire_after`); slice 2 edits `house_key_wrap`
+  rows 1 and 2 to `legacy` when it makes alg 3 the writer.
 - The statement is USG guidance; re-check NIST's transition page (`csrc.nist.gov/projects/crypto-transitions`)
   when slice 1 fixes the registry's status column.

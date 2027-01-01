@@ -197,6 +197,9 @@ sub peer_grant_setter {
 sub signature_verify {
 	my ($pubkey, $msg, $b64sig) = @_;
 	return 0 unless $pubkey && index($pubkey, '-----BEGIN PUBLIC KEY-----') == 0;
+	# The key's own SPKI names its algorithm; the registry's peer_signature map
+	# decides what may verify (a retired kind is refused before openssl runs).
+	return 0 unless &crypto_profile_pem_row('peer_signature', $pubkey);
 	my $sig = eval { decode_base64 $b64sig } || '';
 	return 0 unless length $sig;
 	my $msg_file = &peer_temp_file('device_msg');

@@ -43,7 +43,6 @@ our $database;
 our $device;
 our $house_key_password_context;
 our $house_key_password_magic;
-our %house_key_wrap_alg;
 our $house_key_wrap_context;
 # --- wrapping the house key to a device ---------------------------------------
 # A device never needs the house key in the clear. To hand it one, the server
@@ -605,24 +604,31 @@ sub house_key {
 sub house_key_wrap_alg {
 	my ($device) = @_;
 	return undef unless ref $device;
-	return $house_key_wrap_alg{ref $device};
+	my $row = &crypto_profile_write_row('house_key_wrap', ref $device);
+	return $row ? $row->{'id'} : undef;
 }
 
 # house_key_wrap($key, $device_public_key_object) -> base64 blob or undef
 sub house_key_wrap {
 	my ($K, $device) = @_;
 	return undef unless defined $K && length $K;
-	my $alg = &house_key_wrap_alg($device);
-	return undef unless $alg;
+	return undef unless ref $device;
+	# The registry picks the wrap algorithm for this device key; a device whose
+	# key class has no current row (Ed25519 signs but cannot agree, and a bare
+	# Ed25519 key is never converted here) is refused, not guessed at.
+	my $row = &crypto_profile_write_row('house_key_wrap', ref $device);
+	return undef unless $row;
+	my $alg = $row->{'id'};
+	my $algo = $row->{'algo'} // '';
 	my $device_pub = eval { $device->export_key_der('public') };
 	return undef unless defined $device_pub && length $device_pub;
 	my $eph;
-	if ($alg == 1) {
+	if ($algo eq 'x25519') {
 		require Crypt::PK::X25519;
 		$eph = Crypt::PK::X25519->new();
 		$eph->generate_key();
 	}
-	else {
+	elsif ($algo eq 'ecdh-p256') {
 		$eph = Crypt::PK::ECC->new();
 		$eph->generate_key('secp256r1');
 	}
@@ -645,14 +651,19 @@ sub house_key_wrap {
 sub house_key_unwrap {
 	my ($blob64, $device) = @_;
 	return undef unless defined $blob64 && length $blob64;
-	my $alg = &house_key_wrap_alg($device);
-	return undef unless $alg;
+	return undef unless ref $device;
 	my $blob = eval { decode_base64($blob64) };
 	return undef unless defined $blob && length $blob;
 	my $head = 5 + 1 + 2;
 	return undef unless length($blob) > $head + 12 + 16;
 	return undef unless substr($blob, 0, 5) eq $house_key_wrap_magic;
-	return undef unless unpack('C', substr($blob, 5, 1)) == $alg;
+	# The blob's alg byte names the algorithm. The registry says whether that id
+	# may still be read (a retired or planned row is refused) and which key
+	# class runs it, so a blob minted to another curve never unwraps here.
+	my $id = unpack('C', substr($blob, 5, 1));
+	my $row = &crypto_profile_row('house_key_wrap', $id);
+	return undef unless $row && &crypto_profile_allows($row, 'read');
+	return undef unless ($row->{'key_class'} // '') eq ref $device;
 	my $len = unpack('n', substr($blob, 6, 2));
 	return undef unless $len >= 32 && length($blob) >= $head + $len + 12 + 16;
 	my $off = $head;
@@ -661,12 +672,13 @@ sub house_key_unwrap {
 	my $tag = substr($blob, $off, 16); $off += 16;
 	my $ct = substr($blob, $off);
 	return undef unless length $ct;
+	my $algo = $row->{'algo'} // '';
 	my $eph;
-	if ($alg == 1) {
+	if ($algo eq 'x25519') {
 		require Crypt::PK::X25519;
 		$eph = eval { Crypt::PK::X25519->new(\$eph_pub, 'DER') };
 	}
-	else {
+	elsif ($algo eq 'ecdh-p256') {
 		$eph = eval { Crypt::PK::ECC->new(\$eph_pub, 'DER') };
 	}
 	return undef unless $eph;

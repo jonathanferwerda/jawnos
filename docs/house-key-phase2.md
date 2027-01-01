@@ -80,10 +80,13 @@ checked against libsodium (see below). Decision:
 - a bare Ed25519 object is **refused** by `house_key_wrap`; conversion is an
   explicit step (`house_key_ed25519_x25519_public`), never silent;
 - the blob records the algorithm (`JHKY1`; alg 1 = X25519, alg 2 = P-256), so a
-  later route can add one without ambiguity.
+  later route can add one without ambiguity. The ids are the `house_key_wrap`
+  rows of the crypto profile registry (`@crypto_profile` in `perl/subroutines.pl`;
+  `docs/crypto-profile.md`).
 
-Implemented in `subroutines.pl` as `house_key_wrap` / `house_key_unwrap`, with
-`house_key_wrap_alg`. Every wrap mints a fresh sender key pair, so **nothing is
+Implemented in `lib/JawnOS/Domain/Tunnel.pm` as `house_key_wrap` /
+`house_key_unwrap`, with `house_key_wrap_alg` choosing the alg through the
+registry. Every wrap mints a fresh sender key pair, so **nothing is
 stored: no wrapped copies and no `house_keys` table.** A leaked blob is useless
 once the throwaway half is gone.
 

@@ -951,8 +951,14 @@ sub peer_key_paths {
 	my $key = &home('~/.peer.key');
 	my $pub = &home('~/.peer.pub');
 	unless (-e $key && -s $key > 0) {
-		`openssl genpkey -algorithm ED25519 -out "$key" 2>/dev/null`;
-		chmod 0600, $key;
+		# The new key's algorithm is the registry's current peer_signature row,
+		# so retiring a kind never leaves this line naming an algorithm of its own.
+		my $row = &crypto_profile_write_row('peer_signature');
+		my $alg = ($row && ($row->{'openssl_alg'} // '')) || '';
+		if ($alg =~ /^[A-Z0-9-]+$/) {
+			`openssl genpkey -algorithm $alg -out "$key" 2>/dev/null`;
+			chmod 0600, $key;
+		}
 	}
 	unless (-e $pub && -s $pub > 0) {
 		`openssl pkey -in "$key" -pubout -out "$pub" 2>/dev/null`;
@@ -964,6 +970,15 @@ sub peer_pubkey {
 	my ($key, $pub) = &peer_key_paths();
 	return unless -e $pub;
 	return read_file($pub);
+}
+
+# The kind of a peer's PEM public key, read from its own SPKI through the
+# registry (ed25519 today). A key no readable row names answers undef and
+# proves nothing.
+sub peer_key_kind {
+	my ($pubkey) = @_;
+	my $row = &crypto_profile_pem_row('peer_signature', $pubkey);
+	return $row ? $row->{'id'} : undef;
 }
 
 sub peer_sign_message {
@@ -1077,12 +1092,18 @@ sub peer_verify_signature {
 	return 0 unless defined $sig && length $sig;
 	return 0 unless defined $msg;
 
-	my $in_process = eval {
-		require Crypt::PK::RSA;
-		my $pk = Crypt::PK::RSA->new(\$pubkey);
-		$pk ? ($pk->verify_message($sig, $msg, 'SHA256', 'v1.5') ? 1 : 0) : undef;
-	};
-	return $in_process ? 1 : 0 if defined $in_process;
+	# The key's own SPKI names its algorithm; only a kind the registry still
+	# reads (Ed25519, or a legacy pinned RSA key) may verify a peer signature.
+	my $row = &crypto_profile_pem_row('peer_signature', $pubkey);
+	return 0 unless $row;
+	if (($row->{'id'} // '') eq 'rsa-sha256') {
+		my $in_process = eval {
+			require Crypt::PK::RSA;
+			my $pk = Crypt::PK::RSA->new(\$pubkey);
+			$pk ? ($pk->verify_message($sig, $msg, 'SHA256', 'v1.5') ? 1 : 0) : undef;
+		};
+		return $in_process ? 1 : 0 if defined $in_process;
+	}
 
 	my $msg_file = &peer_temp_file('verify_msg');
 	my $sig_file = &peer_temp_file('verify_sig');
