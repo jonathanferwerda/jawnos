@@ -35,6 +35,7 @@ pub mod frame;
 pub mod handoff_boot;
 pub mod ipc;
 pub mod live_swap;
+pub mod media;
 pub mod net_service;
 pub mod paging;
 pub mod panics;
@@ -107,6 +108,7 @@ pub fn boot_with_framebuffer(
 	drivers::boot_if_present();
 	net_service::boot_if_present();
 	display::boot_if_present();
+	media::boot_if_present();
 	let _ = writeln!(serial::Console, "J: ready");
 	idle_forever()
 }

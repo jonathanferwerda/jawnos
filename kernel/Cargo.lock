@@ -36,6 +36,8 @@ dependencies = [
  "j-hal",
  "j-handoff",
  "j-input",
+ "j-media",
+ "j-media-router",
  "j-net",
  "j-pci",
  "j-reload",

@@ -68,7 +68,7 @@ like($router, qr/fn audio_and_video_services_exchange_zero_copy_buffers/, 'the a
 unlike($router, qr/\b(?:Vec|Box|String|alloc::)/, 'j-media-router never allocates');
 
 my $doc = read_file("$root/docs/j-kernel.md");
-like($doc, qr/### Slice 6 — Audio\/video mechanisms and the media router.*\*\*Status:\*\* in progress.*kernel\/crates\/j-media-router/s, 'the roadmap records the slice 6 host half built');
+like($doc, qr/### Slice 6 — Audio\/video mechanisms and the media router.*\*\*Status:\*\* built.*kernel\/crates\/j-media-router/s, 'the roadmap records slice 6 built');
 
 sub find_tool {
 	my ($name, @extra) = @_;

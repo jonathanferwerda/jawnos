@@ -19,6 +19,8 @@
 #   --display   slice-5 display/input/compositor proof: a virtio-keyboard-pci
 #               and the firmware framebuffer; drives QMP sceenshots and an
 #               injected key and waits for "J: display done ok"
+#   --media     slice-6 media proof: ring-3 audio/video services over the
+#               media router and audio DMA ring, waits for "J: media done ok"
 #   --build     build only
 # Exit 0 when the requested boot contract holds.
 use strict;
@@ -44,7 +46,7 @@ my $blk_file = '';
 
 sub usage {
 	my ($code) = @_;
-	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--blk-image [FILE]] [--handoff FILE [--expect ready|refused|aborted]] [--drivers] [--net] [--display] [--timeout SECONDS]\n";
+	print STDERR "usage: perl scripts/j_kernel.pl [--build] [--run] [--selftest] [--seed-image] [--blk-image [FILE]] [--handoff FILE [--expect ready|refused|aborted]] [--drivers] [--net] [--display] [--media] [--timeout SECONDS]\n";
 	exit $code;
 }
 
@@ -220,6 +222,9 @@ sub boot_qemu {
 		elsif (($mode // 'smoke') eq 'net') {
 			last if $buffer =~ /J: net ring3 ok/ || $buffer =~ /J: net FAIL/;
 		}
+		elsif (($mode // 'smoke') eq 'media') {
+			last if $buffer =~ /J: media done ok/ || $buffer =~ /J: media FAIL/;
+		}
 		elsif (($mode // 'smoke') eq 'handoff') {
 			last if $buffer =~ /^J: ready$/m;
 		}
@@ -261,6 +266,7 @@ while (my $arg = shift @ARGV) {
 	elsif ($arg eq '--drivers') { $mode = 'drivers'; }
 	elsif ($arg eq '--net') { $mode = 'net'; }
 	elsif ($arg eq '--display') { $mode = 'display'; }
+	elsif ($arg eq '--media') { $mode = 'media'; }
 	elsif ($arg eq '--handoff') {
 		$mode = 'handoff';
 		$handoff_file = shift @ARGV;
@@ -386,6 +392,12 @@ if ($mode eq 'net') {
 
 if ($mode eq 'display') {
 	push @extra, '-fw_cfg', 'name=opt/j/fast,string=1';
+}
+
+if ($mode eq 'media') {
+	push @extra,
+		'-fw_cfg', 'name=opt/j/fast,string=1',
+		'-fw_cfg', 'name=opt/j/media,string=1';
 }
 
 # Parse a binary PPM (P6, maxval 255) into width, height and RGB bytes.
@@ -624,6 +636,21 @@ if ($mode eq 'display') {
 $output = boot_qemu($qemu, $ovmf, $efi, $timeout, $mode, \@extra);
 print $output;
 print "\n" if length($output) && $output !~ /\n\z/;
+if ($mode eq 'media') {
+	my $ok = ($output =~ /^J: media done ok$/m
+		&& $output =~ /^J: media endpoints=4 edges=2 routed=2$/m
+		&& $output =~ /^J: media capture device=mic service=1 granted=1$/m
+		&& $output =~ /^J: media capture device=camera service=1 granted=0$/m
+		&& $output =~ /^J: media capture device=mic service=2 granted=0$/m
+		&& $output =~ /^J: media audio class=rt priority=5 ring_consumed=64 underruns=\d+ pushes=\d+ clock_frames=64$/m
+		&& $output !~ /^J: media FAIL/m) ? 1 : 0;
+	if ($ok) {
+		print "j_kernel: media services proof ok\n";
+		exit 0;
+	}
+	print STDERR "j_kernel: media services proof failed\n";
+	exit 1;
+}
 if ($mode eq 'drivers') {
 	my $ok = ($output =~ /^J: drivers done ok$/m && $output =~ /^J: drivers ring3 ok$/m && $output !~ /^J: drivers FAIL/m) ? 1 : 0;
 	if ($ok) {

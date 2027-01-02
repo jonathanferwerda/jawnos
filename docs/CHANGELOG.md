@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.10 - j-kernel slice 6 remainder: kernel media syscalls, ring-3 audio/video services and the QEMU media proof
 - v0.2.9 - crypto-profile S3 Crest half: hybrid Ed25519 + ML-DSA-65 record signing and an alg tag
 - v0.2.8 - jawnqld: serve each client connection concurrently (job 00001353)
 - v0.2.7 - crypto profile S4 step 2: house CA holds an ML-DSA-65 key and issues ML-DSA-65 leaves in the dual-trust window (job 00001347)

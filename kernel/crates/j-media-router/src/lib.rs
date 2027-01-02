@@ -216,6 +216,7 @@ impl CaptureGate for DenyAll {
 
 /// A gate backed by a bounded per-service permission list: a service may hold
 /// at most one bitmask entry (microphone, camera, screen).
+#[derive(Clone, Copy)]
 pub struct PermissionGate {
 	entries: [(u16, u8); MAX_DEVICE_GRANTS],
 	len: usize,
@@ -380,7 +381,7 @@ pub struct MediaRouter {
 	endpoints: [Option<Endpoint>; MAX_ENDPOINTS],
 	edges: [Option<Edge>; MAX_EDGES],
 	grants: [Option<DeviceGrant>; MAX_DEVICE_GRANTS],
-	route_grants: [Option<(usize, u64)>; MAX_ROUTE_GRANTS],
+	route_grants: [Option<(usize, u16, u32, u64)>; MAX_ROUTE_GRANTS],
 	buffers: MediaBuffers,
 	routed: u32,
 }
@@ -402,7 +403,7 @@ impl MediaRouter {
 	fn revoke_route_grants(&mut self, edge: usize) {
 		for slot in 0..MAX_ROUTE_GRANTS {
 			let token = match self.route_grants[slot] {
-				Some((owner_edge, token)) if owner_edge == edge => Some(token),
+				Some((owner_edge, _service, _handle, token)) if owner_edge == edge => Some(token),
 				_ => None,
 			};
 			if let Some(token) = token {
@@ -410,6 +411,21 @@ impl MediaRouter {
 				self.route_grants[slot] = None;
 			}
 		}
+	}
+
+	/// Check a consumer's delegated read access to a routed buffer: returns the
+	/// descriptor when the router holds a live read grant on `handle` for
+	/// `service`.
+	pub fn consumer_check(&self, service: u16, handle: u32) -> Option<&BufferDesc> {
+		for slot in self.route_grants.iter().flatten() {
+			let (_edge, granted_service, granted_handle, token) = *slot;
+			if granted_service == service && granted_handle == handle {
+				if let Ok(desc) = self.buffers.check(service, token, handle, OP_READ) {
+					return Some(desc);
+				}
+			}
+		}
+		None
 	}
 
 	/// The shared media buffer table (descriptors and grants).
@@ -539,7 +555,7 @@ impl MediaRouter {
 				return Err(RouterError::TableFull);
 			}
 		};
-		self.route_grants[grant_slot] = Some((edge_index, token));
+		self.route_grants[grant_slot] = Some((edge_index, to.service, handle, token));
 		if let Some(edge) = self.edges[edge_index].as_mut() {
 			edge.routed = edge.routed.saturating_add(1);
 		}
@@ -809,6 +825,8 @@ mod tests {
 		// The consumer reads with its token and cannot write through it.
 		let desc = router.buffers().check(2, delivery.token, handle, OP_READ).expect("consumer read");
 		assert_eq!(desc.base, delivery.base);
+		assert_eq!(router.consumer_check(2, handle).map(|d| d.length), Some(8192));
+		assert!(router.consumer_check(3, handle).is_none());
 		assert_eq!(router.buffers().check(2, delivery.token, handle, OP_WRITE), Err(MediaError::RightsDenied));
 		assert_eq!(router.routed_count(), 1);
 		assert_eq!(router.edge(edge).unwrap().routed(), 1);

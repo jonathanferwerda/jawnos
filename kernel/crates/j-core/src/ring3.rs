@@ -81,6 +81,22 @@ pub const SYS_DISPLAY_FLIP: u64 = 15;
 /// Input mechanism: pop one event into the caller's data page (`rdi` user out
 /// pointer, `rsi` caps).
 pub const SYS_INPUT_READ: u64 = 16;
+/// Media mechanism: register an endpoint owned by the calling service.
+pub const SYS_MEDIA_ENDPOINT: u64 = 17;
+/// Media mechanism: connect two endpoints the caller owns.
+pub const SYS_MEDIA_CONNECT: u64 = 18;
+/// Media mechanism: create a buffer descriptor owned by the caller.
+pub const SYS_MEDIA_BUFFER: u64 = 19;
+/// Media mechanism: route the caller's buffer along its edge.
+pub const SYS_MEDIA_ROUTE: u64 = 20;
+/// Media mechanism: check the caller's delegated read grant for a buffer.
+pub const SYS_MEDIA_CHECK: u64 = 21;
+/// Media mechanism: create the caller's audio DMA ring.
+pub const SYS_MEDIA_RING: u64 = 22;
+/// Media mechanism: queue frames in the caller's audio DMA ring.
+pub const SYS_MEDIA_RING_PUSH: u64 = 23;
+/// Media mechanism: grant a capture device through the permission gate.
+pub const SYS_MEDIA_CAPTURE: u64 = 24;
 
 /// Negative syscall results (returned in RAX as a two's-complement u64).
 pub const E_INVALID_CAPABILITY: i64 = -2;
@@ -999,6 +1015,62 @@ pub fn syscall_dispatch(frame: *mut u64) -> *mut u64 {
 		}
 		SYS_INPUT_READ => {
 			let ret = crate::display::sys_input_read(pid as usize, a0, a1);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_MEDIA_ENDPOINT => {
+			let ret = crate::media::sys_endpoint(pid as usize, a0, a1, a2);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_MEDIA_CONNECT => {
+			let ret = crate::media::sys_connect(pid as usize, a0, a1, a2);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_MEDIA_BUFFER => {
+			let ret = crate::media::sys_buffer(pid as usize, a0, a1, a2);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_MEDIA_ROUTE => {
+			let ret = crate::media::sys_route(pid as usize, a0, a1, a2);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_MEDIA_CHECK => {
+			let ret = crate::media::sys_check(pid as usize, a0, a1);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_MEDIA_RING => {
+			let ret = crate::media::sys_ring(pid as usize, a0, a1, a2);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_MEDIA_RING_PUSH => {
+			let ret = crate::media::sys_ring_push(pid as usize, a0, a1);
+			unsafe {
+				frame_set(frame, 14, ret as u64);
+			}
+			frame
+		}
+		SYS_MEDIA_CAPTURE => {
+			let ret = crate::media::sys_capture(pid as usize, a0, a1);
 			unsafe {
 				frame_set(frame, 14, ret as u64);
 			}
