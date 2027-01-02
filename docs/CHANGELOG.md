@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.7 - crypto profile S4 step 2: house CA holds an ML-DSA-65 key and issues ML-DSA-65 leaves in the dual-trust window (job 00001347)
 - v0.2.6 - docs(gate): record why t/332-engine-build.t needs no audio-engine doc edit
 
 ## 2027-01-01

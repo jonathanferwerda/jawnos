@@ -286,7 +286,11 @@ leaf key are ECDSA P-384 (`secp384r1`) signed with SHA-384, the fresh-install pl
 the CA, keeps the outgoing certificate at `house-ca-previous.pem` and writes the trust bundle
 `house-ca-bundle.pem` that `subs::peer_ca_file` prefers during the dual-trust window, `verify`
 trusts a pre-rotation leaf against the previous CA, and `retire-previous` drops the previous CA and
-rewrites the bundle to the current CA only.
+rewrites the bundle to the current CA only. Step 2 (job `00001347`,
+`t/2382-crypto-s4b-mldsa.t`) adds the ML-DSA-65 CA (`house-ca-mldsa.{key,pem}`): `issue --pq` /
+`peer --pq` write ML-DSA-65 leaves (`peer-pq-*`), `verify` accepts P-384, ML-DSA-65 and pre-rotation
+leaves of either kind, and the trust bundle carries both current CAs plus both previous CAs during
+the window.
 
 `t/75` cannot fail by assertion (it ends in `done_testing`), so a run with no
 `not ok` had a child that stopped before its plan - and the fork engine lost the

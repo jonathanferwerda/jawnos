@@ -66,8 +66,8 @@ What JawnOS does own is its **cryptographic profile**:
 
 | Purpose | Primitive today | Site (facts from the code, 2027-01-01) | Status | Interim | Target |
 |---|---|---|---|---|---|
-| House CA key and CA signature | ECDSA P-384 (`secp384r1`), SHA-384 | `scripts/house_ca.pl:59-60`, `:198` (CA key), `:332` (leaf sign) | interim (S4 step 1, landed 2027-01-01) | — | ML-DSA-65 / ML-DSA-87 (CNSA 2.0), S4 step 2 (job `00001347`) |
-| Peer TLS leaf key | ECDSA P-384 (`secp384r1`), SHA-384 | `scripts/house_ca.pl:327`, `:332` | interim (S4 step 1, landed 2027-01-01) | — | ML-DSA-65/87, dual-trust window (S4 step 2, job `00001347`) |
+| House CA key and CA signature | dual key: ECDSA P-384 (`secp384r1`, SHA-384) + ML-DSA-65 (FIPS 204) | `scripts/house_ca.pl:64-66`, `:219` (P-384 CA key), `:235` (ML-DSA-65 CA key), `:385` / `:374` (leaf sign) | dual-trust (S4 step 2, landed 2027-01-01): both CAs issue leaves; older clients still verify the P-384 chain | — | ML-DSA-65 / ML-DSA-87 (CNSA 2.0) |
+| Peer TLS leaf key | ECDSA P-384 (`secp384r1`, SHA-384) default; ML-DSA-65 leaf with `--pq` | `scripts/house_ca.pl:380` (P-384 leaf), `:370` (ML-DSA-65 leaf), `:385` / `:374` (sign) | P-384 current; ML-DSA-65 leaf ready in the dual-trust window (`peer-pq-*`) | — | ML-DSA-65/87 |
 | Fresh-install placeholder cert | ECDSA P-384 (`secp384r1`), SHA-384 | `lib/JawnOS/Platform/TLS.pm:68` | self-signed bootstrap only (S4 step 1, landed 2027-01-01) | — | ML-DSA-65 |
 | HTTPS listener key exchange | explicit group list `X25519MLKEM768:P-384:X25519:P-256` (`lib/JawnOS/Platform/TLS.pm` `listener_group_list`), applied to the server-side TLS defaults before the server processes fork (`perl/President.pl:536-545`); listener TLS is set by the Mojo listen URL `?cert=…&key=…` in `perl/President.pl:306-307`, `:516-517` | in place (S5, 2027-01-01): hybrid first, P-384 next, classical fallback | — | `MLKEM768` + P-384 |
 | Peer request signing | Ed25519 primary + ML-DSA-65 half (hybrid); new peer keys are hybrid, pure Ed25519 is the fallback kind | `lib/JawnOS/Domain/Crypt.pm:950-1330`; verify `lib/JawnOS/Domain/People.pm:197-214` | hybrid current; Ed25519 accepted per peer through its recorded kind | pure ML-DSA-65 accepted too | ML-DSA-65 / ML-DSA-87 |
@@ -78,8 +78,9 @@ What JawnOS does own is its **cryptographic profile**:
 | Phone biometric unlock key | EC P-256 in Android Keystore, `SHA256withECDSA` | `android/app/src/main/java/com/jawnos/app/JawnBiometricKey.java:110`, `:243` | accepted, platform-controlled; lowest priority (local factor, not long-term data) | — | Android Keystore's own PQC support |
 | Peer SSH | OpenSSH ed25519 keys; hybrid `mlkem768x25519-sha256` KEX in current OpenSSH | `scripts/remote_machine.pl:352` | external | follow OpenSSH | follow OpenSSH |
 
-**Not present anywhere in the tree:** DSA, deprecated DH groups, pairing-based cryptography, and any
-PQC primitive today (no `ML-KEM`, `ML-DSA` or `SLH-DSA` mention outside vendor JavaScript).
+**Not present anywhere in the tree:** DSA, deprecated DH groups and pairing-based cryptography. The
+PQC primitives in use (ML-KEM-768 in house-key wrap alg 3, ML-DSA-65 in the peer hybrid and the house
+CA/leaf) all come from OpenSSL 3.5 — no house-designed cipher, hash, KDF or signature scheme.
 
 ---
 
@@ -234,8 +235,18 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    (`:448-453`) tries the current CA then the previous CA, so a leaf issued before the rotation
    still verifies during the dual-trust window, and `subs::peer_ca_file`
    (`lib/JawnOS/Domain/Remote.pm:733`) prefers the trust bundle, so every peer TLS verifier trusts
-   both CAs while the window lasts. **Step 2** (the CA also holds an ML-DSA-65 key and issues
-   ML-DSA leaves in the dual-trust window) is job `00001347`.
+   both CAs while the window lasts. **Landed S4 step 2 (2027-01-01, job `00001347`):** `init` now
+   also creates an ML-DSA-65 CA (`house-ca-mldsa.{key,pem}`, `scripts/house_ca.pl:235`) beside the
+   P-384 CA (`:219`); `issue --pq` (`:370-376`, and `peer --pq` at `:457`) writes an ML-DSA-65 leaf
+   (`peer-pq-fullchain.pem` / `peer-pq-privkey.pem`) signed by the ML-DSA-65 CA with no digest option
+   (FIPS 204 signs the message itself), while a plain `issue` stays P-384 (`:379-386`). `verify`
+   (`:504-533`) tries the P-384 CA, the ML-DSA-65 CA and the kept previous CA of either kind, so
+   P-384 leaves, ML-DSA-65 leaves and pre-rotation leaves of either kind all verify during the
+   dual-trust window. The trust bundle (`ca_bundle_write`, `:162-174`) holds both current CAs and
+   both previous CAs during the window; `retire-previous` (`:176-188`) drops both previous CAs and
+   rewrites the bundle to the two current CAs. The registry (`@crypto_profile` in
+   `perl/subroutines.pl`) stays the wrap and peer-signature rows; the CA key kinds live in this
+   profile table.
 4. **TLS listener.** Set an explicit group list with `X25519MLKEM768` first and P-384 next (keeping
    legacy groups available for older clients), at the listener options in `perl/President.pl`.
    **Landed (S5, 2027-01-01):** `JawnOS::Platform::TLS::listener_group_list` is
@@ -254,7 +265,7 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
 | 1 | **Registry and agility tests** — landed 2027-01-01 | One registry (algorithm id → use, primitive, status, replacement) drives the wrap alg map and the peer key-kind map; tests pin id ↔ implementation, version negotiation, downgrade refusal, hybrid needs both halves |
 | 2 | **House-key wrap alg 3** (X25519 + ML-KEM-768 hybrid) — landed 2027-01-01 | New wraps to a recipient holding both halves use alg 3; an X25519-only recipient falls back to alg 1; unwrap still accepts 1, 2 and 3; tests round-trip 1, 2 and 3; retiring 1 and 2 is a registry edit. Server-side share transport landed (job 00001329): `paired_devices.share_pubkey_kem` + the share key route + `house_key_share_wrap` write alg 3 when a device registers the ML-KEM-768 half. Remaining: the browser/desktop device generates the ML-KEM-768 share key, sends its SPKI DER and unwraps alg 3 (`public/js/universal/08_device_shares_shadow_mode.js`) |
 | 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** — peer half landed 2027-01-01 | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window and pure ML-DSA-65; pins record the kind and the ML-DSA-65 half (`remote_machines.pubkey_kind`, `pubkey_ml_dsa`). **Remaining:** Crest records carry an algorithm tag and hybrid sign/verify (`crest_key_generate` / `crest_sign_record` / `crest_verify_record` in `Crypt.pm`, still 32-byte raw Ed25519) |
-| 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** — step 1 landed 2027-01-01; step 2 is job `00001347` | Step 1: CA and leaf issue P-384 under SHA-384 (`house_ca.pl:59-60`, `:198`, `:327`, `:332`), the placeholder cert (`TLS.pm:68`) moves off RSA-2048 to P-384, `init --force` rotates the CA and keeps the outgoing cert (`house-ca-previous.pem`) plus the trust bundle (`house-ca-bundle.pem`), `retire-previous` closes the window, `verify` dual-trusts a pre-rotation leaf, `ca_fingerprint` prints the announced SHA-384 fingerprint (rotation log below), and `subs::peer_ca_file` reads the bundle. Step 2 (job `00001347`): the CA also holds an ML-DSA-65 key and issues ML-DSA leaves in a dual-trust window |
+| 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** — step 1 landed 2027-01-01; step 2 landed 2027-01-01 (job `00001347`) | Step 1: CA and leaf issue P-384 under SHA-384 (`house_ca.pl:59-60`, `:198`, `:327`, `:332`), the placeholder cert (`TLS.pm:68`) moves off RSA-2048 to P-384, `init --force` rotates the CA and keeps the outgoing cert (`house-ca-previous.pem`) plus the trust bundle (`house-ca-bundle.pem`), `retire-previous` closes the window, `verify` dual-trusts a pre-rotation leaf, `ca_fingerprint` prints the announced SHA-384 fingerprint (rotation log below), and `subs::peer_ca_file` reads the bundle. Step 2: the house CA also holds an ML-DSA-65 signing key (`house-ca-mldsa.{key,pem}`, `:235`); `issue --pq` / `peer --pq` issue ML-DSA-65 leaves signed by the ML-DSA-65 CA (`peer-pq-*`, `:370-376`); `verify` accepts P-384 leaves, ML-DSA-65 leaves and pre-rotation leaves of either kind (`:504-533`); the trust bundle holds both current CAs and both previous CAs during the window (`:162-174`) |
 | 5 | **TLS listener group list** — landed 2027-01-01 (S5) | Explicit groups with `X25519MLKEM768` first, verified on the live listener (`openssl s_client`) |
 | 6 | **Second KEM family for the house-key wrap (HQC or Classic McEliece)** | A code-based KEM (HQC or Classic McEliece) hybridised with X25519/ML-KEM as a new alg id in the `JHKY1` blob, round-tripped by a test, so a lattice warning has a drop-in replacement instead of a redesign |
 | 7 | **Higher-margin root and record signing (ML-DSA-87 or SLH-DSA/XMSS)** | After S4: the house CA root and long-lived record signatures (Crest, recovery records) move to ML-DSA-87 or a hash-based root, while leaf and per-request signatures stay on ML-DSA-65 |
@@ -292,27 +303,31 @@ Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
 ## House CA rotation log (S4)
 
 `perl scripts/house_ca.pl init --force` is the announced CA rotation: it prints `created … (secp384r1)`
-and the new CA's SHA-384 fingerprint (`ca_fingerprint`, `scripts/house_ca.pl:138`), keeps the outgoing
-certificate at `server/house-ca-previous.pem`, and writes the trust bundle
-`server/house-ca-bundle.pem` (current CA then previous CA) that `subs::peer_ca_file`
-(`lib/JawnOS/Domain/Remote.pm:733`) hands every peer TLS verifier during the dual-trust window.
-`perl scripts/house_ca.pl show` prints the CA fingerprint and whether the previous CA and the bundle
-are present; `verify` trusts the previous CA too (`scripts/house_ca.pl:448-453`).
+and `created … (mldsa65)` with each CA's SHA-384 fingerprint (`ca_fingerprint`,
+`scripts/house_ca.pl:149`), keeps the outgoing P-384 and ML-DSA-65 certificates at
+`server/house-ca-previous.pem` and `server/house-ca-mldsa-previous.pem`, and writes the trust bundle
+`server/house-ca-bundle.pem` (current P-384 CA, current ML-DSA-65 CA, then the previous CAs) that
+`subs::peer_ca_file` (`lib/JawnOS/Domain/Remote.pm:733`) hands every peer TLS verifier during the
+dual-trust window. `perl scripts/house_ca.pl show` prints both CA fingerprints and whether the previous
+CAs and the bundle are present; `verify` trusts both current CAs and both previous CAs
+(`scripts/house_ca.pl:504-533`).
 
 Rotation runbook (in order, so no peer loses trust):
 
-1. `perl scripts/house_ca.pl init --force` on the house — prints the new SHA-384 fingerprint and
-   keeps `house-ca-previous.pem`; record the printed fingerprint in the log below.
-2. `perl scripts/house_ca.pl peer --all --force` — re-issue every enrolled leaf under the P-384 CA
-   (the previous CA stays trusted, so old leaves keep verifying during the window).
+1. `perl scripts/house_ca.pl init --force` on the house — prints the new SHA-384 fingerprints and
+   keeps `house-ca-previous.pem` and `house-ca-mldsa-previous.pem`; record the printed fingerprints
+   in the log below.
+2. `perl scripts/house_ca.pl peer --all --force` for P-384 leaves and `peer --all --pq --force` for
+   ML-DSA-65 leaves — re-issue every enrolled leaf under the rotated CAs (the previous CAs stay
+   trusted, so old leaves keep verifying during the window).
 3. Hand `server/house-ca.pem` (and, where a machine keeps a bundle, `server/house-ca-bundle.pem`)
    to the other machines.
-4. `perl scripts/house_ca.pl retire-previous` — remove `house-ca-previous.pem` and rewrite the
-   trust bundle to the current CA only, closing the dual-trust window once every leaf is re-issued.
+4. `perl scripts/house_ca.pl retire-previous` — remove both `*-previous.pem` files and rewrite the
+   trust bundle to the two current CAs, closing the dual-trust window once every leaf is re-issued.
 
 | Date | CA key | SHA-384 fingerprint | Note |
 |---|---|---|---|
-| 2027-01-01 | ECDSA P-384 (`secp384r1`) | recorded from the `init --force` / `show` print when the rotation runs | S4 step 1 landed; the live dev house CA at `server/house-ca.pem` is still the pre-rotation P-256 CA until the owner runs the announced rotation |
+| 2027-01-01 | ECDSA P-384 (`secp384r1`) + ML-DSA-65 | recorded from the `init --force` / `show` print when the rotation runs | S4 step 1 and step 2 landed; the live dev house CA at `server/house-ca.pem` is still the pre-rotation P-256 CA until the owner runs the announced rotation |
 
 ## Non-goals
 
@@ -329,8 +344,13 @@ Rotation runbook (in order, so no peer loses trust):
   the result here.
 - Find every place the listener's TLS context is built (`perl/President.pl:306-307`, `:516-517`) and
   add the group list in one place.
-- Step 2 of this slice (job `00001347`): the CA also holds an ML-DSA-65 signing key (OpenSSL
-  3.5.10 has ML-DSA-65) and issues ML-DSA leaves while older clients still verify the P-384 chain.
+- S4 step 2 landed (job `00001347`): the house CA also holds an ML-DSA-65 signing key and issues
+  ML-DSA-65 leaves (`issue --pq`, `peer --pq`) while P-384 leaves still verify; the TLS listeners
+  still present the P-384 leaf (`peer-fullchain.pem`) — serving an ML-DSA-65 leaf on a listener
+  depends on OpenSSL's TLS 1.3 ML-DSA signature support and is not proven yet.
+- The CA key kinds (ECDSA P-384, ML-DSA-65) are recorded in the profile table above rather than as
+  `@crypto_profile` rows (`perl/subroutines.pl`), whose `use` vocabulary is `house_key_wrap` and
+  `peer_signature`; add CA rows there if a later slice needs programmatic key-kind lookup.
 - Retirement dates live in the registry rows (`retire_after`); `house_key_wrap` rows 1 and 2 are
   `fallback` now that alg 3 is current — retiring them is the same edit (status → `legacy`, then
   `retired`).
