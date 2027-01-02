@@ -45,6 +45,14 @@ like($src, qr/alarm \$timeout/, 'the bench write pass has a bounded timeout guar
 like($src, qr/gap\s+=>\s+'00001288'/, 'a declared gap job is pinned (recursive CTE)');
 like($src, qr/name => 'limit_minus_one_offset',/, 'the LIMIT -1 OFFSET probe is declared (job 00001282 landed, no gap job)');
 like($src, qr/name => 'scalar_two_arg_max_min',/, 'the scalar two-arg max/min probe is declared (job 00001293 landed, no gap job)');
+unlike($src, qr/gap\s+=>\s+'00001292'/, 'landed job 00001292 (OR REPLACE/IGNORE, RETURNING) is not a stale gap annotation');
+unlike($src, qr/gap\s+=>\s+'00001294'/, 'landed standalone VALUES lowering job 00001294 is not a stale gap annotation');
+unlike($src, qr/gap\s+=>\s+'00001295'/, 'landed job 00001295 (INSERT ... SELECT/DEFAULT VALUES) is not a stale gap annotation');
+unlike($src, qr/realpath_daemon_opens_imported_store\s*=>\s*'00001355'/, 'landed realpath import-serve gap 00001355 is not a stale annotation');
+unlike($src, qr/realpath_jawnos_db_select_builder\s*=>\s*'00001352'/, 'landed select-builder gap 00001352 is not a stale annotation');
+unlike($src, qr/realpath_minion_enqueue\s*=>\s*'00001312'/, 'the passing Minion real-path probe carries no stale gap annotation');
+like($src, qr/gap\s+=>\s+'00001417'/, 'the standalone VALUES ROW_EXPORT_PENDING probe points at the adapter columns job 00001417');
+like($src, qr/my \$REAL_CLIENT = <<'CLIENT';\nuse strict;\nuse warnings;\nuse utf8;\nbinmode\(STDOUT, ':encoding\(UTF-8\)'\);/, 'the embedded real-path client has a UTF-8 output layer');
 like($src, qr/name => 'pragma_integrity_check',/, 'the read-side PRAGMA integrity_check probe is declared (job 00001339)');
 like($src, qr/name => 'pragma_foreign_keys',/, 'the read-side PRAGMA foreign_keys probe is declared (job 00001339)');
 like($src, qr/tooling => '`jawnql store check` \/ `jawnql doctor`'/, 'the integrity_check probe names the store tooling replacement');

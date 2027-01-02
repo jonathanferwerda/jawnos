@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.88 - jawnql usability: reconcile gap annotations to landed jobs + client UTF-8 layer (job 00001378)
 - v0.2.87 - downloads: the app release names 0.118.636 (jawnos-app-1634-0.118.636.apk)
 - v0.2.86 - android vpn: JawnVpnService + Controller/Network/Builder/Parcel behind JawnVpnBridge (job 00001381)
 - v0.2.85 - jawnql: CREATE/DROP TRIGGER refused by design; corpus classifies triggers as deferred, not target DDL (job 00001340)

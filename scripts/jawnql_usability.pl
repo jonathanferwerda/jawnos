@@ -261,7 +261,9 @@ my @PROBES = (
 	  gap => '00001296' },
 	{ cat => 'values', name => 'standalone_values',
 	  sql => q{VALUES (1, 'a'), (2, 'b')},
-	  gap => '00001294' },
+	  # engine lowering/exec landed (00001294); the read adapter cannot derive
+	  # the column1..N labels for a statement starting with VALUES yet (00001417).
+	  gap => '00001417' },
 	{ cat => 'const', name => 'select_without_from_literals',
 	  sql => q{SELECT 1 AS one, 'a' AS txt, 2 + 3 AS five},
 	  gap => '00001284' },
@@ -283,21 +285,17 @@ my @PROBES = (
 	{ cat => 'write', name => 'insert_values', write => 1,
 	  sql => q{INSERT INTO settings (setting, value, app, device, uuid) VALUES ('probe', 'x', 'usability', 'all', 'u-probe')} },
 	{ cat => 'write', name => 'insert_or_replace', write => 1,
-	  sql => q{INSERT OR REPLACE INTO settings (setting, value, app, device, uuid) VALUES ('probe', 'x', 'usability', 'all', 'u-probe')},
-	  gap => '00001292' },
+	  sql => q{INSERT OR REPLACE INTO settings (setting, value, app, device, uuid) VALUES ('probe', 'x', 'usability', 'all', 'u-probe')} },
 	{ cat => 'write', name => 'update_simple', write => 1,
 	  sql => q{UPDATE settings SET value = 'y' WHERE setting = 'pos'} },
 	{ cat => 'write', name => 'update_returning', write => 1,
-	  sql => q{UPDATE settings SET value = 'y' WHERE setting = 'probe' RETURNING uuid},
-	  gap => '00001292' },
+	  sql => q{UPDATE settings SET value = 'y' WHERE setting = 'probe' RETURNING uuid} },
 	{ cat => 'write', name => 'insert_multi_row', write => 1,
 	  sql => q{INSERT INTO settings (setting, value, app, device, uuid) VALUES ('probe', 'x', 'usability', 'all', 'u-probe-1'), ('probe', 'y', 'usability', 'all', 'u-probe-2')} },
 	{ cat => 'write', name => 'insert_select', write => 1,
-	  sql => q{INSERT INTO settings (setting, value, app, device, uuid) SELECT setting, value, app, device, uuid FROM settings WHERE id = 1},
-	  gap => '00001295' },
+	  sql => q{INSERT INTO settings (setting, value, app, device, uuid) SELECT setting, value, app, device, uuid FROM settings WHERE id = 1} },
 	{ cat => 'write', name => 'insert_default_values', write => 1,
-	  sql => q{INSERT INTO settings DEFAULT VALUES},
-	  gap => '00001295' },
+	  sql => q{INSERT INTO settings DEFAULT VALUES} },
 	{ cat => 'write', name => 'delete', write => 1,
 	  sql => q{DELETE FROM settings WHERE setting = 'probe'} },
 	{ cat => 'write', name => 'transaction_begin', write => 1,
@@ -673,6 +671,8 @@ my $REAL_CLIENT = <<'CLIENT';
 use strict;
 use warnings;
 use utf8;
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
 $| = 1;
 my ($mode, $sock) = @ARGV;
 use JSON::PP ();
@@ -848,10 +848,10 @@ sub realpath_results {
 		realpath_jawnos_db_query realpath_jawnos_db_update realpath_jawnos_db_delete
 		realpath_jawnos_db_select_builder realpath_jawnos_db_tx realpath_minion_enqueue
 	);
+	# Every real-path probe passes on trunk v0.2.75 (00001352, 00001353,
+	# 00001355 and 00001354 landed); a regression is unaccounted until a new
+	# gap is declared here.
 	my %GAP = (
-		realpath_daemon_opens_imported_store => '00001355',
-		realpath_jawnos_db_select_builder => '00001352',
-		realpath_minion_enqueue           => '00001312',
 	);
 	my $mk = sub {
 		my ($name, $status, $detail) = @_;
