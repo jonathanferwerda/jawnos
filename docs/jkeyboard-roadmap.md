@@ -139,7 +139,7 @@ unauthenticated BLE NUS link; no BLE fallback). Board acks/errors feed state fro
 `lib/JawnOS/Controller/manager_ws.pm` action_801. Embedded Keyboard pill in `templates/embedded/keyboard.html.ep`
 + `public/js/manager/embedded/07_keyboard.js` (arm/disarm/release/refresh, text, keys, combos, mouse,
 wheel, recent log) and the `embedded` help topic (`perl/help/topics_configure.pl`). Tests:
-`t/2385-jkeyboard-embedded-ui.t` (82 checks) plus route/JS/help/loader pins.
+`t/2385-jkeyboard-embedded-ui.t` (82 checks) plus route/JS/help/loader pins. Review nits (job 00001412): the rate limit uses a dedicated `state->{rate}` timestamp list independent of the 20-row audit window, ack errors clip to 40 chars, and `chip_id` must match `[A-Za-z0-9_-]{4,64}`; `t/2385` grows to 87 checks.
 
 - **Routes/actions:** add `GET/POST /manager/embedded/hid` (`lib/JawnOS/Routes/manager_embedded.pm`,
   `lib/JawnOS/Controller/manager_embedded.pm`) for state, arm/disarm, send, release_all; validate the

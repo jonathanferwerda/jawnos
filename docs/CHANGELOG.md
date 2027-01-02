@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.75 - docs(jkeyboard): record slice 2 review nits in roadmap (job 00001412)
+- fix(embedded): jkeyboard slice 2 review nits - independent rate list, clipped ack error, chip_id shape check
 - v0.2.74 - jawnql: INSERT ... SELECT and DEFAULT VALUES lowering (job 00001295)
 - v0.2.73 - docs(AGENTS-restart): record that an overloaded dev box still outruns the 5s probe (job 00001413)
 - v0.2.72 - fix(j-kernel): j-acpi 17-test pin and width-aware ACPI port checks
