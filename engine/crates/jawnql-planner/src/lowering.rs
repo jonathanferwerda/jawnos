@@ -2207,52 +2207,91 @@ fn number_params(expr: &mut Expr, counter: &mut usize) {
     }
 }
 
+/// Lower a column `DEFAULT` clause's recorded SQL text to a constant value
+/// for `INSERT ... DEFAULT VALUES` (job 00001295). A plain literal (including
+/// a signed number) is evaluated; an expression that needs the executor
+/// returns `None` so the write compiler can refuse it by name instead of
+/// storing a wrong value.
+pub fn lower_default_literal(text: &str) -> Option<Value> {
+    let statement = jawnql_sql_parser::parse_statement(&format!("SELECT {text}")).ok()?;
+    let SqlStatement::Select(select) = statement else {
+        return None;
+    };
+    if !select.from.is_empty() || !select.compounds.is_empty() || select.columns.len() != 1 {
+        return None;
+    }
+    let SqlSelectItem::Expr { expr, .. } = &select.columns[0] else {
+        return None;
+    };
+    match lower_expr_ctx(expr, &[], false).ok()? {
+        Expr::Literal(value) => Some(value),
+        Expr::Unary { op: UnOp::Neg, expr } => match *expr {
+            Expr::Literal(Value::Int(number)) => Some(Value::Int(-number)),
+            Expr::Literal(Value::Float(number)) => Some(Value::Float(-number)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn lower_insert(insert: &SqlInsert) -> Result<Plan, LowerError> {
     let conflict = lower_conflict_policy(insert.or, "INSERT")?;
     let returning = lower_returning(&insert.returning, &insert.table)?;
-    let jawnql_sql_parser::InsertSource::Values(source_rows) = &insert.source else {
-        return Err(unsupported("INSERT SELECT/DEFAULT VALUES"));
-    };
-    let mut rows = Vec::with_capacity(source_rows.len());
-    for row in source_rows {
-        let mut values = Vec::with_capacity(row.len());
-        for expr in row {
-            values.push(lower_expr_ctx(expr, &[], false)?);
-        }
-        rows.push(values);
-    }
     let mut counter = 0usize;
-    for row in &mut rows {
-        for expr in row {
-            number_params(expr, &mut counter);
+    let source = match &insert.source {
+        jawnql_sql_parser::InsertSource::Values(source_rows) => {
+            let mut rows = Vec::with_capacity(source_rows.len());
+            for row in source_rows {
+                let mut values = Vec::with_capacity(row.len());
+                for expr in row {
+                    values.push(lower_expr_ctx(expr, &[], false)?);
+                }
+                rows.push(values);
+            }
+            for row in &mut rows {
+                for expr in row {
+                    number_params(expr, &mut counter);
+                }
+            }
+            if insert.columns.len() == 1
+                && insert.columns[0].eq_ignore_ascii_case(&insert.table)
+                && rows.len() == 1
+                && rows[0].len() == 1
+            {
+                if let Expr::Literal(Value::Text(command)) = &rows[0][0] {
+                    if command.eq_ignore_ascii_case("optimize") {
+                        // FTS5 `INSERT INTO <fts>(<fts>) VALUES('optimize')` is an
+                        // engine-native index maintenance command; the native FTS
+                        // index is maintained on every change, so accepting the
+                        // command is a no-op plan.
+                        return Ok(Plan::Values {
+                            columns: Vec::new(),
+                            rows: Vec::new(),
+                        });
+                    }
+                }
+            }
+            crate::InsertSource::Values(rows)
         }
-    }
+        // `INSERT ... SELECT`: lower the query body as its own plan; the
+        // executor evaluates it to the rows to insert (job 00001295).
+        jawnql_sql_parser::InsertSource::Select(select) => {
+            crate::InsertSource::Select(Box::new(lower_select(select)?))
+        }
+        // `INSERT ... DEFAULT VALUES`: one row of the catalog's column
+        // defaults, resolved against the table at write-compile time.
+        jawnql_sql_parser::InsertSource::DefaultValues => {
+            crate::InsertSource::DefaultValues
+        }
+    };
     let mut returning = returning;
     for expr in &mut returning {
         number_params(expr, &mut counter);
     }
-    if insert.columns.len() == 1
-        && insert.columns[0].eq_ignore_ascii_case(&insert.table)
-        && rows.len() == 1
-        && rows[0].len() == 1
-    {
-        if let Expr::Literal(Value::Text(command)) = &rows[0][0] {
-            if command.eq_ignore_ascii_case("optimize") {
-                // FTS5 `INSERT INTO <fts>(<fts>) VALUES('optimize')` is an
-                // engine-native index maintenance command; the native FTS
-                // index is maintained on every change, so accepting the
-                // command is a no-op plan.
-                return Ok(Plan::Values {
-                    columns: Vec::new(),
-                    rows: Vec::new(),
-                });
-            }
-        }
-    }
     Ok(Plan::Insert {
         table: insert.table.clone(),
         columns: insert.columns.clone(),
-        rows,
+        source,
         conflict,
         returning,
     })
@@ -2450,11 +2489,14 @@ mod tests {
             "insert or replace into items (a) values (1) returning a, a || '!' as shout",
         )
         .unwrap();
-        let Plan::Insert { conflict, returning, rows, .. } = lower_statement(&statement).unwrap()
+        let Plan::Insert { conflict, returning, source, .. } = lower_statement(&statement).unwrap()
         else {
             panic!("expected Insert");
         };
         assert_eq!(conflict, ConflictPolicy::Replace);
+        let crate::InsertSource::Values(rows) = source else {
+            panic!("expected a VALUES source");
+        };
         assert_eq!(rows.len(), 1);
         assert_eq!(returning.len(), 2);
 
@@ -2701,11 +2743,59 @@ mod tests {
     }
 
     #[test]
+    fn lowers_insert_select_and_default_values() {
+        // job 00001295: INSERT ... SELECT lowers its query as a nested plan;
+        // DEFAULT VALUES marks a single row of catalog defaults.
+        let statement =
+            parse_statement("insert into items (a, b) select a, b from other where a > 1")
+                .unwrap();
+        let Plan::Insert { source: crate::InsertSource::Select(plan), columns, .. } =
+            lower_statement(&statement).unwrap()
+        else {
+            panic!("expected Insert with a SELECT source");
+        };
+        assert_eq!(columns, vec!["a".to_string(), "b".to_string()]);
+        let Plan::Project { input, .. } = *plan else {
+            panic!("expected a Project over the SELECT source");
+        };
+        assert!(matches!(*input, Plan::Filter { .. }));
+
+        let statement = parse_statement("insert or ignore into items (a) select a from other")
+            .unwrap();
+        let Plan::Insert { source: crate::InsertSource::Select(_), conflict, .. } =
+            lower_statement(&statement).unwrap()
+        else {
+            panic!("expected Insert with a SELECT source");
+        };
+        assert_eq!(conflict, ConflictPolicy::Ignore);
+
+        let statement = parse_statement("insert into items default values").unwrap();
+        let Plan::Insert { source: crate::InsertSource::DefaultValues, columns, .. } =
+            lower_statement(&statement).unwrap()
+        else {
+            panic!("expected Insert with DEFAULT VALUES");
+        };
+        assert!(columns.is_empty());
+
+        // Constant column defaults evaluate for DEFAULT VALUES; an expression
+        // that needs the executor is left None rather than guessed.
+        assert_eq!(lower_default_literal("0"), Some(Value::Int(0)));
+        assert_eq!(
+            lower_default_literal("'anon'"),
+            Some(Value::Text("anon".to_string()))
+        );
+        assert_eq!(lower_default_literal("-3"), Some(Value::Int(-3)));
+        assert_eq!(lower_default_literal("1 + 2"), None);
+    }
+
+    #[test]
     fn lowers_literal_insert_update_and_delete() {
         let insert = parse_statement("insert into items (a, b) values (1, 'x'), (2, NULL)")
             .unwrap();
-        let Plan::Insert { rows, .. } = lower_statement(&insert).unwrap() else {
-            panic!("expected Insert");
+        let Plan::Insert { source: crate::InsertSource::Values(rows), .. } =
+            lower_statement(&insert).unwrap()
+        else {
+            panic!("expected Insert with a VALUES source");
         };
         assert_eq!(
             rows,

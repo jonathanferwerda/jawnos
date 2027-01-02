@@ -1068,7 +1068,13 @@ fn plan_uses_fts_aux(plan: &PlanNode) -> bool {
         PlanNode::With { ctes, body } => {
             ctes.iter().any(|(_, _, plan)| plan_uses_fts_aux(plan)) || plan_uses_fts_aux(body)
         }
-        PlanNode::Insert { rows, .. } => rows.iter().flatten().any(expr_uses_fts_aux),
+        PlanNode::Insert { source, .. } => match source {
+            jawnql_planner::InsertSource::Values(rows) => {
+                rows.iter().flatten().any(expr_uses_fts_aux)
+            }
+            jawnql_planner::InsertSource::Select(plan) => plan_uses_fts_aux(plan),
+            jawnql_planner::InsertSource::DefaultValues => false,
+        },
         PlanNode::Update { assignments, predicate, .. } => {
             assignments.iter().any(|(_, expr)| expr_uses_fts_aux(expr))
                 || predicate.as_ref().map(expr_uses_fts_aux).unwrap_or(false)

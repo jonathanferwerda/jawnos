@@ -282,7 +282,8 @@ pub enum Plan {
     Insert {
         table: String,
         columns: Vec<String>,
-        rows: Vec<Vec<Expr>>,
+        /// Where the inserted rows come from (job 00001295).
+        source: InsertSource,
         /// `OR REPLACE` / `OR IGNORE` / default ABORT (job 00001292).
         conflict: ConflictPolicy,
         /// `RETURNING` output expressions over the table row, in order.
@@ -330,6 +331,19 @@ pub enum Plan {
         name: String,
         args: Vec<Expr>,
     },
+}
+
+/// Row source for an `INSERT` statement (job 00001295): literal `VALUES`
+/// rows, a lowered `SELECT` query, or the single row of catalog defaults
+/// from `INSERT ... DEFAULT VALUES`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InsertSource {
+    /// Literal `VALUES (...), (...)` rows.
+    Values(Vec<Vec<Expr>>),
+    /// `INSERT ... SELECT`: rows produced by the lowered query plan.
+    Select(Box<Plan>),
+    /// `INSERT ... DEFAULT VALUES`: one row of the catalog's column defaults.
+    DefaultValues,
 }
 
 /// A recorded view: its name, optional column aliases and the lowered plan of
@@ -595,12 +609,12 @@ mod ir_tests {
         let ins = Plan::Insert {
             table: "t".to_string(),
             columns: vec!["a".to_string()],
-            rows: vec![vec![Expr::Literal(Value::Int(1))]],
+            source: InsertSource::Values(vec![vec![Expr::Literal(Value::Int(1))]]),
             conflict: ConflictPolicy::Abort,
             returning: Vec::new(),
         };
         match ins {
-            Plan::Insert { table, rows, .. } => {
+            Plan::Insert { table, source: InsertSource::Values(rows), .. } => {
                 assert_eq!(table, "t");
                 assert_eq!(rows.len(), 1);
             }

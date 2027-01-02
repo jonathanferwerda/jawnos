@@ -13,7 +13,7 @@ use jawnql_storage::Store;
 use jawnql_types::Row;
 
 use crate::planner::convert_value;
-use crate::{ExecError, Plan, Table};
+use crate::{Bindings, ExecError, Plan, Table};
 
 /// One persistent table to expose to a plan: its storage catalog definition
 /// and its current row-directory page (returned by `create_table_store` /
@@ -53,6 +53,22 @@ pub fn execute_over_storage(
         tables.push(load_table(store, source)?);
     }
     crate::execute(plan, &tables)
+}
+
+/// Load every source table and execute `plan` over them with
+/// positional/named parameter bindings (`INSERT ... SELECT` evaluates its
+/// source query through this, job 00001295).
+pub fn execute_over_storage_with_bindings(
+    plan: &Plan,
+    store: &Store,
+    sources: &[StorageSource<'_>],
+    bindings: &Bindings,
+) -> Result<Vec<Vec<Value>>, ExecError> {
+    let mut tables = Vec::with_capacity(sources.len());
+    for source in sources {
+        tables.push(load_table(store, source)?);
+    }
+    crate::execute_with_bindings(plan, &tables, bindings)
 }
 
 pub(crate) fn convert_row(row: &Row) -> Result<Vec<Value>, ExecError> {

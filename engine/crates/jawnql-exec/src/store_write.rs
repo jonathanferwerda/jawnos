@@ -72,7 +72,9 @@ pub fn compile_insert(plan: &PlanNode, catalog: &Catalog) -> Result<CompiledInse
 }
 
 /// Compile an INSERT plan with positional/named parameter bindings for its
-/// VALUES expressions.
+/// VALUES expressions. An `INSERT ... SELECT` source has no rows here because
+/// the query needs the storage sources; use [`apply_insert_plan`] or
+/// [`compile_insert_select`] for that form (job 00001295).
 pub fn compile_insert_with_bindings(
     plan: &PlanNode,
     catalog: &Catalog,
@@ -81,7 +83,7 @@ pub fn compile_insert_with_bindings(
     let PlanNode::Insert {
         table,
         columns,
-        rows,
+        source,
         conflict,
         returning,
     } = plan
@@ -93,7 +95,57 @@ pub fn compile_insert_with_bindings(
     let definition = catalog
         .table(table)
         .ok_or_else(|| ExecError::UnknownTable(table.clone()))?;
+    let targets = insert_targets(columns, definition)?;
+    let compiled = match source {
+        jawnql_planner::InsertSource::Values(rows) => {
+            let mut compiled = Vec::with_capacity(rows.len());
+            for row in rows {
+                if row.len() != targets.len() {
+                    return Err(ExecError::InvalidRow(format!(
+                        "table {table} row has {} values for {} target columns",
+                        row.len(),
+                        targets.len()
+                    )));
+                }
+                let mut storage_row: Vec<Option<PlanValue>> = vec![None; definition.columns.len()];
+                for (value_expr, position) in row.iter().zip(&targets) {
+                    let value = dml_value(value_expr, bindings)?;
+                    storage_row[*position] = match value {
+                        PlanValue::Null => None,
+                        other => Some(other),
+                    };
+                }
+                validate_insert_row(table, definition, &storage_row)?;
+                compiled.push(storage_row);
+            }
+            compiled
+        }
+        jawnql_planner::InsertSource::DefaultValues => {
+            let row = default_row(catalog, table, definition)?;
+            validate_insert_row(table, definition, &row)?;
+            vec![row]
+        }
+        jawnql_planner::InsertSource::Select(_) => {
+            return Err(ExecError::UnsupportedPlan(format!(
+                "INSERT into {table} selects its rows: materialize the SELECT first"
+            )));
+        }
+    };
+    Ok(CompiledInsert {
+        table: table.clone(),
+        rows: compiled,
+        conflict: *conflict,
+        unique_keys: conflict_key_sets(catalog, table, &definition.columns),
+        returning: compile_returning(returning, definition)?,
+    })
+}
 
+/// The storage column positions an INSERT's column list assigns, in order
+/// (all columns when the list is omitted).
+fn insert_targets(
+    columns: &[String],
+    definition: &jawnql_planner::TableDef,
+) -> Result<Vec<usize>, ExecError> {
     let mut targets: Vec<usize> = Vec::new();
     if columns.is_empty() {
         targets = (0..definition.columns.len()).collect();
@@ -112,9 +164,112 @@ pub fn compile_insert_with_bindings(
             targets.push(position);
         }
     }
+    Ok(targets)
+}
 
-    let mut compiled = Vec::with_capacity(rows.len());
-    for row in rows {
+/// Validate one INSERT row against the table definition: NOT NULL columns
+/// need a value and each value must have a SQLite storage class.
+fn validate_insert_row(
+    table: &str,
+    definition: &jawnql_planner::TableDef,
+    row: &[Option<PlanValue>],
+) -> Result<(), ExecError> {
+    for (position, column) in definition.columns.iter().enumerate() {
+        match &row[position] {
+            None if !column.nullable => {
+                return Err(ExecError::InvalidRow(format!(
+                    "column {} of table {table} is NOT NULL",
+                    column.name
+                )));
+            }
+            Some(value) => {
+                convert_value(value)?;
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// `INSERT ... DEFAULT VALUES` fills one row from the catalog's recorded
+/// column defaults (job 00001295): a column with a constant default takes it,
+/// every other column is NULL. A default that needs expression evaluation is
+/// refused by name rather than silently stored as NULL.
+fn default_row(
+    catalog: &Catalog,
+    table: &str,
+    definition: &jawnql_planner::TableDef,
+) -> Result<Vec<Option<PlanValue>>, ExecError> {
+    let mut row: Vec<Option<PlanValue>> = vec![None; definition.columns.len()];
+    for (position, column) in definition.columns.iter().enumerate() {
+        let Some(text) = catalog
+            .column_constraints(table, &column.name)
+            .and_then(|meta| meta.default.as_deref())
+        else {
+            continue;
+        };
+        let Some(value) = jawnql_planner::lowering::lower_default_literal(text) else {
+            return Err(ExecError::UnsupportedPlan(format!(
+                "DEFAULT expression for {table}.{} ({text}) is not a constant literal",
+                column.name
+            )));
+        };
+        row[position] = match value {
+            PlanValue::Null => None,
+            other => Some(other),
+        };
+    }
+    Ok(row)
+}
+
+/// Convert a SELECT result value to the planner's storage value: the SELECT
+/// runs on the executor's SQLite-class `Value`, storage rows use the planner's.
+fn storage_value(value: &Value) -> Result<PlanValue, ExecError> {
+    Ok(match value {
+        Value::Null => PlanValue::Null,
+        Value::Int(number) => PlanValue::Int(*number),
+        Value::Real(number) => PlanValue::Float(*number),
+        Value::Text(text) => PlanValue::Text(text.clone()),
+        Value::Blob(bytes) => PlanValue::Bytes(bytes.clone()),
+        Value::RawText(_) => {
+            return Err(ExecError::UnsupportedValue(
+                "non-UTF-8 TEXT from a SELECT has no planner value".to_string(),
+            ))
+        }
+    })
+}
+
+/// Compile an `INSERT ... SELECT` plan (job 00001295) from the query's
+/// already-evaluated result rows. Each row maps onto the INSERT column list
+/// exactly like a `VALUES` row.
+pub fn compile_insert_select(
+    plan: &PlanNode,
+    catalog: &Catalog,
+    select_rows: Vec<Vec<Value>>,
+) -> Result<CompiledInsert, ExecError> {
+    let PlanNode::Insert {
+        table,
+        columns,
+        source,
+        conflict,
+        returning,
+    } = plan
+    else {
+        return Err(ExecError::UnsupportedPlan(
+            "only INSERT plans are storage writes".to_string(),
+        ));
+    };
+    if !matches!(source, jawnql_planner::InsertSource::Select(_)) {
+        return Err(ExecError::UnsupportedPlan(
+            "compile_insert_select needs an INSERT ... SELECT plan".to_string(),
+        ));
+    }
+    let definition = catalog
+        .table(table)
+        .ok_or_else(|| ExecError::UnknownTable(table.clone()))?;
+    let targets = insert_targets(columns, definition)?;
+    let mut compiled = Vec::with_capacity(select_rows.len());
+    for row in &select_rows {
         if row.len() != targets.len() {
             return Err(ExecError::InvalidRow(format!(
                 "table {table} row has {} values for {} target columns",
@@ -123,27 +278,14 @@ pub fn compile_insert_with_bindings(
             )));
         }
         let mut storage_row: Vec<Option<PlanValue>> = vec![None; definition.columns.len()];
-        for (value_expr, position) in row.iter().zip(&targets) {
-            let value = dml_value(value_expr, bindings)?;
+        for (value, position) in row.iter().zip(&targets) {
+            let value = storage_value(value)?;
             storage_row[*position] = match value {
                 PlanValue::Null => None,
                 other => Some(other),
             };
         }
-        for (position, column) in definition.columns.iter().enumerate() {
-            match &storage_row[position] {
-                None if !column.nullable => {
-                    return Err(ExecError::InvalidRow(format!(
-                        "column {} of table {table} is NOT NULL",
-                        column.name
-                    )));
-                }
-                Some(value) => {
-                    convert_value(value)?;
-                }
-                None => {}
-            }
-        }
+        validate_insert_row(table, definition, &storage_row)?;
         compiled.push(storage_row);
     }
     Ok(CompiledInsert {
@@ -153,6 +295,39 @@ pub fn compile_insert_with_bindings(
         unique_keys: conflict_key_sets(catalog, table, &definition.columns),
         returning: compile_returning(returning, definition)?,
     })
+}
+
+/// Apply a planner INSERT plan to a storage table, executing an
+/// `INSERT ... SELECT` source over `sources` first (job 00001295). The SELECT
+/// reads the pre-insert snapshot, so `INSERT INTO t SELECT ... FROM t` cannot
+/// see the rows it is itself inserting, matching SQLite. Returns the new
+/// directory page and the `RETURNING` rows.
+pub fn apply_insert_plan(
+    plan: &PlanNode,
+    catalog: &Catalog,
+    store: &mut Store,
+    definition: &StorageTableDef,
+    directory_page: u64,
+    sources: &[crate::store_scan::StorageSource<'_>],
+    bindings: &Bindings,
+) -> Result<(u64, Vec<Vec<Value>>), ExecError> {
+    let compiled = match plan {
+        PlanNode::Insert {
+            source: jawnql_planner::InsertSource::Select(select),
+            ..
+        } => {
+            let compiled_select = crate::planner::compile_plan(select, catalog)?;
+            let rows = crate::store_scan::execute_over_storage_with_bindings(
+                &compiled_select.plan,
+                store,
+                sources,
+                bindings,
+            )?;
+            compile_insert_select(plan, catalog, rows)?
+        }
+        _ => compile_insert_with_bindings(plan, catalog, bindings)?,
+    };
+    apply_insert(store, definition, directory_page, &compiled)
 }
 
 /// Compile a planner UPDATE plan against the planner catalog.
@@ -1068,10 +1243,10 @@ mod tests {
         let typed = PlanNode::Insert {
             table: "users".to_string(),
             columns: vec!["id".to_string(), "name".to_string()],
-            rows: vec![vec![
+            source: jawnql_planner::InsertSource::Values(vec![vec![
                 PlanExpr::Literal(PlanValue::Int(9)),
                 PlanExpr::Literal(PlanValue::Array(vec![PlanValue::Int(1)])),
-            ]],
+            ]]),
             conflict: ConflictPolicy::Abort,
             returning: Vec::new(),
         };
@@ -1523,5 +1698,113 @@ mod tests {
             1
         );
         assert!(after.contains(&row(8, "y", Some(2))));
+    }
+
+    /// A catalog whose columns carry constant defaults for DEFAULT VALUES.
+    fn defaults_catalog() -> Catalog {
+        let mut catalog = Catalog::new();
+        let ddl = jawnql_sql_parser::parse_statement(
+            "create table users (id INTEGER NOT NULL DEFAULT 0, name TEXT DEFAULT 'anon', age INTEGER)",
+        )
+        .unwrap();
+        jawnql_planner::lowering::apply_ddl(&mut catalog, &ddl).unwrap();
+        catalog
+    }
+
+    #[test]
+    fn insert_select_and_default_values_match_sqlite() {
+        // job 00001295: INSERT ... SELECT and INSERT ... DEFAULT VALUES lower
+        // and execute against the storage write path.
+        let path = temp_path("insert-select");
+        let def = definition();
+        let catalog = defaults_catalog();
+        let mut store = Store::create(&path, &KEY, 0, StoreOptions::default()).unwrap();
+        let directory = store.create_table_store().unwrap();
+        let directory = insert_rows(
+            &mut store,
+            &def,
+            directory,
+            &[row(1, "amy", Some(34)), row(2, "bo", Some(17))],
+        )
+        .unwrap();
+
+        // The SELECT reads the pre-insert snapshot: selecting from the target
+        // table yields only the existing rows, not the rows it is inserting.
+        let statement = jawnql_sql_parser::parse_statement(
+            "insert into users (id, name, age) select id + 10, name, age from users where age >= 18",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let (directory, returned) = apply_insert_plan(
+            &plan,
+            &catalog,
+            &mut store,
+            &def,
+            directory,
+            &[StorageSource {
+                definition: &def,
+                directory_page: directory,
+            }],
+            &Bindings::default(),
+        )
+        .unwrap();
+        assert!(returned.is_empty());
+        assert_eq!(
+            store.table_scan(directory).unwrap(),
+            vec![
+                row(1, "amy", Some(34)),
+                row(2, "bo", Some(17)),
+                row(11, "amy", Some(34)),
+            ]
+        );
+
+        // A bound `?` in the source query resolves through the INSERT bindings
+        // and RETURNING lists only the inserted rows.
+        let statement = jawnql_sql_parser::parse_statement(
+            "insert into users (id, name, age) select id + 20, 'copy', age from users where name = ? returning id",
+        )
+        .unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let mut positional = Bindings::default();
+        positional.positional.push(Value::Text("bo".to_string()));
+        let (directory, returned) = apply_insert_plan(
+            &plan,
+            &catalog,
+            &mut store,
+            &def,
+            directory,
+            &[StorageSource {
+                definition: &def,
+                directory_page: directory,
+            }],
+            &positional,
+        )
+        .unwrap();
+        assert_eq!(returned, vec![vec![Value::Int(22)]]);
+        assert!(store
+            .table_scan(directory)
+            .unwrap()
+            .contains(&row(22, "copy", Some(17))));
+
+        // INSERT ... DEFAULT VALUES fills the constant defaults and leaves a
+        // column with no default NULL.
+        let statement =
+            jawnql_sql_parser::parse_statement("insert into users default values").unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let (directory, returned) = apply_insert_plan(
+            &plan,
+            &catalog,
+            &mut store,
+            &def,
+            directory,
+            &[],
+            &Bindings::default(),
+        )
+        .unwrap();
+        assert!(returned.is_empty());
+        assert!(store
+            .table_scan(directory)
+            .unwrap()
+            .contains(&row(0, "anon", None)));
     }
 }
