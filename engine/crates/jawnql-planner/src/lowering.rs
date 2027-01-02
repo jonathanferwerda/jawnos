@@ -1022,13 +1022,44 @@ fn literal_value(expr: &SqlExpr) -> Result<Value, LowerError> {
     }
 }
 
-fn literal_u64(expr: &SqlExpr) -> Result<u64, LowerError> {
-    match literal_value(expr)? {
-        Value::Int(value) if value >= 0 => Ok(value as u64),
-        _ => Err(LowerError::InvalidLiteral(
-            "LIMIT/OFFSET must be a non-negative integer".to_string(),
-        )),
-    }
+/// Lower a signed LIMIT/OFFSET integer literal: the parser keeps `-1` as a
+/// unary negation over the literal, so fold the sign the way SQLite does.
+fn limit_offset_literal(expr: &SqlExpr) -> Result<i64, LowerError> {
+    let invalid = || LowerError::InvalidLiteral("LIMIT/OFFSET must be an integer".to_string());
+    let value = match expr {
+        SqlExpr::Unary {
+            op: SqlUnaryOp::Neg,
+            expr,
+        } => match literal_value(expr)? {
+            Value::Int(value) => value.checked_neg().ok_or_else(invalid)?,
+            _ => return Err(invalid()),
+        },
+        SqlExpr::Unary {
+            op: SqlUnaryOp::Pos,
+            expr,
+        } => match literal_value(expr)? {
+            Value::Int(value) => value,
+            _ => return Err(invalid()),
+        },
+        _ => match literal_value(expr)? {
+            Value::Int(value) => value,
+            _ => return Err(invalid()),
+        },
+    };
+    Ok(value)
+}
+
+/// SQLite reads a negative LIMIT as no upper bound (`Plan::Limit.limit`
+/// `u64::MAX` here) while still applying OFFSET (job 00001282).
+fn literal_limit(expr: &SqlExpr) -> Result<u64, LowerError> {
+    let value = limit_offset_literal(expr)?;
+    Ok(if value < 0 { u64::MAX } else { value as u64 })
+}
+
+/// SQLite treats a negative OFFSET as zero (job 00001282).
+fn literal_offset(expr: &SqlExpr) -> Result<u64, LowerError> {
+    let value = limit_offset_literal(expr)?;
+    Ok(if value < 0 { 0 } else { value as u64 })
 }
 
 fn aggregate_kind(name: &str) -> Option<AggKind> {
@@ -1141,11 +1172,11 @@ fn lower_constant_select(
         rows: vec![row],
     };
     if select.limit.is_some() {
-        let limit = literal_u64(select.limit.as_ref().unwrap())?;
+        let limit = literal_limit(select.limit.as_ref().unwrap())?;
         let offset = select
             .offset
             .as_ref()
-            .map(literal_u64)
+            .map(literal_offset)
             .transpose()?
             .unwrap_or(0);
         plan = Plan::Limit {
@@ -1754,11 +1785,11 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
         plan = plan.order(order_keys);
     }
     if select.limit.is_some() {
-        let limit = literal_u64(select.limit.as_ref().unwrap())?;
+        let limit = literal_limit(select.limit.as_ref().unwrap())?;
         let offset = select
             .offset
             .as_ref()
-            .map(literal_u64)
+            .map(literal_offset)
             .transpose()?
             .unwrap_or(0);
         plan = Plan::Limit {
@@ -2330,6 +2361,40 @@ mod tests {
         };
         assert!(matches!(predicate, Expr::Binary { op: BinOp::Eq, .. }));
         assert!(matches!(*input, Plan::Scan { ref table, .. } if table == "tickets"));
+    }
+
+    #[test]
+    fn lowers_negative_limit_as_unbounded_and_negative_offset_as_zero() {
+        // Job 00001282: the EvaluationHistory.pm query ends in
+        // `limit -1 offset ?`; SQLite reads a negative LIMIT as no upper
+        // bound (Plan::Limit carries u64::MAX) and still applies OFFSET,
+        // while a negative OFFSET is treated as zero.
+        let statement = parse_statement(
+            "select rowid from evaluation_history where app = 'testing' order by cast(timestamp as integer) desc limit -1 offset 5",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Limit { limit, offset, .. } = plan else {
+            panic!("expected Limit, got {plan:?}");
+        };
+        assert_eq!(limit, u64::MAX);
+        assert_eq!(offset, 5);
+
+        let statement = parse_statement("select 1 limit -7 offset -3").unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Limit { limit, offset, .. } = plan else {
+            panic!("expected Limit, got {plan:?}");
+        };
+        assert_eq!(limit, u64::MAX);
+        assert_eq!(offset, 0);
+
+        let statement = parse_statement("select a from items limit +2").unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Limit { limit, offset, .. } = plan else {
+            panic!("expected Limit, got {plan:?}");
+        };
+        assert_eq!(limit, 2);
+        assert_eq!(offset, 0);
     }
 
     #[test]

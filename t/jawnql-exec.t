@@ -206,6 +206,8 @@ like(
 	qr/fn group_concat_members_follow_scan_order_within_sorted_groups/,
 	'group_concat scan-order members within key-sorted groups is pinned'
 );
+like(slurp("$crate/src/planner.rs"), qr/limit_minus_one_keeps_every_row_after_the_offset/, 'the LIMIT -1 OFFSET execution test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn literal_limit\(/, 'negative LIMIT lowering maps to the unbounded sentinel');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

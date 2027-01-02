@@ -255,6 +255,8 @@ pub enum Plan {
     },
     Limit {
         input: Box<Plan>,
+        /// Row cap; `u64::MAX` means no upper bound (SQLite `LIMIT -1`,
+        /// job 00001282).
         limit: u64,
         offset: u64,
     },

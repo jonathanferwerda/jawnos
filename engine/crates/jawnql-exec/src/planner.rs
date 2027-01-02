@@ -291,9 +291,15 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
             offset,
         } => {
             let inner = compile_node(input, ctx)?;
-            let count = usize::try_from(*limit).map_err(|_| {
-                ExecError::UnsupportedPlan("LIMIT exceeds the executable row count".to_string())
-            })?;
+            // `Plan::Limit.limit == u64::MAX` is SQLite's no-upper-bound
+            // spelling (`LIMIT -1`, job 00001282); `usize::MAX` carries it.
+            let count = if *limit == u64::MAX {
+                usize::MAX
+            } else {
+                usize::try_from(*limit).map_err(|_| {
+                    ExecError::UnsupportedPlan("LIMIT exceeds the executable row count".to_string())
+                })?
+            };
             let offset = usize::try_from(*offset).map_err(|_| {
                 ExecError::UnsupportedPlan("OFFSET exceeds the executable row count".to_string())
             })?;
@@ -2346,6 +2352,31 @@ mod tests {
             rows,
             vec![vec![t("bo"), Value::Int(17)], vec![t("amy"), Value::Int(34)]]
         );
+    }
+
+    #[test]
+    fn limit_minus_one_keeps_every_row_after_the_offset() {
+        // Job 00001282: SQLite reads `LIMIT -1` as no upper bound while still
+        // applying OFFSET (EvaluationHistory.pm's `limit -1 offset ?`), and a
+        // negative OFFSET is treated as zero.
+        let all = run("select name from users order by age limit -1", &[users()]);
+        assert_eq!(all.len(), 4);
+        let offset = run(
+            "select name from users order by age limit -1 offset 1",
+            &[users()],
+        );
+        assert_eq!(offset.len(), 3);
+        assert_eq!(offset[0], vec![t("bo")]);
+        let neg_offset = run(
+            "select name from users order by age limit -1 offset -3",
+            &[users()],
+        );
+        assert_eq!(neg_offset, all);
+        // The unbounded scan path (no ORDER BY) also honours OFFSET.
+        let scan = run("select name from users limit -1 offset 2", &[users()]);
+        assert_eq!(scan.len(), 2);
+        let capped = run("select name from users limit +2", &[users()]);
+        assert_eq!(capped.len(), 2);
     }
 
     #[test]

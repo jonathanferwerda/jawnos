@@ -2278,9 +2278,7 @@ fn topn_row_indexes(
             return Err(ExecError::ColumnOutOfRange(*col));
         }
     }
-    let need = offset.checked_add(count).ok_or_else(|| {
-        ExecError::UnsupportedPlan("LIMIT exceeds the executable row count".to_string())
-    })?;
+    let need = offset.saturating_add(count);
     if need == 0 {
         return Ok(Some(Vec::new()));
     }
@@ -3341,24 +3339,30 @@ fn execute_inner(
         } => {
             // Streaming top-N: LIMIT over SORT over a scan/filter keeps
             // only the winning rows, instead of sorting and projecting
-            // every matching row first.
+            // every matching row first. An unbounded LIMIT (SQLite
+            // `LIMIT -1`, `count == usize::MAX`, job 00001282) keeps every
+            // row, so fall through to the full sort and skip/take.
             let sorted_limit: Option<(&Plan, &[(usize, bool)], Option<&Vec<Expr>>)> =
-                match input.as_ref() {
-                    Plan::Sort {
-                        input: sorted_input,
-                        keys,
-                    } => Some((sorted_input, keys, None)),
-                    Plan::Project {
-                        input: inner,
-                        exprs,
-                    } => match inner.as_ref() {
+                if *count == usize::MAX {
+                    None
+                } else {
+                    match input.as_ref() {
                         Plan::Sort {
                             input: sorted_input,
                             keys,
-                        } => Some((sorted_input, keys, Some(exprs))),
+                        } => Some((sorted_input, keys, None)),
+                        Plan::Project {
+                            input: inner,
+                            exprs,
+                        } => match inner.as_ref() {
+                            Plan::Sort {
+                                input: sorted_input,
+                                keys,
+                            } => Some((sorted_input, keys, Some(exprs))),
+                            _ => None,
+                        },
                         _ => None,
-                    },
-                    _ => None,
+                    }
                 };
             if let Some((sorted_input, keys, project)) = sorted_limit {
                 // An expression sort key compiles to a Project over the scan
