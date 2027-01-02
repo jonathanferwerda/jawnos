@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.125 - feat(j-input): Slice 8 host-testable USB HID driver model (xHCI/OHCI + HID class driver)
 - v0.2.124 - perf(claims/landings): stop decoding the whole message and landing-queue stores per poll
 - v0.2.123 - fix(trunk): regenerate the engine route catalogue (t/2109) and add the UTF-8 output layer to jawn_web_placement.pl (t/2289)
 - v0.2.122 - jawnql peer replication: record committed rows in the change feed, push them between daemons, peer_envelope in DBD::JawnQL

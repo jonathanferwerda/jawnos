@@ -95,7 +95,7 @@ SKIP: {
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p j-input 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-input passes') or diag($out);
-	like($out, qr/test result: ok\. 14 passed; 0 failed/, 'the j-input tests ran');
+	like($out, qr/test result: ok\. 33 passed; 0 failed/, 'the j-input tests ran');
 	like($out, qr/modifiers_and_key_translation/, 'keymap translation and modifiers are covered');
 	like($out, qr/capability_read_cannot_inject_and_wrong_token_refused/, 'and capability read-vs-inject separation');
 }

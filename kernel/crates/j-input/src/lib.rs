@@ -19,6 +19,8 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod usb_hid;
+pub mod usb_hid_driver;
+pub mod usb_host;
 
 /// Events the bounded queue holds.
 pub const MAX_EVENTS: usize = 64;
