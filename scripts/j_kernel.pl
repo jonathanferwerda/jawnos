@@ -208,7 +208,10 @@ sub boot_qemu {
 			else { $selector->remove($fh); }
 		}
 		if (($mode // 'smoke') eq 'selftest') {
-			last if $buffer =~ /J: selftest done/;
+			# Wait for the complete summary line (counts included): stopping on
+			# the bare prefix cut 'passed=N failed=M' off in the serial capture
+			# and made t/2394 flaky.
+			last if $buffer =~ /^J: selftest done passed=\d+ failed=\d+\s*$/m;
 		}
 		elsif (($mode // 'smoke') eq 'seedimage') {
 			last if $buffer =~ /J: storage done ok/ || $buffer =~ /J: storage boot FAIL/;
