@@ -959,7 +959,11 @@ The JSON/JSON1 differential baseline is owned by the slice 0 corpus/differential
 and consumed by the scorecard:
 
 - `t/fixtures/jawnql-sql-corpus.json` — extracted SQL statements/features including the
-  JSON/JSON1 cases, each with `name`, `kind`, `sql`, `features` (shape agreed with
+  JSON/JSON1 cases, each with `name`, `kind`, `sql`, `features`, and a `runnable` flag
+  with its `non_runnable` reason (`dynamic` helper shape, `multi-statement`,
+  `unbalanced-parens`, `dangling-operator`, `dangling-keyword`, `prose-words`,
+  `prose-starter` — a truncated fragment of a concatenated query or a prose string
+  is kept for the record but is not SQL an engine prepares; shape agreed with
   `scripts/jawnql_sql_corpus.pl`; the scorecard records the entry count when present and
   marks the row pending until published).
 - `t/fixtures/jawnql-differential.json` and `t/fixtures/jawnql-dialect.sql` — the

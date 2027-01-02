@@ -1,6 +1,9 @@
 //! Integration checks against the slice-0 SQL corpus fixture
-//! (`t/fixtures/jawnql-sql-corpus.json`): every non-dynamic statement whose
-//! features are all `supported_in_target` must parse.
+//! (`t/fixtures/jawnql-sql-corpus.json`): every runnable statement whose
+//! features are all `supported_in_target` must parse. Statements the corpus
+//! marks `runnable: false` (dynamic helper shapes, truncated fragments of a
+//! concatenated query, prose strings that start with a keyword, multi-statement
+//! strings) carry the `non_runnable` reason and are not SQL an engine prepares.
 
 use std::collections::HashMap;
 use std::fs;
@@ -271,8 +274,7 @@ fn target_corpus_statements_parse() {
 	let mut malformed = 0usize;
 	let mut failures: Vec<(String, String, String, String, Vec<String>)> = Vec::new();
 	for s in statements {
-		let dynamic = s.get("dynamic").number() != 0.0;
-		if dynamic {
+		if !s.get("runnable").bool() {
 			continue;
 		}
 		let features: Vec<String> = s
@@ -353,7 +355,7 @@ fn deferred_corpus_features_do_not_panic() {
 	// must never panic and every error must be a stable code.
 	let mut seen_deferred = 0usize;
 	for s in root.get("statements").arr() {
-		if s.get("dynamic").number() != 0.0 {
+		if !s.get("runnable").bool() {
 			continue;
 		}
 		let features: Vec<String> = s

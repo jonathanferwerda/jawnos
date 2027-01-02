@@ -1612,8 +1612,8 @@ with no gate regression; the cutover gate compares the live house snapshot befor
 ### SQL corpus and differential oracle (slice 0)
 
 - `scripts/jawnql_sql_corpus.pl` extracts every SQL string and helper-built statement shape from
-  `perl/`, `lib/`, `scripts/` and `t/` into `t/fixtures/jawnql-sql-corpus.json`: 6,530 statements
-  (6,156 literal, 374 dynamic) across 130 tables and 69 dialect features, plus the
+  `perl/`, `lib/`, `scripts/` and `t/` into `t/fixtures/jawnql-sql-corpus.json`: 6,705 statements
+  (6,322 literal, 383 dynamic; 5,970 runnable, 735 non-runnable) across 133 tables and 70 dialect features, plus the
   `db_insert`/`db_update`/`db_delete` table/column shapes and the opaque helper calls whose table
   is a variable. `--check` reports drift from the snapshot so the corpus can be refreshed with
   `--write`;

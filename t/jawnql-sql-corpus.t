@@ -99,6 +99,10 @@ PERL
 
 write_text("$tmp/t/fake.t", <<'PERL');
 my $r = $db->selectrow_arrayref("SELECT id FROM t WHERE id IN (1,2) GROUP BY id HAVING count(*) > 0 ORDER BY id DESC");
+my $trunc = 'select count(*) as c from ';
+my $prose = 'select chooses an option from a keyed list';
+my $multi = 'select 1; delete from appointments';
+my $paren = 'select * from t where (';
 PERL
 
 my ($rc, $out, $err) = run_corpus('--root', $tmp, '--summary');
@@ -217,6 +221,48 @@ ok(!(grep { ($_->{'sql'} // '') =~ /^select \.\* from/ } @st), 'a regex literal 
 	ok((grep { $_ eq 'group_by' } @{ $s->{'features'} }), 'feature group_by');
 }
 
+# runnable classification: a truncated fragment of a concatenated query, a
+# prose string that starts with a keyword, an unbalanced-paren fragment and a
+# two-statement string stay in the corpus but are not runnable SQL (job 00001299)
+{
+	my $trunc = $find->(sub { ($_->{'sql'} // '') =~ /^select count\(\*\) as c from\s*\z/ });
+	ok($trunc, 'a truncated SQL prefix is extracted');
+	is($trunc->{'runnable'}, JSON::PP::false, 'and marked non-runnable');
+	is($trunc->{'non_runnable'}, 'dangling-keyword', 'with the dangling-keyword reason');
+
+	my $paren = $find->(sub { ($_->{'sql'} // '') =~ /^select \* from t where \(\s*\z/ });
+	ok($paren, 'an unbalanced-paren fragment is extracted');
+	is($paren->{'runnable'}, JSON::PP::false, 'and marked non-runnable');
+	is($paren->{'non_runnable'}, 'unbalanced-parens', 'with the unbalanced-parens reason');
+
+	my $prose = $find->(sub { ($_->{'sql'} // '') =~ /^select chooses an option/ });
+	ok($prose, 'a prose string starting with select is extracted');
+	is($prose->{'runnable'}, JSON::PP::false, 'and marked non-runnable');
+	is($prose->{'non_runnable'}, 'prose-words', 'with the prose-words reason');
+
+	my $multi = $find->(sub { ($_->{'sql'} // '') =~ /^select 1; delete from/ });
+	ok($multi, 'a two-statement string is extracted');
+	is($multi->{'runnable'}, JSON::PP::false, 'and marked non-runnable');
+	is($multi->{'non_runnable'}, 'multi-statement', 'with the multi-statement reason');
+
+	my $lit = $find->(sub { $_->{'source'} eq 'lib/Fake.pm' && ($_->{'helper'} // '') eq 'db_query' && ($_->{'sql'} // '') =~ /from people/ });
+	is($lit->{'runnable'}, JSON::PP::true, 'a literal statement is runnable');
+	ok(!exists $lit->{'non_runnable'}, 'and carries no non-runnable reason');
+
+	my $dyn = $find->(sub { $_->{'source'} eq 'lib/Fake.pm' && ($_->{'sql'} // '') =~ /from appointments where uuid/ });
+	is($dyn->{'runnable'}, JSON::PP::false, 'an interpolated statement is not runnable');
+	is($dyn->{'non_runnable'}, 'dynamic', 'with the dynamic reason');
+
+	my $trig = $find->(sub { ($_->{'sql'} // '') =~ /^create trigger/i });
+	is($trig->{'runnable'}, JSON::PP::true, 'a trigger body with its own semicolons stays runnable');
+
+	my $facts = $c->{'summary'};
+	is($facts->{'runnable'} + $facts->{'non_runnable'}, $facts->{'statements'},
+		'summary runnable and non-runnable sum to the statements');
+	is($facts->{'non_runnable_reasons'}{'prose-words'} // 0, 1, 'summary counts the prose-words reason');
+	is($facts->{'non_runnable_reasons'}{'dynamic'} // 0, 1, 'summary counts the dynamic reason');
+}
+
 # opaque helper call is counted, not silently dropped
 is($c->{'opaque_helper_calls'}{'db_insert'}, 1, 'a db_insert with a variable table is counted as opaque');
 
@@ -300,6 +346,19 @@ like($err, qr/drift: 1 added/, 'and names the added count');
 	is($pm && $pm->{'status'}, 'engine', 'maintenance/tuning PRAGMAs are classified engine-tooling (job 00001339)');
 	like($pm->{'note'} // '', qr/jawnql store check.*jawnql store compact/, 'the classification names the tooling replacement');
 	ok(scalar(@{ $fixture->{'statements'} }) > 1000, 'the snapshot holds the whole tree corpus');
+	my $facts = $fixture->{'summary'} || {};
+	is(($facts->{'runnable'} // 0) + ($facts->{'non_runnable'} // 0), $facts->{'statements'} // 0,
+		'the fixture summary counts runnable and non-runnable statements');
+	ok(($facts->{'non_runnable'} // 0) > 0, 'the fixture records the non-runnable literals');
+	ok(($facts->{'non_runnable_reasons'}{'unbalanced-parens'} // 0) > 0, 'and counts the truncated fragments');
+	my @wrong_flags = grep { ($_->{'runnable'} ? 0 : 1) != (exists $_->{'non_runnable'} ? 1 : 0) }
+		@{ $fixture->{'statements'} };
+	is_deeply(\@wrong_flags, [], 'a statement is non-runnable exactly when it carries a reason');
+	my @non_runnable_with_semicolon = grep {
+		!$_->{'runnable'} && ($_->{'non_runnable'} // '') eq 'multi-statement'
+			&& ($_->{'sql'} // '') =~ /^\s*create\s+(?:temp(?:orary)?\s+)?trigger\b/i
+	} @{ $fixture->{'statements'} };
+	is(scalar @non_runnable_with_semicolon, 0, 'a trigger body is never marked multi-statement');
 	my $by_kind = $fixture->{'summary'}{'by_kind'} || {};
 	ok(($by_kind->{'trigger'} // 0) > 0, 'the fixture counts trigger statements under kind trigger');
 	my @trigger_ddl = grep {

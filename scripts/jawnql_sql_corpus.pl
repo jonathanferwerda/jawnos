@@ -328,6 +328,7 @@ sub scan_strings {
 			if ($rest =~ /^<<(~?)\s*\\?(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/) {
 				my ($indent, $q, $tag) = ($1, $2, $3);
 				my $nl = index($text, "\n", $i);
+				my $found = 0;
 				if ($nl >= 0) {
 					my $body_start = $nl + 1;
 					my $pos = $body_start;
@@ -349,11 +350,18 @@ sub scan_strings {
 								pre    => $pre,
 							};
 							$i = $nxt < 0 ? $len : $nxt + 1;
+							$found = 1;
 							last;
 						}
 						$pos = $nxt < 0 ? $len + 1 : $nxt + 1;
 					}
 				}
+				next if $found;
+				# An unterminated <<TAG (a backtick command string whose closing
+				# line is "PY`;", for example) is not a heredoc this scanner can
+				# read; step past the << instead of retrying the same offset, which
+				# looped forever on t/2390-jawn-web-seam-report.t.
+				$i += 2;
 				next;
 			}
 			$i++;
@@ -466,6 +474,166 @@ sub kind_of {
 	return 'sql';
 }
 
+# --- runnable classification -------------------------------------------------
+#
+# The corpus is read as a contract: the parser target test
+# (engine/crates/jawnql-sql-parser/tests/sql_dialect.rs) and the coverage pass
+# expect every statement still marked runnable to be SQL an engine can prepare.
+# A literal that only starts a concatenated query and stops mid-clause, a test
+# title or help sentence that merely begins with a keyword, or a string holding
+# two statements is not runnable SQL. It stays in the corpus for the record with
+# runnable=false and the reason (job 00001299). The check looks at the text
+# only (no engine), so it is a shape test: the dangling end of a fragment, the
+# paren balance, and runs of bare words where SQL allows at most an
+# identifier and its alias.
+
+my %SQL_KEYWORD = map { $_ => 1 } qw(
+	select from where group by order having limit offset as distinct all and or not in is
+	null like glob regexp match escape between exists case when then else end cast collate
+	insert into values update set delete replace create drop alter \table index view trigger
+	virtual using primary key unique check default references foreign constraint autoincrement
+	without rowid if temp temporary explain query plan pragma begin commit rollback savepoint
+	release vacuum analyze reindex attach detach transaction immediate exclusive deferred
+	union intersect except join inner left right full outer cross natural on asc desc
+	conflict do nothing returning over partition window filter recursive with
+	integer int real text blob numeric current_timestamp current_date current_time true false
+	abort ignore fail of to column add rename action cascade restrict
+);
+
+# Words that cannot end a complete SQL statement: the clause they open needs
+# something after them. A literal ending here is a truncated prefix.
+my %SQL_END_KEYWORD = map { $_ => 1 } qw(
+	from where and or not by into values set select distinct as on in is like between having
+	join union all case when then else exists using inner left right outer cross natural
+	primary key references unique constraint check column add rename to with recursive
+	index view trigger temp temporary if update delete insert create drop alter pragma
+	group order limit offset
+);
+
+my %SQL_DANGLING_OP = map { $_ => 1 }
+	'(', ',', '=', '+', '-', '*', '/', '%', '<', '>', '<=', '>=', '<>', '!=', '||', '.', '->', '->>';
+
+# Coarse SQL tokens: words, quoted strings, numbers, placeholders, operators.
+sub sql_tokens {
+	my ($sql) = @_;
+	my @tokens;
+	my $len = length $sql;
+	my $i = 0;
+	while ($i < $len) {
+		my $c = substr($sql, $i, 1);
+		if ($c =~ /\s/) { $i++; next }
+		if (substr($sql, $i, 2) eq '--') {
+			my $nl = index($sql, "\n", $i);
+			$i = $nl < 0 ? $len : $nl + 1;
+			next;
+		}
+		if (substr($sql, $i, 2) eq '/*') {
+			my $end = index($sql, '*/', $i + 2);
+			$i = $end < 0 ? $len : $end + 2;
+			next;
+		}
+		if ($c eq "'" || $c eq '"' || $c eq '`') {
+			my $j = $i + 1;
+			while ($j < $len) {
+				my $ch = substr($sql, $j, 1);
+				if ($ch eq $c) {
+					if (substr($sql, $j + 1, 1) eq $c) { $j += 2; next }
+					last;
+				}
+				$j++;
+			}
+			push @tokens, [ 'string', substr($sql, $i, $j - $i + 1) ];
+			$i = $j + 1;
+			next;
+		}
+		if (substr($sql, $i) =~ /\A([A-Za-z_][A-Za-z0-9_]*)/) {
+			push @tokens, [ 'word', $1 ];
+			$i += length $1;
+			next;
+		}
+		if (substr($sql, $i) =~ /\A(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/) {
+			push @tokens, [ 'number', $1 ];
+			$i += length $1;
+			next;
+		}
+		if ($c eq '?' || $c eq '$' || $c eq ':' || $c eq '@') {
+			push @tokens, [ 'param', $c ];
+			$i++;
+			next;
+		}
+		my $three = substr($sql, $i, 3);
+		if ($three eq '->>') { push @tokens, [ 'op', '->>' ]; $i += 3; next }
+		my $two = substr($sql, $i, 2);
+		if ($two =~ /\A(?:\|\||<>|!=|<=|>=|<<|>>|->|\.\.)\z/) {
+			push @tokens, [ 'op', $two ];
+			$i += 2;
+			next;
+		}
+		push @tokens, [ 'op', $c ];
+		$i++;
+	}
+	return \@tokens;
+}
+
+sub non_runnable_reason {
+	my ($sql) = @_;
+	my $t = $sql;
+	$t =~ s/^\s+//;
+	$t =~ s/\s+$//;
+	return 'empty' unless length $t;
+	my $tok = sql_tokens($t);
+	return 'empty' unless @$tok;
+	pop @$tok while @$tok && $tok->[-1][0] eq 'op' && $tok->[-1][1] eq ';';
+	return 'empty' unless @$tok;
+
+	# A trigger body is one statement with its own semicolons and BEGIN..END.
+	my $is_trigger = $t =~ /^create\s+(?:temp(?:orary)?\s+)?trigger\b/i ? 1 : 0;
+	my $is_pragma = $t =~ /^pragma\b/i ? 1 : 0;
+
+	if (!$is_trigger) {
+		for my $k (0 .. $#$tok - 1) {
+			return 'multi-statement' if $tok->[$k][0] eq 'op' && $tok->[$k][1] eq ';';
+		}
+	}
+
+	my ($open, $close) = (0, 0);
+	for my $k (@$tok) {
+		$open++ if $k->[0] eq 'op' && $k->[1] eq '(';
+		$close++ if $k->[0] eq 'op' && $k->[1] eq ')';
+	}
+	return 'unbalanced-parens' if $open != $close;
+
+	my $last = $tok->[-1];
+	return 'dangling-operator' if $last->[0] eq 'op' && $SQL_DANGLING_OP{ $last->[1] };
+	return 'dangling-keyword'
+		if !$is_pragma && $last->[0] eq 'word' && $SQL_END_KEYWORD{ lc $last->[1] };
+
+	# SQL allows an identifier and its alias side by side, never three bare
+	# words in a row: a test title or help sentence does.
+	my $depth = 0;
+	my $run = 0;
+	for my $k (@$tok) {
+		if ($k->[0] eq 'op' && $k->[1] eq '(') { $depth++; $run = 0; next }
+		if ($k->[0] eq 'op' && $k->[1] eq ')') { $depth-- if $depth > 0; $run = 0; next }
+		if ($depth == 0 && $k->[0] eq 'word' && !$SQL_KEYWORD{ lc $k->[1] }) {
+			$run++;
+			return 'prose-words' if $run >= 3;
+		} else {
+			$run = 0;
+		}
+	}
+
+	# BEGIN only starts a transaction: BEGIN [transaction|immediate|exclusive|deferred].
+	if ($tok->[0][0] eq 'word' && lc($tok->[0][1]) eq 'begin' && @$tok > 1) {
+		my $next = $tok->[1];
+		return 'prose-starter'
+			unless $next->[0] eq 'word'
+			&& lc($next->[1]) =~ /^(?:transaction|immediate|exclusive|deferred)\z/;
+	}
+
+	return '';
+}
+
 sub normalized_sql {
 	my ($sql) = @_;
 	my $n = $sql;
@@ -514,12 +682,16 @@ sub hash_keys {
 			next;
 		}
 		if ($cdepth == 1 && $pdepth == 0 && $bdepth == 0) {
-			if (substr($text, $i) =~ /^([A-Za-z_][A-Za-z0-9_]*|'[^']*'|"[^"]*")\s*=>/) {
+			# Match the key at pos($text) with \G instead of substr($text, $i):
+			# copying the rest of the file per character was quadratic and made
+			# the whole extraction take over an hour on the big hash tables
+			# (t/jawnql-sql-corpus.t timed out; job 00001471). Same match.
+			pos($text) = $i;
+			if ($text =~ /\G([A-Za-z_][A-Za-z0-9_]*|'[^']*'|"[^"]*")\s*=>/gc) {
 				my $key = $1;
-				my $full = $&;
 				$key =~ s/^['"]|['"]$//g;
 				push @keys, $key;
-				$i += length $full;
+				$i = pos($text);
 				next;
 			}
 		}
@@ -701,16 +873,25 @@ sub build_corpus {
 		my $base = $s->{'source'} . ':' . $s->{'line'};
 		my $n = ++$seen_id{$base};
 		$s->{'id'} = $n > 1 ? "$base#$n" : $base;
+		my $reason = $s->{'dynamic'} ? 'dynamic' : non_runnable_reason($s->{'sql'});
+		$s->{'runnable'} = $reason ? JSON::PP::false : JSON::PP::true;
+		$s->{'non_runnable'} = $reason if $reason;
 	}
 
 	my (%by_kind, %by_area, %by_helper, %by_feature, %tables);
 	my ($literal, $dynamic) = (0, 0);
+	my ($runnable, $not_runnable) = (0, 0);
+	my %non_runnable_reasons;
 	for my $s (@statements) {
 		$by_kind{$s->{'kind'}}++;
 		$by_area{$s->{'area'}}++;
 		$by_helper{$s->{'helper'}}++ if $s->{'helper'};
 		$dynamic++ if $s->{'dynamic'};
 		$literal++ unless $s->{'dynamic'};
+		if ($s->{'runnable'}) { $runnable++ } else {
+			$not_runnable++;
+			$non_runnable_reasons{ $s->{'non_runnable'} // 'unknown' }++;
+		}
 		$by_feature{$_}++ for @{ $s->{'features'} || [] };
 		$tables{$_}++ for @{ $s->{'tables'} || [] };
 	}
@@ -743,6 +924,9 @@ sub build_corpus {
 			'statements'  => scalar(@statements),
 			'literal'     => $literal,
 			'dynamic'     => $dynamic,
+			'runnable'    => $runnable,
+			'non_runnable' => $not_runnable,
+			'non_runnable_reasons' => \%non_runnable_reasons,
 			'by_kind'     => \%by_kind,
 			'by_area'     => \%by_area,
 			'by_helper'   => \%by_helper,
@@ -847,6 +1031,8 @@ if ($opt_summary) {
 	print "SQL corpus from @{[ join(', ', @DIRS) ]}\n";
 	print "  files scanned: $corpus->{'files_scanned'} ($corpus->{'files_with_sql'} with SQL)\n";
 	print "  statements:    $s->{'statements'} (literal $s->{'literal'}, dynamic $s->{'dynamic'})\n";
+	print "  runnable:      $s->{'runnable'} (non-runnable $s->{'non_runnable'}: "
+		. join(', ', map { "$_=$s->{'non_runnable_reasons'}{$_}" } sort keys %{ $s->{'non_runnable_reasons'} }) . ")\n";
 	print "  kinds:         " . join(', ', map { "$_=$s->{'by_kind'}{$_}" } sort keys %{ $s->{'by_kind'} }) . "\n";
 	print "  areas:         " . join(', ', map { "$_=$s->{'by_area'}{$_}" } sort keys %{ $s->{'by_area'} }) . "\n";
 	print "  helpers:       " . join(', ', map { "$_=$s->{'by_helper'}{$_}" } sort keys %{ $s->{'by_helper'} }) . "\n";
