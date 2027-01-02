@@ -35,6 +35,8 @@ sub routes {
 	[99755, 'get', '/manager/embedded/presence', 'action_99755'],
 	[44801, 'get', '/manager/embedded/hid', 'action_44801'],
 	[44802, 'post', '/manager/embedded/hid', 'action_44802'],
+	[44803, 'get', '/manager/embedded/host_report', 'action_44803'],
+	[44804, 'post', '/manager/embedded/host_report', 'action_44804'],
 	);
 }
 

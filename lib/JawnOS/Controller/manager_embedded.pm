@@ -1001,4 +1001,24 @@ sub action_44802 {
 	$c->render(json => $result);
 }
 
+# GET /manager/embedded/host_report
+# The table reporter's latest condition report and recent history, relayed by
+# the Pico as a host_report frame (or sent right now with POST report_now).
+sub action_44803 {
+	my $c = shift;
+	my $chip_id = $c->param('chip_id') || '';
+	my $edt = $c->param('edt') || '';
+	my $result = &subs::embedded_host_report_state({ chip_id => $chip_id, edt => $edt });
+	$c->render(json => $result);
+}
+
+# POST /manager/embedded/host_report
+sub action_44804 {
+	my $c = shift;
+	my $chip_id = $c->param('chip_id') || '';
+	my $edt = $c->param('edt') || '';
+	my $result = &subs::embedded_host_report_request({ chip_id => $chip_id, edt => $edt });
+	$c->render(json => $result);
+}
+
 1;

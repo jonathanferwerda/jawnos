@@ -47,6 +47,16 @@
 			<button type="button" class="embedded_hid_wheel" data-dy="3" hint="<%= &subs::ui('Scroll the mouse wheel') %>"><%= &subs::ui('Scroll down') %></button>
 		</div>
 	</div>
+	<div class="embedded_settings_card" id="embedded_host_report">
+		<h4><%= &subs::ui('Table condition') %></h4>
+		<div class="embedded_note"><%= &subs::ui('The table computer reports its condition through the Pico serial relay: boot id, uptime, load, memory, root disk, OS, kernel and failed services.') %></div>
+		<div id="embedded_host_state" class="embedded_note"><%= &subs::ui('No report yet.') %></div>
+		<div class="embedded_actions" style="margin-top:8px;">
+			<button type="button" id="embedded_host_refresh" hint="<%= &subs::ui('Read the latest table report') %>"><%= &subs::ui('Refresh') %></button>
+			<button type="button" id="embedded_host_request" hint="<%= &subs::ui('Ask the table to report now') %>"><%= &subs::ui('Report now') %></button>
+		</div>
+		<div id="embedded_host_log" class="embedded_note"></div>
+	</div>
 	<div class="embedded_settings_card">
 		<h4><%= &subs::ui('Recent commands') %></h4>
 		<div id="embedded_hid_log" class="embedded_note"></div>

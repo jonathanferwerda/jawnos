@@ -1095,4 +1095,132 @@ sub embedded_hid_send($params) {
 	return { ok => 1, sent => 1, op => $op, chip_id => $chip, state => $state, rows => \@r };
 }
 
+# ---- jkeyboard: table condition reports over the Pico serial relay --------
+# A reporter on the table writes JAWNREPORT <json> lines to the Pico CDC port;
+# the firmware forwards {"t":"host_report","chip_id":...,"report":{...}} over
+# the authenticated /device/ws socket (or BLE NUS fallback). Keep only bounded,
+# named diagnostic fields - never a password, key or raw log.
+
+sub embedded_host_report_read($chip_id) {
+	my $empty = { report => {}, rows => [] };
+	return $empty unless defined $chip_id && $chip_id =~ /\A[A-Za-z0-9_-]{4,64}\z/;
+	my $raw = &setting_grabber({ app => 'embedded', setting => 'host_report', subsetting => $chip_id });
+	my $j = (defined $raw && length $raw) ? eval { decode_json($raw) } : undef;
+	$j = {} unless ref $j eq 'HASH';
+	my $report = ref $j->{'report'} eq 'HASH' ? $j->{'report'} : {};
+	my $rows = ref $j->{'rows'} eq 'ARRAY' ? $j->{'rows'} : [];
+	return { report => $report, rows => $rows };
+}
+
+sub embedded_host_report_write($chip_id, $report, $rows) {
+	return 0 unless defined $chip_id && $chip_id =~ /\A[A-Za-z0-9_-]{4,64}\z/;
+	$report = {} unless ref $report eq 'HASH';
+	my @rows = ref $rows eq 'ARRAY' ? @{$rows} : ();
+	splice(@rows, 0, scalar(@rows) - 20) if @rows > 20;
+	my $ok = eval {
+		&setting_setter({ app => 'embedded', setting => 'host_report', subsetting => $chip_id, value => encode_json({ report => $report, rows => \@rows }) });
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
+sub embedded_host_report_clean($report) {
+	my $r = ref $report eq 'HASH' ? $report : {};
+	my %out = ( at => &rightNow() );
+	my $str = sub {
+		my ($v, $max) = @_;
+		return '' unless defined $v && !ref $v;
+		my $s = "$v";
+		$s =~ s/[\r\n\t]+/ /g;
+		$s =~ s/^\s+|\s+$//g;
+		return substr($s, 0, $max);
+	};
+	my $num = sub {
+		my ($v, $lo, $hi) = @_;
+		return 0 unless defined $v && "$v" =~ /\A-?\d+(?:\.\d+)?\z/;
+		my $n = 0 + $v;
+		$n = $lo if $n < $lo;
+		$n = $hi if $n > $hi;
+		return $n;
+	};
+	$out{'kind'} = lc($str->($r->{'kind'}, 24));
+	$out{'kind'} =~ s/[^a-z0-9_-]//g;
+	$out{'kind'} = 'heartbeat' unless length $out{'kind'};
+	$out{'boot_id'} = $str->($r->{'boot_id'}, 64);
+	$out{'host'} = $str->($r->{'host'}, 64);
+	$out{'uptime_s'} = $num->($r->{'uptime_s'}, 0, 100000000);
+	$out{'load1'} = $num->($r->{'load1'}, 0, 1000);
+	$out{'mem_total_mb'} = $num->($r->{'mem_total_mb'}, 0, 100000000);
+	$out{'mem_avail_mb'} = $num->($r->{'mem_avail_mb'}, 0, 100000000);
+	$out{'root_free_mb'} = $num->($r->{'root_free_mb'}, 0, 100000000);
+	$out{'root_use_pct'} = $num->($r->{'root_use_pct'}, 0, 100);
+	$out{'os'} = $str->($r->{'os'}, 80);
+	$out{'kernel'} = $str->($r->{'kernel'}, 80);
+	$out{'marker'} = $str->($r->{'marker'}, 120);
+	$out{'note'} = $str->($r->{'note'}, 200);
+	my @failed;
+	if (ref $r->{'failed'} eq 'ARRAY') {
+		foreach my $f (@{$r->{'failed'}}) {
+			my $s = $str->($f, 64);
+			push @failed, $s if length $s;
+			last if @failed >= 8;
+		}
+	}
+	$out{'failed'} = \@failed if @failed;
+	if (defined $r->{'at'} && "$r->{'at'}" =~ /\A\d{10,16}\z/) { $out{'at'} = 0 + $r->{'at'}; }
+	return \%out;
+}
+
+sub embedded_host_report_note($chip_id, $report) {
+	return 0 unless defined $chip_id && $chip_id =~ /\A[A-Za-z0-9_-]{4,64}\z/ && ref $report eq 'HASH';
+	my $clean = &embedded_host_report_clean($report);
+	my $cur = &embedded_host_report_read($chip_id);
+	my @rows = @{$cur->{'rows'}};
+	push @rows, {
+		at => $clean->{'at'},
+		kind => $clean->{'kind'},
+		boot_id => $clean->{'boot_id'},
+		uptime_s => $clean->{'uptime_s'},
+		load1 => $clean->{'load1'},
+	};
+	&embedded_host_report_write($chip_id, $clean, \@rows);
+	return 1;
+}
+
+sub embedded_host_report_state($params) {
+	my $p = ref $params eq 'HASH' ? $params : {};
+	my $chip = $p->{'chip_id'} || '';
+	$chip = '' unless $chip =~ /\A[A-Za-z0-9_-]{4,64}\z/;
+	my $cur = &embedded_host_report_read($chip);
+	return {
+		ok => 1,
+		chip_id => $chip,
+		online => (length $chip && eval { &device_ws_connected($chip) }) ? 1 : 0,
+		report => $cur->{'report'},
+		rows => $cur->{'rows'},
+	};
+}
+
+sub embedded_host_report_request($params) {
+	my $p = ref $params eq 'HASH' ? $params : {};
+	my $chip = $p->{'chip_id'} || '';
+	my $cur = &embedded_host_report_read($chip);
+	my $refuse = sub {
+		my ($err) = @_;
+		my @r = @{$cur->{'rows'}};
+		push @r, { at => &rightNow(), kind => 'request', summary => 'report_now', result => $err };
+		&embedded_host_report_write($chip, $cur->{'report'}, \@r);
+		return { ok => 0, sent => 0, error => $err, chip_id => $chip };
+	};
+	return $refuse->('no_chip') unless length $chip;
+	return $refuse->('bad_chip') unless $chip =~ /\A[A-Za-z0-9_-]{4,64}\z/;
+	my $sent = 0;
+	eval { $sent = &device_ws_write_frame($chip, { t => 'host_cmd', data => { cmd => 'report_now' } }) ? 1 : 0; 1 };
+	return $refuse->('not_connected') unless $sent;
+	my @r = @{$cur->{'rows'}};
+	push @r, { at => &rightNow(), kind => 'request', summary => 'report_now', result => 'sent' };
+	&embedded_host_report_write($chip, $cur->{'report'}, \@r);
+	return { ok => 1, sent => 1, chip_id => $chip, cmd => 'report_now' };
+}
+
 1;

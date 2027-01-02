@@ -840,6 +840,10 @@ sub action_801 {
 		if ($t eq 'ping') {
 			$ws->send(encode_json({ t => 'pong', timestamp => &subs::rightNow() }));
 		}
+		elsif ($t eq 'host_report') {
+			# jkeyboard: the table reporter's condition, relayed by the Pico.
+			&subs::embedded_host_report_note($chip_id, $m->{'report'} || {});
+		}
 		elsif ($t eq 'ack' || $t eq 'err') {
 			# jkeyboard: a HID ack/err carries the board's armed/host state;
 			# store it beside the audit row before the usual receipt.

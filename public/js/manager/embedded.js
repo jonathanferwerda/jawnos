@@ -7,6 +7,7 @@
      05_proxies.js - the place proxies: list, load, here, edit and the follow toggle
      06_prompt_calibration.js - a pin's prompt compiled once, and a pot's calibration
      07_keyboard.js - the Pico keyboard/mouse controls and audit log
+     08_host.js - the table condition report card (host_report)
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var edt = 'watch';

@@ -185,6 +185,8 @@ condition through one audited path; CLI, guide/coding registry and tests stay in
 
 **Estimate:** 3d
 
+**Status:** built 2027-01-02 (job 00001390) — `scripts/table_report.pl` sends bounded named `JAWNREPORT` fields (boot id, uptime, load, memory, root disk, OS, kernel, failed units, marker; no credentials/raw logs) to the Pico by-id port and treats `JAWNCMD` as data (`report_now`/`collect` only), with `--dry-run`/`--status`/`--once`/`--marker`; `scripts/table_report_install.pl` copies the reporter to `~/.local/bin` and installs/enables a systemd user unit over `remote_machine.pl ssh --machine` (status/uninstall included). Manager: `embedded_host_report_clean/note/state/request` in `lib/JawnOS/Domain/Embedded.pm` (Loader-mapped), bounded 20-row synced `embedded.host_report` setting per chip, device-socket `host_report` frames ingested in `manager_ws.pm`, `GET/POST /manager/embedded/host_report` (44803/44804), and a Table condition card in `templates/embedded/keyboard.html.ep` + `public/js/manager/embedded/08_host.js` with Refresh/Report now; `embedded` help topic updated. Also carries the `scripts/jkeyboard.pl` UTF-8 output layer (t/2289; blocker v0.2.102 deduped on rebase). Tests: `t/2387-jkeyboard-host-report.t` (74 checks).
+
 - **Reporter on the table:** add `scripts/table_report.pl` (and a small install/status helper, e.g.
   `scripts/table_report_install.pl`) that finds the Pico CDC by USB VID/PID or `/dev/serial/by-id/`, sends
   `JAWNREPORT {json}` heartbeats and events (`boot`, `heartbeat`, `service`, `disk`, `error`) with boot id,
