@@ -643,6 +643,10 @@ if ($mode eq 'media') {
 		&& $output =~ /^J: media capture device=camera service=1 granted=0$/m
 		&& $output =~ /^J: media capture device=mic service=2 granted=0$/m
 		&& $output =~ /^J: media audio class=rt priority=5 ring_consumed=64 underruns=\d+ pushes=\d+ clock_frames=64$/m
+		&& $output =~ /^J: media dac rate=48000 period=16 ring=64 played=40 silence=24 underruns=2 irqs=5$/m
+		&& $output =~ /^J: media capture rate=48000 ring=32 frames=16 drained=16 granted=1$/m
+		&& $output =~ /^J: media iommu mapped=1 translate=ok bytes=4096 revoked=1$/m
+		&& $output =~ /^J: media engine pipelines=2 capture=allowed video_capture=denied revoked=2$/m
 		&& $output !~ /^J: media FAIL/m) ? 1 : 0;
 	if ($ok) {
 		print "j_kernel: media services proof ok\n";

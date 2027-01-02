@@ -25,6 +25,64 @@ pub const MAX_EDGES: usize = 32;
 pub const MAX_DEVICE_GRANTS: usize = 8;
 /// Router-delegated consumer grants tracked per edge delivery.
 pub const MAX_ROUTE_GRANTS: usize = 32;
+/// Bounded engine pipeline table (jawn-audio-core / jawn-video service port).
+pub const MAX_PIPELINES: usize = 8;
+
+/// A codec/pipeline stage an engine service (jawn-audio-core, jawn-video)
+/// ports onto the media router (j-kernel slice 6 engine port, job 00001369).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PipelineKind {
+	/// Audio decode (compressed/PCM input to PCM output).
+	AudioDecode,
+	/// Audio encode (PCM input to compressed/PCM output).
+	AudioEncode,
+	/// Video decode/render source (frame input to RGBA output).
+	VideoDecode,
+	/// Video render (RGBA frame to display endpoint).
+	VideoRender,
+}
+
+impl PipelineKind {
+	/// Stable name for markers and logs.
+	pub fn name(self) -> &'static str {
+		match self {
+			PipelineKind::AudioDecode => "audio_decode",
+			PipelineKind::AudioEncode => "audio_encode",
+			PipelineKind::VideoDecode => "video_decode",
+			PipelineKind::VideoRender => "video_render",
+		}
+	}
+
+	/// Whether `tag` is a media format this pipeline accepts (audio pipelines
+	/// take PCM, video pipelines RGBA).
+	pub fn accepts_format(self, tag: u32) -> bool {
+		match self {
+			PipelineKind::AudioDecode | PipelineKind::AudioEncode => {
+				tag == j_media::FORMAT_PCM_S16_LE || tag == j_media::FORMAT_PCM_F32_LE
+			}
+			PipelineKind::VideoDecode | PipelineKind::VideoRender => tag == j_media::FORMAT_VIDEO_RGBA8,
+		}
+	}
+}
+
+/// One registered engine pipeline edge on the router.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pipeline {
+	/// Pipeline id (1..=MAX_PIPELINES).
+	pub id: u16,
+	/// The pipeline kind.
+	pub kind: PipelineKind,
+	/// The owning service.
+	pub service: u16,
+	/// Input format tag.
+	pub input_format: u32,
+	/// Output format tag.
+	pub output_format: u32,
+	/// The capture device this pipeline records from, if any.
+	pub capture: Option<CaptureDevice>,
+	/// Whether the pipeline is registered (revoked pipelines clear the slot).
+	pub active: bool,
+}
 /// First endpoint owner token handed out (token = FIRST_ENDPOINT_TOKEN + id).
 pub const FIRST_ENDPOINT_TOKEN: u64 = 0x4D52_0001;
 
@@ -382,6 +440,8 @@ pub struct MediaRouter {
 	edges: [Option<Edge>; MAX_EDGES],
 	grants: [Option<DeviceGrant>; MAX_DEVICE_GRANTS],
 	route_grants: [Option<(usize, u16, u32, u64)>; MAX_ROUTE_GRANTS],
+	pipelines: [Option<Pipeline>; MAX_PIPELINES],
+	next_pipeline: u16,
 	buffers: MediaBuffers,
 	routed: u32,
 }
@@ -394,6 +454,8 @@ impl MediaRouter {
 			edges: [None; MAX_EDGES],
 			grants: [None; MAX_DEVICE_GRANTS],
 			route_grants: [None; MAX_ROUTE_GRANTS],
+			pipelines: [None; MAX_PIPELINES],
+			next_pipeline: 1,
 			buffers: MediaBuffers::new(),
 			routed: 0,
 		}
@@ -411,6 +473,88 @@ impl MediaRouter {
 				self.route_grants[slot] = None;
 			}
 		}
+	}
+
+	/// Register an engine pipeline (a privileged audio/video service porting a
+	/// codec/pipeline stage onto the router): the input and output formats
+	/// must belong to the pipeline kind, and a pipeline that records must be
+	/// granted its capture device by the privacy gate (`PermissionGate`), else
+	/// the registration is refused with `CaptureDenied`. Bounded: at most
+	/// `MAX_PIPELINES` live registrations. Answers the pipeline id.
+	pub fn register_pipeline(
+		&mut self,
+		gate: &PermissionGate,
+		service: u16,
+		kind: PipelineKind,
+		input_format: u32,
+		output_format: u32,
+		capture: Option<CaptureDevice>,
+	) -> Result<u16, RouterError> {
+		if service == 0 {
+			return Err(RouterError::NoAuthority);
+		}
+		if !kind.accepts_format(input_format) || !kind.accepts_format(output_format) {
+			return Err(RouterError::BadFormat);
+		}
+		if let Some(device) = capture {
+			if !gate.allows(device, service) {
+				return Err(RouterError::CaptureDenied);
+			}
+		}
+		let slot = self
+			.pipelines
+			.iter()
+			.position(|p| p.is_none())
+			.ok_or(RouterError::TableFull)?;
+		let id = self.next_pipeline;
+		self.next_pipeline = self.next_pipeline.saturating_add(1).max(1);
+		self.pipelines[slot] = Some(Pipeline {
+			id,
+			kind,
+			service,
+			input_format,
+			output_format,
+			capture,
+			active: true,
+		});
+		Ok(id)
+	}
+
+	/// Look a registered pipeline up by id.
+	pub fn pipeline(&self, id: u16) -> Option<&Pipeline> {
+		self.pipelines
+			.iter()
+			.flatten()
+			.find(|p| p.active && p.id == id)
+	}
+
+	/// Number of live pipelines owned by `service`.
+	pub fn pipelines_of(&self, service: u16) -> usize {
+		self.pipelines
+			.iter()
+			.flatten()
+			.filter(|p| p.active && p.service == service)
+			.count()
+	}
+
+	/// Revoke every pipeline a service registered (its grant/capability was
+	/// revoked); answers how many were removed.
+	pub fn revoke_pipelines(&mut self, service: u16) -> usize {
+		let mut removed = 0usize;
+		for slot in self.pipelines.iter_mut() {
+			if let Some(pipeline) = slot {
+				if pipeline.active && pipeline.service == service {
+					*slot = None;
+					removed += 1;
+				}
+			}
+		}
+		removed
+	}
+
+	/// Number of live engine pipelines.
+	pub fn pipeline_count(&self) -> usize {
+		self.pipelines.iter().flatten().filter(|p| p.active).count()
 	}
 
 	/// Check a consumer's delegated read access to a routed buffer: returns the

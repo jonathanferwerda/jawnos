@@ -1,4 +1,4 @@
-# tests-for: kernel/Cargo.lock kernel/crates/j-media/Cargo.toml kernel/crates/j-media/src/lib.rs kernel/crates/j-media-router/Cargo.toml kernel/crates/j-media-router/src/lib.rs kernel/crates/j-core/Cargo.toml kernel/crates/j-core/src/media.rs kernel/crates/j-core/src/ring3.rs kernel/crates/j-core/src/lib.rs scripts/j_kernel.pl docs/j-kernel.md
+# tests-for: kernel/Cargo.lock kernel/crates/j-media/Cargo.toml kernel/crates/j-media/src/lib.rs kernel/crates/j-media/src/dac.rs kernel/crates/j-media-router/Cargo.toml kernel/crates/j-media-router/src/lib.rs kernel/crates/j-media-router/tests/pipelines.rs kernel/crates/j-core/Cargo.toml kernel/crates/j-core/src/media.rs kernel/crates/j-core/src/ring3.rs kernel/crates/j-core/src/lib.rs engine/crates/jawn-audio-core/src/media_service.rs engine/crates/jawn-video/src/media_service.rs engine/crates/jawn-audio-core/src/lib.rs engine/crates/jawn-video/src/lib.rs scripts/j_kernel.pl docs/j-kernel.md
 # covers:    J slice 6 remainder (job 00001344): the kernel media mechanism
 #            (j-core/src/media.rs, syscalls 17-24 with CAP_MEDIA, the router
 #            and buffer table, audio DMA ring, media clock, device power) and
@@ -66,6 +66,27 @@ my $doc = read_file("$root/docs/j-kernel.md");
 like($doc, qr/### Slice 6 — Audio\/video mechanisms and the media router.*\*\*Status:\*\* built/s, 'the roadmap records slice 6 built');
 like($doc, qr/j-core\/src\/media\.rs.*CAP_MEDIA/s, 'the roadmap describes the kernel media mechanism');
 like($doc, qr/Known limitation.*CAP_MEDIA/s, 'and the caller-supplied capability limitation');
+my $media_dac = read_file("$root/kernel/crates/j-media/src/dac.rs");
+like($media_dac, qr/pub struct AudioDac/, 'the interrupt-driven DAC mechanism exists');
+like($media_dac, qr/pub fn tick_irq\(/, 'with a period interrupt entry point');
+like($media_dac, qr/pub struct AudioCapture/, 'the gated capture ring exists');
+like($media_dac, qr/pub struct IommuMap/, 'the DMA-BUF IOMMU mapping table exists');
+like($media_dac, qr/fn dac_plays_periods_and_counts_underruns/, 'a host test pins DAC periods and underruns');
+like($media_dac, qr/fn iommu_maps_granted_buffers_and_revokes/, 'a host test pins IOMMU map/translate/revoke');
+like($router, qr/pub fn register_pipeline\(/, 'the router registers engine pipelines');
+like($router, qr/pub fn revoke_pipelines\(/, 'and revokes them per service');
+my $pipe_test = read_file("$root/kernel/crates/j-media-router/tests/pipelines.rs");
+like($pipe_test, qr/engine_pipelines_register_under_the_privacy_gate_and_revoke/, 'the pipeline privacy gate and revoke paths are tested');
+my $audio_svc = read_file("$root/engine/crates/jawn-audio-core/src/media_service.rs");
+like($audio_svc, qr/pub fn pipeline\(\)/, 'jawn-audio-core exposes its media router pipeline descriptor');
+like($audio_svc, qr/fn audio_pipeline_stages_chain_formats_and_bounds/, 'with a host test of its stage chain');
+my $video_svc = read_file("$root/engine/crates/jawn-video/src/media_service.rs");
+like($video_svc, qr/pub fn pipeline\(\)/, 'jawn-video exposes its media router pipeline descriptor');
+like($video_svc, qr/fn video_pipeline_stages_chain_formats_and_bounds/, 'with a host test of its stage chain');
+like($media, qr/J: media dac rate=48000/, 'the interrupt-driven DAC marker is printed');
+like($media, qr/J: media capture rate=48000/, 'the capture ring marker is printed');
+like($media, qr/J: media iommu mapped=1 translate=ok/, 'the DMA-BUF IOMMU marker is printed');
+like($media, qr/J: media engine pipelines=/, 'the engine pipeline marker is printed');
 
 sub find_tool {
 	my ($name, @extra) = @_;
@@ -99,7 +120,7 @@ $why ||= 'qemu-system-x86_64 is not available' unless length $qemu;
 $why ||= 'no OVMF firmware found' unless length $ovmf;
 
 SKIP: {
-	skip $why, 11 if length $why;
+	skip $why, 15 if length $why;
 	my $target_dir = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target_dir;
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
@@ -120,6 +141,10 @@ SKIP: {
 	like($out, qr/^J: media capture device=mic service=2 granted=0$/m, 'the video service was refused the microphone');
 	like($out, qr/^J: media audio class=rt priority=5 ring_consumed=64 underruns=\d+ pushes=\d+ clock_frames=64$/m, 'the RT audio service played 64 frames of the DMA ring and advanced the media clock');
 	like($out, qr/^J: media power idle=8 suspended=8 resumed=8$/m, 'the device power state suspended and resumed');
+	like($out, qr/^J: media dac rate=48000 period=16 ring=64 played=40 silence=24 underruns=2 irqs=5$/m, 'the interrupt-driven DAC played two periods and padded two underruns with silence');
+	like($out, qr/^J: media capture rate=48000 ring=32 frames=16 drained=16 granted=1$/m, 'the gated capture ring accepted and drained 16 frames');
+	like($out, qr/^J: media iommu mapped=1 translate=ok bytes=4096 revoked=1$/m, 'the DMA-BUF IOMMU mapping translated and revoked');
+	like($out, qr/^J: media engine pipelines=2 capture=allowed video_capture=denied revoked=2$/m, 'the engine pipelines registered under the capture gate and revoked');
 	like($out, qr/^J: media done ok$/m, 'the media proof finished ok');
 	unlike($out, qr/^J: media FAIL/m, 'no media proof step failed');
 	like($out, qr/^j_kernel: media services proof ok$/m, 'the runner reports success');

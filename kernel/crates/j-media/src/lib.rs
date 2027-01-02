@@ -17,6 +17,10 @@
 #![cfg_attr(not(test), no_std)]
 
 /// Descriptors the bounded table holds.
+/// Interrupt-driven DAC playback, the capture ring and the DMA-BUF IOMMU
+/// mapping table (j-kernel slice 6 engine port, job 00001369).
+pub mod dac;
+
 pub const MAX_DESCRIPTORS: usize = 16;
 /// Grants the bounded table holds across every service.
 pub const MAX_GRANTS: usize = 32;

@@ -23,6 +23,8 @@ mod remote_session;
 mod remote_turn;
 #[cfg(feature = "serve")]
 pub mod serve;
+/// The video service's media-router pipeline descriptor (j-kernel slice 6 engine port, job 00001369).
+pub mod media_service;
 #[cfg(feature = "vision")]
 mod tflite;
 mod vision;

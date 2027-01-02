@@ -22,3 +22,5 @@ pub mod session;
 pub mod speaker_math;
 pub mod wav;
 pub mod wav_read;
+/// The audio service's media-router pipeline descriptor (j-kernel slice 6 engine port, job 00001369).
+pub mod media_service;

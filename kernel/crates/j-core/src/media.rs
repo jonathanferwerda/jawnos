@@ -739,6 +739,152 @@ fn run() -> Result<(), &'static str> {
 		return Err("device power did not resume");
 	}
 
+	// Engine port (job 00001369): interrupt-driven DAC playback with period
+	// interrupts and underrun handling, the gated capture ring, the DMA-BUF
+	// IOMMU mapping and the engine pipelines registered on the router.
+	{
+		use j_media::dac::{pcm_buffer_spec, AudioCapture, AudioDac, IommuMap, IrqOutcome};
+		use j_media::{FORMAT_PCM_F32_LE, FORMAT_PCM_S16_LE, FORMAT_VIDEO_RGBA8, OP_READ, OP_WRITE};
+		use j_media_router::PipelineKind;
+		let mut dac = AudioDac::new(48_000, 64, 4, 16, FORMAT_PCM_S16_LE).map_err(|_| "dac new")?;
+		dac.start().map_err(|_| "dac start")?;
+		dac.queue(32).map_err(|_| "dac queue")?;
+		if dac.tick_irq().map_err(|_| "dac irq")? != (IrqOutcome::Played { frames: 16 }) {
+			return Err("dac period 1");
+		}
+		if dac.tick_irq().map_err(|_| "dac irq")? != (IrqOutcome::Played { frames: 16 }) {
+			return Err("dac period 2");
+		}
+		if dac.tick_irq().map_err(|_| "dac irq")? != (IrqOutcome::Underrun { frames: 0, silence: 16 }) {
+			return Err("dac underrun 1");
+		}
+		dac.queue(8).map_err(|_| "dac queue")?;
+		if dac.tick_irq().map_err(|_| "dac irq")? != (IrqOutcome::Underrun { frames: 8, silence: 8 }) {
+			return Err("dac underrun 2");
+		}
+		let dac_st = dac.status();
+		if dac_st.periods != 2
+			|| dac_st.played_frames != 40
+			|| dac_st.silence_frames != 24
+			|| dac_st.underruns != 2
+			|| dac_st.irqs != 5
+		{
+			return Err("dac counters");
+		}
+		let mut cap = AudioCapture::new(48_000, 32, 4, FORMAT_PCM_S16_LE).map_err(|_| "capture new")?;
+		if cap.start(false) != Err(MediaError::RightsDenied) {
+			return Err("ungranted capture started");
+		}
+		cap.start(true).map_err(|_| "capture start")?;
+		cap.push(16).map_err(|_| "capture push")?;
+		let cap_in = cap.status().frames;
+		let drained = cap.drain(16);
+		if cap_in != 16 || drained != 16 {
+			return Err("capture counters");
+		}
+		cap.stop();
+
+		// DMA-BUF zero-copy: a granted PCM buffer mapped into the audio
+		// service's IOMMU space, translated, then revoked with its grant.
+		let (handle, owner_token) = state()
+			.router
+			.buffers_mut()
+			.create(pcm_buffer_spec(1, 4096, FORMAT_PCM_S16_LE))
+			.map_err(|_| "iommu buffer")?;
+		let token = state()
+			.router
+			.buffers_mut()
+			.grant(owner_token, handle, 1, OP_READ | OP_WRITE)
+			.map_err(|_| "iommu grant")?;
+		let mut iommu = IommuMap::new();
+		let iova = 0x1_0000_0000u64;
+		iommu
+			.map(state().router.buffers(), 1, token, handle, iova, 4096, OP_READ)
+			.map_err(|_| "iommu map")?;
+		let (translated_handle, dma_addr) = iommu.translate(iova + 64, 64).map_err(|_| "iommu translate")?;
+		if translated_handle != handle || dma_addr != 0x4000_0000 + 64 {
+			return Err("iommu address");
+		}
+		let iommu_revoked = iommu.revoke_service(1);
+		if iommu_revoked != 1 || iommu.translate(iova, 16) != Err(MediaError::NoDescriptor) {
+			return Err("iommu revoke");
+		}
+
+		// Engine pipelines on the router: the audio service's decode pipeline
+		// records from the gate-granted microphone; the video service's camera
+		// capture is refused and its plain render pipeline registers; revoking
+		// a service removes its pipelines.
+		let inner = state();
+		let _audio_pipe = inner
+			.router
+			.register_pipeline(
+				&inner.gate,
+				1,
+				PipelineKind::AudioDecode,
+				FORMAT_PCM_S16_LE,
+				FORMAT_PCM_F32_LE,
+				Some(CaptureDevice::Microphone),
+			)
+			.map_err(|_| "audio pipeline")?;
+		if inner.router.register_pipeline(
+			&inner.gate,
+			2,
+			PipelineKind::VideoDecode,
+			FORMAT_VIDEO_RGBA8,
+			FORMAT_VIDEO_RGBA8,
+			Some(CaptureDevice::Camera),
+		) != Err(RouterError::CaptureDenied)
+		{
+			return Err("video camera capture registered");
+		}
+		let _video_pipe = inner
+			.router
+			.register_pipeline(
+				&inner.gate,
+				2,
+				PipelineKind::VideoRender,
+				FORMAT_VIDEO_RGBA8,
+				FORMAT_VIDEO_RGBA8,
+				None,
+			)
+			.map_err(|_| "video pipeline")?;
+		let engine_count = inner.router.pipeline_count();
+		let audio_revoked = inner.router.revoke_pipelines(1);
+		let video_revoked = inner.router.revoke_pipelines(2);
+		if engine_count != 2
+			|| audio_revoked != 1
+			|| video_revoked != 1
+			|| inner.router.pipeline_count() != 0
+		{
+			return Err("engine revoke");
+		}
+		let _ = writeln!(
+			serial::Console,
+			"J: media dac rate=48000 period=16 ring=64 played={} silence={} underruns={} irqs={}",
+			dac_st.played_frames,
+			dac_st.silence_frames,
+			dac_st.underruns,
+			dac_st.irqs
+		);
+		let _ = writeln!(
+			serial::Console,
+			"J: media capture rate=48000 ring=32 frames={} drained={} granted=1",
+			cap_in,
+			drained
+		);
+		let _ = writeln!(
+			serial::Console,
+			"J: media iommu mapped=1 translate=ok bytes=4096 revoked={}",
+			iommu_revoked
+		);
+		let _ = writeln!(
+			serial::Console,
+			"J: media engine pipelines={} capture=allowed video_capture=denied revoked={}",
+			engine_count,
+			audio_revoked + video_revoked
+		);
+	}
+
 	let _ = writeln!(
 		serial::Console,
 		"J: media endpoints={} edges={} routed={}",
