@@ -18,11 +18,16 @@ refill, 64 tracked sources; a full table evicts only a full or idle bucket and r
 every bucket is live, so a spoofer cannot displace a quiet client — Freja II's review fix; the drop log is
 throttled to once a second, a v6 source other than a v4-mapped one is refused, and the refill arithmetic is
 clamped). **The upstream forwarder** (`forward_query` / `verify_upstream_reply` / `serve_udp_with`,
-`--upstream ADDR:PORT`): a forwarded reply must come from our upstream, echo the query id and the question,
-keep every answer/authority owner inside the question's bailiwick, and its TTL is clamped; a refused reply
-logs `forward refused: ...` and the client gets the clean SERVFAIL, never a poisoned or stale answer. Still
-open: client wiring (Linux resolver order, Android VpnService DNS, `/manager/network/status` + help), and a
-CSPRNG-derived upstream txid once the host daemon can draw from the crypto profile's `fill_random`.
+`--upstream ADDR:PORT`): a forwarded reply must come from our upstream, echo the query id and the question
+(with exactly one question), keep every answer/authority owner inside the question's bailiwick, and its TTL
+is clamped; the ADDITIONAL section is stripped (truncated after the authority section, arcount 0) so nothing
+unvetted reaches a client; a refused reply logs `forward refused: ...` and the client gets the clean SERVFAIL
+(`servfail_reply`), never a poisoned or stale answer. Forwards run on worker threads capped at
+`MAX_IN_FLIGHT_FORWARDS` (8) with results on a channel drained by the main loop, and a 400 ms upstream
+timeout, so a slow or silent upstream can never stall the house zone; over the cap the query falls through
+to the clean SERVFAIL. Still open: client wiring (Linux resolver order, Android VpnService DNS,
+`/manager/network/status` + help), and a CSPRNG-derived upstream txid once the host daemon can draw from the
+crypto profile's `fill_random`.
 **Single home:** the house name service — the wire codec, the zone built from the roster, the resolver
 service, and how peers and the phone get their names.
 **Read with:** `docs/home-vpn-engine.md` (the VPN engine that carries it), `docs/j-kernel.md` (kernel

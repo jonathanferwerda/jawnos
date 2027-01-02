@@ -438,9 +438,11 @@ pub fn handle_query(snapshot: &ZoneSnapshot, client: Ipv4Addr, request: &[u8], o
 ///
 /// The roster allowlist is source-IP based, so a spoofed roster address would
 /// otherwise be a free reflection and lookup-flood vector. One bucket per
-/// source, bounded in size: a full table evicts the least recently seen source
-/// so new addresses cannot displace an active one, and a source that has spent
-/// its burst is refused until it refills.
+/// source, bounded in size: a full table evicts only a bucket that is FULL
+/// (it can start over) or IDLE (nobody has asked for a minute), and refuses a
+/// new source while every bucket is live - so a flood of fresh spoofed
+/// addresses can neither grow the table nor displace a quiet live client. A
+/// source that has spent its burst is refused until it refills.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RateLimiter {
 	capacity: u32,
@@ -756,7 +758,10 @@ mod rate_tests {
 /// The longest TTL a forwarded answer may keep (seconds).
 pub const FORWARD_TTL_CAP: u32 = 300;
 /// How long the daemon waits for an upstream answer (milliseconds).
-pub const FORWARD_TIMEOUT_MS: u64 = 1500;
+pub const FORWARD_TIMEOUT_MS: u64 = 400;
+/// How many forwards may be in flight at once; beyond this a query falls back
+/// to the clean SERVFAIL instead of queueing behind a slow upstream.
+pub const MAX_IN_FLIGHT_FORWARDS: usize = 8;
 /// Largest forwarded reply accepted.
 pub const MAX_FORWARD_REPLY: usize = 4096;
 
@@ -814,6 +819,9 @@ pub fn verify_upstream_reply(
 	if !rp.is_response() {
 		return Err(ForwardError::NotAReply);
 	}
+	if rp.qdcount != 1 {
+		return Err(ForwardError::QuestionMismatch);
+	}
 	if rp.id != rq.id {
 		return Err(ForwardError::TxidMismatch);
 	}
@@ -855,6 +863,13 @@ pub fn verify_upstream_reply(
 		at = next;
 		seen += 1;
 	}
+	// The ADDITIONAL section is not forwarded: a record there that we did not
+	// vet (an out-of-bailiwick A/AAAA, for one) would reach the client
+	// untouched. Truncate after the authority section and clear arcount so the
+	// client sees a well-formed reply carrying only vetted records.
+	out.truncate(at);
+	out[10] = 0;
+	out[11] = 0;
 	Ok(out)
 }
 
@@ -892,6 +907,36 @@ pub fn forward_query(request: &[u8], upstream: SocketAddr, timeout_ms: u64) -> R
 /// given. The snapshot is re-read when the zone file's mtime changes, so a
 /// roster change is picked up without a restart; a snapshot that fails to parse
 /// leaves the previous one in service and is logged.
+/// The clean SERVFAIL reply for a forwarded query whose upstream failed or was
+/// over the in-flight cap: header, the client's question, no records. It never
+/// carries a stale or unvetted answer — the client resolves by address.
+pub fn servfail_reply(request: &[u8]) -> Option<Vec<u8>> {
+	let query = Header::decode(request).ok()?;
+	let mut name = [0u8; 256];
+	let (_after, qtype, qclass, name_len) = crate::parse_question(request, HEADER_LEN, &mut name).ok()?;
+	let qname = core::str::from_utf8(&name[..name_len]).ok()?.to_string();
+	let mut reply = query.reply_to(RCODE_SERVFAIL);
+	reply.flags &= !FLAG_AA;
+	reply.qdcount = 1;
+	reply.ancount = 0;
+	reply.nscount = 0;
+	reply.arcount = 0;
+	let mut out = [0u8; 512];
+	reply.encode(&mut out).ok()?;
+	let n = write_question(&qname, qtype, qclass, &mut out[HEADER_LEN..]).ok()? + HEADER_LEN;
+	Some(out[..n].to_vec())
+}
+
+/// Serve one UDP socket until `max_queries` requests have been answered (0 =
+/// run until killed), forwarding out-of-house names to `upstream` when one is
+/// given. The snapshot is re-read when the zone file's mtime changes, so a
+/// roster change is picked up without a restart; a snapshot that fails to parse
+/// leaves the previous one in service and is logged.
+///
+/// A forward runs on its own worker thread, capped at
+/// [`MAX_IN_FLIGHT_FORWARDS`]: a slow or silent upstream can never stall the
+/// house zone for every other client. Over the cap, or when the upstream
+/// refuses the reply, the query falls through to the clean SERVFAIL.
 pub fn serve_udp_with(
 	bind: &str,
 	zone_path: &Path,
@@ -899,6 +944,7 @@ pub fn serve_udp_with(
 	upstream: Option<SocketAddr>,
 ) -> std::io::Result<()> {
 	let socket = UdpSocket::bind(bind)?;
+	socket.set_read_timeout(Some(std::time::Duration::from_millis(50)))?;
 	let mut snapshot = ZoneSnapshot::parse(&std::fs::read_to_string(zone_path)?)
 		.map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidData, why))?;
 	let mut stamp = modified(zone_path);
@@ -910,6 +956,8 @@ pub fn serve_udp_with(
 		snapshot.names.len(),
 		upstream.map(|u| u.to_string()).unwrap_or_else(|| "none".to_string())
 	);
+	let (tx_done, rx_done) = std::sync::mpsc::channel::<(SocketAddr, Vec<u8>)>();
+	let in_flight = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
 	let mut buf = [0u8; 2048];
 	let mut out = [0u8; 4096];
 	let mut served = 0u64;
@@ -918,7 +966,25 @@ pub fn serve_udp_with(
 	let mut last_drop_log_ms = 0u64;
 	let mut last_v6_log_ms = 0u64;
 	loop {
-		let (n, from) = socket.recv_from(&mut buf)?;
+		// Send any forward that finished while we waited for the next query.
+		while let Ok((to, reply)) = rx_done.try_recv() {
+			let len = reply.len().min(out.len());
+			out[..len].copy_from_slice(&reply[..len]);
+			socket.send_to(&out[..len], to)?;
+			served += 1;
+			if max_queries > 0 && served >= max_queries {
+				return Ok(());
+			}
+		}
+		let (n, from) = match socket.recv_from(&mut buf) {
+			Ok(pair) => pair,
+			Err(why) => {
+				if why.kind() == std::io::ErrorKind::WouldBlock || why.kind() == std::io::ErrorKind::TimedOut {
+					continue;
+				}
+				return Err(why);
+			}
+		};
 		let now_ms = start.elapsed().map(|d| d.as_millis() as u64).unwrap_or(0);
 		let now = modified(zone_path);
 		if now != stamp {
@@ -956,32 +1022,43 @@ pub fn serve_udp_with(
 			}
 			continue;
 		}
-		// An out-of-house name goes upstream when one is configured: verified,
-		// TTL-clamped, or the clean SERVFAIL from handle_query.
-		let mut forwarded: Option<Vec<u8>> = None;
+		// An out-of-house name goes upstream when one is configured: on a worker
+		// thread, verified and TTL-clamped, or the clean SERVFAIL.
 		if let Some(up) = upstream {
 			let mut nb = [0u8; 256];
 			if let Ok((_a, qtype, _c, nlen)) = crate::parse_question(&buf[..n], HEADER_LEN, &mut nb) {
 				let qname = String::from_utf8_lossy(&nb[..nlen]).to_string();
 				let lookup = snapshot.lookup(&qname, qtype, snapshot.path_for(client));
 				if matches!(lookup, Lookup::OutOfHouse) && snapshot.client_allowed(client) {
-					match forward_query(&buf[..n], up, FORWARD_TIMEOUT_MS) {
-						Ok(reply) => forwarded = Some(reply),
-						Err(why) => eprintln!("jawnos-dnsd forward refused: {why:?}"),
+					if in_flight.load(std::sync::atomic::Ordering::Relaxed) < MAX_IN_FLIGHT_FORWARDS {
+						in_flight.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+						let tx = tx_done.clone();
+						let counter = std::sync::Arc::clone(&in_flight);
+						let request = buf[..n].to_vec();
+						std::thread::spawn(move || {
+							let reply = match forward_query(&request, up, FORWARD_TIMEOUT_MS) {
+								Ok(reply) => Some(reply),
+								Err(why) => {
+									eprintln!("jawnos-dnsd forward refused: {why:?}");
+									None
+								}
+							};
+							let send = reply.or_else(|| servfail_reply(&request));
+							if let Some(bytes) = send {
+								let _ = tx.send((from, bytes));
+							}
+							counter.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+						});
+						continue;
 					}
+					// Over the cap: fall through to the clean SERVFAIL below so the
+					// house zone is never blocked behind a slow upstream.
 				}
 			}
 		}
-		let reply_len = match forwarded {
-			Some(reply) => {
-				let len = reply.len().min(out.len());
-				out[..len].copy_from_slice(&reply[..len]);
-				len
-			}
-			None => match handle_query(&snapshot, client, &buf[..n], &mut out) {
-				Ok(len) => len,
-				Err(_) => continue,
-			},
+		let reply_len = match handle_query(&snapshot, client, &buf[..n], &mut out) {
+			Ok(len) => len,
+			Err(_) => continue,
 		};
 		socket.send_to(&out[..reply_len], from)?;
 		served += 1;
@@ -1143,5 +1220,54 @@ mod evict_tests {
 		// query, source 2 is fair game.
 		assert!(limiter.allow(c(99), 120_000), "an idle bucket is reused");
 		assert_eq!(limiter.tracked(), 2);
+	}
+}
+
+#[cfg(test)]
+mod forward_strip_tests {
+	use super::*;
+	use crate::{build_query, write_question, write_record, RecordData, CLASS_IN as IN, TYPE_A};
+
+	fn query_for(name: &str) -> Vec<u8> {
+		let mut q = [0u8; 256];
+		let n = build_query(0x1357, name, TYPE_A, &mut q).expect("query");
+		q[..n].to_vec()
+	}
+
+	#[test]
+	fn additional_section_is_stripped_and_qdcount_must_be_one() {
+		let mut buf = [0u8; 512];
+		let header = Header { id: 0x1357, flags: 0x8180, qdcount: 1, ancount: 1, nscount: 0, arcount: 1 };
+		header.encode(&mut buf).expect("header");
+		let mut at = write_question("example.com", TYPE_A, IN, &mut buf[HEADER_LEN..]).expect("q") + HEADER_LEN;
+		at += write_record("example.com", TYPE_A, IN, 60, &RecordData::A([93, 184, 216, 34]), &mut buf[at..]).expect("a");
+		// An additional record naming a house host: it must not reach the client.
+		at += write_record("hub.house.internal", TYPE_A, IN, 60, &RecordData::A([100, 64, 0, 5]), &mut buf[at..]).expect("ar");
+		let reply = buf[..at].to_vec();
+		let request = query_for("example.com");
+		let up = SocketAddr::from(([127, 0, 0, 1], 5353));
+		let out = verify_upstream_reply(&request, &reply, up, up).expect("verified");
+		let h = Header::decode(&out).expect("header");
+		assert_eq!(h.arcount, 0, "the additional section is stripped");
+		assert_eq!(h.ancount, 1, "the verified answer is kept");
+		assert!(out.len() < reply.len(), "the additional bytes are gone");
+		// A reply claiming two questions is refused outright.
+		let mut two = reply;
+		two[4] = 0;
+		two[5] = 2;
+		assert_eq!(verify_upstream_reply(&request, &two, up, up).unwrap_err(), ForwardError::QuestionMismatch);
+	}
+
+	#[test]
+	fn servfail_reply_echoes_the_question_with_no_records() {
+		let request = query_for("example.com");
+		let reply = servfail_reply(&request).expect("servfail reply");
+		let h = Header::decode(&reply).expect("header");
+		assert_eq!(h.rcode(), RCODE_SERVFAIL);
+		assert_eq!(h.qdcount, 1);
+		assert_eq!(h.ancount, 0);
+		assert_eq!(h.id, 0x1357);
+		// A short buffer has no reply to build.
+		assert!(servfail_reply(&[0u8; 5]).is_none());
 	}
 }

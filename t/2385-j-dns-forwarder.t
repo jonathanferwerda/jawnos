@@ -26,6 +26,12 @@ like($host, qr/if !name_is_within\(&owner, &qname\) \{\s*return Err\(ForwardErro
 like($host, qr/if ttl > FORWARD_TTL_CAP \{/, 'the TTL is clamped');
 like($host, qr/forward refused: \{why:\?\}/, 'a refused forward is logged and the clean SERVFAIL answers');
 like($host, qr/no stale answer|never a\s+poisoned or stale answer/, 'the no-stale-answer rule is documented');
+like($host, qr/out\.truncate\(at\);\n\tout\[10\] = 0;/, 'the additional section is stripped from a forwarded reply');
+like($host, qr/if rp\.qdcount != 1 \{\s*return Err\(ForwardError::QuestionMismatch\);/, 'a reply with more than one question is refused');
+like($host, qr/pub const MAX_IN_FLIGHT_FORWARDS: usize = 8;/, 'the in-flight forward cap is pinned');
+like($host, qr/pub fn servfail_reply\(/, 'the clean SERVFAIL builder is exported');
+like($host, qr/std::thread::spawn\(move \|\|/, 'a forward runs on its own worker thread');
+like($host, qr/FORWARD_TIMEOUT_MS: u64 = 400;/, 'the forward timeout is bounded');
 
 my $bin = read_file("$root/kernel/crates/j-dns/src/bin/jawnos_dnsd.rs");
 like($bin, qr/"--upstream"/, 'the daemon takes an optional upstream');
@@ -58,6 +64,8 @@ SKIP: {
 	like($out, qr/forward_verifies_source_txid_question_and_clamps_ttl/, 'the anti-poisoning refusals are covered');
 	like($out, qr/forward_query_talks_to_a_loopback_upstream/, 'and a loopback forward round trip');
 	like($out, qr/a_flood_of_fresh_sources_cannot_displace_live_buckets/, 'and the limiter eviction rule');
+	like($out, qr/additional_section_is_stripped_and_qdcount_must_be_one/, 'and the additional-section strip');
+	like($out, qr/servfail_reply_echoes_the_question_with_no_records/, 'and the clean SERVFAIL builder');
 }
 
 done_testing();
