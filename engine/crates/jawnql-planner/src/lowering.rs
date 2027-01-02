@@ -1597,11 +1597,11 @@ fn lower_values(values: &SqlValues) -> Result<Plan, LowerError> {
         if values.limit.is_none() {
             return Err(unsupported("OFFSET without LIMIT"));
         }
-        let limit = literal_u64(values.limit.as_ref().unwrap())?;
+        let limit = literal_limit(values.limit.as_ref().unwrap())?;
         let offset = values
             .offset
             .as_ref()
-            .map(literal_u64)
+            .map(literal_offset)
             .transpose()?
             .unwrap_or(0);
         plan = Plan::Limit {
