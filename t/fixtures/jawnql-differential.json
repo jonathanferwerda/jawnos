@@ -268,6 +268,7 @@
          "mixed_wildcard_rowid",
          "non_utf8_text_roundtrip",
          "order_by_cast_limit",
+         "schema_qualified_from_query",
          "select_order_limit",
          "text_affinity_literal_eq",
          "text_affinity_literal_le",
@@ -2857,6 +2858,79 @@
             ],
             "sha256" : "9ef43e3c00b54d42b2a99d3d3b090de8931e18fa7d002e4adc62a675c1d6da09"
          },
+         "schema_qualified_from_query" : {
+            "columns" : [
+               "name",
+               "score"
+            ],
+            "features" : [
+               "select"
+            ],
+            "row_count" : 6,
+            "rows" : [
+               [
+                  [
+                     "text",
+                     "Beta"
+                  ],
+                  [
+                     "integer",
+                     "20"
+                  ]
+               ],
+               [
+                  [
+                     "text",
+                     "alpha"
+                  ],
+                  [
+                     "integer",
+                     "16"
+                  ]
+               ],
+               [
+                  [
+                     "text",
+                     "delta"
+                  ],
+                  [
+                     "null",
+                     null
+                  ]
+               ],
+               [
+                  [
+                     "text",
+                     "extra"
+                  ],
+                  [
+                     "integer",
+                     "40"
+                  ]
+               ],
+               [
+                  [
+                     "text",
+                     "gamma"
+                  ],
+                  [
+                     "integer",
+                     "30"
+                  ]
+               ],
+               [
+                  [
+                     "text",
+                     "triggered"
+                  ],
+                  [
+                     "integer",
+                     "50"
+                  ]
+               ]
+            ],
+            "sha256" : "563a56c86ff78282d25f2eb8840aa864e5b1495a3519d9d879a789dcbcf261a7"
+         },
          "select_order_limit" : {
             "columns" : [
                "name"
@@ -3373,7 +3447,7 @@
       }
    },
    "dialect_file" : "t/fixtures/jawnql-dialect.sql",
-   "dialect_sha256" : "577a8f913327e2e41e06eedd4c28897cd25b7257a8d7f56f541a0051293a00a7",
+   "dialect_sha256" : "498f6b242ef036bbe30a3ec377775e3e92175e006992dece83e4e61647e9ecc4",
    "generator" : "scripts/jawnql_differential.pl",
    "schema" : 1,
    "schema_file" : "database/schema.sql",

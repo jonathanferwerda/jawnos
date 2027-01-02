@@ -254,8 +254,7 @@ my @PROBES = (
 
 	# FROM forms, VALUES, SELECT without FROM
 	{ cat => 'from', name => 'schema_qualified_from',
-	  sql => q{SELECT app FROM main.appointments ORDER BY uuid LIMIT 2},
-	  gap => '00001297' },
+	  sql => q{SELECT app FROM main.appointments ORDER BY uuid LIMIT 2} },
 	{ cat => 'from', name => 'indexed_by',
 	  sql => q{SELECT app FROM appointments INDEXED BY appointments_app WHERE app = 'music' ORDER BY uuid} },
 	{ cat => 'values', name => 'standalone_values',

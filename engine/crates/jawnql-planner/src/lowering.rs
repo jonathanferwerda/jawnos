@@ -1461,8 +1461,20 @@ fn substitute_aliases(expr: Expr, aliases: &[(String, Expr)]) -> Expr {
 fn table_source(source: &SqlTableSource, clause: &str) -> Result<String, LowerError> {
     match source {
         SqlTableSource::Table { schema: None, name } => Ok(name.clone()),
-        SqlTableSource::Table { schema: Some(_), .. } => {
-            Err(unsupported(format!("schema-qualified tables in {clause}")))
+        SqlTableSource::Table { schema: Some(schema), name } => {
+            // SQLite's `main` is the database itself and `temp` the connection's
+            // temp tables; jawnql keeps one catalog (CREATE TEMP TABLE records
+            // the temporary option on it), so a `main.`/`temp.` qualifier is
+            // dropped and the catalog resolves the name (a missing table still
+            // fails as no such table). An attached-database schema is refused
+            // with the schema named (job 00001297).
+            if schema.eq_ignore_ascii_case("main") || schema.eq_ignore_ascii_case("temp") {
+                Ok(name.clone())
+            } else {
+                Err(unsupported(format!(
+                    "schema-qualified tables in {clause} (attached schema {schema})"
+                )))
+            }
         }
         _ => Err(unsupported(format!(
             "subquery/table-function {clause} source"
@@ -2499,6 +2511,38 @@ fn lower_delete(delete: &SqlDelete) -> Result<Plan, LowerError> {
 mod tests {
     use super::*;
     use jawnql_sql_parser::parse_statement;
+
+    #[test]
+    fn schema_qualified_from_tables_resolve_main_and_temp() {
+        // job 00001297: `main.` and `temp.` FROM qualifiers resolve to the one
+        // catalog name (CREATE TEMP TABLE keeps the temporary option on it); an
+        // attached-database schema is refused naming the schema.
+        for (with, without) in [
+            (
+                "select a from main.items where a = 7",
+                "select a from items where a = 7",
+            ),
+            (
+                "select a from temp.items where a = 7",
+                "select a from items where a = 7",
+            ),
+            (
+                "select a.a from main.items a join temp.items b on a.a = b.a",
+                "select a.a from items a join items b on a.a = b.a",
+            ),
+            (
+                "select a from main.items a, temp.items b where a.a = b.a",
+                "select a from items a, items b where a.a = b.a",
+            ),
+        ] {
+            let qualified = lower_statement(&parse_statement(with).unwrap()).unwrap();
+            let plain = lower_statement(&parse_statement(without).unwrap()).unwrap();
+            assert_eq!(format!("{qualified:?}"), format!("{plain:?}"), "{with}");
+        }
+        let err = lower_statement(&parse_statement("select a from other.items").unwrap()).unwrap_err();
+        let text = format!("{err:?}");
+        assert!(text.contains("attached schema other"), "{text}");
+    }
 
     #[test]
     fn indexed_by_hint_lowers_like_no_hint() {

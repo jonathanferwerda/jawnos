@@ -2511,6 +2511,33 @@ mod tests {
     }
 
     #[test]
+    fn schema_qualified_from_tables_run_like_unqualified() {
+        // job 00001297: `main.` and `temp.` FROM qualifiers resolve to the
+        // catalog table and return the same rows.
+        let tables = [users(), orders()];
+        let plain = run("select name from users where city = 'lyon' order by name", &tables);
+        assert_eq!(
+            run("select name from main.users where city = 'lyon' order by name", &tables),
+            plain
+        );
+        assert_eq!(
+            run("select name from temp.users where city = 'lyon' order by name", &tables),
+            plain
+        );
+        assert_eq!(
+            run(
+                "select u.name from main.users u join temp.orders o on o.user_id = u.id order by u.name, o.oid",
+                &tables,
+            ),
+            run(
+                "select u.name from users u join orders o on o.user_id = u.id order by u.name, o.oid",
+                &tables,
+            )
+        );
+        assert_eq!(run("select count(*) from main.users", &tables), vec![vec![Value::Int(4)]]);
+    }
+
+    #[test]
     fn indexed_by_hint_is_accepted_and_ignored() {
         // job 00001296: `INDEXED BY name` / `NOT INDEXED` is a planner hint;
         // jawnql accepts it and returns the same rows as without it

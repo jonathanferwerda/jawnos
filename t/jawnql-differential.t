@@ -72,7 +72,7 @@ is(ref $g, 'HASH', 'the computed golden is a JSON object') or diag("$@");
 
 is($g->{'schema_statements_ok'}, 241, 'the real schema loads all 241 statements (six FTS triggers removed; the parts table adds three; the runtime house tables and indexes add 46)');
 is(scalar(keys %{ $g->{'schema_probes'} }), 12, 'all 12 schema probes ran');
-is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 67, 'all 67 dialect cases ran');
+is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 68, 'all 68 dialect cases ran');
 is(scalar(keys %{ $g->{'dialect'}{'errors'} }), 5, 'all 5 error-parity cases failed as expected');
 like($g->{'sqlite_version'}, qr/^\d+\.\d+/, 'the SQLite version is recorded');
 
@@ -287,12 +287,12 @@ my $tmp = tempdir(CLEANUP => 1);
 	is($r->{'schema'}, 'jawnql-differential-report/1', 'report schema');
 	is($r->{'engine'}, 'sqlite', 'report engine is sqlite');
 	is($r->{'status'}, 'pass', 'the SQLite baseline matches the golden');
-	is($r->{'total'}, 72, '72 dialect checks');
-	is($r->{'passed'}, 72, 'all passed');
+	is($r->{'total'}, 73, '73 dialect checks');
+	is($r->{'passed'}, 73, 'all passed');
 	is($r->{'failed'}, 0, 'none failed');
 	is($r->{'schema_matches'}, JSON::PP::true, 'schema matches the golden');
 	is($r->{'schema_probes_passed'}, 12, 'twelve schema probes passed');
-	is(scalar(keys %{ $r->{'cases'} || {} }), 72, 'every case has a verdict');
+	is(scalar(keys %{ $r->{'cases'} || {} }), 73, 'every case has a verdict');
 
 	my ($src, $sout, $serr) = run_differential('--report');
 	is($src, 0, '--report without a path prints the report');

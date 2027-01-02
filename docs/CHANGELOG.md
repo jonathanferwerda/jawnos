@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.115 - jawnql accepts schema-qualified FROM tables (main./temp.) (job 00001297)
 - v0.2.114 - docs: multi-user identity pre-flight (P0) audit and findings
 - v0.2.113 - feat(jawn-web): placement baseline harness S1 — geometry diff vs Qt WebEngine on the Manager view
 - v0.2.112 - j-kernel: host-testable SATA/AHCI driver model (job 00001447)

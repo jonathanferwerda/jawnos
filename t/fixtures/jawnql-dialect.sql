@@ -557,3 +557,8 @@ INSERT INTO probe_collate (id, s) VALUES (1, '5'), (2, '5X'), (3, 'abc');
 SELECT sum(CASE WHEN s COLLATE NOCASE = 5 THEN 1 ELSE 0 END) AS affinity_match,
        sum(CASE WHEN s COLLATE NOCASE = '5x' THEN 1 ELSE 0 END) AS nocase_match
 FROM probe_collate;
+
+-- ---- schema-qualified FROM (job 00001297): main.<table> is the database -----
+-- @case schema_qualified_from_query
+-- @feature select
+SELECT name, score FROM main.probe ORDER BY name;
