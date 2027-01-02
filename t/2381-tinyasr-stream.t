@@ -53,6 +53,8 @@ my $gateway = read_file("$root/lib/JawnOS/Sco/Gateway.pm");
 like($gateway, qr/transcription_service_for\('ivr'\)/, 'the gateway resolves the call role');
 like($gateway, qr/tinyasr_live_model/, 'checks the tinyasr live pack');
 like($gateway, qr/using whisper for this call/, 'and falls back to whisper with a note');
+like($gateway, qr/-x \$live->\{'bin'\} && -s \$live->\{'pack'\} && -s \$live->\{'vad'\}/,
+	'checking the runner, pack and VAD before spawning tinyasr');
 like($gateway, qr/\$event->\{'engine'\} \|\| 'whisper\.cpp'/, 'a ready event carries the engine name');
 
 my $voice = read_file("$root/desktop/jawnos_desktop/voice.py");
@@ -61,8 +63,12 @@ like($voice, qr/def _tiny_stream_start/, 'and starts a streaming child');
 like($voice, qr/def _tiny_feed/, 'feeding captured frames to it');
 like($voice, qr/def _tiny_stream_stop/, 'stopping it at finish or cancel');
 like($voice, qr/if self\.tiny_stream is not None:\n\s+return/, 'skipping rolling reads while it streams');
-like($voice, qr/select\.select\(\[\], \[proc\.stdin\]/, 'feeding non-blocking so a stalled streamer cannot hold capture');
+like($voice, qr/select\.select\(\[\], \[proc\.stdin\], \[\], 0\)/, 'feeding non-blocking so a stalled streamer cannot hold capture');
+like($voice, qr/def _tiny_stream_abandon/, 'abandoning a stalled streamer off the audio path');
+like($voice, qr/def _tiny_stream_reap/, 'and reaping it on a background thread');
 like($stream, qr/len\(text\) > 2000/, 'capping emitted text defensively');
+like($stream, qr/while True:\n\s+data = proc\.stderr\.read\(4096\)/, 'draining stderr until EOF');
+like($stream, qr/reconfigure\(encoding="utf-8"\)/, 'forcing a UTF-8 stdout layer');
 
 # ------------------------------------------------------------ the live pack resolver
 {

@@ -193,7 +193,10 @@ call's role resolves to `local:tinyasr` and the pack/VAD/streamer are present
 carries the engine. The desktop listener feeds its captured frames to the same helper when
 an installed tinyasr tree is found (one child per capture, stopped at finish/cancel) and
 keeps the rolling HTTP provisional reads as fallback. `t/2381-tinyasr-stream.t` covers the
-source pieces and the stub-runner event mapping.
+source pieces and the stub-runner event mapping. The live path was then hardened: the gateway
+checks the runner, pack and VAD before spawning, `tinyasr_stream.py` drains stderr to EOF and
+forces a UTF-8 stdout layer, and the desktop feed uses a zero-timeout select with off-path
+abandon/reap and a 300 s backoff after a fast child death.
 
 Decision unchanged for now: whisper stays the engine and no role offers tinyasr. The candidate's follow-up slices are jobs 00001328 (engine seam `local:tinyasr`, installer, language map), 00001326 (subtitles), 00001327 (streaming partials) and 00001325 (Android JNI). Before any role offers it, re-run the corpus on the laptop (Vulkan + quiet) so the runtime comparison is not skewed by this box's load.
 

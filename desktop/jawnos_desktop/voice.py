@@ -2772,6 +2772,7 @@ class Daemon:
             return
         seq = self.capture_seq
         self.tiny_stream = proc
+        self.tiny_started = time.monotonic()
         threading.Thread(target=self._tiny_reader, args=(proc, seq), daemon=True).start()
 
     def _tiny_reader(self, proc, seq):
@@ -2809,12 +2810,10 @@ class Daemon:
         finally:
             if self.tiny_stream is proc:
                 self.tiny_stream = None
+                if time.monotonic() - getattr(self, "tiny_started", 0.0) < 5.0:
+                    self.tiny_disabled_until = time.monotonic() + 300.0
 
-    def _tiny_stream_stop(self):
-        proc = self.tiny_stream
-        self.tiny_stream = None
-        if proc is None:
-            return
+    def _tiny_stream_reap(self, proc):
         try:
             proc.stdin.close()
         except Exception:
@@ -2830,6 +2829,20 @@ class Daemon:
                 proc.kill()
             except Exception:
                 pass
+            try:
+                proc.wait(timeout=1)
+            except Exception:
+                pass
+
+    def _tiny_stream_stop(self):
+        proc = self.tiny_stream
+        self.tiny_stream = None
+        if proc is not None:
+            threading.Thread(target=self._tiny_stream_reap, args=(proc,), daemon=True).start()
+
+    def _tiny_stream_abandon(self):
+        self.tiny_disabled_until = time.monotonic() + 300.0
+        self._tiny_stream_stop()
 
     def _tiny_feed(self, frame):
         if not self.capture_speech:
@@ -2840,18 +2853,16 @@ class Daemon:
         if proc is None:
             return False
         try:
-            ready, _, _ = select.select([], [proc.stdin], [], 0.05)
+            ready, _, _ = select.select([], [proc.stdin], [], 0)
             if not ready:
                 self.log.debug("tinyasr stream is not reading; falling back")
-                self._tiny_stream_stop()
-                self.tiny_disabled_until = time.monotonic() + 300.0
+                self._tiny_stream_abandon()
                 return False
             proc.stdin.write(frame)
             return True
         except Exception as exc:
             self.log.debug("tinyasr stream write failed: %s", exc)
-            self._tiny_stream_stop()
-            self.tiny_disabled_until = time.monotonic() + 300.0
+            self._tiny_stream_abandon()
             return False
 
     def _partial_client(self):

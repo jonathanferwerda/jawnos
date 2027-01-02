@@ -63,6 +63,10 @@ def clean(text):
 
 
 def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
     parser = argparse.ArgumentParser(description="Live tinyasr transcript")
     parser.add_argument("--bin", required=True, help="the tinyasr-run binary")
     parser.add_argument("--model", required=True, help="the language pack (.tzf)")
@@ -177,9 +181,14 @@ def main():
                         emit_line("finish")
 
     def errreader():
+        tail = b""
         try:
-            data = proc.stderr.read(4096)
-            state["stderr"] = data.decode("utf-8", "replace")[-500:]
+            while True:
+                data = proc.stderr.read(4096)
+                if not data:
+                    break
+                tail = (tail + data)[-2000:]
+            state["stderr"] = tail.decode("utf-8", "replace")[-500:]
         except Exception:
             pass
 
@@ -224,6 +233,10 @@ def main():
         except Exception:
             try:
                 proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=2)
             except Exception:
                 pass
         try:

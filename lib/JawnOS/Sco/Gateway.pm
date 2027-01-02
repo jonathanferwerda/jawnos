@@ -1342,7 +1342,8 @@ sub _start_transcript {
 	if ($service eq 'local:tinyasr') {
 		my ($live, $why) = eval { &subs::tinyasr_live_model() };
 		my $tiny_streamer = eval { &subs::tinyasr_streamer() } || '';
-		if (ref $live eq 'HASH' && length $python && length $tiny_streamer && -f $tiny_streamer) {
+		if (ref $live eq 'HASH' && length $python && length $tiny_streamer && -f $tiny_streamer
+			&& -x $live->{'bin'} && -s $live->{'pack'} && -s $live->{'vad'}) {
 			$self->{'transcript_note'} = '';
 			my @targs = ($python, $tiny_streamer, '--fifo', $fifo,
 				'--bin', $live->{'bin'}, '--model', $live->{'pack'},
