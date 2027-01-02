@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.27 - jawnql dualread adapter: typed rows for SELECT * and WITH ... SELECT (job 00001333)
 - v0.2.26 - automatic build from 1f8349c37e
 - v0.2.25 - tinyasr: subtitle generation from word timestamps (Tinyasr on CPU)
 - v0.2.24 - feat(kernel): slice 8 real-hardware groundwork - ACPI power model, Intel GPU/KMS model, power state machine, runbook

@@ -330,6 +330,55 @@ is($j11->{results}[0]{pending_code}, 'ENGINE_UNAVAILABLE', 'missing binary names
 	is($resp->{engine}{version}, '0.1.9999', 'adapter reports the engine version');
 }
 
+# 12b. typed rows for SELECT * and WITH ... SELECT (job 00001333): the adapter
+#      expands a * projection to the referenced table's columns (the SQLite
+#      copy's PRAGMA table_info, a CTE's own list or a FROM subquery's select
+#      list) and reads the outer SELECT after a WITH clause, so the --rows
+#      export becomes the typed cell wire.
+{
+	my $adapter_ask = sub {
+		my ($sql, $mode) = @_;
+		local $ENV{JAWNQL_STUB_BENCH_MODE} = $mode // 'rows_ok';
+		my ($out, $in);
+		my $pid = open2($out, $in, $^X, $adapter, '--jawnql-bin', $jq_stub, '--jawnql-db', $db);
+		print {$in} JSON::PP->new->encode({ sql => $sql }), "\n";
+		close $in;
+		my $line = <$out>;
+		close $out;
+		waitpid $pid, 0;
+		return $json->decode($line // '');
+	};
+	my $star = $adapter_ask->('SELECT * FROM dualread_probe ORDER BY id');
+	is_deeply($star->{columns}, ['id', 'name', 'note'], 'SELECT * expands to the table columns');
+	is(scalar @{ $star->{rows} // [] }, 2, 'SELECT * returns both typed rows');
+	is_deeply($star->{rows}[0], [['integer', 1], ['text', 'alpha'], ['text', 'x']], 'SELECT * typed cells match SQLite');
+	is_deeply($star->{rows}[1][2], ['null', undef], 'SELECT * keeps a NULL cell');
+
+	my $qual = $adapter_ask->('SELECT t.* FROM dualread_probe AS t ORDER BY t.id');
+	is_deeply($qual->{columns}, ['id', 'name', 'note'], 'alias.* expands to the aliased table columns');
+	my $qual2 = $adapter_ask->('SELECT dualread_probe.* FROM dualread_probe ORDER BY id');
+	is_deeply($qual2->{columns}, ['id', 'name', 'note'], 'table.* expands to the table columns');
+
+	my $cte = $adapter_ask->('WITH p AS (SELECT id, name FROM dualread_probe) SELECT id, name FROM p ORDER BY id');
+	is_deeply($cte->{columns}, ['id', 'name'], 'WITH ... SELECT reads the outer select list');
+	is(scalar @{ $cte->{rows} // [] }, 2, 'WITH ... SELECT returns both rows');
+	my $cte_star = $adapter_ask->('WITH p AS (SELECT id, name FROM dualread_probe) SELECT * FROM p ORDER BY id');
+	is_deeply($cte_star->{columns}, ['id', 'name'], 'SELECT * over a CTE uses the CTE columns');
+	my $cte_cols = $adapter_ask->('WITH p(a, b) AS (SELECT id, name FROM dualread_probe) SELECT * FROM p ORDER BY a');
+	is_deeply($cte_cols->{columns}, ['a', 'b'], 'a CTE column list names SELECT * columns');
+	my $sub = $adapter_ask->('SELECT * FROM (SELECT id, name FROM dualread_probe) ORDER BY id');
+	is_deeply($sub->{columns}, ['id', 'name'], 'SELECT * over a FROM subquery uses its select list');
+
+	my $comment = $adapter_ask->("SELECT /* columns */ * FROM dualread_probe -- the whole copy\n ORDER BY id");
+	is_deeply($comment->{columns}, ['id', 'name', 'note'], 'a SQL comment does not break the select list');
+
+	my $distinct = $adapter_ask->('SELECT DISTINCT note FROM dualread_probe ORDER BY note');
+	is_deeply($distinct->{columns}, ['note'], 'DISTINCT keeps the projected column name');
+
+	my $unknown = $adapter_ask->('SELECT * FROM no_such_table');
+	ok($unknown->{pending}, 'an unresolvable * stays a pending blocker');
+}
+
 # 13. tested rollback drill (job 00000957): on a COPY, the marker written
 #     through the default engine reads back with the jawnql opt-in requested
 #     but the daemon unreachable (SQLite fallback) and with the opt-in off;

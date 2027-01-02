@@ -245,25 +245,335 @@ sub _top_level_from_pos {
 	return undef;
 }
 
-# SQLite names an output column by its expression text (or its AS alias); a
-# plain column keeps its own name. Returns undef for shapes this does not
-# resolve (a * projection, an empty list).
-sub select_list_columns {
+# Strip SQL comments (`-- ...` and `/* ... */`) outside quoted text so a
+# comment can never look like a clause keyword.
+sub _strip_sql_comments {
 	my ($sql) = @_;
+	my $out = '';
+	my ($quote, $i, $len) = (0, 0, length $sql);
+	while ($i < $len) {
+		my $ch = substr($sql, $i, 1);
+		if ($quote) {
+			$out .= $ch;
+			if ($ch eq $quote) {
+				if (substr($sql, $i + 1, 1) eq $quote) { $out .= $quote; $i += 2; next }
+				$quote = 0;
+			}
+			$i++;
+			next;
+		}
+		if ($ch eq "'" || $ch eq '"' || $ch eq '`') { $quote = $ch; $out .= $ch; $i++; next }
+		if ($ch eq '[') {
+			my $j = index($sql, ']', $i + 1);
+			$j = $len - 1 if $j < 0;
+			$out .= substr($sql, $i, $j - $i + 1);
+			$i = $j + 1;
+			next;
+		}
+		if ($ch eq '-' && substr($sql, $i + 1, 1) eq '-') {
+			my $nl = index($sql, "\n", $i);
+			$i = $nl < 0 ? $len : $nl;
+			$out .= ' ';
+			next;
+		}
+		if ($ch eq '/' && substr($sql, $i + 1, 1) eq '*') {
+			my $end = index($sql, '*/', $i + 2);
+			$i = $end < 0 ? $len : $end + 2;
+			$out .= ' ';
+			next;
+		}
+		$out .= $ch;
+		$i++;
+	}
+	return $out;
+}
+
+# Index of the first top-level (paren depth 0) word in `$words`, or undef.
+# Quoted text and bracketed names are skipped, so a literal never matches.
+sub _top_level_word_pos {
+	my ($text, $words) = @_;
+	my %want = map { uc($_) => 1 } @$words;
+	my ($depth, $quote, $i, $len) = (0, 0, 0, length $text);
+	while ($i < $len) {
+		my $ch = substr($text, $i, 1);
+		if ($quote) {
+			if ($ch eq $quote) {
+				if (substr($text, $i + 1, 1) eq $quote) { $i += 2; next }
+				$quote = 0;
+			}
+			$i++;
+			next;
+		}
+		if ($ch eq "'" || $ch eq '"' || $ch eq '`') { $quote = $ch; $i++; next }
+		if ($ch eq '[') { my $j = index($text, ']', $i + 1); $i = $j < 0 ? $len : $j + 1; next }
+		if ($ch eq '(') { $depth++; $i++; next }
+		if ($ch eq ')') { $depth-- if $depth > 0; $i++; next }
+		if ($depth == 0 && $ch =~ /[A-Za-z_]/) {
+			my $start = $i;
+			$i++ while $i < $len && substr($text, $i, 1) =~ /[A-Za-z0-9_]/;
+			my $word = uc substr($text, $start, $i - $start);
+			return $start if $want{$word};
+			next;
+		}
+		$i++;
+	}
+	return undef;
+}
+
+sub _skip_ws {
+	my ($sql, $at) = @_;
+	$at++ while $at < length($sql) && substr($sql, $at, 1) =~ /\s/;
+	return $at;
+}
+
+# Index just past the `)` matching the `(` at `$at`, or undef.
+sub _match_paren {
+	my ($sql, $at) = @_;
+	return undef unless substr($sql, $at, 1) eq '(';
+	my ($depth, $quote, $i, $len) = (0, 0, $at, length $sql);
+	while ($i < $len) {
+		my $ch = substr($sql, $i, 1);
+		if ($quote) {
+			if ($ch eq $quote) {
+				if (substr($sql, $i + 1, 1) eq $quote) { $i += 2; next }
+				$quote = 0;
+			}
+			$i++;
+			next;
+		}
+		if ($ch eq "'" || $ch eq '"' || $ch eq '`') { $quote = $ch; $i++; next }
+		if ($ch eq '(') { $depth++; $i++; next }
+		if ($ch eq ')') { $depth--; return $i + 1 if $depth == 0; $i++; next }
+		$i++;
+	}
+	return undef;
+}
+
+my %_sqlite_column_cache;
+my $_sqlite_column_dbh;
+
+# A SQLite copy's column names for one table (or view), in declaration order,
+# as SQLite would name them for `SELECT *`. Read-only PRAGMA on the copy; undef
+# when the copy or DBI/SQLite is unavailable.
+sub _sqlite_table_columns {
+	my ($db_path, $table) = @_;
+	return undef unless defined $db_path && length $db_path && -f $db_path;
+	return undef unless defined $table && $table =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+	my $key = lc $table;
+	return $_sqlite_column_cache{$key} if exists $_sqlite_column_cache{$key};
+	my $cols;
+	my $ok = eval {
+		require DBI;
+		$_sqlite_column_dbh ||= DBI->connect("dbi:SQLite:dbname=$db_path", '', '',
+			{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+		my $rows = $_sqlite_column_dbh->selectall_arrayref(qq{PRAGMA table_info("$table")});
+		$cols = [ map { $_->[1] } @{ $rows || [] } ] if $rows && @$rows;
+		1;
+	};
+	$_sqlite_column_cache{$key} = $ok ? $cols : undef;
+	return $_sqlite_column_cache{$key};
+}
+
+# The top-level FROM clause of the text after SELECT's select list.
+sub _from_clause {
+	my ($tail) = @_;
+	my $pos = _top_level_from_pos($tail);
+	return undef unless defined $pos;
+	my $rest = substr($tail, $pos + 4);
+	my $cut = _top_level_word_pos($rest,
+		[qw(WHERE GROUP HAVING ORDER LIMIT UNION EXCEPT INTERSECT WINDOW FOR)]);
+	$rest = substr($rest, 0, $cut) if defined $cut;
+	$rest =~ s/^\s+|\s+$//g;
+	return $rest;
+}
+
+# The table references of a FROM clause in order: { name, alias } for a table
+# (alias and name lower-cased used for t.*), or { sql, alias } for a
+# parenthesised subquery.
+sub _from_refs {
+	my ($from) = @_;
+	return [] unless defined $from && length $from;
+	my @parts;
+	my $cur = '';
+	my ($depth, $quote, $i, $len, $skip) = (0, 0, 0, length $from, 0);
+	my $push = sub {
+		my $p = $cur;
+		$cur = '';
+		$p =~ s/^\s+|\s+$//g;
+		push @parts, $p if length $p;
+	};
+	while ($i < $len) {
+		my $ch = substr($from, $i, 1);
+		if ($quote) {
+			$cur .= $ch unless $skip;
+			if ($ch eq $quote) {
+				if (substr($from, $i + 1, 1) eq $quote) { $cur .= $quote unless $skip; $i += 2; next }
+				$quote = 0;
+			}
+			$i++;
+			next;
+		}
+		if ($ch eq "'" || $ch eq '"' || $ch eq '`') { $quote = $ch; $cur .= $ch unless $skip; $i++; next }
+		if ($ch eq '(') { $depth++; $cur .= $ch unless $skip; $i++; next }
+		if ($ch eq ')') { $depth-- if $depth > 0; $cur .= $ch unless $skip; $i++; next }
+		if ($depth == 0 && $ch eq ',') { $push->(); $skip = 0; $i++; next }
+		if ($depth == 0 && $ch =~ /[A-Za-z_]/) {
+			my $start = $i;
+			$i++ while $i < $len && substr($from, $i, 1) =~ /[A-Za-z0-9_]/;
+			my $word = substr($from, $start, $i - $start);
+			my $uc = uc $word;
+			if ($uc =~ /^(?:JOIN|INNER|LEFT|RIGHT|FULL|CROSS|OUTER|NATURAL)$/) {
+				$push->();
+				$skip = 0;
+				next;
+			}
+			if ($uc eq 'ON' || $uc eq 'USING') {
+				$push->();
+				$skip = 1;
+				next;
+			}
+			$cur .= $word unless $skip;
+			next;
+		}
+		$cur .= $ch unless $skip;
+		$i++;
+	}
+	$push->();
+	my @refs;
+	for my $part (@parts) {
+		if ($part =~ /^\(\s*(.*)\s*\)\s*(?:(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?$/si) {
+			push @refs, { sql => $1, alias => $2 };
+			next;
+		}
+		if ($part =~ /^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?/i) {
+			my ($name, $alias) = ($1, $2);
+			$name =~ s/^[A-Za-z_][A-Za-z0-9_]*\.//;
+			push @refs, { name => $name, alias => $alias };
+		}
+	}
+	return \@refs;
+}
+
+# A leading WITH clause's CTE output columns: lc(name) -> column names, from
+# the CTE's explicit column list or its own select list.
+sub _cte_columns {
+	my ($flat, $opt, $depth) = @_;
+	$depth = 0 unless defined $depth;
+	my %out;
+	return \%out if $depth > 4;
+	return \%out unless $flat =~ /^WITH\s+/i;
+	my ($prefix) = $flat =~ /^(WITH\s+(?:RECURSIVE\s+)?)/i;
+	my $at = length($prefix || '');
+	my $len = length $flat;
+	while ($at < $len) {
+		$at = _skip_ws($flat, $at);
+		last unless substr($flat, $at, 1) =~ /[A-Za-z_]/;
+		my ($name) = substr($flat, $at) =~ /^([A-Za-z_][A-Za-z0-9_]*)/;
+		last unless defined $name;
+		$at += length $name;
+		$at = _skip_ws($flat, $at);
+		my $explicit;
+		if (substr($flat, $at, 1) eq '(') {
+			my $end = _match_paren($flat, $at);
+			last unless defined $end;
+			my $inner = substr($flat, $at + 1, $end - $at - 2);
+			$explicit = [ map { my $c = $_; $c =~ s/^\s+|\s+$//g; $c } grep { /\S/ } split /,/, $inner ];
+			$at = _skip_ws($flat, $end);
+		}
+		last unless substr($flat, $at, 4) =~ /^AS\b/i;
+		$at += 2;
+		$at = _skip_ws($flat, $at);
+		if (substr($flat, $at) =~ /^(?:NOT\s+)?MATERIALIZED\b/i) { $at += length $&; }
+		$at = _skip_ws($flat, $at);
+		last unless substr($flat, $at, 1) eq '(';
+		my $end = _match_paren($flat, $at);
+		last unless defined $end;
+		my $body = substr($flat, $at + 1, $end - $at - 2);
+		my $cols = $explicit || select_list_columns($body, $opt, $depth + 1);
+		$out{lc $name} = $cols if $cols;
+		$at = _skip_ws($flat, $end);
+		last unless substr($flat, $at, 1) eq ',';
+		$at++;
+	}
+	return \%out;
+}
+
+# Expand `*` / `alias.*` to the referenced tables' column names, in FROM order
+# (a CTE or subquery from its own select list, a table from the SQLite copy's
+# PRAGMA table_info). Undef when a referenced source cannot be resolved.
+sub _star_columns {
+	my ($ctx, $qualifier) = @_;
+	my $refs = _from_refs($ctx->{from});
+	return undef unless $refs && @$refs;
+	my (@picked, $matched);
+	for my $ref (@$refs) {
+		my $label = $ref->{alias} // $ref->{name};
+		if (defined $qualifier) {
+			my $hit = (defined $label && lc($label) eq lc($qualifier))
+				|| (defined $ref->{name} && lc($ref->{name}) eq lc($qualifier));
+			next unless $hit;
+		}
+		my $cols;
+		if (defined $ref->{sql}) {
+			$cols = select_list_columns($ref->{sql}, $ctx, ($ctx->{depth} // 0) + 1);
+		} elsif (defined $ref->{name}) {
+			$cols = $ctx->{ctes}{ lc $ref->{name} };
+			$cols //= _sqlite_table_columns($ctx->{db_path}, $ref->{name});
+		}
+		return undef unless $cols;
+		$matched = 1;
+		push @picked, @$cols;
+	}
+	return undef if defined $qualifier && !$matched;
+	return @picked ? \@picked : undef;
+}
+
+# SQLite names an output column by its expression text (or its AS alias); a
+# plain column keeps its own name. A `*` or `alias.*` expands to the referenced
+# table's column list (from the copy's PRAGMA table_info, a CTE's columns or a
+# FROM subquery's select list), and a leading WITH clause resolves to the outer
+# SELECT's list. Returns undef for shapes this does not resolve.
+sub select_list_columns {
+	my ($sql, $opt, $depth) = @_;
+	$depth = 0 unless defined $depth;
+	return undef if $depth > 4;
 	return undef unless defined $sql;
-	my $flat = $sql;
+	my $flat = _strip_sql_comments($sql);
 	$flat =~ s/\s+/ /g;
 	$flat =~ s/^\s+|\s+$//g;
-	return undef unless $flat =~ /^SELECT\s+(.*)$/is;
-	my $rest = $1;
-	my $pos = _top_level_from_pos($rest);
+	my $sel = _top_level_word_pos($flat, ['SELECT']);
+	return undef unless defined $sel && uc(substr($flat, $sel, 6)) eq 'SELECT';
+	my $tail = substr($flat, $sel + 6);
+	$tail =~ s/^\s+//;
+	my $pos = _top_level_from_pos($tail);
 	return undef unless defined $pos;
-	my $list = substr($rest, 0, $pos);
+	my $list = substr($tail, 0, $pos);
 	$list =~ s/\s+$//;
+	# SQLite names a DISTINCT/ALL projection by its expression, not the keyword.
+	$list =~ s/^\s*(?:DISTINCT|ALL)\s+//i;
+	my $db = (ref $opt eq 'HASH' && defined $opt->{db_path}) ? $opt->{db_path} : $db_path;
+	my $ctx = {
+		ctes    => (ref $opt eq 'HASH' && $opt->{ctes}) ? $opt->{ctes} : _cte_columns($flat, { db_path => $db }, $depth + 1),
+		from    => _from_clause($tail),
+		db_path => $db,
+		depth   => $depth,
+	};
 	my @cols;
 	for my $expr (_split_top_level($list, ',')) {
 		$expr =~ s/^\s+|\s+$//g;
-		return undef if $expr eq '' || $expr eq '*';
+		return undef if $expr eq '';
+		if ($expr eq '*') {
+			my $expanded = _star_columns($ctx, undef);
+			return undef unless $expanded;
+			push @cols, @$expanded;
+			next;
+		}
+		if ($expr =~ /^(?:([A-Za-z_][A-Za-z0-9_]*)\.)?\*$/) {
+			my $expanded = _star_columns($ctx, $1);
+			return undef unless $expanded;
+			push @cols, @$expanded;
+			next;
+		}
 		if ($expr =~ /^(.*?)\s+AS\s+([A-Za-z_][A-Za-z0-9_]*)$/is) {
 			push @cols, $2;
 			next;
@@ -331,7 +641,7 @@ sub run_live_sql {
 		# --rows: the engine exported the executed rows (plain JSON values);
 		# rebuild the typed cell wire so dualread compares real rows.
 		if (ref $q->{'result_rows'} eq 'ARRAY') {
-			my $cols = select_list_columns($sql);
+			my $cols = select_list_columns($sql, { db_path => $db_path });
 			if ($cols) {
 				my @typed = map { [ map { canon_cell($_) } @$_ ] } @{ $q->{'result_rows'} };
 				return { columns => $cols, rows => \@typed, %env };
