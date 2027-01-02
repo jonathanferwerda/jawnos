@@ -32,9 +32,12 @@ and the policy - guests refused, blackout fails cleanly), `house_dns_resolver_or
 order (the house resolver leads on the LAN or VPN path, the machine's own resolvers stay behind it), and the
 `network` help topic describes the House DNS line. The resolver script prints through the UTF-8 output layer
 (`binmode(STDOUT/STDERR, ':encoding(UTF-8)')`) so decoded house names never warn or double-encode (`t/2289`).
-Remaining: the Android `VpnService` DNS setting on the
-phone client side, and a CSPRNG-derived upstream txid once the host daemon can draw from the crypto profile's
-`fill_random`.
+The forwarded query now carries a fresh 16-bit transaction
+id from the system CSPRNG (`/dev/urandom`; the client's id is restored in the reply, and a failed draw keeps
+the client id), the resolver order refuses any address that is not a strict dotted quad (no 999 octet, no
+leading zero, no newline), and the publisher writes the snapshot and status files atomically (temp beside
+the file, then rename) into a 0700 state dir. Remaining: the Android `VpnService` DNS setting on the phone
+client side (raised with Spock on the phone client slice).
 **Single home:** the house name service — the wire codec, the zone built from the roster, the resolver
 service, and how peers and the phone get their names.
 **Read with:** `docs/home-vpn-engine.md` (the VPN engine that carries it), `docs/j-kernel.md` (kernel

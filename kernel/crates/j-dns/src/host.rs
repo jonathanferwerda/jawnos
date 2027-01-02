@@ -876,11 +876,46 @@ pub fn verify_upstream_reply(
 /// Send `request` to `upstream` from an ephemeral port and return the verified,
 /// TTL-clamped reply. Every check lives in [`verify_upstream_reply`].
 ///
-/// Note: the query keeps the client's transaction id, so poisoning resistance
-/// rests on the ephemeral source port, the source/port match and the bailiwick
-/// check. A CSPRNG-derived txid (the crypto profile's `fill_random`) is the
-/// recorded follow-up once the host daemon can draw from it.
+/// Poisoning resistance: a fresh 16-bit transaction id from the system CSPRNG
+/// (`/dev/urandom`) per forward, an ephemeral source port, the source/port
+/// match, the question match and the bailiwick check. When `/dev/urandom`
+/// cannot be read the client's id is kept and the caller logs that it was.
 pub fn forward_query(request: &[u8], upstream: SocketAddr, timeout_ms: u64) -> Result<Vec<u8>, ForwardError> {
+	forward_query_with_id(request, upstream, timeout_ms, random_txid())
+}
+
+/// Read a fresh 16-bit transaction id from the system CSPRNG (`/dev/urandom`).
+/// None when the source cannot be read: the caller then falls back to the
+/// client's id.
+pub fn random_txid() -> Option<u16> {
+	use std::io::Read;
+	let mut bytes = [0u8; 2];
+	let mut file = std::fs::File::open("/dev/urandom").ok()?;
+	file.read_exact(&mut bytes).ok()?;
+	Some(u16::from_be_bytes(bytes))
+}
+
+/// As [`forward_query`], with the upstream transaction id supplied (`None` sends
+/// the client's own id). The query goes out with `txid`, the reply is verified
+/// against it, and the client's id is restored in the reply header so the
+/// client sees the answer to its own question.
+pub fn forward_query_with_id(
+	request: &[u8],
+	upstream: SocketAddr,
+	timeout_ms: u64,
+	txid: Option<u16>,
+) -> Result<Vec<u8>, ForwardError> {
+	if request.len() < HEADER_LEN {
+		return Err(ForwardError::TooShort);
+	}
+	let client_id = [request[0], request[1]];
+	let sent_id = match txid {
+		Some(id) => id.to_be_bytes(),
+		None => client_id,
+	};
+	let mut outgoing = request.to_vec();
+	outgoing[0] = sent_id[0];
+	outgoing[1] = sent_id[1];
 	let bind: SocketAddr = if upstream.is_ipv4() {
 		SocketAddr::from(([0, 0, 0, 0], 0))
 	} else {
@@ -890,7 +925,7 @@ pub fn forward_query(request: &[u8], upstream: SocketAddr, timeout_ms: u64) -> R
 	socket
 		.set_read_timeout(Some(std::time::Duration::from_millis(timeout_ms.max(1))))
 		.map_err(|_| ForwardError::Io)?;
-	socket.send_to(request, upstream).map_err(|_| ForwardError::Io)?;
+	socket.send_to(&outgoing, upstream).map_err(|_| ForwardError::Io)?;
 	let mut buf = vec![0u8; MAX_FORWARD_REPLY];
 	let (n, from) = socket.recv_from(&mut buf).map_err(|why| {
 		if why.kind() == std::io::ErrorKind::WouldBlock || why.kind() == std::io::ErrorKind::TimedOut {
@@ -899,7 +934,10 @@ pub fn forward_query(request: &[u8], upstream: SocketAddr, timeout_ms: u64) -> R
 			ForwardError::Io
 		}
 	})?;
-	verify_upstream_reply(request, &buf[..n], from, upstream)
+	let mut reply = verify_upstream_reply(&outgoing, &buf[..n], from, upstream)?;
+	reply[0] = client_id[0];
+	reply[1] = client_id[1];
+	Ok(reply)
 }
 
 /// Serve one UDP socket until `max_queries` requests have been answered (0 =
@@ -1269,5 +1307,86 @@ mod forward_strip_tests {
 		assert_eq!(h.id, 0x1357);
 		// A short buffer has no reply to build.
 		assert!(servfail_reply(&[0u8; 5]).is_none());
+	}
+}
+
+#[cfg(test)]
+mod forward_txid_tests {
+	use super::*;
+	use crate::{build_query, write_question, write_record, RecordData, CLASS_IN as IN, TYPE_A};
+	use std::sync::{Arc, Mutex};
+
+	#[test]
+	fn forward_query_rewrites_the_txid_and_restores_the_client_id() {
+		let server = UdpSocket::bind("127.0.0.1:0").expect("bind");
+		let addr = server.local_addr().expect("addr");
+		let seen = Arc::new(Mutex::new(0u16));
+		let seen2 = Arc::clone(&seen);
+		let handle = std::thread::spawn(move || {
+			let mut buf = [0u8; 512];
+			let (n, from) = server.recv_from(&mut buf).expect("recv");
+			let got = Header::decode(&buf[..n]).expect("h").id;
+			*seen2.lock().expect("lock") = got;
+			let mut nb = [0u8; 256];
+			let (_a, _t, _c, len) = crate::parse_question(&buf[..n], HEADER_LEN, &mut nb).expect("q");
+			let qname = String::from_utf8_lossy(&nb[..len]).to_string();
+			let mut reply = [0u8; 512];
+			let header = Header { id: got, flags: 0x8180, qdcount: 1, ancount: 1, nscount: 0, arcount: 0 };
+			header.encode(&mut reply).expect("h");
+			let mut at = write_question(&qname, TYPE_A, IN, &mut reply[HEADER_LEN..]).expect("q") + HEADER_LEN;
+			at += write_record(&qname, TYPE_A, IN, 60, &RecordData::A([93, 184, 216, 34]), &mut reply[at..]).expect("a");
+			server.send_to(&reply[..at], from).expect("send");
+		});
+		let mut q = [0u8; 256];
+		let n = build_query(0x2468, "example.com", TYPE_A, &mut q).expect("query");
+		let reply = forward_query_with_id(&q[..n], addr, 1500, Some(0xBEEF)).expect("forwarded");
+		let header = Header::decode(&reply).expect("header");
+		assert_eq!(*seen.lock().expect("lock"), 0xBEEF, "the upstream saw our txid, not the client's");
+		assert_eq!(header.id, 0x2468, "the client sees its own transaction id back");
+		assert_eq!(header.ancount, 1);
+		assert_eq!(header.rcode(), RCODE_NOERROR);
+		handle.join().expect("thread");
+	}
+
+	#[test]
+	fn random_txid_answers_from_the_system_csprng() {
+		// /dev/urandom is readable here: the draw answers and stays a u16.
+		let id = random_txid().expect("urandom is readable");
+		let _: u16 = id;
+		assert!(random_txid().is_some());
+	}
+
+	#[test]
+	fn forward_query_without_a_txid_keeps_the_clients_id() {
+		let server = UdpSocket::bind("127.0.0.1:0").expect("bind");
+		let addr = server.local_addr().expect("addr");
+		let seen = Arc::new(Mutex::new(0u16));
+		let seen2 = Arc::clone(&seen);
+		let handle = std::thread::spawn(move || {
+			let mut buf = [0u8; 512];
+			let (n, from) = server.recv_from(&mut buf).expect("recv");
+			let got = Header::decode(&buf[..n]).expect("h").id;
+			*seen2.lock().expect("lock") = got;
+			let mut nb = [0u8; 256];
+			let (_a, _t, _c, len) = crate::parse_question(&buf[..n], HEADER_LEN, &mut nb).expect("q");
+			let qname = String::from_utf8_lossy(&nb[..len]).to_string();
+			let mut reply = [0u8; 512];
+			let header = Header { id: got, flags: 0x8180, qdcount: 1, ancount: 0, nscount: 0, arcount: 0 };
+			header.encode(&mut reply).expect("h");
+			let at = write_question(&qname, TYPE_A, IN, &mut reply[HEADER_LEN..]).expect("q") + HEADER_LEN;
+			server.send_to(&reply[..at], from).expect("send");
+		});
+		let mut q = [0u8; 256];
+		let n = build_query(0x0111, "example.com", TYPE_A, &mut q).expect("query");
+		let reply = forward_query_with_id(&q[..n], addr, 1500, None).expect("forwarded");
+		assert_eq!(*seen.lock().expect("lock"), 0x0111, "with no random id the client's id is sent");
+		assert_eq!(Header::decode(&reply).expect("header").id, 0x0111);
+		handle.join().expect("thread");
+	}
+
+	#[test]
+	fn forward_query_refuses_a_short_request() {
+		let addr = SocketAddr::from(([127, 0, 0, 1], 9));
+		assert_eq!(forward_query_with_id(&[0u8; 4], addr, 50, Some(1)).unwrap_err(), ForwardError::TooShort);
 	}
 }

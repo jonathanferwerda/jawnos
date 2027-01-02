@@ -54,6 +54,12 @@ is_deeply($bad_order->{'servers'}, [ '8.8.8.8' ], 'and a junk upstream is droppe
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/house_dns_status_row/, 'the status row sub is mapped in Loader.pm');
 like($loader, qr/house_dns_resolver_order/, 'and the resolver order sub');
+like($loader, qr/house_dns_ipv4_ok/, 'and the strict IPv4 check');
+is(subs::house_dns_ipv4_ok('100.64.0.5'), 1, 'a sound dotted quad passes the strict check');
+is(subs::house_dns_ipv4_ok('999.1.1.1'), 0, 'a 999 octet is refused');
+is(subs::house_dns_ipv4_ok('01.2.3.4'), 0, 'a leading-zero octet is refused');
+is(subs::house_dns_ipv4_ok("100.64.0.5\nnameserver 1.1.1.1"), 0, 'a newline cannot ride an address');
+is(subs::house_dns_resolver_order('vpn', '999.1.1.1', ['1.1.1.1'])->{'house'}, 0, 'a 999 house address never leads the resolver order');
 
 my $network = read_file("$root/scripts/jawnos_network.pl");
 like($network, qr/^sub house_dns_status \{/m, 'the Network script reads the house DNS status');

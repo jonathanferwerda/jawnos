@@ -91,6 +91,20 @@ sub load_rows_json {
 	return ref $data eq 'ARRAY' ? $data : [];
 }
 
+# Write a file atomically: a temporary beside it, then rename. The daemon reloads
+# on the zone file's mtime, so a half-written snapshot must never be visible.
+sub write_atomic {
+	my ($path, $content) = @_;
+	my $tmp = $path . '.tmp.' . $$;
+	open(my $fh, '>:raw', $tmp) or return 0;
+	my $ok = print $fh $content;
+	close $fh or return 0;
+	return 0 unless $ok;
+	chmod 0644, $tmp;
+	rename $tmp, $path or do { unlink $tmp; return 0 };
+	return 1;
+}
+
 sub publish {
 	my ($opts) = @_;
 	require lib;
@@ -102,10 +116,8 @@ sub publish {
 	return (1, 'the zone snapshot would be empty') unless length $snapshot && $snapshot =~ /^name /m;
 	my $zone_file = $opts->{'zone_file'} || zone_file_path();
 	my $zone_dir = File::Basename::dirname($zone_file);
-	make_path($zone_dir) if length $zone_dir && !-d $zone_dir;
-	open(my $zh, '>:raw', $zone_file) or return (1, "cannot write the zone file: $!");
-	print $zh $snapshot;
-	close $zh;
+	make_path($zone_dir, { mode => 0700 }) if length $zone_dir && !-d $zone_dir;
+	write_atomic($zone_file, $snapshot) or return (1, 'cannot write the zone file: ' . ($! || 'rename failed'));
 	my $status = subs::house_dns_status_row($zone, {
 		port     => $opts->{'port'} || 53,
 		upstream => $opts->{'upstream'} || 'none',
@@ -113,9 +125,7 @@ sub publish {
 		dropped  => 0,
 	});
 	my $status_file = $opts->{'status_file'} || status_file_path();
-	open(my $sh, '>:raw', $status_file) or return (1, "cannot write the status file: $!");
-	print $sh $JSON->encode($status);
-	close $sh;
+	write_atomic($status_file, $JSON->encode($status)) or return (1, 'cannot write the status file: ' . ($! || 'rename failed'));
 	return (0, sprintf('published zone %s names=%d clients=%d digest=%s', $status->{'zone'}, $status->{'names'}, $status->{'clients'}, substr($status->{'digest'}, 0, 12)));
 }
 

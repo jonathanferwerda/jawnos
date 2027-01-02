@@ -17,6 +17,10 @@ my $root = abs_path("$FindBin::Bin/..");
 my $host = read_file("$root/kernel/crates/j-dns/src/host.rs");
 like($host, qr/pub fn verify_upstream_reply\(/, 'the reply verifier is exported');
 like($host, qr/pub fn forward_query\(/, 'the forwarder is exported');
+like($host, qr/pub fn forward_query_with_id\(/, 'the forwarder takes an injectable txid for tests');
+like($host, qr/pub fn random_txid\(/, 'the CSPRNG txid source is exported');
+like($host, qr{/dev/urandom}, 'the upstream txid comes from the system CSPRNG');
+like($host, qr/reply\[0\] = client_id\[0\];/, 'and the client transaction id is restored in the reply');
 like($host, qr/pub fn serve_udp_with\(/, 'the daemon serves with an optional upstream');
 like($host, qr/pub const FORWARD_TTL_CAP: u32 = \d+;/, 'the forwarded TTL cap is pinned');
 like($host, qr/if from != upstream \{\s*return Err\(ForwardError::SourceMismatch\);/, 'a reply from another address is refused');
@@ -54,7 +58,7 @@ sub find_exe {
 my $cargo = $ENV{'CARGO'} || find_exe('cargo', "$ENV{HOME}/.cargo/bin");
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 5 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 7 unless length $cargo;
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
@@ -66,6 +70,8 @@ SKIP: {
 	like($out, qr/a_flood_of_fresh_sources_cannot_displace_live_buckets/, 'and the limiter eviction rule');
 	like($out, qr/additional_section_is_stripped_and_qdcount_must_be_one/, 'and the additional-section strip');
 	like($out, qr/servfail_reply_echoes_the_question_with_no_records/, 'and the clean SERVFAIL builder');
+	like($out, qr/forward_query_rewrites_the_txid_and_restores_the_client_id/, 'the CSPRNG txid rewrite is covered');
+	like($out, qr/random_txid_answers_from_the_system_csprng/, 'and the CSPRNG source');
 }
 
 done_testing();

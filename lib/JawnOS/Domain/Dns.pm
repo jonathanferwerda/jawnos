@@ -507,6 +507,14 @@ sub house_dns_status_row {
 	};
 }
 
+# A dotted-quad IPv4 address with every octet 0..255 and no leading zeros: the
+# form a resolver line may carry. 999.1.1.1, 01.2.3.4 and any newline are refused.
+sub house_dns_ipv4_ok {
+	my ($value) = @_;
+	return 0 unless defined $value && !ref $value;
+	return $value =~ /\A(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\z/ ? 1 : 0;
+}
+
 # The resolver order a client should use. The house resolver leads only while
 # the house path (VPN or LAN) is the arrival path, because the resolver is
 # reached by the house address; without a house server the client keeps its own
@@ -515,9 +523,9 @@ sub house_dns_status_row {
 sub house_dns_resolver_order {
 	my ($path, $house_server, $upstreams) = @_;
 	my @fallback = ref $upstreams eq 'ARRAY'
-		? grep { defined $_ && $_ =~ /\A\d{1,3}(?:\.\d{1,3}){3}\z/ } @$upstreams
+		? grep { house_dns_ipv4_ok($_) } @$upstreams
 		: ();
-	my $server = defined $house_server && $house_server =~ /\A\d{1,3}(?:\.\d{1,3}){3}\z/ ? $house_server : undef;
+	my $server = house_dns_ipv4_ok($house_server) ? $house_server : undef;
 	my $lead = defined $server && defined $path && ($path eq 'vpn' || $path eq 'lan') ? $server : undef;
 	my @order = $lead ? ($lead, @fallback) : @fallback;
 	my %seen;
