@@ -24,7 +24,7 @@ pub use jawn_web_dom::{anim, canvas, css, dom, events, forms, image_decode, layo
 // The accessibility tree and the live AT-SPI bridge live in `jawn-web-a11y`;
 // re-export them at the crate root so every `crate::accessibility` and
 // `crate::atspi_bridge` path is unchanged.
-pub use jawn_web_a11y::{accessibility, atspi_bridge};
+pub use jawn_web_a11y::{accessibility, atspi_bridge, atspi_host};
 // The timer/animation-frame queue and the WebGL core shim live in
 // `jawn-web-shims`; re-export them at the crate root so every `crate::timers`
 // and `crate::webgl` path is unchanged.
@@ -49,6 +49,11 @@ pub use atspi_bridge::{
 };
 #[cfg(unix)]
 pub use atspi_bridge::{connect_atspi_bus, serve, serve_with_actions, BusConnection};
+// The host-side AT-SPI service (job 00000313): shared state between a host
+// loop and its session accessibility bus thread.
+pub use atspi_host::{AtspiHost, HostA11yRequest};
+#[cfg(unix)]
+pub use atspi_host::serve_host;
 pub use audio::{
     device_sink_command, pcm_f32le_bytes, AudioBuffer, AudioContext, AudioError, AudioSink,
     CommandAudioSink, FilterKind, RecordingAudioSink, RenderedAudio, Waveform,

@@ -10,3 +10,4 @@
 
 pub mod accessibility;
 pub mod atspi_bridge;
+pub mod atspi_host;

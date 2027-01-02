@@ -1177,8 +1177,9 @@ pub struct AtspiEntry {
 
 /// A flat, handle-indexed walker over the accessibility tree for the Linux
 /// AT-SPI host shell. Handles match `atspi_snapshot_json` ids; resolution and
-/// focus/activate actions run against the live DOM.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// focus/activate actions run against the live DOM. `Default` is the empty
+/// walker (a host before its first snapshot, job 00000313).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AtspiWalker {
     entries: Vec<AtspiEntry>,
 }

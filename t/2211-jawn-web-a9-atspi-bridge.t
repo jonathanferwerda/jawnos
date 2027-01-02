@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-a11y/src/atspi_bridge.rs engine/crates/jawn-web-a11y/src/accessibility.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web/tests/a9_atspi_bridge.rs engine/crates/jawn-web/tests/a9_accessibility_exit.rs engine/crates/jawn-web/examples/jawn_web_atspi.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web-a11y/src/atspi_bridge.rs engine/crates/jawn-web-a11y/src/atspi_host.rs engine/crates/jawn-web-a11y/src/accessibility.rs engine/crates/jawn-web-host/src/lib.rs engine/crates/jawn-web/tests/a9_atspi_bridge.rs engine/crates/jawn-web/tests/a9_atspi_host.rs engine/crates/jawn-web/tests/a9_accessibility_exit.rs engine/crates/jawn-web/examples/jawn_web_atspi.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A9.1 live AT-SPI bridge: the dependency-free D-Bus wire codec,
 #            EXTERNAL auth and Hello/GetAddress helpers, the AtspiBridge tree
 #            answers (including Component.GrabFocus), the scripted-bus
@@ -19,6 +19,8 @@ my $bridge = read_file("$a11ydir/src/atspi_bridge.rs");
 my $lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 my $test = read_file("$root/engine/crates/jawn-web/tests/a9_atspi_bridge.rs");
 my $a11y = read_file("$a11ydir/src/accessibility.rs");
+my $host_service = read_file("$a11ydir/src/atspi_host.rs");
+my $host_test = read_file("$root/engine/crates/jawn-web/tests/a9_atspi_host.rs");
 my $exit_test = read_file("$root/engine/crates/jawn-web/tests/a9_accessibility_exit.rs");
 my $example_path = "$root/engine/crates/jawn-web/examples/jawn_web_atspi.rs";
 my $example = read_file($example_path);
@@ -68,6 +70,12 @@ for my $needle (qw(haspopup aria-busy aria-haspopup has-popup expandable collaps
 like($exit_test, qr/fn manager_page_aria_states_selected_expanded_busy_and_names_reach_snapshots/,
     'the A9 exit test covers manager ARIA states, selection, busy and names');
 like($exit_test, qr/aria-selected/, 'the exit test drives aria-selected tabs');
+like($host_service, qr/pub struct AtspiHost/, 'atspi_host.rs holds the host-side AT-SPI service (job 00001313)');
+like($host_service, qr/pub fn serve_host/, 'the host service serves the accessibility bus');
+like($host_service, qr/pub fn refresh/, 'the host loop publishes the page tree');
+like($host_service, qr/pub fn take_request/, 'screen-reader actions are queued for the host loop');
+like($host_test, qr/fn host_service_answers_from_the_latest_snapshot_and_records_requests/,
+    'the host-service scripted-bus test is present');
 
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {
@@ -77,7 +85,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-    skip 'no cargo toolchain on this machine', 7 unless length $cargo;
+    skip 'no cargo toolchain on this machine', 9 unless length $cargo;
     local $ENV{PATH} = "$ENV{HOME}/.cargo/bin:$ENV{PATH}";
     my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web --test a9_atspi_bridge 2>&1`;
     is($? >> 8, 0, 'cargo test a9_atspi_bridge passes') or diag($out);
@@ -93,6 +101,10 @@ SKIP: {
         'the manager ARIA gap test ran');
     my $build = `'$cargo' build --offline --manifest-path '$manifest' -p jawn-web --example jawn_web_atspi 2>&1`;
     is($? >> 8, 0, 'the jawn_web_atspi example builds') or diag($build);
+    my $host_out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web --test a9_atspi_host 2>&1`;
+    is($? >> 8, 0, 'cargo test a9_atspi_host passes') or diag($host_out);
+    like($host_out, qr/host_service_answers_from_the_latest_snapshot_and_records_requests \.\.\. ok/,
+        'the host-side AT-SPI service test ran');
 }
 
 done_testing();
