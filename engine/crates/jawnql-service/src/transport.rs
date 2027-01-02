@@ -8,8 +8,11 @@
 //! client sends `Hello` to get a per-process token, then authenticated
 //! `Query`/`Commit`/`Status` frames; the server owns one [`ServiceCore`] over
 //! the shared handler, so all connections hit the same writer and page cache.
-//! The socket is created owner-only (0600) and a stale socket file left by a
-//! dead daemon is removed before binding; a live daemon makes bind refuse.
+//! The listener serves each accepted connection on its own thread and locks the
+//! core per frame (`serve_connection_shared`), so an idle session never blocks
+//! another client (job 00001353). The socket is created owner-only (0600) and a
+//! stale socket file left by a dead daemon is removed before binding; a live
+//! daemon makes bind refuse.
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -90,6 +93,59 @@ pub fn serve_connection<S: Read + Write, H: ServiceHandler>(
                 Ok(None) => break,
                 Err(error) => {
                     let reply = core.error_frame(0, &error);
+                    let _ = stream.write_all(&reply.encode());
+                    let _ = stream.flush();
+                    return Err(TransportError::Io(error.to_string()));
+                }
+            }
+        }
+    }
+}
+
+/// Serve frames on one connected stream, locking the shared core for each
+/// frame: a connection blocked waiting for its client holds no lock, so other
+/// clients are served concurrently while core state stays serialized
+/// (job 00001353). Same framing and error semantics as [`serve_connection`].
+fn serve_connection_shared<S, H>(
+    mut stream: S,
+    shared: &std::sync::Mutex<&mut ServiceCore<H>>,
+) -> Result<u64, TransportError>
+where
+    S: Read + Write,
+    H: ServiceHandler,
+{
+    let mut decoder = FrameDecoder::new();
+    let mut chunk = [0u8; 8192];
+    let mut served = 0u64;
+    loop {
+        let n = match stream.read(&mut chunk) {
+            Ok(0) => return Ok(served),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(io_err(e)),
+        };
+        decoder.feed(&chunk[..n]);
+        loop {
+            match decoder.next_frame() {
+                Ok(Some(frame)) => {
+                    let reply = {
+                        let mut guard = shared.lock().unwrap_or_else(|p| p.into_inner());
+                        let core: &mut ServiceCore<H> = &mut **guard;
+                        match core.handle(&frame) {
+                            Ok(reply) => reply,
+                            Err(error) => core.error_frame(frame.request_id, &error),
+                        }
+                    };
+                    stream.write_all(&reply.encode()).map_err(io_err)?;
+                    stream.flush().map_err(io_err)?;
+                    served += 1;
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    let reply = {
+                        let guard = shared.lock().unwrap_or_else(|p| p.into_inner());
+                        (&**guard).error_frame(0, &error)
+                    };
                     let _ = stream.write_all(&reply.encode());
                     let _ = stream.flush();
                     return Err(TransportError::Io(error.to_string()));
@@ -568,12 +624,31 @@ pub mod unix {
             self.listener.accept().map(|(stream, _)| stream).map_err(io_err)
         }
 
-        /// Serve connections forever (one at a time over the shared core).
-        pub fn serve<H: ServiceHandler>(&self, core: &mut ServiceCore<H>) -> Result<(), TransportError> {
-            loop {
-                let stream = self.accept()?;
-                let _ = serve_connection(stream, core);
-            }
+        /// Serve connections forever over the shared core. Each accepted
+        /// connection is served on its own thread with the core locked per
+        /// frame, so an idle session never blocks another client (job
+        /// 00001353). At most `MAX_CONNECTIONS` clients are served at once;
+        /// connections over the cap are closed immediately.
+        pub fn serve<H: ServiceHandler + Send>(&self, core: &mut ServiceCore<H>) -> Result<(), TransportError> {
+            const MAX_CONNECTIONS: usize = 64;
+            let shared = std::sync::Mutex::new(core);
+            let active = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|scope| -> Result<(), TransportError> {
+                loop {
+                    let stream = self.accept()?;
+                    if active.fetch_add(1, std::sync::atomic::Ordering::AcqRel) >= MAX_CONNECTIONS {
+                        active.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                        drop(stream);
+                        continue;
+                    }
+                    let shared = &shared;
+                    let active = &active;
+                    scope.spawn(move || {
+                        let _ = serve_connection_shared(stream, shared);
+                        active.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                    });
+                }
+            })
         }
 
         /// Serve `connections` connections then return (tests and ops).
@@ -1036,8 +1111,9 @@ impl LocalServer {
         }
     }
 
-    /// Serve connections forever over the shared core.
-    pub fn serve<H: ServiceHandler>(&self, core: &mut ServiceCore<H>) -> Result<(), TransportError> {
+    /// Serve connections forever over the shared core (concurrent per
+    /// connection, core locked per frame; job 00001353).
+    pub fn serve<H: ServiceHandler + Send>(&self, core: &mut ServiceCore<H>) -> Result<(), TransportError> {
         match self {
             LocalServer::Unix(server) => server.serve(core),
         }
@@ -1162,6 +1238,33 @@ mod tests {
             split_error(b"SVC_BAD_FRAME"),
             ("SVC_BAD_FRAME".to_string(), String::new())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_connection_does_not_block_a_second_client() {
+        let path = temp_socket("concurrent");
+        let server = LocalServer::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let mut core = ServiceCore::new(MemoryHandler::new(), 99);
+            let _ = server.serve(&mut core);
+        });
+        // The first client connects, gets a session and stays idle (open
+        // socket, no further frames).
+        let mut idle = connect(&path).unwrap();
+        let (sid_a, tok_a) = idle.hello("idle-client").unwrap();
+        // The second client is answered while the first session is still open.
+        let mut second = connect(&path).unwrap();
+        let (sid_b, tok_b) = second.hello("second-client").unwrap();
+        assert_ne!(sid_a, sid_b, "each connection gets its own session");
+        let status_b = second.status(sid_b, &tok_b).unwrap();
+        assert_eq!(status_b.sessions, 2, "both sessions are open at once");
+        // The idle client still works afterwards.
+        let status_a = idle.status(sid_a, &tok_a).unwrap();
+        assert_eq!(status_a.sessions, 2);
+        second.bye(sid_b, &tok_b).unwrap();
+        idle.bye(sid_a, &tok_a).unwrap();
+        let _ = std::fs::remove_file(&path);
     }
 
     #[cfg(unix)]
