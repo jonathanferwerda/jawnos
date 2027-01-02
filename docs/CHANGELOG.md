@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.84 - red-trunk tests: DataQuery valid-tables hint skips FTS shadow tables; weather comparison expectation computed for the year
 - v0.2.83 - jawnql DISTINCT streaming, three-valued scan predicate and borrowed length(col) compare (job 00001281)
 - v0.2.82 - android: tinyasr offline dictation through a JNI bridge beside android:oem (job 00001325)
 - v0.2.81 - crypto S2 follow-up: recovery asker ML-KEM-768 half - share release seals alg 3

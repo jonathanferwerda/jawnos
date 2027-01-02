@@ -2036,6 +2036,8 @@ jawnql adapter path receives the IR plan and the SQLite path stays on SQL. This
 closes the DataQuery gap named by the slice 3 acceptance audit (job 00000942); the
 concrete jawnql backend transport (job 00000954) and live-schema parity remain.
 
+**DataQuery valid-tables hint and weather-range test date (2027-01-02, job 00001416, red-trunk).** `lib/JawnOS/Domain/DataQuery.pm` `_data_query_valid_tables` now leaves FTS5 shadow tables (`*_fts_data`, `_idx`, `_content`, `_docsize`, `_config`) and `sqlite_*` internals out of the unknown-table refusal's bounded hint, so `dq_appointments` is listed again after schema drift pushed it past `$DATA_QUERY_TABLE_LIST_MAX` (`t/667-data-query.t` pins the listing and that shadow tables stay out). `t/492-weather-range.t` computes its "warmer by N degrees" expectation from the archive mock's own rule for the year before the run (2025 = 6 degrees, every later year = 2), so the comparison check holds across the new-year boundary; the VoiceFunnel comparison text itself is unchanged.
+
 **Slice 3 hot-query streaming increment (2026-12-30, job 00000962, partial).**
 `jawnql-exec` streams borrowed rows through scan/filter/project/limit/sort
 (`scan_filter`, `materialize_borrowed`), stops a `Limit` once offset+count rows

@@ -290,6 +290,8 @@ for my $case (@refused) {
 	like( $out->{'error'}, qr/unknown table 'no_such_table'/, 'an unknown table is named' );
 	like( $out->{'error'}, qr/valid tables: .*\bdq_appointments\b/,
 		'and the valid tables are listed' );
+	unlike( $out->{'error'}, qr/appointments_fts_(?:data|idx|content|docsize|config)\b/,
+		'and FTS shadow tables stay out of the valid-tables list' );
 
 	$out = &subs::data_query_run({
 		table => 'dq_appointments', metric => 'sum', column => 'no_such_column',

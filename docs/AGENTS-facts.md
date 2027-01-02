@@ -104,6 +104,12 @@ planner can read the question, with a 30-day review date; a person still approve
 `scripts/data_plan_audit.pl --days 7` (rule/example/conflict/expiry, hits/misses and recent
 `guide_turn` misses). V1 is read-only: no new primitive, table, column or raw SQL.
 
+**DataQuery's valid-tables hint** (`lib/JawnOS/Domain/DataQuery.pm` `_data_query_valid_tables`) keeps the
+unknown-table refusal's bounded line useful as the schema grows: it lists the catalogue's tables up to
+`$DATA_QUERY_TABLE_LIST_MAX` and leaves out FTS5 shadow tables (`*_fts_data`, `_idx`, `_content`,
+`_docsize`, `_config`) and `sqlite_*` internals, so a real table (for example `dq_appointments` in the
+suite fixture) is not pushed past the clip by them (job 00001416).
+
 **Peers have two TLS listeners.** The main port keeps the public wildcard (a browser by name
 must not be asked to trust a private CA); the peer listener on **main port + 6** carries a leaf from
 the house CA (`scripts/house_ca.pl`), with every IP and name that machine may be dialled by in its

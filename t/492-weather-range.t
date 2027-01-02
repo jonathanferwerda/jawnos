@@ -52,8 +52,11 @@ local *subs::weather_fetch = sub {
 	};
 };
 
-# The archive carries 2025 at 6 degrees and 2026 at 2, so a comparison has a
-# direction that does not depend on the day the suite runs.
+# The archive carries 2025 at 6 degrees and every later year at 2, so a
+# comparison has a direction that does not depend on the day the suite runs;
+# the expected difference is read from that same rule for the year before the
+# run (job 00001416: 10 against 6 in 2026, 10 against 2 from 2027 on).
+my $last_year_high = (Time::Piece->localtime(int($now / 1000))->year - 1 == 2025) ? 6 : 2;
 local *subs::weather_history_archive_days = sub {
 	my ($lat, $lon, $from, $to) = @_;
 	my $t = eval { Time::Piece->strptime($from, '%Y-%m-%d') } or return { days => [] };
@@ -118,7 +121,8 @@ like($week->{'speech'}, qr/a high of/, 'and states both highs');
 
 my $warm = &ask('now', 'was it warmer than last year');
 like($warm->{'speech'}, qr/warmer/, 'a warmer/colder question compares the same day');
-like($warm->{'speech'}, qr/by 4 degrees/, 'with the difference (10 against 6)');
+like($warm->{'speech'}, qr/by @{[ 10 - $last_year_high ]} degrees/,
+	"with the difference (10 against $last_year_high)");
 
 # A weather question reaches the weather resolver even when the visit resolver
 # would otherwise claim the words.

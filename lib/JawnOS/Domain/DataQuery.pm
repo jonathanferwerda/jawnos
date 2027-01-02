@@ -715,7 +715,17 @@ sub _data_query_brief_list($names, $max) {
 sub _data_query_valid_tables($max) {
 	my $tables = &subs::data_catalog_tables();
 	return '' unless ref $tables eq 'ARRAY' && @$tables;
-	return _data_query_brief_list($tables, $max);
+	# FTS5 shadow tables (appointments_fts_data, ..._config, ..._docsize,
+	# ..._idx) and SQLite's own sqlite_* tables are not data-query targets; a
+	# refusal hint that spent its bounded line on them crowded out the real
+	# tables once the schema grew (job 00001416).
+	my @valid = grep {
+		defined $_ && !ref $_ && length $_
+			&& $_ !~ /_fts_(?:data|idx|content|docsize|config)\z/
+			&& $_ !~ /\Asqlite_/
+	} @$tables;
+	return '' unless @valid;
+	return _data_query_brief_list(\@valid, $max);
 }
 
 sub _data_query_valid_columns($table, $max) {
