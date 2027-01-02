@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.107 - jawn-web: scope class-toggle style-cache invalidation (job 00001410 partial)
 - v0.2.105 - fix(dns): UTF-8 output layer on the resolver script, log the /dev/urandom fallback
 - feat(dns): CSPRNG upstream txid, strict IPv4 check, atomic publish writes (job 00001362)
 - v0.2.104 - downloads: the app release names 0.118.637 (jawnos-app-1635-0.118.637.apk)

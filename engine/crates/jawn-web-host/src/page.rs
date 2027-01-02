@@ -1249,7 +1249,10 @@ impl Page {
     /// A style-revision bump caused only by inert attribute writes (`data-*` /
     /// `aria-*` attributes the author sheet never names and the engine's own
     /// style code never reads) also keeps the entries: no computed style can
-    /// have changed (job 00001393).
+    /// have changed (job 00001393). A bump caused only by `class` writes keeps
+    /// every entry outside the toggled elements' subtrees and their following
+    /// siblings' subtrees — the only elements a class change can restyle
+    /// (job 00001410).
     fn prepare_style_cache(&self, width: i32, height: i32) {
         let key = (
             self.dom.style_revision(),
@@ -1261,22 +1264,119 @@ impl Page {
         let revision = self.dom.revision();
         if let Ok(mut cache) = self.style_cache.lock() {
             let same_key = cache.key == Some(key);
-            let keep = same_key
-                || match (cache.key, cache.revision) {
-                    (Some(old), Some(old_revision)) => {
-                        let same_base = old.1 == key.1 && old.2 == key.2 && old.3 == key.3;
-                        let start = cache.mutation_mark.min(records.len());
-                        let new_records = records.len() - start;
-                        same_base
-                            && new_records > 0
-                            && revision.saturating_sub(old_revision) == new_records as u64
-                            && records[start..]
-                                .iter()
-                                .all(|record| self.inert_style_attribute(record))
+            let incremental = match (cache.key, cache.revision) {
+                (Some(old), Some(old_revision)) => {
+                    let same_base = old.1 == key.1 && old.2 == key.2 && old.3 == key.3;
+                    let start = cache.mutation_mark.min(records.len());
+                    let new_records = records.len() - start;
+                    if same_base
+                        && new_records > 0
+                        && revision.saturating_sub(old_revision) == new_records as u64
+                    {
+                        Some(&records[start..])
+                    } else {
+                        None
                     }
-                    _ => false,
-                };
-            cache.prepare_scoped(key, keep, revision, records.len());
+                }
+                _ => None,
+            };
+            let keep = same_key
+                || incremental
+                    .map(|new| {
+                        new.iter().all(|record| self.inert_style_attribute(record))
+                            || new.iter().all(|record| self.inert_class_write(record))
+                    })
+                    .unwrap_or(false);
+            if same_key || keep {
+                cache.prepare_scoped(key, keep, revision, records.len());
+                return;
+            }
+            // Class-toggle scoping (job 00001410): a class write restyles the
+            // toggled element's subtree and its following siblings' subtrees;
+            // every other element keeps its computed style. `:has()` (an
+            // ancestor can start matching) and CSS counters fall back to the
+            // full clear, as does any other mutation shape.
+            if let Some(new) = incremental {
+                if !self.sheet_contains(":has(")
+                    && !self.sheet_contains("counter(")
+                    && new.iter().all(|record| self.class_attribute_write(record))
+                {
+                    let mut dropped = std::collections::HashSet::new();
+                    for record in new {
+                        self.collect_class_toggle_scope(record.target, &mut dropped);
+                    }
+                    cache.retain_nodes(|node| !dropped.contains(&node));
+                    cache.prepare_scoped(key, true, revision, records.len());
+                    return;
+                }
+            }
+            cache.prepare_scoped(key, false, revision, records.len());
+        }
+    }
+
+    /// True when `record` is a `class` attribute write that cannot change any
+    /// computed style: every class token it adds or removes is a class the
+    /// author sheet never names as `.token`, no attribute selector names
+    /// `class` and the sheet has no `:has()` (job 00001410).
+    fn inert_class_write(&self, record: &crate::dom::MutationRecord) -> bool {
+        if !self.class_attribute_write(record) {
+            return false;
+        }
+        if self.style_attr_names.contains("class") || self.sheet_contains(":has(") {
+            return false;
+        }
+        let old_value = record.old_value.as_deref().unwrap_or("");
+        let new_value = self.dom.attr(record.target, "class").unwrap_or("");
+        let old_tokens: Vec<&str> = old_value.split_whitespace().collect();
+        let new_tokens: Vec<&str> = new_value.split_whitespace().collect();
+        old_tokens
+            .iter()
+            .filter(|token| !new_tokens.contains(token))
+            .chain(new_tokens.iter().filter(|token| !old_tokens.contains(token)))
+            .all(|token| !self.style_source.contains(&format!(".{token}")))
+    }
+
+    /// ASCII case-insensitive substring test over the author stylesheet text
+    /// (pseudo-class names are case-insensitive in CSS; job 00001410).
+    fn sheet_contains(&self, needle: &str) -> bool {
+        let haystack = self.style_source.as_bytes();
+        let needle = needle.as_bytes();
+        !needle.is_empty()
+            && haystack
+                .windows(needle.len())
+                .any(|window| window.eq_ignore_ascii_case(needle))
+    }
+
+    /// True when `record` is a `class` attribute write on an element node.
+    fn class_attribute_write(&self, record: &crate::dom::MutationRecord) -> bool {
+        record.kind == crate::dom::MutationKind::Attributes
+            && self.dom.is_element(record.target)
+            && record
+                .attribute_name
+                .as_deref()
+                .map(|name| name.eq_ignore_ascii_case("class"))
+                .unwrap_or(false)
+    }
+
+    /// Node ids whose cached computed style a class write on `target` can
+    /// change: the element's own subtree and the subtrees of its following
+    /// siblings (sibling combinators `.a + .b` / `.a ~ .b`; job 00001410).
+    fn collect_class_toggle_scope(
+        &self,
+        target: crate::dom::NodeId,
+        dropped: &mut std::collections::HashSet<u64>,
+    ) {
+        let mut stack = vec![target];
+        let mut sibling = self.dom.next_sibling(target);
+        while let Some(node) = sibling {
+            stack.push(node);
+            sibling = self.dom.next_sibling(node);
+        }
+        while let Some(node) = stack.pop() {
+            dropped.insert(node as u64);
+            for child in self.dom.children(node) {
+                stack.push(*child);
+            }
         }
     }
 
@@ -3987,12 +4087,12 @@ mod tests {
             "no animation rediscovery on a text update"
         );
         let a = page.dom.get_element_by_id("a").unwrap();
-        page.dom.set_attribute(a, "class", "other").unwrap();
+        page.dom.set_attribute(a, "class", "spin").unwrap();
         let misses_before = page.style_cache_stats().1;
         let _ = page.frame(80, 40);
         assert!(
             page.style_cache_stats().1 > misses_before,
-            "a class change re-resolves styles"
+            "a class change to a sheet-named class re-resolves styles (job 00001410)"
         );
         assert!(
             page.animation_discoveries() > discoveries,

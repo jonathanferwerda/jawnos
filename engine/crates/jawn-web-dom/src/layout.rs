@@ -1812,6 +1812,15 @@ impl StyleCache {
         self.revision = Some(revision);
         self.mutation_mark = mutation_mark;
     }
+
+    /// Drop the cached computed styles for the nodes `keep` returns false for,
+    /// leaving every other entry in place: a class toggle can only restyle the
+    /// toggled element's subtree and its following siblings' subtrees, so the
+    /// rest of the document keeps its cascade result (job 00001410).
+    pub fn retain_nodes(&mut self, keep: impl Fn(u64) -> bool) {
+        self.styles.retain(|node, _| keep(*node));
+        self.pseudo.retain(|(node, _), _| keep(*node));
+    }
 }
 
 /// Tiny FNV-1a 64-bit hasher: the derived `Hash` writes for `ComputedStyle`

@@ -41,6 +41,8 @@ like($budget, qr/fn text_only_change_keeps_the_computed_style_cache_and_reuses_c
 like($budget, qr/fn inert_data_attribute_write_keeps_the_style_cache_until_a_style_write\(\)/, 'job 00001393: inert data-* writes keep the style cache; class writes clear it');
 like($budget, qr/fn class_toggle_starting_a_transition_repaints_midway_and_matches_a_full_rebuild\(\)/, 'job 00001393: a class-triggered transition repaints through the tick');
 like($budget, qr/fn escaped_attribute_selector_write_is_not_inert_and_restyles\(\)/, 'job 00001405: a write named by a CSS-escaped attribute selector is not inert and restyles');
+like($budget, qr/fn class_write_the_sheet_never_names_keeps_the_style_cache\(\)/, 'job 00001410: a class token the sheet never names keeps the style cache');
+like($budget, qr/fn class_toggle_on_a_row_scopes_style_invalidation_to_its_subtree_and_following_siblings\(\)/, 'job 00001410: a class toggle on a row keeps the rows before it cached');
 like($budget, qr/cache\.rebuild_count\(\)/, 'checking the scene cache did not relayout');
 like($budget, qr/page\.dom\.revision\(\)/, 'and the hide did not mutate the DOM');
 

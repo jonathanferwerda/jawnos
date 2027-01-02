@@ -1764,3 +1764,95 @@ fn escaped_attribute_selector_write_is_not_inert_and_restyles() {
         cache.rebuild_count()
     );
 }
+
+/// Job 00001410: a class write whose added/removed tokens the author sheet
+/// never names as `.token` cannot change any computed style, so the style
+/// cache keeps every entry (the JS-only state-class case).
+#[test]
+fn class_write_the_sheet_never_names_keeps_the_style_cache() {
+    let mut page = Page::parse(
+        "<html><head><style>body{margin:0} div{display:block;height:20px} .warn{color:#c00}</style></head>\
+         <body><div id=\"a\">row a</div><div id=\"b\">row b</div><div id=\"c\">row c</div></body></html>",
+    );
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        1_000_000_000_000,
+    )
+    .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let (_, misses_before) = page.style_cache_stats();
+    assert!(misses_before > 0, "the first frame cascaded the page");
+
+    let b = page.dom.get_element_by_id("b").expect("b");
+    page.dom
+        .set_attribute(b, "class", "is-selected")
+        .expect("class write");
+    let _ = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let (_, misses_after) = page.style_cache_stats();
+    assert_eq!(
+        misses_after, misses_before,
+        "a class token the sheet never names keeps every cached computed style (job 00001410)"
+    );
+
+    // A token the sheet does name (`.warn`) still invalidates its subtree.
+    page.dom
+        .set_attribute(b, "class", "warn")
+        .expect("class write");
+    let _ = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let (_, misses_warn) = page.style_cache_stats();
+    assert!(
+        misses_warn > misses_after,
+        "a sheet class re-cascades the toggled element ({misses_after} -> {misses_warn})"
+    );
+}
+
+/// Job 00001410: a class toggle on a row drops only the toggled element's
+/// subtree and its following siblings' subtrees from the style cache; the rows
+/// before it keep their cached computed styles instead of the whole page
+/// re-cascading.
+#[test]
+fn class_toggle_on_a_row_scopes_style_invalidation_to_its_subtree_and_following_siblings() {
+    let mut html = String::from(
+        "<html><head><style>body{margin:0} div{display:block;height:20px} .open{color:#06c}</style></head><body>",
+    );
+    for i in 0..400 {
+        html.push_str(&format!("<div id=\"row-{i}\">row {i} text here</div>"));
+    }
+    html.push_str("</body></html>");
+    let mut page = Page::parse(&html);
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        1_000_000_000_000,
+    )
+    .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let (_, misses_before) = page.style_cache_stats();
+
+    let row = page.dom.get_element_by_id("row-397").expect("row-397");
+    page.dom
+        .set_attribute(row, "class", "open")
+        .expect("class write");
+    let _ = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let (_, misses_after) = page.style_cache_stats();
+    let delta = misses_after - misses_before;
+    assert!(delta > 0, "row-397 re-cascades under its new class");
+    assert!(
+        delta < 20,
+        "only the toggled row and the rows after it re-cascade, not the whole page ({misses_before} entries, delta {delta})"
+    );
+    eprintln!(
+        "job 00001410 scoped class toggle: misses_before={misses_before} misses_after={misses_after} delta={delta}"
+    );
+}

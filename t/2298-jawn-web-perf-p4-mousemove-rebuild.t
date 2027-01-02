@@ -44,6 +44,7 @@ like($real, qr/page\.scene_build_breakdown\(\)/, 'using the page breakdown');
 like($real, qr/page\.style_cache_miss_us\(\)/, 'and the cascade time');
 
 like($layout, qr/pub styles: Option<u128>/, 'the cached child carries a compact subtree style digest (job 00001393)');
+like($layout, qr/pub fn retain_nodes\(&mut self, keep: impl Fn\(u64\) -> bool\)/, 'the style cache drops only the nodes a class toggle can affect (job 00001410)');
 like($layout, qr/fn subtree_style_digest/, 'the reuse guard compares the subtree style digest');
 like($layout, qr/struct StyleDigest \{/, 'through a two-lane 128-bit digest');
 like($layout, qr/fn sheet_has_pseudo_rules\(/, 'pseudo styles join the guard only when the sheet has pseudo rules');
