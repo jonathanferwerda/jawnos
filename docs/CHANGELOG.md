@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.80 - downloads: the app release names 0.118.635 (jawnos-app-1633-0.118.635.apk)
 - v0.2.79 - jawnql: maintenance/tuning PRAGMAs refuse with the tooling named (job 00001339)
 - v0.2.78 - jawnql: view output-column aliases name the view columns (job 00001334)
 - v0.2.77 - downloads: the app release names 0.118.634 (jawnos-app-1632-0.118.634.apk)
