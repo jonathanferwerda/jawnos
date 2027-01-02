@@ -42,6 +42,7 @@ final class JawnWebBridgeHost implements JawnWebEngine.BridgeHost {
             case "JawnSensors": return "JawnSensors";
             case "JawnNfcBridge": return "JawnNFC";
             case "JawnSpeech": return "JawnSpeech";
+            case "JawnTinyAsr": return "JawnTinyAsr";
             case "JawnScan": return "JawnScan";
             case "JawnVpnBridge": return "JawnVPN";
             case "JawnBiometric": return "JawnBiometric";

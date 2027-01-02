@@ -3,6 +3,7 @@
 #
 #   perl scripts/tinyasr_build.pl --install [--languages en,fr] [--source DIR]
 #   perl scripts/tinyasr_build.pl [--source DIR] [--out FILE] [--if-stale]
+#   perl scripts/tinyasr_build.pl --android [--out-dir DIR] [--ndk PATH] [--if-stale]
 #   perl scripts/tinyasr_build.pl --version
 #
 # tinyasr (github.com/dkaraush/tinyasr, Apache-2.0) is a Rust library with a C
@@ -19,6 +20,12 @@
 #   packs.json           the resolved code -> pack map the runtime reads
 #   src/                 a sparse clone of tinyasr (Cargo.toml, src, include)
 #
+# --android cross-compiles the same crate for aarch64-linux-android with the
+# Android NDK and links scripts/tinyasr_jni.c (the JNI bridge JawnTinyAsr.java
+# calls) into <out-dir>/arm64-v8a/libjawn_tinyasr.so, the app's jniLibs folder.
+# The packs are not in the APK: the app downloads and caches them in its own
+# files/tinyasr directory.
+#
 # The pack version rule follows tinyasr's INTEGRATION.md: for each language code
 # take the entry with the highest version <= tinyasr_version(); newer entries
 # are ignored. House language codes map to the project's codes in %HOUSE_LANG.
@@ -32,7 +39,7 @@ use warnings;
 binmode(STDOUT, ':encoding(UTF-8)');
 binmode(STDERR, ':encoding(UTF-8)');
 
-use Cwd qw(getcwd);
+use Cwd qw(getcwd abs_path);
 use File::Basename qw(basename dirname);
 use File::Find ();
 use File::Path qw(make_path);
@@ -69,8 +76,9 @@ sub usage_text {
 	return <<"USAGE";
 usage: perl scripts/tinyasr_build.pl --install [--languages en,fr] [--source DIR]
        perl scripts/tinyasr_build.pl [--source DIR] [--out FILE] [--if-stale]
+       perl scripts/tinyasr_build.pl --android [--out-dir DIR] [--ndk PATH]
        perl scripts/tinyasr_build.pl --version
-       perl scripts/tinyasr_build.pl --help
+       perl scripts/tinyasr_build.pl [--help]
 
   --install       fetch tinyasr if missing, build tinyasr-run, download the
                   helper models and the packs for --languages (default: en)
@@ -78,6 +86,12 @@ usage: perl scripts/tinyasr_build.pl --install [--languages en,fr] [--source DIR
   --source DIR    a tinyasr source checkout; default \$JAWNOS_TINYASR_SRC or
                   <installed tree>/src
   --out FILE      where to write tinyasr-run; default <tree>/tinyasr-run
+  --android       cross-compile libtinyasr.a for aarch64-linux-android and link
+                  scripts/tinyasr_jni.c into <out-dir>/arm64-v8a/libjawn_tinyasr.so
+  --out-dir DIR   the app's jniLibs folder for --android; default
+                  android/app/src/main/jniLibs
+  --ndk PATH      the Android NDK for --android; default \$ANDROID_NDK_HOME or
+                  the newest NDK under \$ANDROID_SDK_ROOT / ~/android-sdk
   --if-stale      build only when the source or script is newer than <out>
   --version       print the installed tinyasr library version
   --jobs N        compile parallelism; capped at $MAX_JOBS
@@ -499,6 +513,114 @@ sub install_all {
 	return $installed ? 0 : 1;
 }
 
+sub resolve_ndk {
+	# The NDK an Android cross-build uses: --ndk, then the conventional
+	# environment variables, then the newest NDK under a known SDK root. The
+	# same lookup scripts/build_engine.pl --android makes.
+	my ($given) = @_;
+	return $given if defined $given && length $given;
+	for my $var (qw(ANDROID_NDK_HOME NDK_HOME ANDROID_NDK_ROOT)) {
+		my $value = $ENV{$var};
+		return $value if defined $value && length $value;
+	}
+	my @roots;
+	for my $base (qw(ANDROID_SDK_ROOT ANDROID_HOME)) {
+		push @roots, "$ENV{$base}/ndk" if defined $ENV{$base} && length $ENV{$base};
+	}
+	push @roots, ($ENV{'HOME'} // '') . '/android-sdk/ndk'
+		if defined $ENV{'HOME'} && length $ENV{'HOME'};
+	for my $ndk_root (@roots) {
+		next unless -d $ndk_root;
+		opendir(my $dh, $ndk_root) or next;
+		my @versions = sort grep { !/^\.\.?$/ && -d "$ndk_root/$_" } readdir $dh;
+		closedir $dh;
+		return "$ndk_root/$versions[-1]" if @versions;
+	}
+	return '';
+}
+
+sub ndk_host_bin {
+	my ($ndk) = @_;
+	return '' unless defined $ndk && length $ndk;
+	foreach my $host (qw(linux-x86_64 darwin-x86_64 darwin-arm64 windows-x86_64)) {
+		my $dir = "$ndk/toolchains/llvm/prebuilt/$host/bin";
+		return $dir if -d $dir;
+	}
+	return '';
+}
+
+sub build_android {
+	# Cross-compile tinyasr for arm64-v8a and link the JNI bridge into
+	# libjawn_tinyasr.so. The packs stay out of the APK; JawnTinyAsr.java
+	# downloads them into the app's own files/tinyasr directory.
+	my ($opt) = @_;
+	my $root = tinyasr_tree();
+	my $src = $opt->{'source'} && length $opt->{'source'}
+		? $opt->{'source'}
+		: ($ENV{'JAWNOS_TINYASR_SRC'} && length $ENV{'JAWNOS_TINYASR_SRC'}
+			? $ENV{'JAWNOS_TINYASR_SRC'} : "$root/src");
+	my $repo = abs_path("$FindBin::Bin/..");
+	my $out_dir = $opt->{'out_dir'} && length $opt->{'out_dir'}
+		? $opt->{'out_dir'} : "$repo/android/app/src/main/jniLibs";
+	my $staged = "$out_dir/arm64-v8a/libjawn_tinyasr.so";
+	my $jni_src = "$FindBin::Bin/tinyasr_jni.c";
+	return (1, "the JNI bridge source is missing: $jni_src") unless -f $jni_src;
+	my $ndk = resolve_ndk($opt->{'ndk'});
+	return (1, 'no Android NDK: pass --ndk PATH or set ANDROID_NDK_HOME') unless length $ndk && -d $ndk;
+	my $host_bin = ndk_host_bin($ndk);
+	return (1, "the NDK at $ndk has no llvm prebuilt tools") unless length $host_bin;
+	my $api = $opt->{'api'} && $opt->{'api'} =~ /^\d+$/ ? $opt->{'api'} : 26;
+	my $clang = "$host_bin/aarch64-linux-android$api-clang";
+	my $ar = "$host_bin/llvm-ar";
+	return (1, "the NDK at $ndk has no $clang") unless -x $clang;
+	return (1, "the NDK at $ndk has no $ar") unless -x $ar;
+	if ($opt->{'if_stale'} && -s $staged) {
+		my $newest = source_newest_mtime($src);
+		foreach my $file ($jni_src, __FILE__) {
+			next unless -f $file;
+			my $m = (stat($file))[9] || 0;
+			$newest = $m if $m > $newest;
+		}
+		return (0, "fresh: $staged") if $newest > 0 && ((stat($staged))[9] || 0) >= $newest;
+	}
+	my ($ok, $err) = fetch_source($src);
+	return (0, $err) unless $ok;
+	my $cargo = which_in_path('cargo');
+	return (0, 'cargo is not installed (install Rust to build tinyasr)') unless length $cargo;
+	my $jobs = $opt->{'jobs'};
+	$jobs = $MAX_JOBS if !defined $jobs || $jobs < 1 || $jobs > $MAX_JOBS;
+	local $ENV{'CC_aarch64-linux-android'} = $clang;
+	local $ENV{'AR_aarch64-linux-android'} = $ar;
+	local $ENV{'CC_aarch64_linux_android'} = $clang;
+	local $ENV{'AR_aarch64_linux_android'} = $ar;
+	local $ENV{'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER'} = $clang;
+	my $cwd = getcwd();
+	my $changed = chdir($src);
+	my ($status, $stdout, $stderr) = $changed
+		? run_quiet($cargo, 'build', '--release', '--features', 'c-api',
+			'--target', 'aarch64-linux-android', '-j', $jobs)
+		: (127, '', "cannot enter $src");
+	chdir($cwd) if $changed;
+	return (0, 'cargo build (Android) failed: ' . _tail_lines($stderr, 6)) if $status != 0;
+	my $lib = "$src/target/aarch64-linux-android/release/libtinyasr.a";
+	return (0, 'cargo build wrote no aarch64 libtinyasr.a') unless -s $lib;
+	my $dir = dirname($staged);
+	make_path($dir) unless -d $dir;
+	my $tmp = "$staged.tmp.$$";
+	my ($cs, $co, $ce) = run_quiet($clang, '-shared', '-fPIC', '-O2', '-std=c11',
+		"-I$src/include", $jni_src, $lib, '-lm', '-ldl', '-llog', '-o', $tmp);
+	if ($cs != 0) {
+		unlink $tmp if -e $tmp;
+		return (0, 'linking libjawn_tinyasr.so failed: ' . _tail_lines($ce, 6));
+	}
+	chmod 0644, $tmp;
+	unless (rename($tmp, $staged)) {
+		unlink $tmp if -e $tmp;
+		return (0, "could not save $staged");
+	}
+	return (1, "built: $staged (" . (-s $staged) . ' bytes)');
+}
+
 sub main {
 	my (@argv) = @_;
 	my %opt;
@@ -510,11 +632,21 @@ sub main {
 		'if-stale'    => \$opt{'if_stale'},
 		'version'     => \$opt{'version'},
 		'jobs=i'      => \$opt{'jobs'},
+		'android'     => \$opt{'android'},
+		'out-dir=s'   => \$opt{'out_dir'},
+		'ndk=s'       => \$opt{'ndk'},
+		'api=i'       => \$opt{'api'},
 		'help'        => \$opt{'help'},
 	);
 	if (!$status || $opt{'help'}) {
 		print usage_text();
 		return $status ? 0 : 2;
+	}
+	if ($opt{'android'}) {
+		my ($ok, $note) = build_android(\%opt);
+		if ($ok) { print "$note\n"; return 0; }
+		print STDERR "$PROG: $note\n";
+		return 1;
 	}
 	my $root = tinyasr_tree();
 	my $out = $opt{'out'} && length $opt{'out'} ? $opt{'out'} : "$root/tinyasr-run";

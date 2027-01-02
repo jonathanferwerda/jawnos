@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.82 - android: tinyasr offline dictation through a JNI bridge beside android:oem (job 00001325)
 - v0.2.81 - crypto S2 follow-up: recovery asker ML-KEM-768 half - share release seals alg 3
 - v0.2.80 - downloads: the app release names 0.118.635 (jawnos-app-1633-0.118.635.apk)
 - v0.2.79 - jawnql: maintenance/tuning PRAGMAs refuse with the tooling named (job 00001339)

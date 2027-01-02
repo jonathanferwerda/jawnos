@@ -212,6 +212,13 @@
 			if ($oem_here) {
 				push @role_models, { value => 'android:oem', name => 'Android on-device', paid => 0,
 					group => 'This phone', caps => ['audio'] };
+				# The app's bundled tinyasr engine: offline on the phone, with the
+				# language pack the person downloaded in the dashboard's Dictation
+				# card. Offered on the same two rows, beside the phone's own
+				# recogniser; a phone without a pack installed falls back to the
+				# recorder, whose clip the manager reads with whisper/cloud.
+				push @role_models, { value => 'android:tinyasr', name => 'Android offline dictation (tinyasr)', paid => 0,
+					group => 'This phone', caps => ['audio'] };
 			}
 		%>
 			<div class="ai_role" setting="<%= $setting %>"<% if ($cap eq 'chat') { %> data-qualify="1"<% } %>>
@@ -249,6 +256,7 @@
 						<% if ($oem_here) { %>
 							<optgroup label="This phone">
 								<option value="android:oem" data-thinks="0" <% if ($current eq 'android:oem') { %>selected="selected"<% $shown = 1; } %>>Android on-device · this phone · free</option>
+								<option value="android:tinyasr" data-thinks="0" <% if ($current eq 'android:tinyasr') { %>selected="selected"<% $shown = 1; } %>>tinyasr offline · this phone · free</option>
 							</optgroup>
 						<% } %>
 						<%# a model already chosen that does not fit, or is paid and stood down, is kept so it is not silently dropped %>

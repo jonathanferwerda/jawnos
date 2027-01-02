@@ -63,6 +63,7 @@ public class JawnWebViewActivity extends Activity {
     private JawnCamera camera;
     private JawnContactsBridge contacts;
     private JawnSpeech speech;
+    private JawnTinyAsr tinyasr;
     private JawnRecorder recorder;
     private JawnSensors sensors;
     private boolean sensorsWanted;
@@ -252,6 +253,7 @@ public class JawnWebViewActivity extends Activity {
         camera = new JawnCamera(this, this::runJs);
         contacts = new JawnContactsBridge(this, this::runJs);
         speech = new JawnSpeech(this, this::runJs);
+        tinyasr = new JawnTinyAsr(this, this::runJs);
         recorder = new JawnRecorder(this, this::runJs);
         sensors = new JawnSensors(this);
         audio = new JawnAudioOboe(this, this::ensureAudioPermission);
@@ -279,6 +281,9 @@ public class JawnWebViewActivity extends Activity {
         // the on-screen keyboard's microphone: a WebView has no Web Speech API,
         // so dictation runs on the phone's own recognizer
         bridges.put("JawnSpeech", speech);
+        // Offline dictation through the bundled tinyasr library (android:tinyasr):
+        // a second recogniser beside android:oem that never sends audio off the phone
+        bridges.put("JawnTinyAsr", tinyasr);
         // The manager page's layout report goes straight to the floating
         // window in this same process; the overlay does not poll for it.
         bridges.put("JawnOverlay", new CompanionLayoutBridge());
@@ -1730,6 +1735,7 @@ public class JawnWebViewActivity extends Activity {
         updatePollHandler.removeCallbacks(updatePoll);
         loadGeneration++;
         if (speech != null) { speech.destroy(); speech = null; }
+        if (tinyasr != null) { tinyasr.destroy(); tinyasr = null; }
         if (audio != null) { audio.stop(); audio = null; }
         if (sensors != null) { sensors.destroy(); sensors = null; }
         JawnPhoneState.poster = null;
@@ -1838,6 +1844,7 @@ public class JawnWebViewActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (speech != null && speech.onPermissionResult(requestCode, permissions, results)) return;
+        if (tinyasr != null && tinyasr.onPermissionResult(requestCode, permissions, results)) return;
         if (requestCode == JawnAudioOboe.REQ_PERMS) { if (audio != null) audio.onPermissionResult(); return; }
         if (requestCode == JawnContactsBridge.REQ_PERMS) { if (contacts != null) contacts.onPermissionResult(); return; }
         if (requestCode == REQ_LOC) {

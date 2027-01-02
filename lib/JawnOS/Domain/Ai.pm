@@ -196,7 +196,9 @@ sub ai_transcribe_test {
 	$model =~ s/^\s+|\s+$//g;
 	return (0, 'Pick a model first.') unless length $model;
 	if (&transcription_service_is_client($model)) {
-		return (1, 'the phone recogniser runs on the device, not here');
+		return (1, $model eq 'android:tinyasr'
+			? 'the phone runs tinyasr offline; the Test runs on the phone'
+			: 'the phone recogniser runs on the device, not here');
 	}
 	my $wav = &transcription_test_wav();
 	if ($model eq 'local:tinyasr') {
@@ -1347,10 +1349,10 @@ sub transcription_role_for {
 
 # The concrete service a surface's transcription role resolves to: the role its
 # own row names (or the shared role), read through ai_role_models so the caller
-# sees the model value ('android:oem', 'local:whisper.cpp', a cloud model) and
-# never the role's name. The page uses it to decide whether the phone's own
-# recogniser should answer a microphone press; the primary is the chosen
-# service, and the fallback stands in only when no primary is set.
+# sees the model value ('android:oem', 'android:tinyasr', 'local:whisper.cpp', a
+# cloud model) and never the role's name. The page uses it to decide whether
+# the phone's own recogniser should answer a microphone press; the primary is
+# the chosen service, and the fallback stands in only when no primary is set.
 sub transcription_service_for {
 	my ($consumer) = @_;
 	my $role = &transcription_role_for($consumer);
@@ -1362,10 +1364,13 @@ sub transcription_service_for {
 # The phone recogniser is a service the house can name but never run: the app
 # holds the microphone, not this process. It is offered only for the surfaces
 # the phone itself speaks to, and a clip that still finds it in a role is
-# skipped rather than posted to a provider that does not exist.
+# skipped rather than posted to a provider that does not exist. android:oem is
+# the phone's own recogniser; android:tinyasr is the app's bundled tinyasr
+# engine, which recognises the speech on the phone with a pack the app
+# downloaded into its own storage.
 sub transcription_service_is_client {
 	my ($service) = @_;
-	return (defined $service && $service eq 'android:oem') ? 1 : 0;
+	return (defined $service && ($service eq 'android:oem' || $service eq 'android:tinyasr')) ? 1 : 0;
 }
 
 # The model a screened call's live reader loads. The gateway runs

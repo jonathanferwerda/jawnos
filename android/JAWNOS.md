@@ -1,3 +1,26 @@
+## Offline dictation through tinyasr (job 00001325, 2027-01-01)
+
+- **The app ships tinyasr's JNI library.** `scripts/tinyasr_jni.c` is the bridge
+  `com.jawnos.app.JawnTinyAsr` calls; `scripts/tinyasr_build.pl --android` cross-compiles
+  tinyasr's `libtinyasr.a` for `aarch64-linux-android` with the NDK and links it into
+  `libjawn_tinyasr.so` (staged by `scripts/app_build.pl` into the app's jniLibs beside
+  the engine libraries; `--no-tinyasr` skips it). The APK stays arm64-v8a only.
+- **Models are downloaded by the person, not bundled.** `JawnTinyAsr.java` caches packs
+  in `files/tinyasr/models` and writes `packs.json`; `JawnTinyAsrPacks.java` holds the
+  pure language-code map (16 house languages), the version <= `tinyasr_version()` pack
+  rule and the one-row-per-language list, tested by `JawnTinyAsrPacksTest` in
+  `android/scripts/t/sensors.t`. The dashboard's new **Dictation** card lists the
+  languages, asks for consent and downloads from huggingface.co (about 33 MiB + 2 MiB).
+- **Window bridge and role.** `window.JawnTinyAsr` (start/stop/cancel/available/languages/
+  status/install) is attached beside `window.JawnSpeech` in the manager WebView, the app
+  activity, the IME, the native web bridge host and the floating overlay. The bridge
+  posts the same `window.jawnSpeechState`/`window.jawnSpeechResult` callbacks, so
+  `01_scroll_dictate.js` serves both `android:oem` and `android:tinyasr`; the manager's
+  `transcription_service_is_client` skips `android:tinyasr` like `android:oem` and the
+  Plat panel offers `tinyasr offline · this phone · free` on the keyboard and Guide rows.
+  The help topic says so in the on-screen words.
+- Licence notice: tinyasr (Apache-2.0) is named in `app/src/main/assets/licenses/NOTICE.md`.
+
 ## Scripted UI launch in the chosen engine (2026-12-30)
 
 - **The device bridge can open the JawnOS UI in either engine.** The new

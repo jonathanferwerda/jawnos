@@ -122,7 +122,9 @@ my $help_js = read_file("$root/public/js/manager/help/02_converse_coding_wiring.
 
 # The keyboard: the OEM branch exists, it reads the rendered service, and it
 # inserts the final phrase through the same append path the recorder uses.
-like($kb_js, qr/service != 'android:oem'/, 'the keyboard names the OEM service explicitly');
+like($kb_js, qr/service == 'android:oem'/, 'the keyboard names the OEM service explicitly');
+like($kb_js, qr/service == 'android:tinyasr'/, 'and the offline tinyasr service beside it');
+like($kb_js, qr/window\.JawnTinyAsr/, 'the dispatcher reaches the tinyasr bridge');
 like($kb_js, qr/window\.JawnSpeech/, 'the keyboard reads the app bridge');
 like($kb_js, qr/jawnSpeechOemReady\(softKbTranscriptionService\(\)\)/,
 	'the toggle decides from the rendered service');
@@ -181,7 +183,7 @@ like($help_js, qr/jawnClipListen\(\{/, 'the record-and-POST listener is still th
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 SKIP: {
-	skip 'node is not installed; the OEM readiness harness is skipped', 7
+	skip 'node is not installed; the OEM readiness harness is skipped', 10
 		unless $node && -x $node;
 
 	my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
@@ -206,6 +208,11 @@ ctx.window.JawnSpeech.available = function () { return false; };
 ok(!ctx.jawnSpeechOemReady('android:oem'), 'a bridge reporting no recogniser is not ready');
 delete ctx.window.JawnSpeech;
 ok(!ctx.jawnSpeechOemReady('android:oem'), 'no bridge means the recorder answers');
+ctx.window.JawnTinyAsr = { available: function () { return true; }, start: function () {}, stop: function () {} };
+ok(ctx.jawnSpeechOemReady('android:tinyasr'), 'the offline tinyasr service with its bridge is ready');
+ok(!ctx.jawnSpeechOemReady('android:oem'), 'and it does not make the OEM service ready without its bridge');
+ctx.window.JawnTinyAsr.available = function () { return false; };
+ok(!ctx.jawnSpeechOemReady('android:tinyasr'), 'a tinyasr bridge with no pack installed is not ready');
 process.exit(fail ? 1 : 0);
 JS
 	close $fh;

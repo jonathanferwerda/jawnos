@@ -35,6 +35,7 @@ final class JawnWebBridges {
         bridges.put("JawnBiometric", new JawnBiometric(activity, js));
         bridges.put("JawnBiometricKey", new JawnBiometricKey(activity, js));
         bridges.put("JawnSpeech", new JawnSpeech(activity, js));
+        bridges.put("JawnTinyAsr", new JawnTinyAsr(activity, js));
         bridges.put("JawnRecorder", new JawnRecorder(activity, js));
         bridges.put("JawnAppStorage", new JawnAppStorage(activity));
         bridges.put("JawnLocation", new JawnLocationBridge(activity, () -> { }));

@@ -109,7 +109,8 @@
 	return ' data-kb_variants="' . &subs::xml_escape(join(' ', @$variants)) . '"';
 }; %>
 <%# The service the keyboard's transcription role resolves to. The app's own
-    recogniser is named android:oem; the page uses the concrete value (not the
+    recogniser (android:oem) or the app's bundled offline tinyasr engine
+    (android:tinyasr) is named; the page uses the concrete value (not the
     role name) to decide whether window.JawnSpeech may answer the microphone.
     The IME WebView is given only JawnIme, so it always keeps the recorder. %>
 <div id="jawn_soft_keyboard" class="soft_kb" hidden aria-hidden="true" tabindex="-1" data-transcribe-service="<%= &subs::transcription_service_for('keyboard') %>" data-dictate-mic="<%= &subs::health_dictate_mic() %>">

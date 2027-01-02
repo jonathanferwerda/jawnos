@@ -190,15 +190,17 @@ var jawnDictateFieldButton = null;
 // When the keyboard's transcription role resolves to android:oem, the app's
 // WebView is given window.JawnSpeech: start(language), stop(), available(),
 // and it posts back window.jawnSpeechState(state, detail) and
-// window.jawnSpeechResult(text, isFinal). It returns text only - there is no
-// audio clip for Plat, no punctuation pass and no clip kept - so it is the last
-// resort: the manager's record-and-POST recorder is preferred, and the APK's
-// AudioRecord bridge (window.JawnRecorder, installed below) is the fallback that
-// still carries audio. The recogniser answers only when neither can start. One
-// dispatcher serves the dock and the Guide because they share a page:
-// installing the two window callbacks once means a later surface cannot
-// overwrite the one already listening.
-var jawnSpeechOem = { owner: null, lang: 'en-US', restart: false, t0: 0, readyMs: 0, firstMs: 0 };
+// window.jawnSpeechResult(text, isFinal). android:tinyasr is the app's bundled
+// tinyasr engine beside it: window.JawnTinyAsr speaks the same protocol and
+// recognises the speech on the phone itself (offline, no network). Both return
+// text only - there is no audio clip for Plat, no punctuation pass and no clip kept
+// - so they are the last resort: the manager's record-and-POST recorder is
+// preferred, and the APK's AudioRecord bridge (window.JawnRecorder, installed
+// below) is the fallback that still carries audio. The recogniser answers only
+// when neither can start. One dispatcher serves the dock and the Guide because
+// they share a page: installing the two window callbacks once means a later
+// surface cannot overwrite the one already listening.
+var jawnSpeechOem = { owner: null, lang: 'en-US', restart: false, bridge: 'oem', t0: 0, readyMs: 0, firstMs: 0 };
 
 function jawnSpeechOemNow() {
 	return (window.performance && typeof performance.now === 'function') ? performance.now() : Date.now();
@@ -224,14 +226,31 @@ function jawnSpeechOemWarmup() {
 	return v > 0 ? v : 250;
 }
 
+function jawnSpeechOemBridge(service) {
+	// android:oem is the phone's own SpeechRecognizer; android:tinyasr is the
+	// app's bundled tinyasr engine, offline in the app.
+	if (service == 'android:tinyasr') { return 'tinyasr'; }
+	if (service == 'android:oem') { return 'oem'; }
+	return '';
+}
+
+function jawnSpeechOemApi(bridge) {
+	if (bridge == 'tinyasr') { return window.JawnTinyAsr; }
+	return window.JawnSpeech;
+}
+
 function jawnSpeechOemReady(service) {
-	// Only a role that names the app's recogniser, and only when the app says
-	// the phone has one. Anything else keeps the ordinary recorder.
-	if (service != 'android:oem') { return false; }
+	// Only a role that names one of the app's recognisers, and only when the
+	// app says the phone has it. Anything else keeps the ordinary recorder.
+	var bridge = jawnSpeechOemBridge(service);
+	if (!bridge) { return false; }
 	try {
-		return !!(window.JawnSpeech
-			&& typeof window.JawnSpeech.available === 'function'
-			&& window.JawnSpeech.available());
+		var api = jawnSpeechOemApi(bridge);
+		var ready = !!(api
+			&& typeof api.available === 'function'
+			&& api.available());
+		if (ready) { jawnSpeechOem.bridge = bridge; }
+		return ready;
 	}
 	catch (err) { return false; }
 }
@@ -313,7 +332,8 @@ function jawnSpeechOemStart(owner) {
 	jawnSpeechOem.t0 = jawnSpeechOemNow();
 	jawnSpeechOem.readyMs = 0;
 	jawnSpeechOem.firstMs = 0;
-	try { window.JawnSpeech.start(jawnSpeechOem.lang); }
+	var api = jawnSpeechOemApi(jawnSpeechOem.bridge) || window.JawnSpeech;
+	try { api.start(jawnSpeechOem.lang); }
 	catch (err) {
 		// a bridge that throws leaves the caller to use the recorder
 		jawnSpeechOem.owner = null;
@@ -326,9 +346,10 @@ function jawnSpeechOemStart(owner) {
 function jawnSpeechOemStop(owner) {
 	if (owner && jawnSpeechOem.owner !== owner) { return; }
 	var o = jawnSpeechOem.owner;
+	var api = jawnSpeechOemApi(jawnSpeechOem.bridge);
 	jawnSpeechOem.owner = null;
 	jawnSpeechOem.restart = false;
-	try { if (window.JawnSpeech && typeof window.JawnSpeech.stop === 'function') { window.JawnSpeech.stop(); } } catch (err) {}
+	try { if (api && typeof api.stop === 'function') { api.stop(); } } catch (err) {}
 	if (o && o.onStopped) { o.onStopped(); }
 }
 

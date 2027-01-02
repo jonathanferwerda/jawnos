@@ -299,6 +299,31 @@ backgrounded or the screen locks** — that is an OS rule, so a browser listener
 the native foreground service above. So: browser is fine for desktop/tablet and
 phone-while-open; the phone's true always-on is a native piece.
 
+## Phone dictation on the device (tinyasr, landed 2027-01-01)
+
+The Android app carries a second on-device recogniser beside the system speech service
+(`android:oem`): a transcription row set to `android:tinyasr` makes the page speak to
+`window.JawnTinyAsr`, the app's JNI bridge to tinyasr (github.com/dkaraush/tinyasr,
+Apache-2.0, INT4 Zipformer, `scripts/tinyasr_jni.c` linked into `libjawn_tinyasr.so` by
+`scripts/tinyasr_build.pl --android`). Audio is 16 kHz mono PCM16 from AudioRecord
+pushed into one tinyasr session per utterance; interim words fill the field and one final
+arrives at tinyasr's end-of-turn (p > 0.5) or on stop, through the same
+`window.jawnSpeechState` / `window.jawnSpeechResult` callbacks `android:oem` uses, so the
+soft keyboard dock, the Guide composer and the floating overlay all work unchanged (the
+overlay prefers tinyasr when a pack is installed).
+
+The packs never ship in the APK. The dashboard's **Dictation** card lists the languages
+tinyasr's `models.json` resolves for the bundled library version, asks before downloading,
+then fetches the pack and the silero VAD helper (about 33 MiB + 2 MiB; the English pack
+`en-ru-uk` also carries Russian and Ukrainian) from huggingface.co into the app's private
+`files/tinyasr/models`, writing `packs.json` with the same shape the manager's installer
+writes. Nothing is recognised off the phone: no audio or text leaves the app for a speech
+service. The manager treats `android:tinyasr` as a client-only service like `android:oem`
+(`transcription_service_is_client`), so a clip that still reaches the server uses the
+role's fallback or whisper; a phone with no pack installed, or any error from the bridge,
+keeps the phone's own recogniser and the record-and-POST recorder chain. See
+`docs/transcription-roadmap.md` for the slice's history and tests.
+
 ## Privacy defaults (the phone especially)
 
 "Phone always listening isn't really ideal" — design for that:

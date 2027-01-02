@@ -142,6 +142,7 @@ public class JawnAppActivity extends Activity {
      *  resume puts it back, so a page that started it never loses it. */
     private boolean sensorsWanted;
     private JawnSpeech speech;
+    private JawnTinyAsr tinyasr;
     private JawnRecorder recorder;
     private boolean pendingLocationStart;
     private volatile boolean mediaPlaying;
@@ -283,6 +284,9 @@ public class JawnAppActivity extends Activity {
         web.addJavascriptInterface(new JawnBiometricKey(this, this::runJs), "JawnBiometricKey");
         speech = new JawnSpeech(this, this::runJs);
         web.addJavascriptInterface(speech, "JawnSpeech");
+        // Offline dictation through the bundled tinyasr library (android:tinyasr)
+        tinyasr = new JawnTinyAsr(this, this::runJs);
+        web.addJavascriptInterface(tinyasr, "JawnTinyAsr");
         // Same bridge as JawnWebViewActivity: this activity hosts the manager
         // page and must feed the floating window's layout too.
         web.addJavascriptInterface(new JawnWebViewActivity.CompanionLayoutBridge(), "JawnOverlay");
@@ -631,6 +635,7 @@ public class JawnAppActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (speech != null && speech.onPermissionResult(requestCode, permissions, results)) return;
+        if (tinyasr != null && tinyasr.onPermissionResult(requestCode, permissions, results)) return;
         if (requestCode == JawnContactsBridge.REQ_PERMS) {
             if (contacts != null) contacts.onPermissionResult();
             return;
@@ -700,6 +705,10 @@ public class JawnAppActivity extends Activity {
         if (speech != null) {
             speech.destroy();
             speech = null;
+        }
+        if (tinyasr != null) {
+            tinyasr.destroy();
+            tinyasr = null;
         }
         if (sensors != null) {
             sensors.destroy();

@@ -34,6 +34,13 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
 import com.jawnos.R;
 
 /**
@@ -92,6 +99,11 @@ public class JawnDashboardActivity extends Activity {
     private static final int REQ_ASSISTANT = 0x4A42;
     private static final int REQ_CIRCLE = 0x4A43;
     private TextView assistantState;
+    private TextView dictationState;
+    private Spinner dictationLang;
+    private ArrayAdapter<String> dictationAdapter;
+    private final List<String> dictationLangs = new ArrayList<>();
+    private boolean dictationBusy = false;
     /** The version whose permission audit has already run (see onResume). */
     private static final String KEY_AUDITED_VERSION = "audited_version_code";
     private long startRequestedAt = 0;
@@ -175,6 +187,50 @@ public class JawnDashboardActivity extends Activity {
             }
         });
         fullButton(keyboard, "Choose JawnOS autofill", false, () -> openAutofillSettings());
+
+        // ---- dictation (offline tinyasr) ----
+        // The phone can run tinyasr's INT4 Zipformer inside the app
+        // (libjawn_tinyasr.so); the pack is downloaded here after the person
+        // confirms, into app-private storage. The Plat page names the
+        // recogniser as android:tinyasr once the role is set to it.
+        LinearLayout dictation = card(root, "Dictation");
+        dictationState = new TextView(this);
+        dictationState.setTextColor(DIM);
+        dictationState.setTextSize(13);
+        dictationState.setPadding(dp(2), dp(2), 0, dp(8));
+        dictation.addView(dictationState);
+        dictationAdapter = new ArrayAdapter<String>(this,
+            android.R.layout.simple_spinner_item, new ArrayList<String>()) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                TextView t = (TextView) super.getView(position, convertView, parent);
+                t.setTextColor(TEXT);
+                t.setTextSize(15);
+                return t;
+            }
+
+            @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView t = (TextView) super.getDropDownView(position, convertView, parent);
+                t.setTextColor(TEXT);
+                t.setTextSize(15);
+                t.setBackgroundColor(BUTTON);
+                return t;
+            }
+        };
+        dictationAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        dictationLang = new Spinner(this);
+        dictationLang.setAdapter(dictationAdapter);
+        dictationLang.setBackground(rounded(BUTTON, false));
+        dictationLang.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = dp(2);
+        dictationLang.setLayoutParams(dlp);
+        dictation.addView(dictationLang);
+        buttonRow(dictation, new String[] { "Download", "Remove" }, new Runnable[] {
+            () -> confirmDictationDownload(),
+            () -> removeDictation(),
+        }, new boolean[] { true, false });
+        refreshDictation();
 
         // ---- assistant ----
         // JawnOS as the default digital assistant (replacing e.g. Firefox/
@@ -286,6 +342,140 @@ public class JawnDashboardActivity extends Activity {
         fullButton(tailnet, "Join / connect", true, () -> joinTailnet());
         fullButton(tailnet, "Approve device", false, () -> openTailnetLogin());
         fullButton(tailnet, "Stop tailnet", false, () -> stopTailnet());
+    }
+
+    /** Fill the Dictation card: installed languages and the pack's size. */
+    private void refreshDictation() {
+        if (dictationState == null || dictationAdapter == null) { return; }
+        if (dictationBusy) { return; }
+        try {
+            int selectedPos = dictationLang != null ? dictationLang.getSelectedItemPosition() : -1;
+            String selected = (selectedPos >= 0 && selectedPos < dictationLangs.size())
+                ? dictationLangs.get(selectedPos) : "";
+            JSONArray langs = new JSONArray(JawnTinyAsr.languagesJson(this));
+            dictationLangs.clear();
+            List<String> labels = new ArrayList<>();
+            int selectAt = -1;
+            for (int i = 0; i < langs.length(); i++) {
+                JSONObject o = langs.optJSONObject(i);
+                if (o == null) continue;
+                String code = o.optString("code", "");
+                if (code.isEmpty()) continue;
+                String name = o.optString("name", code);
+                boolean installed = o.optBoolean("installed", false);
+                dictationLangs.add(code);
+                labels.add(name + " (" + code + ")" + (installed ? " - installed" : ""));
+                if (code.equals(selected)) selectAt = dictationLangs.size() - 1;
+            }
+            if (labels.isEmpty()) {
+                // no cached model list yet: offer the house languages by name
+                for (String code : JawnTinyAsrPacks.HOUSE_LANGUAGES) {
+                    dictationLangs.add(code);
+                    labels.add(JawnTinyAsrPacks.displayName(code, Locale.getDefault())
+                        + " (" + code + ")");
+                    if (code.equals(selected)) selectAt = dictationLangs.size() - 1;
+                }
+            }
+            dictationAdapter.clear();
+            dictationAdapter.addAll(labels);
+            dictationAdapter.notifyDataSetChanged();
+            if (selectAt >= 0) dictationLang.setSelection(selectAt);
+            StringBuilder status = new StringBuilder();
+            if (!JawnTinyAsr.isLoaded()) {
+                status.append("Offline dictation (tinyasr): this build carries no tinyasr library.");
+                String why = JawnTinyAsr.error();
+                if (why != null && !why.isEmpty()) status.append(" (" + why + ")");
+            }
+            else {
+                JSONObject st = new JSONObject(JawnTinyAsr.statusJson(this));
+                JSONArray inst = st.optJSONArray("installed");
+                List<String> names = new ArrayList<>();
+                if (inst != null) {
+                    for (int i = 0; i < inst.length(); i++) {
+                        String c = inst.optString(i, "");
+                        if (c.isEmpty()) continue;
+                        String name = JawnTinyAsrPacks.displayName(c, Locale.getDefault());
+                        if (!names.contains(name)) names.add(name);
+                    }
+                }
+                long mb = Math.round(st.optLong("packBytes", 0) / (1024.0 * 1024.0));
+                status.append("Offline dictation (tinyasr, on this phone): ");
+                status.append(names.isEmpty() ? "no language installed"
+                    : ("installed: " + android.text.TextUtils.join(", ", names)));
+                if (mb > 0) status.append(" (" + mb + " MiB)");
+                if (!st.optBoolean("vad", false) && names.isEmpty()) {
+                    status.append(". Choose a language and Download; the model files stay in"
+                        + " this app's private storage and speech never leaves the phone.");
+                }
+                else {
+                    status.append(". Speech is recognised on this phone; nothing is sent to a speech service.");
+                }
+            }
+            dictationState.setText(status.toString());
+        } catch (Throwable t) {
+            dictationState.setText("Offline dictation: " + t);
+        }
+    }
+
+    /** Consent first: the download is a third-party fetch (huggingface.co) into app storage. */
+    private void confirmDictationDownload() {
+        if (dictationBusy) { toast("A download is already running"); return; }
+        if (!JawnTinyAsr.isLoaded()) { toast("This build has no tinyasr library"); return; }
+        int pos = dictationLang != null ? dictationLang.getSelectedItemPosition() : -1;
+        if (pos < 0 || pos >= dictationLangs.size()) { return; }
+        final String code = dictationLangs.get(pos);
+        final String name = JawnTinyAsrPacks.displayName(code, Locale.getDefault());
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Download offline dictation?")
+            .setMessage("This downloads the tinyasr model for " + name
+                + " (about 33 MiB, plus a 2 MiB voice-activity model) from huggingface.co"
+                + " into this app's private storage. One pack can serve several languages"
+                + " (the English pack also carries Russian and Ukrainian)."
+                + " Recognised speech stays on this phone; nothing is sent to a speech service.")
+            .setPositiveButton("Download", (d, w) -> startDictationDownload(code))
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void startDictationDownload(final String code) {
+        dictationBusy = true;
+        toast("Downloading " + code);
+        JawnTinyAsr.installAsync(this, code, new JawnTinyAsr.InstallCallback() {
+            @Override public void onInstall(final String c, final String st,
+                                            final int percent, final String error) {
+                ui.post(() -> {
+                    if (dictationState == null) { return; }
+                    if ("download".equals(st)) {
+                        dictationState.setText("Downloading " + c + " (tinyasr): " + percent + "% ...");
+                    }
+                    else if ("ready".equals(st)) {
+                        dictationBusy = false;
+                        refreshDictation();
+                        toast("Offline dictation ready");
+                    }
+                    else {
+                        dictationBusy = false;
+                        refreshDictation();
+                        dictationState.setText("Offline dictation download failed: "
+                            + (error == null || error.isEmpty() ? "unknown error" : error));
+                        toast("Download failed");
+                    }
+                });
+            }
+        });
+    }
+
+    private void removeDictation() {
+        int pos = dictationLang != null ? dictationLang.getSelectedItemPosition() : -1;
+        if (pos < 0 || pos >= dictationLangs.size()) { return; }
+        final String code = dictationLangs.get(pos);
+        if (!JawnTinyAsr.remove(this, code)) {
+            toast("Nothing installed for " + code);
+            refreshDictation();
+            return;
+        }
+        refreshDictation();
+        toast("Removed the tinyasr pack for " + code);
     }
 
     private void saveTailnetServer() {
@@ -605,6 +795,7 @@ public class JawnDashboardActivity extends Activity {
         syncWebEngineSpinner();
         refreshTailnetStatus();
         refreshAssistantState();
+        refreshDictation();
         resumed = true;
         updateEnvStatus();
         auditPermissionsAfterUpdate();

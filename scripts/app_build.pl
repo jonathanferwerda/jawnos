@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # Bump the JawnOS Android app and build+stage the next APK, in one step.
 #
-#   perl scripts/app_build.pl [--repo DIR] [--no-build] [--debug] [--no-engine]
+#   perl scripts/app_build.pl [--repo DIR] [--no-build] [--debug] [--no-engine] [--no-tinyasr]
 #                            [--channel stable|working] [--no-index | --index-only]
 #
 # It:
@@ -10,8 +10,9 @@
 # 2. makes sure local.properties points at an Android SDK,
 # 3. rebuilds the Android engine libraries (libjawn_audio.so and libjawn_ui.so)
 #    with scripts/build_engine.pl --android into the app's jniLibs, so the APK
-#    ships this tree's engines rather than the last hand-staged ones;
-#    --no-engine skips that step,
+#    ships this tree's engines rather than the last hand-staged ones, and the
+#    app's offline tinyasr library (libjawn_tinyasr.so, scripts/tinyasr_build.pl
+#    --android beside the NDK); --no-engine and --no-tinyasr skip those steps,
 # 4. builds the signed release APK (the default whenever the android/ tree carries
 #    keystore.properties, which names the tree's .secrets/jawnos-release.jks),
 #    or a debug APK with --debug. --channel working builds the release-signed
@@ -64,7 +65,7 @@ my $root = abs_path("$FindBin::Bin/..");
 my $home = $ENV{'HOME'};
 my $dir = "$root/android";
 my $build = 1;
-my ($no_index, $index_only, $no_engine);
+my ($no_index, $index_only, $no_engine, $no_tinyasr);
 my $release;    # undef means: decide from the key, below
 my $channel = 'stable';
 while ( defined(my $arg = shift @ARGV) ) {
@@ -76,7 +77,8 @@ while ( defined(my $arg = shift @ARGV) ) {
 	if ($arg eq '--no-index') { $no_index = 1; next; }
 	if ($arg eq '--index-only') { $index_only = 1; next; }
 	if ($arg eq '--no-engine') { $no_engine = 1; next; }
-	die "usage: app_build.pl [--repo DIR] [--no-build] [--debug] [--no-engine] [--channel stable|working] [--no-index | --index-only]\n";
+	if ($arg eq '--no-tinyasr') { $no_tinyasr = 1; next; }
+	die "usage: app_build.pl [--repo DIR] [--no-build] [--debug] [--no-engine] [--no-tinyasr] [--channel stable|working] [--no-index | --index-only]\n";
 }
 $channel = 'stable' if $channel eq 'app';
 die "usage: app_build.pl: unknown --channel $channel (stable|working)\n"
@@ -227,6 +229,27 @@ if ( !$no_engine ) {
 	}
 	else {
 		print "app: no scripts/build_engine.pl + engine/Cargo.toml here; keeping the staged jniLibs\n";
+	}
+}
+
+# 4b. The app's offline tinyasr dictation (job 00001325): the JNI bridge and
+#     the tinyasr crate cross-compiled for arm64-v8a into the same jniLibs
+#     folder. tinyasr_build.pl fetches its sparse source when it is missing and
+#     needs the NDK, as the engine build above does; --no-tinyasr skips the step
+#     (the app's Java bridge still loads and reports no library).
+if ( !$no_tinyasr ) {
+	my $tiny_script = "$root/scripts/tinyasr_build.pl";
+	if ( -f $tiny_script && -f "$root/scripts/tinyasr_jni.c" ) {
+		my $jni_libs = "$dir/app/src/main/jniLibs";
+		make_path($jni_libs) unless -d $jni_libs;
+		print "app: building libjawn_tinyasr.so -> $jni_libs\n";
+		my $tiny_rc = system( $^X, $tiny_script, '--android', '--out-dir', $jni_libs, '--if-stale' );
+		die "app: tinyasr Android build failed (exit " . ( $tiny_rc >> 8 )
+			. "); pass --no-tinyasr to build the app without offline dictation\n"
+			if $tiny_rc != 0;
+	}
+	else {
+		print "app: no scripts/tinyasr_build.pl + scripts/tinyasr_jni.c here; keeping staged libjawn_tinyasr.so\n";
 	}
 }
 

@@ -93,8 +93,12 @@ like(
 	qr/if \(jawnDictate\.recorder_tried\) \{\s*softKbDictateHint\(softKbLabel\('Dictation is not available in this browser'\)\);\s*return;\s*\}\s*softKbDictateBrowserStart\(\);/,
 	'a failed bridge does not hand the press back to the recorder that already failed'
 );
-like($dict, qr/function jawnSpeechOemReady\(service\) \{[\s\S]*?service != 'android:oem'/,
+like($dict, qr/function jawnSpeechOemReady\(service\) \{[\s\S]*?jawnSpeechOemBridge\(service\)/,
+	'the recogniser readiness goes through the service-to-bridge map');
+like($dict, qr/service == 'android:oem'/,
 	'the OEM branch is still there as the last resort');
+like($dict, qr/service == 'android:tinyasr'/,
+	'beside the app\'s offline tinyasr service');
 like($dict, qr/audio clip for Plat, no punctuation pass and no clip kept/,
 	'the recogniser path still records that it returns text only');
 

@@ -198,7 +198,44 @@ checks the runner, pack and VAD before spawning, `tinyasr_stream.py` drains stde
 forces a UTF-8 stdout layer, and the desktop feed uses a zero-timeout select with off-path
 abandon/reap and a 300 s backoff after a fast child death.
 
-Decision unchanged for now: whisper stays the engine and no role offers tinyasr. The candidate's follow-up slices are jobs 00001328 (engine seam `local:tinyasr`, installer, language map), 00001326 (subtitles), 00001327 (streaming partials) and 00001325 (Android JNI). Before any role offers it, re-run the corpus on the laptop (Vulkan + quiet) so the runtime comparison is not skewed by this box's load.
+### 2027-01-01 — Android offline dictation through tinyasr (job 00001325)
+
+The phone app now carries tinyasr itself as a second on-device recogniser beside the
+system speech service (`android:oem`): a transcription row names `android:tinyasr`, the
+app's WebView gets `window.JawnTinyAsr`, and the speech is recognised on the phone with
+nothing sent to a speech service. `scripts/tinyasr_jni.c` is the JNI bridge (model
+load/free, language list, session new/push/finish/free, big-core pin, short→float
+samples, UTF-8 JSON to UTF-16 Java strings); `scripts/tinyasr_build.pl --android`
+cross-compiles tinyasr's `libtinyasr.a` for `aarch64-linux-android` with the NDK and
+links the bridge into `libjawn_tinyasr.so` staged in the app's jniLibs (arm64-v8a only,
+as the APK; `scripts/app_build.pl` runs it beside the engine build, `--no-tinyasr`
+skips it). Packs are not in the APK: the dashboard's new Dictation card lists the
+languages from `models.json` (the version ≤ `tinyasr_version()` rule in
+`JawnTinyAsrPacks.resolve`), asks for consent, then downloads the pack plus the
+silero VAD helper (about 33 MiB + 2 MiB) from huggingface.co into the app's private
+`files/tinyasr/models` and writes `packs.json` in the manager's shape. `JawnTinyAsr.java`
+records 16 kHz mono PCM16 with AudioRecord, streams partials into
+`window.jawnSpeechResult(text, false)` and one final per utterance (at tinyasr's
+end-of-turn p > 0.5 or on `stop()`), speaking JawnSpeech's protocol so the dock and the
+Guide work unchanged; it is attached to the manager WebView, the app activity, the IME,
+the native web bridge host and the floating overlay (which prefers it when a pack is
+installed and falls back to the recorder on `unavailable`/`language`).
+`transcription_service_is_client` treats `android:tinyasr` as a client-only service like
+`android:oem`, so a clip that reaches the manager still falls back to whisper or the
+cloud model; `transcription_service_for` resolves the role value for the page, and the
+Plat panel offers `tinyasr offline · this phone · free` beside `Android on-device` on
+the keyboard and Guide rows. `t/2388-tinyasr-android.t` covers the JNI symbol contract,
+the builder, the app wiring, the template and the client-service rule;
+`android/app/src/test/java/com/jawnos/app/JawnTinyAsrPacksTest.java` runs the pure
+language/pack helpers in `android/scripts/t/sensors.t`. `docs/voice-inputs.md` records
+the flow and the fallback chain.
+
+Decision unchanged for now: whisper stays the engine and no role offers tinyasr as a
+server default; the phone's opt-in `android:tinyasr` row is the app's own choice. The
+candidate's follow-up slices are jobs 00001328 (engine seam `local:tinyasr`, installer,
+language map), 00001326 (subtitles), 00001327 (streaming partials) and 00001325 (Android
+JNI, landed). Before any server role offers it, re-run the corpus on the laptop
+(Vulkan + quiet) so the runtime comparison is not skewed by this box's load.
 
 ## Where it stands
 
@@ -225,8 +262,8 @@ Decision unchanged for now: whisper stays the engine and no role offers tinyasr.
   better command/noisy/8 kHz WER but worse clean English than base.en-q5_1 on this box. Its
   engine seam landed as opt-in `local:tinyasr` (job 00001328) and subtitles use it when chosen
   as the Quality option (job 00001326); streaming partials use it for screened calls and the
-  desktop listener (job 00001327). whisper stays the default and last resort; the Android
-  JNI slice 00001325 is open.
+  desktop listener (job 00001327) and the app's offline dictation row (job 00001325). whisper stays the
+  default and last resort.
 - **OEM is a live-microphone service only.** It can never take a file: the watch, deck and IVR
   roles must name a file engine.
 - **8 kHz live stream; 16 kHz file only when WiFi carries it.** The MTU was measured on

@@ -57,6 +57,7 @@ public class JawnImeService extends InputMethodService {
     private WebView web;
     private FrameLayout frame;
     private JawnSpeech speech;
+    private JawnTinyAsr tinyasr;
     private JawnRecorder recorder;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean numeric;
@@ -136,6 +137,10 @@ public class JawnImeService extends InputMethodService {
         // created on the main thread, and runJs stays the one JS path.
         if (speech == null) { speech = new JawnSpeech(this, this::runJs); }
         view.addJavascriptInterface(speech, "JawnSpeech");
+        // Offline dictation through the bundled tinyasr library (android:tinyasr),
+        // the same bridge the dock and the Guide get
+        if (tinyasr == null) { tinyasr = new JawnTinyAsr(this, this::runJs); }
+        view.addJavascriptInterface(tinyasr, "JawnTinyAsr");
         if (recorder == null) { recorder = new JawnRecorder(this, this::runJs); }
         view.addJavascriptInterface(recorder, "JawnRecorder");
         // The page is the manager's own, so its microphone asks for the same
@@ -278,6 +283,10 @@ public class JawnImeService extends InputMethodService {
         if (speech != null) {
             speech.destroy();
             speech = null;
+        }
+        if (tinyasr != null) {
+            tinyasr.destroy();
+            tinyasr = null;
         }
         if (web != null) {
             web.destroy();

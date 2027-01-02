@@ -305,6 +305,9 @@ public final class JawnCompanionOverlay {
     // overlay is created from a Service, so it cannot raise the system
     // microphone dialog; a missing grant is reported in the bubble instead.
     private static JawnSpeech speech;
+    private static JawnTinyAsr tinyasr;
+    /** Which phone recogniser the native bubble started: "tinyasr" or "oem". */
+    private static String voiceBridge = "";
     private static JawnRecorder recorder;
     private static boolean voiceRequested;
     private static boolean voiceListening;
@@ -900,6 +903,7 @@ public final class JawnCompanionOverlay {
                     window = (WindowManager) application.getSystemService(Context.WINDOW_SERVICE);
                     if (window == null) { return; }
                     ensureSpeech();
+                    ensureTinyAsr();
                     ensureRecorder();
 
                     WebView view = new WebView(application);
@@ -995,6 +999,10 @@ public final class JawnCompanionOverlay {
                 if (speech != null) {
                     try { speech.destroy(); } catch (Throwable ignored) { }
                     speech = null;
+                }
+                if (tinyasr != null) {
+                    try { tinyasr.destroy(); } catch (Throwable ignored) { }
+                    tinyasr = null;
                 }
                 if (recorder != null) {
                     try { recorder.cancel(); } catch (Throwable ignored) { }
@@ -5082,6 +5090,30 @@ public final class JawnCompanionOverlay {
         speech = bridge;
     }
 
+    /** Offline dictation through the bundled tinyasr library (android:tinyasr):
+     *  the same native listener as the Android recogniser, with the words and
+     *  the audio staying on the phone. Prefer it when a pack is installed. */
+    private static void ensureTinyAsr() {
+        if (tinyasr != null || app == null) { return; }
+        JawnTinyAsr bridge = new JawnTinyAsr(app, script -> {
+            WebView page = web;
+            if (page == null) { return; }
+            page.post(() -> {
+                try { page.evaluateJavascript(script, null); } catch (Throwable ignored) { }
+            });
+        });
+        bridge.setListener(new JawnTinyAsr.Listener() {
+            @Override public void state(String state, String detail) {
+                ui.post(() -> onSpeechState(state, detail));
+            }
+            @Override public void result(String text, boolean isFinal) {
+                if (!isFinal) { return; }
+                ui.post(() -> onSpeechResult(text));
+            }
+        });
+        tinyasr = bridge;
+    }
+
     /** The audio recorder the page uses when the phone's recogniser cannot
      *  answer. The page posts the clip to /manager/dictate, where the Plat
      *  transcription role's whisper.cpp fallback reads it. */
@@ -5288,11 +5320,18 @@ public final class JawnCompanionOverlay {
     private static void beginNativeListening() {
         if (app == null) { return; }
         ensureSpeech();
+        ensureTinyAsr();
+        boolean tiny = tinyasr != null && tinyasr.available();
         if (speech == null || !speech.available()) {
-            // No Android recogniser: go straight to the local recorder, which
-            // the Plat transcription role reads with whisper.cpp.
-            startRecorderFallback("unavailable");
-            return;
+            if (tiny) {
+                // the offline engine answers even without the Android recogniser
+            }
+            else {
+                // No recogniser: go straight to the local recorder, which the
+                // Plat transcription role reads with whisper.cpp.
+                startRecorderFallback("unavailable");
+                return;
+            }
         }
         voiceStopping = false;
         voiceRequested = true;
@@ -5304,7 +5343,9 @@ public final class JawnCompanionOverlay {
         setListeningHearing(false);
         setListeningUnderstood(false);
         updateMicLabel();
-        speech.start("en-US");
+        voiceBridge = tiny ? "tinyasr" : "oem";
+        if (tiny) { tinyasr.start("en-US"); }
+        else { speech.start("en-US"); }
     }
 
     /** The recogniser could not answer. The page records one clip with
@@ -5365,7 +5406,10 @@ public final class JawnCompanionOverlay {
             }
         }
         voiceFallback = false;
-        if (speech != null) { speech.stop(); }
+        if ("tinyasr".equals(voiceBridge)) {
+            if (tinyasr != null) { tinyasr.stop(); }
+        }
+        else if (speech != null) { speech.stop(); }
         hideListeningRing();
         updateMicLabel();
         ui.postDelayed(() -> { voiceStopping = false; }, 1500);

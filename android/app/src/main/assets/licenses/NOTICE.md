@@ -12,6 +12,11 @@ release whose sources match this APK.
   carried by those projects.
 - Google Play services code scanner — Google's own terms, not GPL.
 - libtailscale — BSD-3-Clause.
+- tinyasr (https://github.com/dkaraush/tinyasr) — Apache-2.0; linked into the APK as
+  `libjawn_tinyasr.so` for offline dictation (the app's Dictation card). Its language
+  packs are downloaded by the person into the app's private storage and keep the
+  project's own notices. The app's JNI bridge (`scripts/tinyasr_jni.c`) is the app's
+  own BSD-2-Clause code.
 - Runtime executables staged as `jniLibs` (when present): `piper1-gpl` and
   `espeak-ng` are GPL-3.0-or-later (see `GPL-3.0.txt`), glibc is
   LGPL-2.1-or-later, and the GCC runtime libraries are GPL-3.0-or-later WITH
