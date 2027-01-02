@@ -830,37 +830,46 @@ fn lower_expr_ctx(
         SqlExpr::Function(function) => {
             let lowered_name = function.name.to_ascii_lowercase();
             if let Some(kind) = aggregate_kind(&lowered_name) {
-                let kind = if function.distinct {
-                    if kind == AggKind::Count {
-                        AggKind::CountDistinct
+                // SQLite's min()/max() are scalar functions when called with two or
+                // more arguments (max(a, b) picks the larger argument, NULL if any
+                // argument is NULL); only the one-argument form is the aggregate
+                // (job 00001293). DISTINCT keeps the aggregate path and its refusal.
+                let variadic_scalar = matches!(kind, AggKind::Min | AggKind::Max)
+                    && function.args.len() >= 2
+                    && !function.distinct;
+                if !variadic_scalar {
+                    let kind = if function.distinct {
+                        if kind == AggKind::Count {
+                            AggKind::CountDistinct
+                        } else {
+                            return Err(unsupported("DISTINCT aggregate function"));
+                        }
                     } else {
-                        return Err(unsupported("DISTINCT aggregate function"));
-                    }
-                } else {
-                    kind
-                };
-                let arg = match function.args.as_slice() {
-                    [jawnql_sql_parser::FunctionArg::Star] if kind == AggKind::Count => {
-                        // COUNT(*) counts rows; a non-null constant per row does that.
-                        Expr::Literal(Value::Int(1))
-                    }
-                    [jawnql_sql_parser::FunctionArg::Star] => {
-                        return Err(unsupported(format!("{} with *", function.name)));
-                    }
-                    [jawnql_sql_parser::FunctionArg::Expr(arg)] => {
-                        lower_expr_ctx(arg, sources, joined)?
-                    }
-                    _ => {
-                        return Err(unsupported(format!(
-                            "aggregate {} argument count",
-                            function.name
-                        )))
-                    }
-                };
-                return Ok(Expr::Aggregate {
-                    kind,
-                    expr: Box::new(arg),
-                });
+                        kind
+                    };
+                    let arg = match function.args.as_slice() {
+                        [jawnql_sql_parser::FunctionArg::Star] if kind == AggKind::Count => {
+                            // COUNT(*) counts rows; a non-null constant per row does that.
+                            Expr::Literal(Value::Int(1))
+                        }
+                        [jawnql_sql_parser::FunctionArg::Star] => {
+                            return Err(unsupported(format!("{} with *", function.name)));
+                        }
+                        [jawnql_sql_parser::FunctionArg::Expr(arg)] => {
+                            lower_expr_ctx(arg, sources, joined)?
+                        }
+                        _ => {
+                            return Err(unsupported(format!(
+                                "aggregate {} argument count",
+                                function.name
+                            )))
+                        }
+                    };
+                    return Ok(Expr::Aggregate {
+                        kind,
+                        expr: Box::new(arg),
+                    });
+                }
             }
             let mut args = Vec::with_capacity(function.args.len());
             for arg in &function.args {
@@ -2395,6 +2404,48 @@ mod tests {
         };
         assert_eq!(limit, 2);
         assert_eq!(offset, 0);
+    }
+
+    #[test]
+    fn lowers_variadic_max_and_min_as_scalar_functions() {
+        // Job 00001293: SQLite's max(x, y)/min(x, y) with two or more
+        // arguments are scalar functions (NULL when any argument is NULL);
+        // only the one-argument form is the aggregate.
+        let statement = parse_statement("select max(a, 0), min(a, b) from items").unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, .. } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert!(matches!(
+            &columns[0],
+            Expr::Function { name, args, distinct: false } if name == "max" && args.len() == 2
+        ));
+        assert!(matches!(
+            &columns[1],
+            Expr::Function { name, args, distinct: false } if name == "min" && args.len() == 2
+        ));
+
+        let statement = parse_statement("select max(a), min(b) from items").unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Project { columns, .. } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert!(matches!(&columns[0], Expr::Aggregate { kind: AggKind::Max, .. }));
+        assert!(matches!(&columns[1], Expr::Aggregate { kind: AggKind::Min, .. }));
+
+        // The corpus shape from Run.pm: an UPDATE assignment with the
+        // two-argument max() lowers instead of refusing the argument count.
+        let statement = parse_statement(
+            "update ai_spend_daily set tokens_cached = max(coalesce(tokens_cached, 0), cast(? as integer)) where day = ?",
+        )
+        .unwrap();
+        let Plan::Update { assignments, .. } = lower_statement(&statement).unwrap() else {
+            panic!("expected Update");
+        };
+        assert!(matches!(
+            &assignments[0].1,
+            Expr::Function { name, args, .. } if name == "max" && args.len() == 2
+        ));
     }
 
     #[test]

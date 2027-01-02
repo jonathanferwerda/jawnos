@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.29 - jawnql: lower two-argument max()/min() as scalar functions
 - v0.2.28 - Teams: one leader may lead many teams (leader seats not exclusive; worker stays one team)
 - v0.2.27 - jawnql dualread adapter: typed rows for SELECT * and WITH ... SELECT (job 00001333)
 - v0.2.26 - automatic build from 1f8349c37e

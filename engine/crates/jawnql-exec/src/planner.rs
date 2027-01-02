@@ -1692,9 +1692,16 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
                 )));
             }
             if is_aggregate_name(name) {
-                return Err(ExecError::UnsupportedPlan(format!(
-                    "aggregate function {name} needs an Aggregate plan node"
-                )));
+                // SQLite's min()/max() are scalar functions with two or more
+                // arguments (job 00001293); only the one-argument form is the
+                // aggregate that needs an Aggregate plan node.
+                let variadic_scalar =
+                    matches!(lower_name.as_str(), "min" | "max") && args.len() >= 2;
+                if !variadic_scalar {
+                    return Err(ExecError::UnsupportedPlan(format!(
+                        "aggregate function {name} needs an Aggregate plan node"
+                    )));
+                }
             }
             let args = args
                 .iter()
@@ -2377,6 +2384,44 @@ mod tests {
         assert_eq!(scan.len(), 2);
         let capped = run("select name from users limit +2", &[users()]);
         assert_eq!(capped.len(), 2);
+    }
+
+    #[test]
+    fn variadic_max_and_min_execute_like_sqlite() {
+        // Job 00001293: two-argument max()/min() are scalar functions, not
+        // the one-argument aggregate.
+        let rows = run(
+            "select max(a, 5), min(b, 4), max(c, 'zz') from items where c = 'v'",
+            &[items()],
+        );
+        assert_eq!(
+            rows,
+            vec![vec![Value::Int(8), Value::Int(4), t("zz")]]
+        );
+        let rows = run(
+            "select c, max(b, 4), min(b, 4) from items order by b, c",
+            &[items()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("y"), Value::Int(4), Value::Int(2)],
+                vec![t("x"), Value::Int(4), Value::Int(3)],
+                vec![t("tool"), Value::Int(4), Value::Int(4)],
+                vec![t("v"), Value::Int(4), Value::Int(4)],
+                vec![t("z"), Value::Int(9), Value::Int(4)],
+                vec![t("w"), Value::Int(10), Value::Int(4)],
+            ]
+        );
+        // NULL in any argument makes the scalar result NULL.
+        let rows = run(
+            "select max(age, 10), min(age, 10) from users where name = 'di'",
+            &[users()],
+        );
+        assert_eq!(rows, vec![vec![Value::Null, Value::Null]]);
+        // The one-argument forms stay aggregates.
+        let rows = run("select max(b), min(b) from items", &[items()]);
+        assert_eq!(rows, vec![vec![Value::Int(10), Value::Int(2)]]);
     }
 
     #[test]

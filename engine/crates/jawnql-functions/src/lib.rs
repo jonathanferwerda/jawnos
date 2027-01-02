@@ -1566,6 +1566,25 @@ pub fn eval_scalar(name: &str, args: &[Value]) -> Result<Value, FuncError> {
                 Ok(args[0].clone())
             }
         }
+        "max" | "min" => {
+            // SQLite scalar max()/min() (two or more arguments, job 00001293):
+            // NULL if any argument is NULL, otherwise the greatest/least
+            // argument by SQLite's storage-class comparison order.
+            arity(&name, args, 2, usize::MAX)?;
+            if args.iter().any(|value| value.is_null()) {
+                return Ok(Value::Null);
+            }
+            let mut best = &args[0];
+            for value in &args[1..] {
+                let ordering = cmp_values(value, best);
+                if (name == "max" && ordering == Ordering::Greater)
+                    || (name == "min" && ordering == Ordering::Less)
+                {
+                    best = value;
+                }
+            }
+            Ok(best.clone())
+        }
         "typeof" => {
             arity(&name, args, 1, 1)?;
             Ok(Value::Text(args[0].type_name().to_string()))
@@ -2490,6 +2509,47 @@ mod tests {
             eval_aggregate("count_distinct", &[Value::Null, Value::Null]).unwrap(),
             Value::Int(0)
         );
+    }
+
+    #[test]
+    fn scalar_max_and_min_pick_by_storage_class() {
+        // Job 00001293: max(x, y)/min(x, y) with two or more arguments are
+        // scalar functions, NULL when any argument is NULL.
+        assert_eq!(
+            eval_scalar("max", &[Value::Int(3), Value::Int(7)]).unwrap(),
+            Value::Int(7)
+        );
+        assert_eq!(
+            eval_scalar("min", &[Value::Int(3), Value::Int(7)]).unwrap(),
+            Value::Int(3)
+        );
+        assert_eq!(
+            eval_scalar("max", &[Value::Null, Value::Int(1)]).unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            eval_scalar("min", &[Value::Int(1), Value::Int(2), Value::Int(3)]).unwrap(),
+            Value::Int(1)
+        );
+        // Storage-class order: numeric < text < blob.
+        assert_eq!(
+            eval_scalar("max", &[Value::Int(9), t("10")]).unwrap(),
+            t("10")
+        );
+        assert_eq!(
+            eval_scalar("min", &[t("a"), Value::Blob(vec![1])]).unwrap(),
+            t("a")
+        );
+        // Mixed numeric comparison and the first-argument tie.
+        assert_eq!(
+            eval_scalar("max", &[Value::Int(2), Value::Real(2.5)]).unwrap(),
+            Value::Real(2.5)
+        );
+        assert_eq!(
+            eval_scalar("max", &[Value::Int(2), Value::Real(2.0)]).unwrap(),
+            Value::Int(2)
+        );
+        assert!(eval_scalar("max", &[Value::Int(1)]).is_err());
     }
 
     #[test]

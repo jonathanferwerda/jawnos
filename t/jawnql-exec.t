@@ -208,6 +208,9 @@ like(
 );
 like(slurp("$crate/src/planner.rs"), qr/limit_minus_one_keeps_every_row_after_the_offset/, 'the LIMIT -1 OFFSET execution test is pinned');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn literal_limit\(/, 'negative LIMIT lowering maps to the unbounded sentinel');
+like(slurp("$crate/src/planner.rs"), qr/variadic_max_and_min_execute_like_sqlite/, 'the scalar two-argument max/min execution test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_variadic_max_and_min_as_scalar_functions/, 'the variadic max/min lowering test is pinned');
+like(slurp("$crate/../jawnql-functions/src/lib.rs"), qr/scalar_max_and_min_pick_by_storage_class/, 'the scalar max/min function test is pinned');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

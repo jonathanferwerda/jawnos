@@ -70,5 +70,6 @@ like($lib, qr/Value::Text\(_\) \| Value::RawText\(_\) => 2/, 'RawText has TEXT r
 like($lib, qr/Value::RawText\(bytes\) => Value::RawText\(bytes\.clone\(\)\)/, 'CAST AS TEXT keeps RawText bytes byte-exact');
 like($lib, qr/fn raw_text_is_byte_exact_text_storage/, 'a crate test pins RawText typeof/rank/compare/length/cast');
 like(slurp("$root/docs/jawnql-scorecard.md"), qr/non-UTF-8 TEXT byte-text Value \(job 00001272\)/, 'the scorecard records the RawText row');
+like($lib, qr/fn scalar_max_and_min_pick_by_storage_class/, 'the scalar two-argument max/min test is pinned (job 00001293)');
 
 done_testing();
