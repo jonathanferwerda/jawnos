@@ -81,6 +81,7 @@
 	"power/sleep": "screen, sleep and lid settings have no read action",
 	"remote/start": "the invite code is returned by the write itself, not a read action",
 	"scan/capture": "a scanned page returns a file or event, not a readable field",
+	"embedded/hid": "HID actions are verified by the board's own ack/err state kept in the Embedded audit row (embedded_hid_state); typing and mouse movement have no separate app-read field to compare after the action",
 	"security/approve_device": "device approval has no read action for the pending row",
 	"security/lock": "lock state is hardware and may lag; no app read action",
 	"security/restart": "a restart tears down the process that would do the reading",
