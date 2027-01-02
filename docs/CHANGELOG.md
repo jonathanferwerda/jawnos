@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.92 - perf(tests_for): cache the parsed test-header index
+- perf(where): cache walked source lists and parsed help topics
 - v0.2.91 - test(jawncode): regenerate emitted-registry golden fixture for embedded_hid (job 00001389)
 - fix(guide): accept embedded/hid write verification reason (jkeyboard slice 3) The HID action's board ack/err state is stored in the Embedded audit row (embedded_hid_state); typing/mouse have no separate app-read field after the action. Record the accepted reason so guide_test --strict passes. Jawn-Job: 00001389
 - feat(jkeyboard): slice 3 agent surface - jkeyboard CLI and embedded_hid app action - scripts/jkeyboard.pl: boards/state/report/arm/off/release/type/key/combo/move/click/wheel over the local manager (app-ticket loopback session), JSON output, chip/name resolution, 96-char/NUL/mouse/button bounds, non-zero on refusal, no raw device frames. - jawncode app action embedded_hid: fallback row in perl/gb/11_voice_actions_system.pl (route /manager/embedded/hid POST, chip_id/op required, confirm, speech), regenerated app_actions.jawncode/module/fixture; app-action count 213->214 (t/631, t/642); docs/jawncode.md updated; --guard current. - t/2386-jkeyboard-agent.t (36 checks), registry pins pass; docs_gate pass; roadmap slice 3 status recorded. Jawn-Job: 00001389

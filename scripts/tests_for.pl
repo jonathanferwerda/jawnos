@@ -73,10 +73,14 @@ use strict;
 use warnings;
 
 use Cwd qw(abs_path);
+use Digest::SHA qw(sha1_hex);
+use File::Path qw(make_path);
 use FindBin ();
 use Getopt::Long qw(GetOptions);
 use IPC::Open3 ();
+use Storable qw(nstore retrieve);
 use Symbol ();
+use Time::HiRes ();
 
 my $root = abs_path("$FindBin::Bin/..");
 
@@ -186,12 +190,141 @@ sub read_headers {
 		close $fh;
 	}
 }
+# --- the header index cache -------------------------------------------------
+# read_headers opens every t/*.t (about 1,300 files) and reads its first 40
+# lines: the largest cost of a tests_for call (agent_write hints and the MCP
+# tests tool run it often). The parsed headers are kept in a Storable cache
+# under the git common dir, keyed by each test's stat signature (subsecond
+# mtime, size, inode) and by a SHA-1 of this script's source, so a changed or
+# new test file rebuilds it and any edit to this parser invalidates it. A tree
+# without git (a fixture root) reads the headers as before.
+my $HEADER_CACHE_VERSION_CACHE;
+sub header_cache_version {
+	return $HEADER_CACHE_VERSION_CACHE if defined $HEADER_CACHE_VERSION_CACHE;
+	my $sha = eval {
+		open(my $fh, '<', __FILE__) or die;
+		binmode $fh;
+		local $/;
+		my $src = <$fh>;
+		close $fh;
+		sha1_hex(defined $src ? $src : '');
+	};
+	$HEADER_CACHE_VERSION_CACHE = defined $sha && length $sha ? $sha : 'v1';
+	return $HEADER_CACHE_VERSION_CACHE;
+}
+
+# A cache file lives in a shared writable .git: accept only plain data after
+# retrieve (hashes, arrays, scalars, JSON::PP booleans, depth-capped), so a
+# tampered Storable file cannot revive objects or fire thaw hooks.
+sub cache_plain_data {
+	my ($v, $depth) = @_;
+	$depth = 0 unless defined $depth;
+	return 0 if $depth > 32;
+	return 1 if !defined $v || !ref $v;
+	my $r = ref $v;
+	return 1 if $r eq 'JSON::PP::Boolean';
+	return 0 unless $r eq 'HASH' || $r eq 'ARRAY';
+	if ($r eq 'HASH') {
+		for my $k (keys %$v) {
+			return 0 if ref $k;
+			return 0 unless cache_plain_data($v->{$k}, $depth + 1);
+		}
+		return 1;
+	}
+	for my $e (@$v) { return 0 unless cache_plain_data($e, $depth + 1); }
+	return 1;
+}
+
+sub git_common_dir_for_root {
+	my ($r) = @_;
+	my $dot = "$r/.git";
+	return $dot if -d $dot;
+	return '' unless -f $dot;
+	open(my $fh, '<', $dot) or return '';
+	my $line = <$fh>;
+	close $fh;
+	my ($gd) = ($line // '') =~ /^gitdir:\s*(.+?)\s*$/;
+	return '' unless defined $gd && length $gd;
+	$gd = "$r/$gd" unless $gd =~ m{^/};
+	if ($gd =~ s{/worktrees/[^/]+$}{}) { return -d $gd ? $gd : ''; }
+	return -d $gd ? $gd : '';
+}
+
+sub header_cache_path {
+	my $common = git_common_dir_for_root($root);
+	return '' unless length $common;
+	return "$common/jawnos-cache/tests-for-" . sha1_hex($root) . '.sto';
+}
+
+sub load_header_cache {
+	my ($sigs, $names) = @_;
+	my $path = header_cache_path();
+	return 0 unless length $path && -f $path;
+	my $data = eval { retrieve($path) };
+	return 0 unless ref $data eq 'HASH'
+		&& ($data->{'version'} // '') eq header_cache_version()
+		&& ($data->{'root'} // '') eq $root
+		&& ref $data->{'sigs'} eq 'HASH'
+		&& ref $data->{'rows'} eq 'ARRAY'
+		&& cache_plain_data($data);
+	my @have = sort keys %{ $data->{'sigs'} };
+	return 0 unless @have == @$names;
+	for my $name (@$names) {
+		my $s = $data->{'sigs'}{$name};
+		return 0 unless defined $s && $s eq ($sigs->{$name} // '');
+	}
+	for my $row (@{ $data->{'rows'} }) {
+		next unless ref $row eq 'ARRAY' && defined $row->[0] && length "$row->[0]";
+		my $gstr = defined $row->[1] ? "$row->[1]" : '';
+		$globs{ $row->[0] } = [ split ' ', $gstr ] if length $gstr;
+		$covers{ $row->[0] } = "$row->[2]" if defined $row->[2] && length "$row->[2]";
+		$nightly{ $row->[0] } = 1 if $row->[3];
+	}
+	@test_files = map { "$root/$_" } @$names;
+	return 1;
+}
+
+sub save_header_cache {
+	my ($sigs) = @_;
+	my $path = header_cache_path();
+	return unless length $path;
+	my ($cdir) = $path =~ m{^(.*)/[^/]+$};
+	make_path($cdir) unless -d $cdir;
+	return unless -d $cdir;
+	my %keys = map { $_ => 1 } (keys %globs, keys %covers, keys %nightly);
+	my @rows = map {
+		[ $_, join(' ', @{ $globs{$_} || [] }), ($covers{$_} // ''), ($nightly{$_} ? 1 : 0) ]
+	} sort keys %keys;
+	my $tmp = "$path.$$.tmp";
+	if (eval { nstore({ version => header_cache_version(), root => $root, sigs => $sigs,
+		rows => \@rows }, $tmp); 1 }) {
+		rename($tmp, $path) or unlink $tmp;
+	}
+	else {
+		unlink $tmp;
+	}
+	return;
+}
+
 if (defined $opt_root && length $opt_root) {
 	die "tests_for: --root is only for --check-dir-claims\n" unless $check_dir_claims;
 	$root = abs_path($opt_root);
 	die "tests_for: --root directory does not exist\n" unless defined $root && length $root && -d $root;
 }
-read_headers();
+{
+	my @files = sort glob("$root/t/*.t");
+	my @names = map { rel($_) } @files;
+	my %sigs;
+	for my $file (@files) {
+		my @st = Time::HiRes::stat($file);
+		next unless @st;
+		$sigs{ rel($file) } = sprintf('%.6f:%d:%d', $st[9], $st[7], $st[1]);
+	}
+	unless (load_header_cache(\%sigs, \@names)) {
+		read_headers();
+		save_header_cache(\%sigs) if keys %sigs;
+	}
+}
 
 if ($check_dir_claims) {
 	my @off = dir_claim_offenders($root, \%globs);

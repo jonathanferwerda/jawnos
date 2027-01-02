@@ -28,13 +28,27 @@ short (30 s) TTL cache. `jawnos_where`, symbolic `jawnos_read` and
 `jawnos_help` use persistent `scripts/where.pl --serve` and
 `scripts/agent_help.pl --serve` workers on the same socket protocol; the help
 worker loads the tree's schema, routes, test headers and topics once and
-compiles its `tests-for:` globs once, and the locator worker rebuilds its file
-lists per request and caches slurped files by mtime. A locator miss prefilters
-candidate files with `git grep --untracked --exclude-standard -l -z -F` when the
-tree is a checkout, so ignored build output and worktrees are never searched,
-and falls back to the full scan when git cannot answer. `tests_for.pl` reads
-only the 40-line test headers for globs and resolves body mentions with git
-grep for a small change or one pass over the test bodies for a bulk change; the
+compiles its `tests-for:` globs once, and the locator worker keeps its walked
+file lists and parsed help topics in a per-checkout Storable cache under
+`<git-common-dir>/jawnos-cache/where-<sha1(root)>.sto`, validating each source
+list against its directories' mtime:size signatures per request (a file added,
+removed or renamed is seen; the list holds paths only, so a content edit does
+not change it, and the help-topic cache is keyed by each topic file's
+mtime:size so its line numbers stay current) and caches slurped files by mtime.
+A locator miss prefilters candidate files with
+`git grep --untracked --exclude-standard -l -z -F` over the scanned trees
+(`lib`, `perl`, `scripts`, `t`, `public/js`, `templates`, the firmware, engine,
+`src`, `app` and `android` trees) when the tree is a checkout, so ignored build
+output and worktrees are never searched, and falls back to the full scan when
+git cannot answer. `tests_for.pl` reads only the 40-line test headers for globs
+and resolves body mentions with git grep for a small change or one pass over the
+test bodies for a bulk change; its parsed header index is cached in
+`<git-common-dir>/jawnos-cache/tests-for-<sha1(root)>.sto`, keyed by each
+`t/*.t` file's stat signature and by a SHA-1 of the script's own source, so a
+changed or new test rebuilds it and any edit to the parser invalidates it (a
+tree without git reads the headers as before). Both caches are keyed to their
+script's source and their retrieved data is checked to be plain (hashes,
+arrays and scalars only) before use; the
 code index reads chunk metadata before fetching vectors only for the ranked
 candidates. A script
 that does not bind a socket (a fixture stub or a missing file) falls back to

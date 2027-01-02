@@ -298,8 +298,11 @@ EP
 		write_file("$tmp/.gitignore", "build/\n");
 		write_file("$tmp/lib/JawnOS/Manager/Index.pm",
 			"our %SUB = (\n\t'probe_helper' => 'JawnOS/Manager/Part01.pm',\n);\n1;\n");
-		write_file("$tmp/lib/JawnOS/Domain/Loader.pm",
-			"our %DOMAIN_MODULE = (\n\t'JawnOS::Domain::Probe' => [qw(probe_domain_sub)],\n);\n1;\n");
+		write_file("$tmp/lib/JawnOS/Domain/Loader.pm", <<'PERL');
+our %DOMAIN_MODULE;
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Probe' for qw(probe_domain_sub);
+1;
+PERL
 		write_file("$tmp/lib/JawnOS/Manager/Part01.pm",
 			"package JawnOS::Manager::Part01;\nsub probe_helper {\n\treturn 1;\n}\n1;\n");
 		write_file("$tmp/lib/JawnOS/Domain/Probe.pm",
