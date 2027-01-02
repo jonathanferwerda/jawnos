@@ -4,7 +4,8 @@
 #            HID is off by default (`hid.armed=0`), starts only when armed, runs
 #            on core 0, is capped, releases every key/button on disarm, link/host
 #            loss and idle timeout, and carries JAWNREPORT/JAWNCMD host lines over
-#            the existing /device/ws (BLE NUS fallback) transport.
+#            the existing /device/ws (BLE NUS fallback) transport. BLE NUS is
+#            unauthenticated and explicitly refuses hid/host_cmd.
 
 use strict;
 use warnings;
@@ -56,9 +57,12 @@ like($device, qr/t == "hid"/, 'device ws accepts a hid frame');
 like($device, qr/t == "host_cmd"/, 'device ws accepts a host_cmd frame');
 like($device, qr/hid_command_submit\(raw\)/, 'device ws only queues the HID command');
 like($device, qr/hid_host_cmd_submit\(hc\)/, 'device ws queues a host command');
-like($handlers, qr/type == "hid"/, 'BLE NUS accepts a hid message');
-like($handlers, qr/type == "host_cmd"/, 'BLE NUS accepts a host_cmd message');
-like($handlers, qr/hid_command_submit\(raw\)/, 'BLE only queues the HID command');
+like($handlers, qr/if \(type == "hid" \|\| type == "host_cmd"\)/, 'BLE NUS refuses hid and host_cmd');
+like($handlers, qr/untrusted_ble/, 'the BLE refusal names the trust boundary');
+my ($ble_hid) = $handlers =~ /(if \(type == "hid" \|\| type == "host_cmd"\) \{.*?\n  \})/s;
+ok($ble_hid, 'the BLE refusal is one branch');
+unlike($ble_hid // '', qr/hid_command_submit|hid_host_cmd_submit/, 'unauthenticated BLE never queues HID or host commands');
+like($handlers, qr/ATT_SECURITY_NONE/, 'the NUS characteristics stay unauthenticated in the source, hence the refusal');
 like($hid, qr/void hid_relay_poll\(\)/, 'the relay poll exists');
 like($hid, qr/dev_ws_send_out\(frame\)/, 'replies go over the device socket first');
 like($hid, qr/ble_send_json\(frame\)/, 'and fall back to BLE NUS');
@@ -88,6 +92,10 @@ like($hid, qr/millis\(\) - hid_last_cmd_ms\) > HID_IDLE_RELEASE_MS/, 'the idle t
 like($hid, qr/#define HID_TEXT_MAX 96/, 'typed text is length-capped');
 like($hid, qr/hid_clamp\(dx, -127, 127\)/, 'mouse motion is clamped to HID range');
 like($hid, qr/if \(text\.length\(\) > HID_TEXT_MAX\)/, 'the text cap is enforced at execution');
+like($hid, qr/hid_input_pump\(\)/, 'typing and key taps are pumped from core 0');
+like($hid, qr/hid_type_active/, 'typing is a non-blocking state machine');
+like($hid, qr/hid_tap_active/, 'key taps are a non-blocking state machine');
+unlike($hid, qr/\bdelay\s*\(\s*\d+\s*\)/, 'HID execution never blocks core 0 with delay()');
 like($hid, qr/if \(hid_cmd_used >= HID_CMD_SLOTS\)/, 'the command queue is bounded');
 like($hid, qr/if \(hid_out_used >= HID_OUT_SLOTS\)/, 'the outbox is bounded');
 

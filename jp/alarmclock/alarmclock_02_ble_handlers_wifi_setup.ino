@@ -55,16 +55,12 @@ static void ble_handle_json(String json) {
     ble_send_json(pong);
     return;
   }
-  if (type == "hid") {
-    JSONVar d = msg["data"];
-    String raw = (JSON.typeof(d) == "object") ? JSON.stringify(d) : JSON.stringify(msg);
-    if (!hid_command_submit(raw)) { ble_send_json("{\"type\":\"err\",\"error\":\"busy\"}"); }
-    return;
-  }
-  if (type == "host_cmd") {
-    JSONVar d = msg["data"];
-    String hc = (JSON.typeof(d) == "undefined" || JSON.typeof(d) == "null") ? JSON.stringify(msg) : JSON.stringify(d);
-    hid_host_cmd_submit(hc);
+  // BLE NUS is ATT_SECURITY_NONE (no bonding/encryption). Never accept HID
+  // arm/typing/mouse or host commands from an unauthenticated radio link; the
+  // house uses the authenticated /device/ws socket and the target host's own
+  // USB console for those. Refuse loudly so a stale bridge is visible.
+  if (type == "hid" || type == "host_cmd") {
+    ble_send_json("{\"type\":\"err\",\"error\":\"untrusted_ble\"}");
     return;
   }
   if (type == "now_me") { ble_apply_now_me(msg["data"]); }

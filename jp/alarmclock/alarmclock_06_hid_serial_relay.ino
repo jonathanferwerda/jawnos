@@ -46,6 +46,21 @@ static uint32_t hid_last_cmd_ms = 0;
 static uint32_t hid_cmd_count = 0;
 static uint32_t hid_err_count = 0;
 static String hid_last_error;
+static bool hid_type_active = false;
+static bool hid_type_wait_release = false;
+static uint8_t hid_type_keys[HID_TEXT_MAX];
+static uint8_t hid_type_len = 0;
+static uint8_t hid_type_index = 0;
+static uint32_t hid_type_release_at = 0;
+static String hid_type_op;
+static String hid_type_id;
+static bool hid_tap_active = false;
+static uint8_t hid_tap_key = 0;
+static uint8_t hid_tap_mods[6];
+static int hid_tap_nmods = 0;
+static uint32_t hid_tap_release_at = 0;
+static String hid_tap_op;
+static String hid_tap_id;
 
 static hid_slot_t hid_commands[HID_CMD_SLOTS];
 static volatile uint8_t hid_cmd_head = 0, hid_cmd_tail = 0, hid_cmd_used = 0;
@@ -139,6 +154,9 @@ void hid_request_release() {
 }
 
 static void hid_release_all() {
+  hid_type_active = false;
+  hid_type_wait_release = false;
+  hid_tap_active = false;
   if (hid_begun) {
     Keyboard.releaseAll();
     Mouse.release(MOUSE_ALL);
@@ -371,36 +389,60 @@ static int hid_collect_mods(JSONVar cmd, uint8_t *mods, int cap) {
   return n;
 }
 
-static void hid_type_text(const String &text) {
-  size_t n = text.length();
-  if (n > HID_TEXT_MAX) { n = HID_TEXT_MAX; }
-  for (size_t i = 0; i < n; i++) {
-    unsigned char c = (unsigned char)text[i];
-    if (c == '\r') { continue; }
-    uint8_t key = c;
-    if (c == '\n') { key = KEY_RETURN; }
-    else if (c == '\t') { key = KEY_TAB; }
-    else if (c < 0x20 || c >= 0x7f) { continue; }
-    Keyboard.press(key);
-    delay(4);
-    Keyboard.release(key);
-    delay(4);
+// Non-blocking typing/key tap state machine, pumped from hid_core_poll():
+// press one key, release it a few milliseconds later, ack when the sequence
+// finishes. Never holds core 0 inside a command.
+static void hid_input_pump() {
+  uint32_t now = millis();
+  if (hid_type_active) {
+    if (hid_type_wait_release) {
+      if ((int32_t)(now - hid_type_release_at) >= 0) {
+        Keyboard.release(hid_type_keys[hid_type_index]);
+        hid_type_wait_release = false;
+        hid_type_index++;
+        hid_type_release_at = now + 4;
+        if (hid_type_index >= hid_type_len) {
+          hid_type_active = false;
+          hid_any_down = false;
+          hid_last_cmd_ms = now;
+          hid_send_ack(hid_type_op, hid_type_id);
+        }
+      }
+    }
+    else if ((int32_t)(now - hid_type_release_at) >= 0) {
+      uint8_t key = hid_type_keys[hid_type_index];
+      Keyboard.press(key);
+      hid_any_down = true;
+      hid_type_wait_release = true;
+      hid_type_release_at = now + 8;
+      hid_last_cmd_ms = now;
+    }
+    return;
   }
-  hid_any_down = false;
-  hid_last_cmd_ms = millis();
+  if (hid_tap_active) {
+    if ((int32_t)(now - hid_tap_release_at) >= 0) {
+      Keyboard.release(hid_tap_key);
+      for (int i = hid_tap_nmods - 1; i >= 0; i--) { Keyboard.release(hid_tap_mods[i]); }
+      hid_tap_active = false;
+      hid_any_down = false;
+      hid_last_cmd_ms = now;
+      hid_send_ack(hid_tap_op, hid_tap_id);
+    }
+  }
 }
 
-static bool hid_do_key(JSONVar cmd, String &err) {
+// 1 = acked immediately (down/up), 2 = non-blocking tap pending, 0 = error.
+static int hid_do_key(JSONVar cmd, const String &op, const String &id, String &err) {
   String name = jstr(cmd["key"]);
   if (name == "") { name = jstr(cmd["name"]); }
   uint8_t code = 0;
-  if (!hid_key_code(name, code)) { err = "bad_key"; return false; }
+  if (!hid_key_code(name, code)) { err = "bad_key"; return 0; }
   uint8_t mods[6];
   int nm = hid_collect_mods(cmd, mods, 6);
   String dt = JSON.typeof(cmd["down"]);
   bool have_down = (dt != "undefined" && dt != "null");
-  bool down = hid_truthy(cmd["down"]);
   if (have_down) {
+    bool down = hid_truthy(cmd["down"]);
     if (down) {
       for (int i = 0; i < nm; i++) { Keyboard.press(mods[i]); }
       Keyboard.press(code);
@@ -412,16 +454,21 @@ static bool hid_do_key(JSONVar cmd, String &err) {
       hid_any_down = false;
     }
     hid_last_cmd_ms = millis();
-    return true;
+    return 1;
   }
+  if (hid_type_active || hid_tap_active) { err = "busy"; return 0; }
   for (int i = 0; i < nm; i++) { Keyboard.press(mods[i]); }
   Keyboard.press(code);
-  delay(10);
-  Keyboard.release(code);
-  for (int i = nm - 1; i >= 0; i--) { Keyboard.release(mods[i]); }
-  hid_any_down = false;
+  hid_any_down = true;
+  hid_tap_active = true;
+  hid_tap_key = code;
+  hid_tap_nmods = nm;
+  for (int i = 0; i < nm; i++) { hid_tap_mods[i] = mods[i]; }
+  hid_tap_release_at = millis() + 12;
+  hid_tap_op = op;
+  hid_tap_id = hid_clip(id, 48);
   hid_last_cmd_ms = millis();
-  return true;
+  return 2;
 }
 
 static void hid_execute_obj(JSONVar cmd) {
@@ -457,23 +504,48 @@ static void hid_execute_obj(JSONVar cmd) {
     return;
   }
   if (op == "type" || op == "text") {
+    if (hid_type_active || hid_tap_active) {
+      hid_send_error(op, id, "busy");
+      return;
+    }
     String text = jstr(cmd["text"]);
     if (text.length() == 0) {
       hid_send_error(op, id, "empty");
       return;
     }
     if (text.length() > HID_TEXT_MAX) { text = text.substring(0, HID_TEXT_MAX); }
-    hid_type_text(text);
-    hid_send_ack(op, id);
+    uint8_t n = 0;
+    for (size_t i = 0; i < text.length() && n < HID_TEXT_MAX; i++) {
+      unsigned char c = (unsigned char)text[i];
+      if (c == '\r') { continue; }
+      uint8_t key = c;
+      if (c == '\n') { key = KEY_RETURN; }
+      else if (c == '\t') { key = KEY_TAB; }
+      else if (c < 0x20 || c >= 0x7f) { continue; }
+      hid_type_keys[n++] = key;
+    }
+    if (n == 0) {
+      hid_send_error(op, id, "empty");
+      return;
+    }
+    hid_type_len = n;
+    hid_type_index = 0;
+    hid_type_active = true;
+    hid_type_wait_release = false;
+    hid_type_release_at = millis();
+    hid_type_op = op;
+    hid_type_id = hid_clip(id, 48);
+    hid_last_cmd_ms = millis();
     return;
   }
   if (op == "key" || op == "combo") {
     String err;
-    if (!hid_do_key(cmd, err)) {
+    int r = hid_do_key(cmd, op, id, err);
+    if (r == 0) {
       hid_send_error(op, id, err);
       return;
     }
-    hid_send_ack(op, id);
+    if (r == 1) { hid_send_ack(op, id); }
     return;
   }
   if (op == "move" || op == "wheel") {
@@ -525,6 +597,7 @@ void hid_command_poll() {
     Serial.print("JAWNCMD ");
     Serial.println(hbuf);
   }
+  if (hid_type_active || hid_tap_active) { return; }
   for (;;) {
     char buf[HID_CMD_LEN + 1];
     uint16_t len = 0;
@@ -548,6 +621,7 @@ void hid_command_poll() {
       continue;
     }
     hid_execute_obj(cmd);
+    if (hid_type_active || hid_tap_active) { break; }
   }
 }
 
@@ -564,6 +638,7 @@ void hid_core_poll() {
     hid_release_requested = false;
     hid_release_all();
   }
+  hid_input_pump();
   bool mounted = (hid_begun && tud_mounted());
   if (hid_begun && hid_host_last && !mounted) {
     hid_release_all();

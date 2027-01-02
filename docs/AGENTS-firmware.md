@@ -204,14 +204,25 @@ owns the roadmap.
   preserve it. USB/HID runs **only on core 0** (`hid_command_poll`,
   `hid_core_poll` in `jawn_loop`); core 1 and the BLE path enqueue JSON commands
   into a locked bounded queue (`hid_command_submit`).
-- **Commands.** `/device/ws` frames `{"t":"hid","op":...}` and BLE NUS
-  `{"type":"hid","data":{...}}` carry `arm`, `disarm`, `type`/`text`,
-  `key`/`combo` (with `mods` and optional `down`), `move` (`dx`/`dy`/`wheel`),
-  `click` (`left`/`right`/`middle`), `release_all` and `state`. Ack/err frames
+- **Trust boundary (security).** HID commands (`arm`/`disarm`/`type`/`key`/
+  `move`/`click`/`release_all`/`state`) and `host_cmd` are honoured only from the
+  **house-authenticated `/device/ws` socket** and the **local USB CDC console** of
+  the machine the Pico is plugged into. BLE NUS is `ATT_SECURITY_NONE` and the
+  handler explicitly refuses `type:"hid"` and `type:"host_cmd"` with
+  `untrusted_ble`; never add HID acceptance there without bonding/encryption and
+  a token check. `arm`/`disarm` from the trusted paths persist the config flag.
+  The host-side reporter treats `JAWNCMD <json>` as data only (never shell
+  execution).
+- **Commands.** `/device/ws` frames `{"t":"hid","op":...}` and the USB console
+  `JAWNHID <json>` carry `arm`, `disarm`, `type`/`text`, `key`/`combo` (with
+  `mods` and optional `down`), `move` (`dx`/`dy`/`wheel`), `click`
+  (`left`/`right`/`middle`), `release_all` and `state`. Ack/err frames
   (`{"t":"ack",...}` / `{"t":"err",...}`) and `{"t":"host_report","report":{...}}`
   leave through `hid_relay_poll()` on core 1: `dev_ws_send_out()` first, BLE NUS
   (`ble_send_json`) fallback. Text is capped at 96 characters, mouse deltas at
-  -127..127, queues at 4 commands / 8 outbox frames (384/512 bytes).
+  -127..127, queues at 4 commands / 8 outbox frames (384/512 bytes). Typing and
+  key taps are a non-blocking state machine pumped from `hid_core_poll()`, so a
+  command never stalls `jawn_loop()` with `delay()`.
 - **Safety.** `release_all` runs on disarm, `/device/ws` close, BLE disconnect,
   host loss (`tud_mounted()` false) and a 1.5 s idle timeout after held input;
   commands while unarmed answer `not_armed`. Typed text is never printed to
