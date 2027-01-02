@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.87 - downloads: the app release names 0.118.636 (jawnos-app-1634-0.118.636.apk)
 - v0.2.86 - android vpn: JawnVpnService + Controller/Network/Builder/Parcel behind JawnVpnBridge (job 00001381)
 - v0.2.85 - jawnql: CREATE/DROP TRIGGER refused by design; corpus classifies triggers as deferred, not target DDL (job 00001340)
 - v0.2.84 - red-trunk tests: DataQuery valid-tables hint skips FTS shadow tables; weather comparison expectation computed for the year
