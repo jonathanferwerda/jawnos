@@ -84,6 +84,10 @@ like(slurp("$root/engine/crates/jawnql-cli/src/ops.rs"), qr/online_backup_keep_p
 like($store, qr/\.rekey\(&new_key,\s*epoch\)/, 'rekey calls store.rekey(new_key, epoch)');
 like($store, qr/--dest|dest/, 'backup flag --dest documented');
 like($store, qr/first_failure/, 'check JSON includes first_failure');
+like(slurp("$crate/tests/import_bundle.rs"), qr/non_finite_real_bundle_rows_hash_with_the_canonical_lowercase_spelling/,
+	'the non-finite REAL bundle hash test is pinned (job 00001367)');
+like(slurp("$root/scripts/jawnql_import_sqlite.pl"), qr/Non-finite REALs use the canonical lowercase spelling/,
+	'the importer normalises non-finite REALs to the canonical lowercase spelling');
 
 # Build and run the crate's unit + binary roundtrip tests when cargo is here.
 my $cargo = $ENV{'CARGO'} || '';

@@ -203,6 +203,83 @@ fn f64_17g_formatting_matches_perl() {
     assert_eq!(format_f64_17g(1e-5), "1.0000000000000001e-05");
     assert_eq!(format_f64_17g(1e16), "10000000000000000");
     assert_eq!(format_f64_17g(1e17), "1e+17");
+    // Non-finite values use the canonical lowercase spelling (job 00001367).
+    assert_eq!(format_f64_17g(f64::INFINITY), "inf");
+    assert_eq!(format_f64_17g(f64::NEG_INFINITY), "-inf");
+    assert_eq!(format_f64_17g(f64::NAN), "nan");
+}
+
+#[test]
+fn non_finite_real_bundle_rows_hash_with_the_canonical_lowercase_spelling() {
+    // Job 00001367: the Perl importer spells a SQLite REAL Inf/-Inf/NaN as
+    // `inf`/`-inf`/`nan`, so the manifest row hash matches the Rust canonical
+    // row line and the import verifies.
+    let columns = cols(&[("id", "INTEGER", 1), ("r", "REAL", 0)]);
+    let mut cells = BTreeMap::new();
+    cells.insert("id".to_string(), Cell::Integer(1));
+    cells.insert("r".to_string(), Cell::Real(f64::INFINITY));
+    let line = canonical_row_line(&columns, Some(1), &cells).unwrap();
+    assert_eq!(
+        line,
+        "{\"rowid\":\"1\",\"values\":{\"id\":{\"t\":\"integer\",\"v\":\"1\"},\"r\":{\"t\":\"real\",\"v\":\"inf\"}}}"
+    );
+
+    let dir = temp_dir("nonfinite");
+    let bundle = dir.join("bundle");
+    let db = dir.join("house.jawnql");
+    let data_dir = bundle.join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let line1 = "{\"rowid\":\"1\",\"values\":{\"id\":{\"t\":\"integer\",\"v\":\"1\"},\"r\":{\"t\":\"real\",\"v\":\"inf\"}}}";
+    let line2 = "{\"rowid\":\"2\",\"values\":{\"id\":{\"t\":\"integer\",\"v\":\"2\"},\"r\":{\"t\":\"real\",\"v\":\"-inf\"}}}";
+    let line3 = "{\"rowid\":\"3\",\"values\":{\"id\":{\"t\":\"integer\",\"v\":\"3\"},\"r\":{\"t\":\"real\",\"v\":\"nan\"}}}";
+    let body = format!("{line1}\n{line2}\n{line3}\n");
+    fs::write(data_dir.join("reals.jsonl"), &body).unwrap();
+    let reals_hash = sha_hex(body.as_bytes());
+    let manifest = serde_json::json!({
+        "schema": "jawnql-import-sqlite/1",
+        "created_at": 1,
+        "partial": 0,
+        "objects": [],
+        "schema_hash": "nonfinite0",
+        "tables": {
+            "reals": table_entry("data/reals.jsonl", 3, &reals_hash, &reals_hash, true, &columns),
+        },
+        "totals": { "tables": 1, "rows": 3, "bytes": 3 },
+        "normalization": { "schema": "jawnql-import-typed/1", "normalizer": "sqlite-storage-class" },
+    });
+    fs::write(
+        bundle.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let key = key_hex();
+    let outcome = run_import(&[
+        "--bundle".to_string(),
+        bundle.display().to_string(),
+        "--db".to_string(),
+        db.display().to_string(),
+        "--key-hex".to_string(),
+        key.clone(),
+        "--json".to_string(),
+    ]);
+    assert_eq!(outcome.code, 0, "stderr: {}", outcome.stderr);
+    let report = json_line(&outcome.stdout);
+    assert_eq!(report["ok"], true, "stdout: {}", outcome.stdout);
+
+    let verify = run_import(&[
+        "--bundle".to_string(),
+        bundle.display().to_string(),
+        "--db".to_string(),
+        db.display().to_string(),
+        "--key-hex".to_string(),
+        key,
+        "--verify-only".to_string(),
+        "--json".to_string(),
+    ]);
+    assert_eq!(verify.code, 0, "stderr: {}", verify.stderr);
+    assert_eq!(json_line(&verify.stdout)["ok"], true);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

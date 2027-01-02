@@ -461,6 +461,34 @@ for my $pair (@parity_pairs) {
 $mig_src_dbh->disconnect;
 $mig_typed_dbh->disconnect;
 
+# --- non-finite REALs use the canonical lowercase spelling (job 00001367) ---
+
+{
+	my $nf_src = "$work/nonfinite.db";
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$nf_src", '', '',
+		{ RaiseError => 1, PrintError => 0, AutoCommit => 1 });
+	$dbh->do('CREATE TABLE reals (id INTEGER PRIMARY KEY, r REAL)');
+	$dbh->do('INSERT INTO reals (id, r) VALUES (1, 9e999)');
+	$dbh->do('INSERT INTO reals (id, r) VALUES (2, -9e999)');
+	$dbh->do('INSERT INTO reals (id, r) VALUES (3, 2.5)');
+	$dbh->disconnect;
+	my $nf_bundle = "$work/nonfinite-bundle";
+	my ($nf_rc, $nf_out, $nf_err) = run_import('--source', $nf_src, '--dest', $nf_bundle, '--json');
+	is($nf_rc, 0, 'import exits 0 on a source holding non-finite REALs') or diag("$nf_out$nf_err");
+	my $nf_manifest = $json->decode(slurp_raw("$nf_bundle/manifest.json"));
+	my $nf_file = $nf_bundle . '/' . $nf_manifest->{tables}->{reals}->{file};
+	my $nf_body = slurp_raw($nf_file);
+	like($nf_body, qr/\{"t":"real","v":"inf"\}/,
+		'a +Inf REAL is spelled "inf" like the Rust canonical row line');
+	like($nf_body, qr/\{"t":"real","v":"-inf"\}/, 'a -Inf REAL is spelled "-inf"');
+	is($nf_manifest->{tables}->{reals}->{row_hash}, sha256_hex($nf_body),
+		'the row hash covers the canonical lowercase non-finite spelling');
+	my ($vf_rc, $vf_out, $vf_err) = run_import('--verify', '--source', $nf_src, '--dest', $nf_bundle, '--json');
+	is($vf_rc, 0, 'verify exits 0 on the non-finite REAL bundle') or diag("$vf_out$vf_err");
+	my $nf_verify = eval { $json->decode($vf_out) };
+	is($nf_verify->{ok}, 1, 'verify reports parity for non-finite REALs');
+}
+
 # --- bad arguments ----------------------------------------------------------
 
 ($rc, $out, $err) = run_import('--source', $copy, '--json');

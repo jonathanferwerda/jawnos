@@ -25,7 +25,8 @@
 #
 # A typed value is `{ "t": "null" }` or `{ "t": "integer"|"real"|"text"|"blob",
 # "v": "..." }`: integers and reals are decimal strings (exact 64-bit text and
-# deterministic float formatting), blobs are lowercase hex, text is UTF-8.
+# deterministic float formatting, non-finite reals spelled `inf`/`-inf`/`nan`
+# like the Rust canonical row line), blobs are lowercase hex, text is UTF-8.
 # That matches the jawnql typed value model (Null/Int/Float/Text/Bytes) and
 # keeps the SQLite storage class each cell actually held, rather than guessing
 # from a Perl scalar. An optional public normalizer may be named with
@@ -228,6 +229,12 @@ sub typed_cell {
 	}
 	if ($storage eq 'real') {
 		my $text = sprintf('%.17g', $value + 0);
+		# Non-finite REALs use the canonical lowercase spelling `inf`/`-inf`/`nan`
+		# that the Rust canonical row line (format_f64_17g) hashes, while C's
+		# %g may print `Inf`/`-Inf`/`NaN` (job 00001367).
+		if ($text =~ /\A([+-]?)(?:inf(?:inity)?|nan)\z/i) {
+			$text = ($text =~ /nan\z/i) ? 'nan' : (($1 eq '-' ? '-' : '') . 'inf');
+		}
 		$text = '0' if $text eq '-0';
 		return { t => 'real', v => $text };
 	}
