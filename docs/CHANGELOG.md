@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.52 - automatic build from 04caa6e49d
 - v0.2.51 - jawnql: regenerate sql-corpus fixture — standalone VALUES is supported (job 00001294)
 - jawnql: standalone VALUES (...) statements lower and execute like SQLite (job 00001294, takeover from Bowie) Rebased onto trunk v0.2.23/v0.2.29: the docs/jawnql-scorecard.md append conflict resolved (kept the import-bundle/LIMIT -1/tx/slice-5 entries and appended the VALUES paragraph) and lower_values now uses the trunk helpers literal_limit/literal_offset (v0.2.17 replaced literal_u64) for LIMIT and OFFSET. Jawn-Job: 00001294
 - jawnql: standalone VALUES (...) statements lower and execute like SQLite
