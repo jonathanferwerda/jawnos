@@ -50,20 +50,26 @@ my $CA_PREV   = "$SERVER/house-ca-previous.pem";
 my $CA_PQ_KEY  = "$SERVER/house-ca-mldsa.key";
 my $CA_PQ_CERT = "$SERVER/house-ca-mldsa.pem";
 my $CA_PQ_PREV = "$SERVER/house-ca-mldsa-previous.pem";
+my $CA_ROOT_KEY  = "$SERVER/house-ca-root.key";
+my $CA_ROOT_CERT = "$SERVER/house-ca-root.pem";
+my $CA_ROOT_PREV = "$SERVER/house-ca-root-previous.pem";
 my $CA_BUNDLE = "$SERVER/house-ca-bundle.pem";
 my $LEAF_CERT = "$SERVER/peer-fullchain.pem";
 my $LEAF_KEY  = "$SERVER/peer-privkey.pem";
 my $CA_DAYS   = 3650;
 my $LEAF_DAYS = 825;
-# Crypto profile S4: the house CA holds TWO signing keys during the dual-trust
-# window - the classical ECDSA P-384 key (secp384r1, SHA-384) that older
-# clients already trust, and an ML-DSA-65 (FIPS 204) key that signs the
-# higher-margin ML-DSA-65 leaves. A CA rotation keeps the outgoing certificate
-# of either kind at its *-previous.pem path so verify dual-trusts leaves issued
+# Crypto profile S4 + S7: the house CA holds the classical ECDSA P-384 key
+# (secp384r1, SHA-384) that older clients already trust, the ML-DSA-65
+# (FIPS 204) CA that signs the ML-DSA-65 leaves, and - slice 7 - the
+# higher-margin ML-DSA-87 root CA that signs that ML-DSA-65 CA (CNSA 2.0
+# margin at the long-lived root; leaves and per-request signatures stay
+# ML-DSA-65 for latency). A CA rotation keeps the outgoing certificate of
+# every kind at its *-previous.pem path so verify dual-trusts leaves issued
 # before the changeover.
 my $CURVE     = 'secp384r1';
 my $DIGEST    = 'sha384';
 my $PQ_ALG    = 'mldsa65';
+my $ROOT_ALG  = 'mldsa87';
 
 $| = 1;
 
@@ -71,12 +77,13 @@ sub usage {
 	print STDERR <<'TEXT';
 usage: perl scripts/house_ca.pl <command>
 
-  init                      create the house CA (server/house-ca.{key,pem} ECDSA P-384
-                            and server/house-ca-mldsa.{key,pem} ML-DSA-65)
+  init                      create the house CA (server/house-ca.{key,pem} ECDSA P-384,
+                            server/house-ca-root.{key,pem} ML-DSA-87 root and
+                            server/house-ca-mldsa.{key,pem} ML-DSA-65 intermediate)
                             --force rotates them, keeping the old cert at house-ca-previous.pem
   issue --name NAME         issue a peer leaf (server/peer-{fullchain,privkey}.pem)
-        --pq                  issue an ML-DSA-65 leaf signed by the ML-DSA-65 CA instead
-                              (server/peer-pq-{fullchain,privkey}.pem)
+        --pq                  issue an ML-DSA-65 leaf signed by the ML-DSA-65 CA under
+                              the ML-DSA-87 root instead (server/peer-pq-{fullchain,privkey}.pem)
         --ip ADDR             an address the peer may be dialled by (repeatable)
         --dns NAME            a name the peer may be dialled by (repeatable)
         --out DIR             where to write the leaf (default: the store's server dir)
@@ -86,7 +93,7 @@ usage: perl scripts/house_ca.pl <command>
        --pq                  issue ML-DSA-65 leaves instead of P-384
        --db PATH             the house database (default: the store's database/jawnos.db)
        --out DIR             staging directory (default server/peers)
-  verify --cert FILE        check a leaf against the house CA (P-384 or ML-DSA-65) and show its SANs
+  verify --cert FILE        check a leaf against the house CA (ML-DSA-87 root, P-384 or ML-DSA-65 CA) and show its SANs
   show                      print the CA and the installed leaf
   retire-previous           drop the kept previous CAs and end the dual-trust window
 
@@ -156,13 +163,13 @@ sub ca_fingerprint {
 	return $out;
 }
 
-# Write the client trust bundle subs::peer_ca_file reads: the current P-384 CA
-# and the ML-DSA-65 CA, then the kept previous CA of either kind while the
-# dual-trust window lasts.
+# Write the client trust bundle subs::peer_ca_file reads: the ML-DSA-87 root,
+# the current P-384 CA and the ML-DSA-65 CA, then the kept previous CA of
+# every kind while the dual-trust window lasts.
 sub ca_bundle_write {
 	my ($with_prev) = @_;
 	open(my $bf, '>', $CA_BUNDLE) or fail("cannot write $CA_BUNDLE: $!");
-	for my $file ($CA_CERT, $CA_PQ_CERT, ($with_prev ? ($CA_PREV, $CA_PQ_PREV) : ())) {
+	for my $file ($CA_ROOT_CERT, $CA_CERT, $CA_PQ_CERT, ($with_prev ? ($CA_ROOT_PREV, $CA_PREV, $CA_PQ_PREV) : ())) {
 		next unless -s $file;
 		open(my $in, '<', $file) or fail("cannot read $file: $!");
 		print {$bf} $_ while <$in>;
@@ -174,14 +181,15 @@ sub ca_bundle_write {
 }
 
 sub cmd_retire_previous {
-	my @had = grep { -s } ($CA_PREV, $CA_PQ_PREV);
+	my @had = grep { -s } ($CA_PREV, $CA_PQ_PREV, $CA_ROOT_PREV);
 	unlink $CA_PREV if -e $CA_PREV;
 	unlink $CA_PQ_PREV if -e $CA_PQ_PREV;
+	unlink $CA_ROOT_PREV if -e $CA_ROOT_PREV;
 	ca_bundle_write(0) if -s $CA_CERT;
 	if (@had) {
 		print 'removed ', join(' and ', @had), "; the dual-trust window is closed\n";
 	} else {
-		print "house_ca: no previous CA at $CA_PREV or $CA_PQ_PREV\n";
+		print "house_ca: no previous CA at $CA_PREV, $CA_PQ_PREV or $CA_ROOT_PREV\n";
 	}
 	print "$CA_BUNDLE holds the current CAs only\n" if -s $CA_CERT;
 	return 0;
@@ -196,8 +204,8 @@ sub cmd_init {
 		print "house_ca: a CA already exists at $CA_CERT (use --force to replace it)\n";
 		return 0;
 	}
-	# A rotation keeps the outgoing certificate of either CA kind; verify
-	# trusts them as second CAs during the dual-trust window (S4) so leaves
+	# A rotation keeps the outgoing certificate of every CA kind; verify
+	# trusts them as second CAs during the dual-trust window (S4/S7) so leaves
 	# issued before the changeover still verify.
 	my $previous = (-s $CA_CERT) ? 1 : 0;
 	if ($previous) {
@@ -207,10 +215,15 @@ sub cmd_init {
 			copy($CA_PQ_CERT, $CA_PQ_PREV) or fail("cannot keep the previous ML-DSA-65 CA at $CA_PQ_PREV: $!");
 			chmod 0644, $CA_PQ_PREV;
 		}
+		if (-s $CA_ROOT_CERT) {
+			copy($CA_ROOT_CERT, $CA_ROOT_PREV) or fail("cannot keep the previous ML-DSA-87 root CA at $CA_ROOT_PREV: $!");
+			chmod 0644, $CA_ROOT_PREV;
+		}
 	} else {
 		# A fresh CA has no window: drop stale previous certificates.
 		unlink $CA_PREV if -e $CA_PREV;
 		unlink $CA_PQ_PREV if -e $CA_PQ_PREV;
+		unlink $CA_ROOT_PREV if -e $CA_ROOT_PREV;
 	}
 	my $tmp = tempdir(CLEANUP => 1);
 	my $key = "$tmp/ca.key";
@@ -228,18 +241,44 @@ sub cmd_init {
 	copy($crt, $CA_CERT) or fail("cannot write $CA_CERT: $!");
 	chmod 0600, $CA_KEY;
 	chmod 0644, $CA_CERT;
-	# The second CA key: ML-DSA-65 (FIPS 204, OpenSSL 3.5) so the same house CA
-	# can issue ML-DSA-65 leaves while older clients still verify P-384.
-	my $pqkey = "$tmp/pq.key";
-	my $pqcrt = "$tmp/pq.pem";
-	sh('openssl', 'req', '-x509', '-newkey', $PQ_ALG, '-nodes',
-		'-keyout', $pqkey, '-out', $pqcrt,
+	# The root key (crypto profile S7): ML-DSA-87 (FIPS 204, CNSA 2.0 margin)
+	# signs the ML-DSA-65 CA, so the long-lived root carries the top margin while
+	# leaves stay fast ML-DSA-65. ML-DSA signs the message itself: no digest.
+	my $rootkey = "$tmp/root.key";
+	my $rootcrt = "$tmp/root.pem";
+	sh('openssl', 'req', '-x509', '-newkey', $ROOT_ALG, '-nodes',
+		'-keyout', $rootkey, '-out', $rootcrt,
 		'-days', $CA_DAYS,
-		'-subj', '/CN=JawnOS House CA ML-DSA-65/O=JawnOS',
-		'-addext', 'basicConstraints=critical,CA:TRUE,pathlen:0',
+		'-subj', '/CN=JawnOS House Root CA ML-DSA-87/O=JawnOS',
+		'-addext', 'basicConstraints=critical,CA:TRUE,pathlen:1',
 		'-addext', 'keyUsage=critical,keyCertSign,cRLSign',
 		'-addext', 'subjectKeyIdentifier=hash')
-		or fail('openssl could not create the ML-DSA-65 CA');
+		or fail('openssl could not create the ML-DSA-87 root CA');
+	copy($rootkey, $CA_ROOT_KEY) or fail("cannot write $CA_ROOT_KEY: $!");
+	copy($rootcrt, $CA_ROOT_CERT) or fail("cannot write $CA_ROOT_CERT: $!");
+	chmod 0600, $CA_ROOT_KEY;
+	chmod 0644, $CA_ROOT_CERT;
+	# The intermediate CA key: ML-DSA-65 (FIPS 204, OpenSSL 3.5) signed by the
+	# ML-DSA-87 root so the same house CA issues ML-DSA-65 leaves while older
+	# clients still verify P-384 and pre-S7 ML-DSA-65 leaves.
+	my $pqkey = "$tmp/pq.key";
+	my $pqcsr = "$tmp/pq.csr";
+	my $pqext = "$tmp/pq.ext";
+	my $pqcrt = "$tmp/pq.pem";
+	open(my $pef, '>', $pqext) or fail("cannot write $pqext: $!");
+	print {$pef} "basicConstraints=critical,CA:TRUE,pathlen:0\n";
+	print {$pef} "keyUsage=critical,keyCertSign,cRLSign\n";
+	print {$pef} "subjectKeyIdentifier=hash\n";
+	print {$pef} "authorityKeyIdentifier=keyid,issuer\n";
+	close $pef;
+	sh('openssl', 'req', '-new', '-newkey', $PQ_ALG, '-nodes',
+		'-keyout', $pqkey, '-out', $pqcsr,
+		'-subj', '/CN=JawnOS House CA ML-DSA-65/O=JawnOS')
+		or fail('openssl could not create the ML-DSA-65 CA request');
+	sh('openssl', 'x509', '-req', '-in', $pqcsr,
+		'-CA', $rootcrt, '-CAkey', $rootkey, '-CAcreateserial',
+		'-days', $CA_DAYS, '-extfile', $pqext, '-out', $pqcrt)
+		or fail('openssl could not sign the ML-DSA-65 CA under the ML-DSA-87 root');
 	copy($pqkey, $CA_PQ_KEY) or fail("cannot write $CA_PQ_KEY: $!");
 	copy($pqcrt, $CA_PQ_CERT) or fail("cannot write $CA_PQ_CERT: $!");
 	chmod 0600, $CA_PQ_KEY;
@@ -248,12 +287,15 @@ sub cmd_init {
 	# dual-trust window lasts, so every verifier that reads one CA file
 	# (subs::peer_ca_file) trusts them all.
 	ca_bundle_write($previous ? 1 : 0);
+	print "created $CA_ROOT_CERT ($ROOT_ALG root)\n";
+	print '  ', $DIGEST, ' ', ca_fingerprint($CA_ROOT_CERT), "\n";
 	print "created $CA_CERT ($CURVE)\n";
 	print '  ', $DIGEST, ' ', ca_fingerprint($CA_CERT), "\n";
 	print "created $CA_PQ_CERT ($PQ_ALG)\n";
 	print '  ', $DIGEST, ' ', ca_fingerprint($CA_PQ_CERT), "\n";
-	print "  previous CA kept at $CA_PREV for the dual-trust window\n" if $previous;
-	print "Keep $CA_KEY and $CA_PQ_KEY on the house; hand only the certificates to the other machines.\n";
+	print "  signed by the ML-DSA-87 root CA ($ROOT_ALG)\n";
+	print "  previous CA kept at $CA_PREV, $CA_PQ_PREV and $CA_ROOT_PREV for the dual-trust window\n" if $previous;
+	print "Keep $CA_KEY, $CA_PQ_KEY and $CA_ROOT_KEY on the house; hand only the certificates to the other machines.\n";
 	return 0;
 }
 
@@ -387,7 +429,7 @@ sub issue_one {
 	}
 
 	open(my $of, '>', "$tmp/fullchain.pem") or fail("cannot write the chain: $!");
-	for my $file ( $leaf, $ca_cert ) {
+	for my $file ( $leaf, $ca_cert, ($pq && -s $CA_ROOT_CERT ? ($CA_ROOT_CERT) : ()) ) {
 		open(my $in, '<', $file) or fail("cannot read $file: $!");
 		print {$of} $_ while <$in>;
 		close $in;
@@ -495,19 +537,45 @@ sub cmd_verify {
 	return 1 unless -s $file;
 	fail("the CA certificate is missing at $CA_CERT") unless ca_cert_ready();
 	my $text = do { local $/; open(my $fh, '<', $file) or fail("cannot read $file: $!"); <$fh> };
-	my ($first) = $text =~ /(-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----)/s;
-	fail("$file holds no certificate") unless $first;
+	my @certs = $text =~ /(-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----)/sg;
+	fail("$file holds no certificate") unless @certs;
+	my $first = $certs[0];
 	my $tmp = tempdir(CLEANUP => 1);
 	open(my $lf, '>', "$tmp/leaf.pem") or fail("cannot write the leaf: $!");
-	print {$lf} $first;
+	print {$lf} $first, "\n";
 	close $lf;
-	my @cas = grep { -s } ($CA_CERT, $CA_PQ_CERT, $CA_PREV, $CA_PQ_PREV);
+	# Every other certificate in the file is the untrusted intermediate chain;
+	# the ML-DSA-65 CA is an intermediate under the ML-DSA-87 root now, so it may
+	# have to come from the house's own store when the file holds only the leaf.
+	my @untrusted = @certs[1 .. $#certs];
+	for my $extra ( $CA_PQ_CERT, $CA_PQ_PREV ) {
+		next unless -s $extra;
+		my $t = do { local $/; open(my $fh, '<', $extra) or next; <$fh> };
+		for my $c ( $t =~ /(-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----)/sg ) {
+			push @untrusted, $c unless grep { $_ eq $c } @untrusted;
+		}
+	}
+	my @cas = grep { -s } ($CA_ROOT_CERT, $CA_CERT, $CA_PQ_CERT, $CA_PQ_PREV, $CA_ROOT_PREV, $CA_PREV);
 	my $ok = 0;
 	my $via = '';
-	# Dual-trust: the leaf may chain to the P-384 CA or the ML-DSA-65 CA, and
-	# during the rotation window to the previous CA of either kind.
+	# Dual-trust: the leaf may chain to the ML-DSA-87 root (leaf -> ML-DSA-65 CA
+	# -> root), the P-384 CA, or during the rotation window to the previous CA of
+	# any kind. -partial_chain lets a trust anchor that is itself an intermediate
+	# (an old self-signed ML-DSA-65 CA kept as previous) verify a leaf directly.
 	for my $candidate ( @cas ) {
-		if (sh('openssl', 'verify', '-CAfile', $candidate, "$tmp/leaf.pem")) {
+		my $cand_text = do { local $/; open(my $fh, '<', $candidate) or next; <$fh> };
+		my $chain_file = "$tmp/untrusted.pem";
+		my @extra_chain = grep { my $c = $_; !grep { $_ eq $c } ( $cand_text =~ /(-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----)/sg ) } @untrusted;
+		if (@extra_chain) {
+			open(my $uf, '>', $chain_file) or fail("cannot write the untrusted chain: $!");
+			print {$uf} "$_\n" for @extra_chain;
+			close $uf;
+		} elsif (-e $chain_file) {
+			unlink $chain_file;
+		}
+		my @cmd = ('openssl', 'verify', '-partial_chain', '-CAfile', $candidate,
+			(@extra_chain ? ('-untrusted', $chain_file) : ()), "$tmp/leaf.pem");
+		if (sh(@cmd)) {
 			$ok = 1;
 			$via = $candidate;
 			last;
@@ -523,7 +591,11 @@ sub cmd_verify {
 	$sans =~ s/^\s+|\s+$//g;
 	$sans =~ s/\n+/, /g;
 	if ($ok) {
-		if ($via eq $CA_CERT) {
+		if ($via eq $CA_ROOT_CERT) {
+			print "ok: the chain verifies against the ML-DSA-87 root CA $CA_ROOT_CERT ($ROOT_ALG) via the ML-DSA-65 CA\n";
+		} elsif ($via eq $CA_ROOT_PREV) {
+			print "ok: the chain verifies against the previous house CA $via (ML-DSA-87 root, dual-trust window)\n";
+		} elsif ($via eq $CA_CERT) {
 			print "ok: the chain verifies against $CA_CERT ($CURVE)\n";
 		} elsif ($via eq $CA_PQ_CERT) {
 			print "ok: the chain verifies against the ML-DSA-65 CA $CA_PQ_CERT ($PQ_ALG)\n";
@@ -544,18 +616,22 @@ sub cmd_show {
 		print "house_ca: no CA certificate yet ($CA_CERT)\n";
 		return 1;
 	}
+	print "CA   $CA_ROOT_CERT ($ROOT_ALG root)\n";
+	print '     ', $DIGEST, ' ', ca_fingerprint($CA_ROOT_CERT), "\n" if -s $CA_ROOT_CERT;
 	print "CA   $CA_CERT ($CURVE)\n";
 	print '     ', $DIGEST, ' ', ca_fingerprint($CA_CERT), "\n";
 	if (-s $CA_PQ_CERT) {
 		print "CA   $CA_PQ_CERT ($PQ_ALG)\n";
 		print '     ', $DIGEST, ' ', ca_fingerprint($CA_PQ_CERT), "\n";
+		print "     signed by the ML-DSA-87 root CA ($ROOT_ALG)\n";
 	} else {
 		print "CA   $CA_PQ_CERT ($PQ_ALG) missing\n";
 	}
+	print 'prev ', $CA_ROOT_PREV, (-s $CA_ROOT_PREV ? ' (present, trusted on verify)' : ' (absent)'), "\n";
 	print 'prev ', $CA_PREV, (-s $CA_PREV ? ' (present, trusted on verify)' : ' (absent)'), "\n";
 	print 'prev ', $CA_PQ_PREV, (-s $CA_PQ_PREV ? ' (present, trusted on verify)' : ' (absent)'), "\n";
 	print 'bundle ', $CA_BUNDLE, (-s $CA_BUNDLE ? ' (present, peer trust bundle)' : ' (absent)'), "\n";
-	print 'key  ', (-s $CA_KEY && -s $CA_PQ_KEY ? 'present (this machine can issue)' : 'absent (this machine is a client)'), "\n";
+	print 'key  ', (-s $CA_KEY && -s $CA_PQ_KEY && -s $CA_ROOT_KEY ? 'present (this machine can issue)' : 'absent (this machine is a client)'), "\n";
 	for my $file ( $LEAF_CERT, $LEAF_KEY ) {
 		my $state = -e $file ? 'present' : 'missing';
 		printf "leaf %-30s %s%s\n", $file, $state,

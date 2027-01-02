@@ -290,7 +290,11 @@ rewrites the bundle to the current CA only. Step 2 (job `00001347`,
 `t/2382-crypto-s4b-mldsa.t`) adds the ML-DSA-65 CA (`house-ca-mldsa.{key,pem}`): `issue --pq` /
 `peer --pq` write ML-DSA-65 leaves (`peer-pq-*`), `verify` accepts P-384, ML-DSA-65 and pre-rotation
 leaves of either kind, and the trust bundle carries both current CAs plus both previous CAs during
-the window.
+the window. Slice 7 (`t/2384-crypto-s7-margin.t`) adds the ML-DSA-87 root CA
+(`house-ca-root.{key,pem}`) that signs the ML-DSA-65 CA, so the bundle holds three current CAs
+(root, P-384, ML-DSA-65) and six during the rotation window (the previous root, P-384 and
+ML-DSA-65 CAs) - which is why the counts in `t/187-house-ca.t` and `t/2382-crypto-s4b-mldsa.t`
+read 3, 6 and 3 now.
 
 `t/75` cannot fail by assertion (it ends in `done_testing`), so a run with no
 `not ok` had a child that stopped before its plan - and the fork engine lost the

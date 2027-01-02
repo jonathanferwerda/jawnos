@@ -1523,46 +1523,61 @@ sub crest_fingerprint {
 	return $hex;
 }
 
-# A Crest key is either the old 32-byte Ed25519 seed or the hybrid blob
-# "CK2:<b64 ed25519 seed>:<b64 ML-DSA-65 private PEM>:<b64 ML-DSA-65 SPKI DER>".
-# crest_key_ok() is the one test every reader uses.
+# A Crest key is the old 32-byte Ed25519 seed or a hybrid blob
+# "CK2:<b64 ed25519 seed>:<b64 ML-DSA-65 private PEM>:<b64 ML-DSA-65 SPKI DER>"
+# (or CK3 with the higher-margin ML-DSA-87 half, slice 7). crest_key_ok() is the
+# one test every reader uses; the SPKI length and prefix come from the registry.
 sub crest_key_ok {
 	my ($priv) = @_;
 	return 0 unless defined $priv && length $priv;
 	return 1 if length($priv) == 32;
-	return 0 unless $priv =~ /^CK2:([A-Za-z0-9+\/=]+):([A-Za-z0-9+\/=]+):([A-Za-z0-9+\/=]+)\z/;
-	my $ed = eval { decode_base64($1) };
-	my $pem = eval { decode_base64($2) };
-	my $der = eval { decode_base64($3) };
+	return 0 unless $priv =~ /^(CK2|CK3):([A-Za-z0-9+\/=]+):([A-Za-z0-9+\/=]+):([A-Za-z0-9+\/=]+)\z/;
+	my $md_row = &crypto_profile_row('crest_signature', $1 eq 'CK3' ? 'ml-dsa-87' : 'ml-dsa-65');
+	my $ed = eval { decode_base64($2) };
+	my $pem = eval { decode_base64($3) };
+	my $der = eval { decode_base64($4) };
 	my $priv_hdr = '-----BEGIN ' . 'PRIVATE KEY-----';
 	return 0 unless defined $ed && length($ed) == 32;
 	return 0 unless defined $pem && length($pem) && length($pem) < 10000 && index($pem, $priv_hdr) >= 0;
-	return 0 unless defined $der && length($der) == 1974
-		&& substr($der, 0, 22) eq pack('H*', '308207b2300b0609608648016503040312038207a100');
+	return 0 unless $md_row && defined $der && length($der) == ($md_row->{'spki_len'} // 0);
+	my $prefix = pack('H*', $md_row->{'spki_prefix'} // '');
+	return 0 unless length($prefix) && substr($der, 0, length $prefix) eq $prefix;
 	return 1;
+}
+
+# The registry row of the ML-DSA half a hybrid key blob carries: CK3 is the
+# higher-margin ML-DSA-87 root-level key, CK2 the ML-DSA-65 one; a bare Ed25519
+# seed has none.
+sub crest_key_mldsa_row {
+	my ($priv) = @_;
+	return undef unless defined $priv;
+	return &crypto_profile_row('crest_signature', 'ml-dsa-87') if $priv =~ /^CK3:/;
+	return &crypto_profile_row('crest_signature', 'ml-dsa-65') if $priv =~ /^CK2:/;
+	return undef;
 }
 
 sub crest_private_ed {
 	my ($priv) = @_;
 	return undef unless defined $priv;
 	return $priv if length($priv) == 32;
-	return undef unless $priv =~ /^CK2:([A-Za-z0-9+\/=]+):/;
+	return undef unless $priv =~ /^CK[23]:([A-Za-z0-9+\/=]+):/;
 	my $ed = eval { decode_base64($1) };
 	return (defined $ed && length($ed) == 32) ? $ed : undef;
 }
 
 sub crest_private_mldsa {
 	my ($priv) = @_;
-	return undef unless defined $priv && $priv =~ /^CK2:[A-Za-z0-9+\/=]+:([A-Za-z0-9+\/=]+):/;
+	return undef unless defined $priv && $priv =~ /^CK[23]:[A-Za-z0-9+\/=]+:([A-Za-z0-9+\/=]+):/;
 	my $pem = eval { decode_base64($1) };
 	return (defined $pem && length $pem) ? $pem : undef;
 }
 
 sub crest_mldsa_public_der {
 	my ($priv) = @_;
-	return undef unless defined $priv && $priv =~ /^CK2:[A-Za-z0-9+\/=]+:[A-Za-z0-9+\/=]+:([A-Za-z0-9+\/=]+)\z/;
+	return undef unless defined $priv && $priv =~ /^CK[23]:[A-Za-z0-9+\/=]+:[A-Za-z0-9+\/=]+:([A-Za-z0-9+\/=]+)\z/;
 	my $der = eval { decode_base64($1) };
-	return (defined $der && length($der) == 1974) ? $der : undef;
+	my $md_row = &crest_key_mldsa_row($priv);
+	return (defined $md_row && defined $der && length($der) == ($md_row->{'spki_len'} // 0)) ? $der : undef;
 }
 
 # ML-DSA-65 sign through the openssl CLI (list form, no shell); the private key
@@ -1603,19 +1618,23 @@ sub crest_mldsa_verify {
 	return $ok ? 1 : 0;
 }
 
-# A new Crest key is the hybrid: the Ed25519 seed (the public half stays the
-# 32-byte key old code reads) plus an ML-DSA-65 key pair minted by openssl. A
-# box without openssl ML-DSA-65 falls back to the bare Ed25519 key.
+# A new Crest key takes the highest-margin current hybrid row: CK3 carries the
+# Ed25519 seed (the public half stays the 32-byte key old code reads) plus an
+# ML-DSA-87 key pair minted by openssl (slice 7, CNSA 2.0 margin for long-lived
+# records); CK2 (ML-DSA-65) is the fallback and a box without either openssl
+# ML-DSA algorithm falls back to the bare Ed25519 key.
 sub crest_key_generate {
 	require Crypt::PK::Ed25519;
 	my $key = Crypt::PK::Ed25519->new->generate_key;
 	my $pub = $key->export_key_raw('public');
 	my $ed  = $key->export_key_raw('private');
-	my $md_row = &crypto_profile_row('crest_signature', 'ml-dsa-65');
-	my $hy_row = &crypto_profile_row('crest_signature', 'ed25519+ml-dsa-65');
-	if ($hy_row && $md_row && ($hy_row->{'status'} // '') eq 'current'
-		&& ($md_row->{'status'} // '') eq 'current'
-		&& ($md_row->{'openssl_alg'} // '') =~ /^[A-Z0-9-]+$/) {
+	for my $spec ( [ 'ml-dsa-87', 'ed25519+ml-dsa-87', 'CK3' ], [ 'ml-dsa-65', 'ed25519+ml-dsa-65', 'CK2' ] ) {
+		my ($md_id, $hy_id, $tag) = @{$spec};
+		my $md_row = &crypto_profile_row('crest_signature', $md_id);
+		my $hy_row = &crypto_profile_row('crest_signature', $hy_id);
+		next unless $hy_row && $md_row && ($hy_row->{'status'} // '') eq 'current'
+			&& ($md_row->{'status'} // '') eq 'current'
+			&& ($md_row->{'openssl_alg'} // '') =~ /^[A-Z0-9-]+$/;
 		require File::Temp;
 		require File::Slurp;
 		my $dir = File::Temp::tempdir('jawnos-crest-key-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
@@ -1627,8 +1646,11 @@ sub crest_key_generate {
 			my $pem = File::Slurp::read_file($priv_file);
 			my $der = File::Slurp::read_file($pub_file);
 			unlink $priv_file, $pub_file;
-			if (defined $der && length($der) == 1974 && defined $pem && length $pem) {
-				return ($pub, 'CK2:' . encode_base64($ed, '') . ':' . encode_base64($pem, '') . ':' . encode_base64($der, ''));
+			my $prefix = pack('H*', $md_row->{'spki_prefix'} // '');
+			if (defined $pem && length $pem && defined $der
+				&& length($der) == ($md_row->{'spki_len'} // 0)
+				&& length($prefix) && substr($der, 0, length $prefix) eq $prefix) {
+				return ($pub, $tag . ':' . encode_base64($ed, '') . ':' . encode_base64($pem, '') . ':' . encode_base64($der, ''));
 			}
 		}
 	}
@@ -1647,13 +1669,15 @@ sub crest_public_from_private {
 
 # Sign a Crest record. A hybrid key signs both halves: alg and pubkey_mldsa are
 # covered by both signatures, sig is the Ed25519 signature and sig_mldsa the
-# ML-DSA-65 one. A bare Ed25519 key signs as before with alg ed25519.
+# ML-DSA one (ML-DSA-87 for a new CK3 key, ML-DSA-65 for an older CK2 key). A
+# bare Ed25519 key signs as before with alg ed25519.
 sub crest_sign_record {
 	my ($record, $priv) = @_;
 	return undef unless ref $record eq 'HASH' && &crest_key_ok($priv);
 	my $ed = &crest_private_ed($priv);
 	my $mldsa = &crest_private_mldsa($priv);
-	my $alg = defined $mldsa ? 'ed25519+ml-dsa-65' : 'ed25519';
+	my $md_row = defined $mldsa ? &crest_key_mldsa_row($priv) : undef;
+	my $alg = defined $md_row ? 'ed25519+' . $md_row->{'id'} : 'ed25519';
 	my $row = &crypto_profile_row('crest_signature', $alg);
 	return undef unless $row;
 	my $status = $row->{'status'} // '';
@@ -1675,7 +1699,7 @@ sub crest_sign_record {
 	$out{'sig'} = encode_base64($sig, '');
 	if (defined $mldsa) {
 		my $md_sig = &crest_mldsa_sign($mldsa, $json);
-		return undef unless defined $md_sig && length $md_sig == 3309;
+		return undef unless defined $md_sig && length($md_sig) == ($md_row->{'sig_len'} // 3309);
 		$out{'sig_mldsa'} = encode_base64($md_sig, '');
 	}
 	return \%out;
@@ -1703,26 +1727,31 @@ sub crest_verify_record {
 				$parts{'ed25519'} = $key->verify_message($sig, $json) ? 1 : 0;
 			}
 		}
+		my ($md_id) = grep { ($_ // '') =~ /^ml-dsa-/ } @{ $row->{'components'} || [] };
+		my $md_row = defined $md_id ? &crypto_profile_row('crest_signature', $md_id) : undef;
 		my $der = eval { decode_base64($record->{'pubkey_mldsa'} || '') };
 		my $msig = eval { decode_base64($record->{'sig_mldsa'} || '') };
-		my $md_row = &crypto_profile_row('crest_signature', 'ml-dsa-65');
-		# Bound both ML-DSA-65 halves before any temp-file write or openssl
-		# call: the DER is exactly the registry spki_len bytes carrying the
-		# registry SPKI prefix and the signature exactly the registry sig_len.
-		# Anything else is refused here rather than handed to openssl.
+		# Bound both ML-DSA halves before any temp-file write or openssl call:
+		# the DER is exactly the row's spki_len bytes carrying its SPKI prefix
+		# and the signature exactly its sig_len (2614/4627 for ML-DSA-87, 1974/3309
+		# for ML-DSA-65). Anything else is refused here rather than handed to openssl.
 		if ($md_row && defined $der && defined $msig
-			&& length($der) == ($md_row->{'spki_len'} // 1974)
-			&& length($msig) == ($md_row->{'sig_len'} // 3309)) {
+			&& length($der) == ($md_row->{'spki_len'} // 0)
+			&& length($msig) == ($md_row->{'sig_len'} // 0)) {
 			my $prefix = pack('H*', $md_row->{'spki_prefix'} // '');
-			$parts{'ml-dsa-65'} = &crest_mldsa_verify($der, $msig, $json)
+			$parts{$md_id} = &crest_mldsa_verify($der, $msig, $json)
 				if length($prefix) && substr($der, 0, length $prefix) eq $prefix;
 		}
 		return &crypto_profile_hybrid_ok($row, \%parts) ? 1 : 0;
 	}
-	if (($row->{'id'} // '') eq 'ml-dsa-65') {
+	if (($row->{'id'} // '') =~ /^ml-dsa-\d+$/) {
 		my $der = eval { decode_base64($record->{'pubkey_mldsa'} || '') };
 		my $msig = eval { decode_base64($record->{'sig_mldsa'} || '') };
-		return 0 unless defined $der && length($der) == 1974 && defined $msig && length($msig) == 3309;
+		return 0 unless defined $der && defined $msig
+			&& length($der) == ($row->{'spki_len'} // 0)
+			&& length($msig) == ($row->{'sig_len'} // 0);
+		my $prefix = pack('H*', $row->{'spki_prefix'} // '');
+		return 0 unless length($prefix) && substr($der, 0, length $prefix) eq $prefix;
 		return &crest_mldsa_verify($der, $msig, $json) ? 1 : 0;
 	}
 	return 0 unless defined $pub && length $pub == 32 && defined $sig && length $sig == 64;

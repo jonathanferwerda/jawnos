@@ -45,7 +45,7 @@ SKIP: {
 	like($pqca, qr/Public Key Algorithm:\s*ML-DSA-65/, 'the second CA certificate is ML-DSA-65');
 	like($pqca, qr/CA:TRUE/, 'the ML-DSA-65 CA is a CA');
 	like($init, qr/\(mldsa65\)/, 'init names the ML-DSA-65 CA');
-	is(cert_count(scalar slurp("$tmp/server/house-ca-bundle.pem")), 2, 'the trust bundle holds the P-384 CA and the ML-DSA-65 CA');
+	is(cert_count(scalar slurp("$tmp/server/house-ca-bundle.pem")), 3, 'the trust bundle holds the ML-DSA-87 root, the P-384 CA and the ML-DSA-65 CA');
 
 	my $issue_cl = `cd '$tmp' && $perl scripts/house_ca.pl issue --name dev --ip 10.20.0.10 2>&1`;
 	is($? >> 8, 0, 'a classical P-384 leaf issues') or diag($issue_cl);
@@ -79,7 +79,7 @@ SKIP: {
 	is($? >> 8, 0, 'init --force rotates both CA keys') or diag($rotate);
 	ok(-s "$tmp/server/house-ca-previous.pem", 'the previous P-384 CA is kept');
 	ok(-s "$tmp/server/house-ca-mldsa-previous.pem", 'the previous ML-DSA-65 CA is kept');
-	is(cert_count(scalar slurp("$tmp/server/house-ca-bundle.pem")), 4, 'the trust bundle holds both current CAs and both previous CAs');
+	is(cert_count(scalar slurp("$tmp/server/house-ca-bundle.pem")), 6, 'the trust bundle holds the current CAs and the three previous CAs');
 	my $old_cl = `cd '$tmp' && $perl scripts/house_ca.pl verify --cert '$tmp/cl.pem' 2>&1`;
 	is($? >> 8, 0, 'the pre-rotation P-384 leaf still verifies') or diag($old_cl);
 	like($old_cl, qr/previous house CA/, 'via the previous P-384 CA');
@@ -91,7 +91,7 @@ SKIP: {
 	is($? >> 8, 0, 'retire-previous ends the dual-trust window') or diag($retire);
 	ok(!-s "$tmp/server/house-ca-previous.pem", 'the previous P-384 CA is removed');
 	ok(!-s "$tmp/server/house-ca-mldsa-previous.pem", 'the previous ML-DSA-65 CA is removed');
-	is(cert_count(scalar slurp("$tmp/server/house-ca-bundle.pem")), 2, 'the bundle keeps only the two current CAs');
+	is(cert_count(scalar slurp("$tmp/server/house-ca-bundle.pem")), 3, 'the bundle keeps only the current CAs (root, P-384, ML-DSA-65)');
 	isnt(do { `cd '$tmp' && $perl scripts/house_ca.pl verify --cert '$tmp/cl.pem' 2>&1`; $? >> 8 }, 0,
 		'after the window the old P-384 leaf is refused');
 	isnt(do { `cd '$tmp' && $perl scripts/house_ca.pl verify --cert '$tmp/pq.pem' 2>&1`; $? >> 8 }, 0,

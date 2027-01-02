@@ -66,12 +66,12 @@ What JawnOS does own is its **cryptographic profile**:
 
 | Purpose | Primitive today | Site (facts from the code, 2027-01-01) | Status | Interim | Target |
 |---|---|---|---|---|---|
-| House CA key and CA signature | dual key: ECDSA P-384 (`secp384r1`, SHA-384) + ML-DSA-65 (FIPS 204) | `scripts/house_ca.pl:64-66`, `:219` (P-384 CA key), `:235` (ML-DSA-65 CA key), `:385` / `:374` (leaf sign) | dual-trust (S4 step 2, landed 2027-01-01): both CAs issue leaves; older clients still verify the P-384 chain | — | ML-DSA-65 / ML-DSA-87 (CNSA 2.0) |
+| House CA key and CA signature | ML-DSA-87 root (FIPS 204, CNSA 2.0) signs the ML-DSA-65 CA (FIPS 204) which signs P-384 and ML-DSA-65 leaves; P-384 CA kept for legacy | `scripts/house_ca.pl` (`house-ca-root.{key,pem}` ML-DSA-87 root, `house-ca-mldsa.{key,pem}` ML-DSA-65 CA, `house-ca.{key,pem}` P-384 CA; `issue --pq` leaf sign) | S7 landed 2027-01-01 (job `00001217`): root ML-DSA-87 -> ML-DSA-65 CA -> ML-DSA-65 leaves; P-384 legacy tree unchanged; older ML-DSA-65 and P-384 leaves verify during the dual-trust window | — | hash-based (SLH-DSA) root when its signature size is acceptable |
 | Peer TLS leaf key | ECDSA P-384 (`secp384r1`, SHA-384) default; ML-DSA-65 leaf with `--pq` | `scripts/house_ca.pl:380` (P-384 leaf), `:370` (ML-DSA-65 leaf), `:385` / `:374` (sign) | P-384 current; ML-DSA-65 leaf ready in the dual-trust window (`peer-pq-*`) | — | ML-DSA-65/87 |
 | Fresh-install placeholder cert | ECDSA P-384 (`secp384r1`), SHA-384 | `lib/JawnOS/Platform/TLS.pm:68` | self-signed bootstrap only (S4 step 1, landed 2027-01-01) | — | ML-DSA-65 |
 | HTTPS listener key exchange | explicit group list `X25519MLKEM768:P-384:X25519:P-256` (`lib/JawnOS/Platform/TLS.pm` `listener_group_list`), applied to the server-side TLS defaults before the server processes fork (`perl/President.pl:536-545`); listener TLS is set by the Mojo listen URL `?cert=…&key=…` in `perl/President.pl:306-307`, `:516-517` | in place (S5, 2027-01-01): hybrid first, P-384 next, classical fallback | — | `MLKEM768` + P-384 |
 | Peer request signing | Ed25519 primary + ML-DSA-65 half (hybrid); new peer keys are hybrid, pure Ed25519 is the fallback kind | `lib/JawnOS/Domain/Crypt.pm:950-1330`; verify `lib/JawnOS/Domain/People.pm:197-214` | hybrid current; Ed25519 accepted per peer through its recorded kind | pure ML-DSA-65 accepted too | ML-DSA-65 / ML-DSA-87 |
-| Crest record signing | hybrid Ed25519 + ML-DSA-65 (`alg` + `sig` + `sig_mldsa` + `pubkey_mldsa` on the record); old Ed25519 records (no `alg`) still verify | `lib/JawnOS/Domain/Crypt.pm:1486-1720` | hybrid current; pure Ed25519 records read per alg | pure ML-DSA-65 records accepted too | ML-DSA-65 / ML-DSA-87 |
+| Crest record signing | hybrid Ed25519 + ML-DSA-87 (`alg` `ed25519+ml-dsa-87`, `sig` 64 + `sig_mldsa` 4627 + `pubkey_mldsa` 2614 SPKI) for a new `CK3:` key; an older `CK2:` key signs hybrid Ed25519 + ML-DSA-65 (sig 3309, SPKI 1974); old Ed25519 records (no `alg`) still verify | `lib/JawnOS/Domain/Crypt.pm` (`crest_key_generate`, `crest_sign_record`, `crest_verify_record`), registry `perl/subroutines.pl` `@crypto_profile` | S7 landed 2027-01-01 (job `00001217`): ML-DSA-87 current for long-lived records; ML-DSA-65 hybrid and pure ML-DSA-65 readable | pure ML-DSA-87 accepted too | hash-based (SLH-DSA) record signature when its size is acceptable |
 | House-key wrap, Shamir share wrap | alg 3 = ephemeral X25519 + FIPS 203 ML-KEM-768 (both shared secrets mixed under their own context, AES-256-GCM body); alg 1 = X25519, alg 2 = P-256 classical fallbacks | `lib/JawnOS/Domain/Tunnel.pm:604-899`; magic `perl/subroutines.pl:787`, registry `:812` | hybrid current; 1 and 2 fallback for a device holding only the classical half | server-side share transport landed (`share_pubkey_kem`, `house_key_share_wrap` alg 3); browser/desktop ML-KEM-768 share key remains | alg 4 = ML-KEM-768 (ML-KEM-1024 for CNSA) |
 | Browser login / desktop app key | Ed25519 (WebCrypto / desktop keyring); phone bio key EC P-256 | `lib/JawnOS/Controller/manager_device.pm:308-309`; `docs/app-only-access.md:38-47` | migrating-out | hybrid when the platform exposes ML-DSA | platform-driven |
 | Passkey / WebAuthn credential | EC2 P-256 or OKP Ed25519 | `perl/webauthn.pl:229-266`, `:407` | accepted, platform-controlled | keep accepting; add ML-DSA when authenticators ship it | platform-driven |
@@ -139,11 +139,14 @@ Slice 2's alg 3 (`x25519+mlkem768`) is live, with the openssl 3.5 CLI doing ML-K
 (`genpkey`, `pkeyutl -encap`/`-decap`, list-form without a shell) because CryptX 0.085 has no
 ML-KEM module. Slice 3's `ed25519+ml-dsa-65` and `ml-dsa-65` are live for peer signatures the
 same way (ML-DSA-65 through `openssl pkeyutl -sign`/`-verify -rawin`), with `ed25519` moved to
-`fallback`; alg 4 (`mlkem768`) and `ml-dsa-87` are declared `planned`. `crypto_profile_hybrid_ok`
+`fallback`; alg 4 (`mlkem768`) and the `peer_signature` `ml-dsa-87` row are declared `planned`
+(slice 7 landed the `crest_signature` `ml-dsa-87` and `ed25519+ml-dsa-87` rows as `current`, and
+left `peer_signature` `ml-dsa-87` planned because leaves and per-request signatures stay
+ML-DSA-65). `crypto_profile_hybrid_ok`
 answers true only when every `components` half of a hybrid row is present and verified: the
-classical half alone is a downgrade, never the envelope. Slice 6 (a code-based KEM) and slice 7
-(ML-DSA-87 or a hash-based root) add rows for the remaining assumption families; nothing in
-the wrap or verify paths names an algorithm of its own.
+classical half alone is a downgrade, never the envelope. Slice 6 (a code-based KEM) adds the
+remaining KEM family row; slice 7's choice is ML-DSA-87 (see the Crest and CA notes below);
+nothing in the wrap or verify paths names an algorithm of its own.
 
 Tests: `t/2376-crypto-profile-registry.t` pins the registry shape (unique ids, a dated
 retirement, a replacement row for every current, fallback or legacy row, hybrid rows with two
@@ -230,14 +233,23 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    `pubkey_kind` and `pubkey_ml_dsa` on the row and keeps the pinned Ed25519 key as
    `pubkey`. A hybrid-pinned row still refuses Ed25519-only (no downgrade), a mismatched
    Ed25519 half refuses, and a wrong ML-DSA-65 half refuses. Crest records carry `alg` (`ed25519` for an old or
-   bare-Ed25519 key, `ed25519+ml-dsa-65` for a hybrid key, `ml-dsa-65` for a pure ML-DSA-65
-   record): `crest_key_generate` mints a `CK2:` hybrid key blob (Ed25519 seed + ML-DSA-65
-   private + SPKI public), `crest_sign_record` sets `alg`/`pubkey_mldsa` and signs `sig`
-   (Ed25519) and `sig_mldsa` (ML-DSA-65) over the same canonical JSON (which deletes both
-   signature fields), and `crest_verify_record` requires both halves for a hybrid record (the
-   hybrid branch bounds `pubkey_mldsa` to the 1974-byte ML-DSA-65 SPKI DER with its prefix and
-   `sig_mldsa` to 3309 bytes before any temp-file write or openssl call) and accepts an old
-   record with no `alg` as `ed25519`. The record code is `lib/JawnOS/Domain/Crypt.pm`,
+   bare-Ed25519 key, `ed25519+ml-dsa-87` for a new `CK3:` hybrid key, `ed25519+ml-dsa-65` for an
+   older `CK2:` hybrid key, `ml-dsa-87` / `ml-dsa-65` for a pure record): `crest_key_generate`
+   mints the `CK3:` hybrid key blob (Ed25519 seed + ML-DSA-87 private + 2614-byte SPKI public),
+   falling back to `CK2:` (ML-DSA-65) when openssl lacks ML-DSA-87; `crest_sign_record` sets
+   `alg`/`pubkey_mldsa` and signs `sig` (Ed25519) and `sig_mldsa` (ML-DSA-87 4627 bytes for CK3,
+   ML-DSA-65 3309 for CK2) over the same canonical JSON (which deletes both signature fields),
+   and `crest_verify_record` takes the ML-DSA row from the hybrid row's `components` (or the
+   pure row) and bounds `pubkey_mldsa` to the row's `spki_len`/`spki_prefix` and `sig_mldsa` to
+   its `sig_len` before any temp-file write or openssl call; old Ed25519 records (no `alg`) and
+   ML-DSA-65 records still verify in the window. **Slice 7 (2027-01-01, job `00001217`)** moved
+   the long-lived record signature to ML-DSA-87 (CNSA 2.0) while leaf and per-request signatures
+   stay ML-DSA-65: the registry's `crest_signature` `ed25519+ml-dsa-87` and `ml-dsa-87` rows are
+   `current`; SLH-DSA (FIPS 205, supported by OpenSSL 3.5: `SLH-DSA-SHA2-256s` measured at
+   82-byte SPKI and 29,792-byte signature) is the hash-based hedge but its signature size dwarfs
+   a Crest record, and LMS/XMSS need a provider this OpenSSL build does not ship; the
+   `peer_signature` `ml-dsa-87` row stays `planned` because per-request signatures stay
+   ML-DSA-65. The record code is `lib/JawnOS/Domain/Crypt.pm`,
    `lib/JawnOS/Domain/Crest.pm` (`crest_code_build` / vouches) and
    `lib/JawnOS/Domain/Accounting.pm` (`crest_rows_all`, which re-seals the CK2 key blob
    unchanged). **Still to do:** Crest vouches (`crest_vouch_sign` / `crest_vouch_verify`)
@@ -268,6 +280,20 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    rewrites the bundle to the two current CAs. The registry (`@crypto_profile` in
    `perl/subroutines.pl`) stays the wrap and peer-signature rows; the CA key kinds live in this
    profile table.
+   **Landed S7 (2027-01-01, job `00001217`):** the house CA root is an ML-DSA-87 CA
+   (`server/house-ca-root.{key,pem}`, self-signed `CN=JawnOS House Root CA ML-DSA-87`, `pathlen:1`,
+   printed SHA-384 fingerprint) that signs the ML-DSA-65 CA (`house-ca-mldsa.{key,pem}`, now an
+   intermediate `pathlen:0`, no digest - FIPS 204 signs the message); `issue --pq` / `peer --pq`
+   writes the chain leaf -> ML-DSA-65 CA -> ML-DSA-87 root in `peer-pq-fullchain.pem`, while a
+   plain `issue` stays P-384 under the unchanged P-384 CA. The trust bundle holds the root, the
+   P-384 CA and the ML-DSA-65 CA (3 certificates; 6 during the rotation window with the three
+   `*-previous.pem` CAs, 3 after `retire-previous`), and `verify` builds the chain against the
+   root, the P-384 CA, the ML-DSA-65 CA or any previous CA using the untrusted chain from the
+   fullchain plus the store's ML-DSA-65 CA files, with `-partial_chain` so an old self-signed
+   ML-DSA-65 CA kept as previous still verifies. `init --force` also keeps the outgoing root at
+   `house-ca-root-previous.pem`; `show` names the root and says the ML-DSA-65 CA is signed by it.
+   Tests: `t/2384-crypto-s7-margin.t` (root key type, chain, bundle counts, rotation and retire),
+   with t/187 and t/2382's bundle counts updated for the added root certificate.
 4. **TLS listener.** Set an explicit group list with `X25519MLKEM768` first and P-384 next (keeping
    legacy groups available for older clients), at the listener options in `perl/President.pl`.
    **Landed (S5, 2027-01-01):** `JawnOS::Platform::TLS::listener_group_list` is
@@ -285,13 +311,13 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
 |---|---|---|
 | 1 | **Registry and agility tests** — landed 2027-01-01 | One registry (algorithm id → use, primitive, status, replacement) drives the wrap alg map and the peer key-kind map; tests pin id ↔ implementation, version negotiation, downgrade refusal, hybrid needs both halves |
 | 2 | **House-key wrap alg 3** (X25519 + ML-KEM-768 hybrid) — landed 2027-01-01 | New wraps to a recipient holding both halves use alg 3; an X25519-only recipient falls back to alg 1; unwrap still accepts 1, 2 and 3; tests round-trip 1, 2 and 3; retiring 1 and 2 is a registry edit. Server-side share transport landed (job 00001329): `paired_devices.share_pubkey_kem` + the share key route + `house_key_share_wrap` write alg 3 when a device registers the ML-KEM-768 half. Remaining: the browser/desktop device generates the ML-KEM-768 share key, sends its SPKI DER and unwraps alg 3 (`public/js/universal/08_device_shares_shadow_mode.js`) |
-| 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** — peer half landed 2027-01-01 | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window and pure ML-DSA-65; pins record the kind and the ML-DSA-65 half (`remote_machines.pubkey_kind`, `pubkey_ml_dsa`). **Remaining:** Crest records carry an algorithm tag and hybrid sign/verify (`crest_key_generate` / `crest_sign_record` / `crest_verify_record` in `Crypt.pm`, still 32-byte raw Ed25519) |
+| 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** — landed 2027-01-01 | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window and pure ML-DSA-65; pins record the kind and the ML-DSA-65 half (`remote_machines.pubkey_kind`, `pubkey_ml_dsa`). Crest records carry an `alg` tag and are signed hybrid (both halves required, old Ed25519 records still verify, pure ML-DSA-65 accepted); a new Crest key was the `CK2:` blob, now CK3/ML-DSA-87 (slice 7) |
 | 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** — step 1 landed 2027-01-01; step 2 landed 2027-01-01 (job `00001347`) | Step 1: CA and leaf issue P-384 under SHA-384 (`house_ca.pl:59-60`, `:198`, `:327`, `:332`), the placeholder cert (`TLS.pm:68`) moves off RSA-2048 to P-384, `init --force` rotates the CA and keeps the outgoing cert (`house-ca-previous.pem`) plus the trust bundle (`house-ca-bundle.pem`), `retire-previous` closes the window, `verify` dual-trusts a pre-rotation leaf, `ca_fingerprint` prints the announced SHA-384 fingerprint (rotation log below), and `subs::peer_ca_file` reads the bundle. Step 2: the house CA also holds an ML-DSA-65 signing key (`house-ca-mldsa.{key,pem}`, `:235`); `issue --pq` / `peer --pq` issue ML-DSA-65 leaves signed by the ML-DSA-65 CA (`peer-pq-*`, `:370-376`); `verify` accepts P-384 leaves, ML-DSA-65 leaves and pre-rotation leaves of either kind (`:504-533`); the trust bundle holds both current CAs and both previous CAs during the window (`:162-174`) |
 | 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** — landed 2027-01-01 | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window and pure ML-DSA-65; pins record the kind and the ML-DSA-65 half (`remote_machines.pubkey_kind`, `pubkey_ml_dsa`). Crest records carry an `alg` tag and are signed hybrid (both halves required, old Ed25519 records still verify, pure ML-DSA-65 accepted); a new Crest key is the `CK2:` hybrid blob. Crest vouches remain Ed25519-only (note below) |
 | 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** — step 1 landed 2027-01-01; step 2 is job `00001347` | Step 1: CA and leaf issue P-384 under SHA-384 (`house_ca.pl:59-60`, `:198`, `:327`, `:332`), the placeholder cert (`TLS.pm:68`) moves off RSA-2048 to P-384, `init --force` rotates the CA and keeps the outgoing cert (`house-ca-previous.pem`) plus the trust bundle (`house-ca-bundle.pem`), `retire-previous` closes the window, `verify` dual-trusts a pre-rotation leaf, `ca_fingerprint` prints the announced SHA-384 fingerprint (rotation log below), and `subs::peer_ca_file` reads the bundle. Step 2 (job `00001347`): the CA also holds an ML-DSA-65 key and issues ML-DSA leaves in a dual-trust window |
 | 5 | **TLS listener group list** — landed 2027-01-01 (S5) | Explicit groups with `X25519MLKEM768` first, verified on the live listener (`openssl s_client`) |
 | 6 | **Second KEM family for the house-key wrap (HQC or Classic McEliece)** | A code-based KEM (HQC or Classic McEliece) hybridised with X25519/ML-KEM as a new alg id in the `JHKY1` blob, round-tripped by a test, so a lattice warning has a drop-in replacement instead of a redesign |
-| 7 | **Higher-margin root and record signing (ML-DSA-87 or SLH-DSA/XMSS)** | After S4: the house CA root and long-lived record signatures (Crest, recovery records) move to ML-DSA-87 or a hash-based root, while leaf and per-request signatures stay on ML-DSA-65 |
+| 7 | **Higher-margin root and record signing (ML-DSA-87 or SLH-DSA/XMSS)** — landed 2027-01-01 (job `00001217`) | Chosen ML-DSA-87 (CNSA 2.0): the house CA root is an ML-DSA-87 CA (`house-ca-root.{key,pem}`) signing the ML-DSA-65 CA, and a new Crest key is a `CK3:` Ed25519 + ML-DSA-87 blob whose record carries `alg` `ed25519+ml-dsa-87`; records signed by an old `CK2:` key (ML-DSA-65), old Ed25519 records and pure ML-DSA-87/ML-DSA-65 records still verify. Leaf and per-request signatures stay P-384/ML-DSA-65. SLH-DSA is the hash-based hedge but its 29,792-byte signature (82-byte SPKI) dwarfs a Crest record and LMS/XMSS need a provider this OpenSSL build lacks; the `peer_signature` `ml-dsa-87` row stays `planned` |
 | 8 | **Track only: passkeys, phone key, SSH** | Nothing to build until platform authenticators / Android Keystore / OpenSSH ship PQC; accept-list already permits adding ML-DSA |
 
 Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
@@ -311,6 +337,10 @@ Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
 - `CryptX 0.085` has **no** `Crypt::PK::MLKEM*` / `MLDSA*` / `SLHDSA` / `PQC` module, so the first
   slices use the `openssl` CLI the code already shells out to (`openssl genpkey -algorithm ED25519`,
   `openssl pkeyutl -sign`, `openssl req` in `scripts/house_ca.pl`) until a Perl binding appears.
+- S7 measured with the openssl 3.5.10 CLI: ML-DSA-87 SPKI 2614 bytes (prefix
+  `30820a32300b060960864801650304031303820a2100`) and signature 4627 bytes; ML-DSA-65 as
+  registered (1974 / 3309); SLH-DSA-SHA2-256s SPKI 82 bytes and signature 29,792 bytes;
+  SLH-DSA-SHA2-256f 49,856 bytes. Chosen: ML-DSA-87 for the root and long-lived Crest record.
 - `openssl list -tls-groups` prints the supported list; whether `X25519MLKEM768` is in the
   **default** negotiated order is confirmed by the read-only `openssl s_client` probe below.
 - **Live listener probe (2027-01-01, dev listener, read-only `openssl s_client`):**
@@ -325,32 +355,38 @@ Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
 
 ## House CA rotation log (S4)
 
-`perl scripts/house_ca.pl init --force` is the announced CA rotation: it prints `created … (secp384r1)`
+`perl scripts/house_ca.pl init --force` is the announced CA rotation: it prints
+`created … (mldsa87 root)` with the ML-DSA-87 root's SHA-384 fingerprint, `created … (secp384r1)`
 and `created … (mldsa65)` with each CA's SHA-384 fingerprint (`ca_fingerprint`,
-`scripts/house_ca.pl:149`), keeps the outgoing P-384 and ML-DSA-65 certificates at
-`server/house-ca-previous.pem` and `server/house-ca-mldsa-previous.pem`, and writes the trust bundle
-`server/house-ca-bundle.pem` (current P-384 CA, current ML-DSA-65 CA, then the previous CAs) that
+`scripts/house_ca.pl:149`), keeps the outgoing ML-DSA-87 root, P-384 and ML-DSA-65 certificates at
+`server/house-ca-root-previous.pem`, `server/house-ca-previous.pem` and
+`server/house-ca-mldsa-previous.pem`, and writes the trust bundle `server/house-ca-bundle.pem`
+(current ML-DSA-87 root, current P-384 CA, current ML-DSA-65 CA, then the previous CAs) that
 `subs::peer_ca_file` (`lib/JawnOS/Domain/Remote.pm:733`) hands every peer TLS verifier during the
-dual-trust window. `perl scripts/house_ca.pl show` prints both CA fingerprints and whether the previous
-CAs and the bundle are present; `verify` trusts both current CAs and both previous CAs
-(`scripts/house_ca.pl:504-533`).
+dual-trust window. `perl scripts/house_ca.pl show` prints every CA fingerprint (and says the
+ML-DSA-65 CA is signed by the ML-DSA-87 root) and whether the previous CAs and the bundle are
+present; `verify` trusts the ML-DSA-87 root, the P-384 CA, the ML-DSA-65 CA and the previous CAs of
+every kind (`scripts/house_ca.pl:504-533`).
 
 Rotation runbook (in order, so no peer loses trust):
 
-1. `perl scripts/house_ca.pl init --force` on the house — prints the new SHA-384 fingerprints and
-   keeps `house-ca-previous.pem` and `house-ca-mldsa-previous.pem`; record the printed fingerprints
-   in the log below.
+1. `perl scripts/house_ca.pl init --force` on the house — prints the new SHA-384 fingerprints
+   (ML-DSA-87 root, P-384 CA, ML-DSA-65 CA) and keeps `house-ca-root-previous.pem`,
+   `house-ca-previous.pem` and `house-ca-mldsa-previous.pem`; record the printed fingerprints in
+   the log below.
 2. `perl scripts/house_ca.pl peer --all --force` for P-384 leaves and `peer --all --pq --force` for
    ML-DSA-65 leaves — re-issue every enrolled leaf under the rotated CAs (the previous CAs stay
    trusted, so old leaves keep verifying during the window).
-3. Hand `server/house-ca.pem` (and, where a machine keeps a bundle, `server/house-ca-bundle.pem`)
-   to the other machines.
-4. `perl scripts/house_ca.pl retire-previous` — remove both `*-previous.pem` files and rewrite the
-   trust bundle to the two current CAs, closing the dual-trust window once every leaf is re-issued.
+3. Hand `server/house-ca-root.pem`, `server/house-ca.pem` and `server/house-ca-mldsa.pem` (and, where
+   a machine keeps a bundle, `server/house-ca-bundle.pem`) to the other machines.
+4. `perl scripts/house_ca.pl retire-previous` — remove the three `*-previous.pem` files (root,
+   P-384, ML-DSA-65) and rewrite the trust bundle to the three current CAs, closing the dual-trust
+   window once every leaf is re-issued.
 
 | Date | CA key | SHA-384 fingerprint | Note |
 |---|---|---|---|
 | 2027-01-01 | ECDSA P-384 (`secp384r1`) + ML-DSA-65 | recorded from the `init --force` / `show` print when the rotation runs | S4 step 1 and step 2 landed; the live dev house CA at `server/house-ca.pem` is still the pre-rotation P-256 CA until the owner runs the announced rotation |
+| 2027-01-01 | ML-DSA-87 root (`mldsa87`) over the ML-DSA-65 CA + P-384 CA | printed by `init` / `show` (`house-ca-root.pem`, SHA-384) | S7 landed (job `00001217`); a fresh install or the next `init --force` mints the root and prints its fingerprint for the announcement |
 
 ## Non-goals
 
@@ -371,6 +407,11 @@ Rotation runbook (in order, so no peer loses trust):
   ML-DSA-65 leaves (`issue --pq`, `peer --pq`) while P-384 leaves still verify; the TLS listeners
   still present the P-384 leaf (`peer-fullchain.pem`) — serving an ML-DSA-65 leaf on a listener
   depends on OpenSSL's TLS 1.3 ML-DSA signature support and is not proven yet.
+- S7 landed (job `00001217`): the house CA root is ML-DSA-87 and signs the ML-DSA-65 CA; a new
+  Crest key is the `CK3:` ML-DSA-87 blob (`ed25519+ml-dsa-87` records). Not migrated: Crest
+  vouches (still Ed25519-only), recovery-code sealing (AEAD only, no signature), and the
+  `peer_signature` `ml-dsa-87` row stays `planned` (per-request signatures stay ML-DSA-65). An
+  SLH-DSA record signature is the hash-based hedge once a 29,792-byte signature fits the record.
 - The CA key kinds (ECDSA P-384, ML-DSA-65) are recorded in the profile table above rather than as
   `@crypto_profile` rows (`perl/subroutines.pl`), whose `use` vocabulary is `house_key_wrap` and
   `peer_signature`; add CA rows there if a later slice needs programmatic key-kind lookup.

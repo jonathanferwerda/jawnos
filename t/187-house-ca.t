@@ -108,7 +108,7 @@ SKIP: {
 	ok(-s "$tmp/server/house-ca-previous.pem", 'the outgoing CA certificate is kept');
 	ok(-s "$tmp/server/house-ca-bundle.pem", 'and a client trust bundle is written');
 	my $bundle = slurp("$tmp/server/house-ca-bundle.pem");
-	is(scalar(() = $bundle =~ /-----BEGIN CERTIFICATE-----/g), 4, 'the bundle holds both current CAs and both previous CAs');
+	is(scalar(() = $bundle =~ /-----BEGIN CERTIFICATE-----/g), 6, 'the bundle holds the ML-DSA-87 root, both current CAs and the three previous CAs');
 	my $old_verify = `cd '$tmp' && $perl scripts/house_ca.pl verify 2>&1`;
 	is($? >> 8, 0, 'verify still accepts the pre-rotation leaf (dual-trust window)') or diag($old_verify);
 	like($old_verify, qr/previous house CA/, 'and says it verified against the previous CA');
@@ -123,7 +123,7 @@ SKIP: {
 	like($retire, qr/dual-trust window is closed/, 'and says the window is closed');
 	ok(!-s "$tmp/server/house-ca-previous.pem", 'the kept previous CA is removed');
 	my $bundle1 = slurp("$tmp/server/house-ca-bundle.pem");
-	is(scalar(() = $bundle1 =~ /-----BEGIN CERTIFICATE-----/g), 2, 'the trust bundle then holds only the two current CAs');
+	is(scalar(() = $bundle1 =~ /-----BEGIN CERTIFICATE-----/g), 3, 'the trust bundle then holds only the current CAs (root, P-384, ML-DSA-65)');
 	my $none_verify = `cd '$tmp' && $perl scripts/house_ca.pl verify 2>&1`;
 	isnt($? >> 8, 0, 'after the window a leaf from the old CA is refused');
 

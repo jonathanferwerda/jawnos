@@ -1,8 +1,8 @@
 # tests-for: lib/JawnOS/Domain/Crypt.pm perl/subroutines.pl lib/JawnOS/Domain/Loader.pm
 # covers:    hybrid Crest record signing (job 00001356): the registry carries
 #            crest_signature rows (ed25519 fallback, ed25519+ml-dsa-65 and
-#            ml-dsa-65 current), a new Crest key is the hybrid blob (Ed25519
-#            seed + ML-DSA-65 half) and crest_key_ok accepts it, crest_sign_record
+#            ml-dsa-65 current), a CK2 Crest key blob (Ed25519 seed + ML-DSA-65
+#            half) is accepted by crest_key_ok, crest_sign_record
 #            tags the record with alg and signs both halves (alg and pubkey_mldsa
 #            covered by both signatures), crest_verify_record requires BOTH halves
 #            for a hybrid record (a single Ed25519-only signature, a wrong
@@ -52,9 +52,17 @@ is(&subs::crypto_profile_row('crest_signature', 'ed25519+ml-dsa-65')->{'status'}
 is(&subs::crypto_profile_row('crest_signature', 'ml-dsa-65')->{'status'}, 'current',
 	'pure ML-DSA-65 is a readable crest_signature row');
 
-# --- a new Crest key is the hybrid -------------------------------------------
-my ($pub, $priv) = &subs::crest_key_generate();
-ok(defined $pub && length($pub) == 32, 'crest_key_generate keeps the 32-byte Ed25519 public half');
+# --- an S3 hybrid Crest key (Ed25519 + ML-DSA-65) is the CK2 blob ------------
+# (slice 7 moves a newly minted key to CK3 / ML-DSA-87; see
+# t/2384-crypto-s7-margin.t - this pins the ML-DSA-65 record path.)
+my ($pub, $priv);
+{
+	my ($ed_pub, $ed_priv) = ed_keypair();
+	my ($pem, $der) = mldsa_keypair();
+	$pub = $ed_pub;
+	$priv = 'CK2:' . encode_base64($ed_priv, '') . ':' . encode_base64($pem, '') . ':' . encode_base64($der, '');
+}
+ok(defined $pub && length($pub) == 32, 'the Ed25519 public half stays 32 bytes');
 ok(&subs::crest_key_ok($priv), 'and a private key blob crest_key_ok accepts');
 is($priv =~ /^CK2:/, 1, 'the hybrid private key is the CK2 blob');
 is(&subs::crest_public_from_private($priv), $pub, 'crest_public_from_private reads the Ed25519 half back');
