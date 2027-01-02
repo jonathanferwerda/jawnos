@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.60 - automatic build from 02e622f8d8
 - v0.2.59 - crest record verify: 60 s result cache, public-route rate limit, chosen-tag log and S7 review fixes
 - v0.2.58 - fix(jp): jkeyboard wheel op scrolls only (no pointer Y); bench-verified Bench on table Pico 2W v0.2.2 showed op wheel passed dy to Mouse.move as REL_Y -2 alongside REL_WHEEL -2. For op wheel alias dy into wheel then force dx=0/dy=0; t/2384 wheel assertion (66 checks), docs/AGENTS-firmware.md wheel note. Rebuilt/staged alarmclock v0.2.3 (sha256 59700967e51c), reflashed table Pico and confirmed REL_WHEEL -3 only, move REL_X 30/-30, click BTN_LEFT 1/0, disarm releases/removes HID devices and unarmed move refused not_armed. Jawn-Job: 00001402
 - v0.2.57 - jawnql backup retention: protect the written snapshot by name/canonical path, report partial prune
