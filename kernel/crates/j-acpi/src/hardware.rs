@@ -268,6 +268,82 @@ pub fn pm_timer_is_32bit(fadt: &Fadt) -> bool {
 	fadt.flags & FADT_FLAG_32BIT_TIMER != 0
 }
 
+/// Port-I/O seam for the ACPI power-management registers (Slice 8 on-hardware
+/// groundwork, job 00001375): the real implementation backs these with
+/// `in`/`out` on the box, host tests with a recording mock. Only the widths
+/// the FADT registers need are required.
+pub trait PmPortIo {
+	/// Read a 16-bit PM1 register (status or control).
+	fn inw(&mut self, port: u16) -> u16;
+	/// Write a 16-bit PM1 register.
+	fn outw(&mut self, port: u16, value: u16);
+	/// Read the 32-bit PM timer register.
+	fn inl(&mut self, port: u16) -> u32;
+	/// Write an 8-bit SMI command register.
+	fn outb(&mut self, port: u16, value: u8);
+}
+
+/// Check a FADT I/O port is inside the 16-bit port space and non-zero.
+fn port_of(port: u32) -> Result<u16, AcpiError> {
+	if port == 0 || port > u16::MAX as u32 {
+		return Err(AcpiError::BadLength);
+	}
+	Ok(port as u16)
+}
+
+/// Read the PM timer through the port I/O seam: the full 32-bit register when
+/// the FADT advertises a 32-bit timer ([`FADT_FLAG_32BIT_TIMER`]), else the
+/// 24-bit masked value ([`PM_TIMER_MASK`]).
+pub fn read_pm_timer_io(fadt: &Fadt, io: &mut impl PmPortIo) -> Result<u32, AcpiError> {
+	let port = port_of(fadt.pm_timer_block)?;
+	let raw = io.inl(port);
+	Ok(if pm_timer_is_32bit(fadt) { raw } else { raw & PM_TIMER_MASK })
+}
+
+/// Read the PM1a status register through the port I/O seam.
+pub fn read_pm1_status_io(fadt: &Fadt, io: &mut impl PmPortIo) -> Result<u16, AcpiError> {
+	let port = port_of(fadt.pm1a_event_block)?;
+	Ok(io.inw(port))
+}
+
+/// Acknowledge PM1a status bits (write-1-to-clear) through the port I/O seam.
+pub fn clear_pm1_status_io(fadt: &Fadt, io: &mut impl PmPortIo, bits: u16) -> Result<(), AcpiError> {
+	if bits == 0 {
+		return Err(AcpiError::BadLength);
+	}
+	let port = port_of(fadt.pm1a_event_block)?;
+	io.outw(port, bits);
+	Ok(())
+}
+
+/// Enter a sleep state: compute the `SLP_TYP | SLP_EN` control word with
+/// [`sleep_control`], write it to PM1a_CNT (and PM1b_CNT when the FADT names
+/// one), and answer the control word written so the caller can record it.
+pub fn enter_sleep_io(
+	fadt: &Fadt,
+	io: &mut impl PmPortIo,
+	types: &SleepTypes,
+	state: SleepState,
+) -> Result<u16, AcpiError> {
+	let port = port_of(fadt.pm1a_control_block)?;
+	let control = sleep_control(types, state)?;
+	io.outw(port, control);
+	if fadt.pm1b_control_block != 0 && fadt.pm1b_control_block <= u16::MAX as u32 {
+		io.outw(fadt.pm1b_control_block as u16, control);
+	}
+	Ok(control)
+}
+
+/// Enable ACPI mode through the SMI command port when the FADT names one;
+/// answers whether the command was written.
+pub fn acpi_enable_io(fadt: &Fadt, io: &mut impl PmPortIo) -> bool {
+	if fadt.smi_cmd == 0 || fadt.smi_cmd > u16::MAX as u32 || fadt.acpi_enable == 0 {
+		return false;
+	}
+	io.outb(fadt.smi_cmd as u16, fadt.acpi_enable);
+	true
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -375,5 +451,126 @@ mod tests {
 		assert_eq!(sleep_control(&types, SleepState::S5), Err(AcpiError::UnsupportedSleep));
 		let bad = SleepTypes { s3_typa: 9, s3_typb: 9 };
 		assert_eq!(sleep_control(&bad, SleepState::S3), Err(AcpiError::BadLength));
+	}
+}
+
+#[cfg(test)]
+mod port_io_tests {
+	use super::*;
+
+	struct MockPmIo {
+		timer: u32,
+		status: u16,
+		reads: Vec<(u16, u32)>,
+		writes: Vec<(u16, u32)>,
+	}
+
+	impl MockPmIo {
+		fn new() -> MockPmIo {
+			MockPmIo { timer: 0, status: 0, reads: Vec::new(), writes: Vec::new() }
+		}
+	}
+
+	impl PmPortIo for MockPmIo {
+		fn inw(&mut self, port: u16) -> u16 {
+			self.reads.push((port, self.status as u32));
+			self.status
+		}
+		fn outw(&mut self, port: u16, value: u16) {
+			self.writes.push((port, value as u32));
+		}
+		fn inl(&mut self, port: u16) -> u32 {
+			self.reads.push((port, self.timer));
+			self.timer
+		}
+		fn outb(&mut self, port: u16, value: u8) {
+			self.writes.push((port, value as u32));
+		}
+	}
+
+	fn fadt_24bit() -> Fadt {
+		Fadt {
+			sci_int: 9,
+			smi_cmd: 0xB2,
+			acpi_enable: 0xA0,
+			acpi_disable: 0xA1,
+			pm1a_event_block: 0x400,
+			pm1b_event_block: 0,
+			pm1a_control_block: 0x404,
+			pm1b_control_block: 0,
+			pm_timer_block: 0x408,
+			gpe0_block: 0x420,
+			gpe1_block: 0,
+			flags: 0,
+		}
+	}
+
+	#[test]
+	fn port_io_enters_s3_and_writes_pm1b_only_when_present() {
+		let fadt = fadt_24bit();
+		let mut io = MockPmIo::new();
+		let ctl = enter_sleep_io(&fadt, &mut io, &SleepTypes::intel_s3(), SleepState::S3).unwrap();
+		assert_eq!(ctl, (1 << 10) | PM1_SLP_EN);
+		assert_eq!(io.writes, vec![(0x404, ctl as u32)]);
+		// S4 is not a suspend target: nothing is written.
+		let mut io2 = MockPmIo::new();
+		assert_eq!(
+			enter_sleep_io(&fadt, &mut io2, &SleepTypes::intel_s3(), SleepState::S4),
+			Err(AcpiError::UnsupportedSleep)
+		);
+		assert!(io2.writes.is_empty());
+		// A FADT with a PM1b control block writes both halves.
+		let mut dual = fadt_24bit();
+		dual.pm1b_control_block = 0x405;
+		let mut io3 = MockPmIo::new();
+		enter_sleep_io(&dual, &mut io3, &SleepTypes::intel_s3(), SleepState::S3).unwrap();
+		assert_eq!(io3.writes, vec![(0x404, ctl as u32), (0x405, ctl as u32)]);
+		// A missing or out-of-range control port is refused.
+		let mut bad = fadt_24bit();
+		bad.pm1a_control_block = 0;
+		let mut io4 = MockPmIo::new();
+		assert_eq!(
+			enter_sleep_io(&bad, &mut io4, &SleepTypes::intel_s3(), SleepState::S3),
+			Err(AcpiError::BadLength)
+		);
+		assert!(io4.writes.is_empty());
+	}
+
+	#[test]
+	fn port_io_reads_the_pm_timer_with_its_advertised_width() {
+		let mut fadt = fadt_24bit();
+		let mut io = MockPmIo::new();
+		io.timer = 0x0100_0005;
+		assert_eq!(read_pm_timer_io(&fadt, &mut io), Ok(0x0000_0005));
+		assert_eq!(io.reads, vec![(0x408, 0x0100_0005)]);
+		fadt.flags = FADT_FLAG_32BIT_TIMER;
+		fadt.pm_timer_block = 0x410;
+		assert_eq!(read_pm_timer_io(&fadt, &mut io), Ok(0x0100_0005));
+		assert_eq!(io.reads[1], (0x410, 0x0100_0005));
+		fadt.pm_timer_block = 0;
+		assert_eq!(read_pm_timer_io(&fadt, &mut io), Err(AcpiError::BadLength));
+	}
+
+	#[test]
+	fn port_io_reads_and_clears_pm1_status_and_enables_acpi() {
+		let fadt = fadt_24bit();
+		let mut io = MockPmIo::new();
+		io.status = PM1_PWRBTN_STS | PM1_WAK_STS;
+		assert_eq!(read_pm1_status_io(&fadt, &mut io), Ok(PM1_PWRBTN_STS | PM1_WAK_STS));
+		assert_eq!(
+			decode_pm1_status(read_pm1_status_io(&fadt, &mut io).unwrap()),
+			PowerEvent::PowerButton
+		);
+		assert_eq!(clear_pm1_status_io(&fadt, &mut io, PM1_PWRBTN_STS), Ok(()));
+		assert_eq!(io.writes, vec![(0x400, PM1_PWRBTN_STS as u32)]);
+		assert_eq!(clear_pm1_status_io(&fadt, &mut io, 0), Err(AcpiError::BadLength));
+		assert!(acpi_enable_io(&fadt, &mut io));
+		assert_eq!(io.writes[1], (0xB2, 0xA0));
+		let mut no_smi = fadt_24bit();
+		no_smi.smi_cmd = 0;
+		assert!(!acpi_enable_io(&no_smi, &mut io));
+		let mut wide = fadt_24bit();
+		wide.pm1a_event_block = 0x1_0000;
+		assert_eq!(read_pm1_status_io(&wide, &mut io), Err(AcpiError::BadLength));
 	}
 }

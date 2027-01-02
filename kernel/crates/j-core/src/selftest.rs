@@ -1164,6 +1164,110 @@ fn test_hw_bringup() -> Result<(), &'static str> {
 	if j_power::lid_event(true, false) != Some(j_power::PowerEvent::LidClose) {
 		return Err("power lid edge");
 	}
+	// Slice 8 on-hardware groundwork (job 00001375): the ACPI port-I/O glue over
+	// a recording mock of the PM registers, the EDID parse, the mode-set
+	// register plan read-back and the user-space GPU stack model.
+	{
+		use core::fmt::Write;
+		use j_acpi::hardware::{
+			acpi_enable_io, clear_pm1_status_io, enter_sleep_io, read_pm1_status_io,
+			read_pm_timer_io, PmPortIo,
+		};
+		struct KernelMockIo {
+			timer: u32,
+			status: u16,
+			writes: u32,
+			sleep_port: u16,
+			sleep_value: u16,
+			smi_writes: u32,
+		}
+		impl PmPortIo for KernelMockIo {
+			fn inw(&mut self, _port: u16) -> u16 {
+				self.status
+			}
+			fn outw(&mut self, port: u16, value: u16) {
+				self.writes += 1;
+				self.sleep_port = port;
+				self.sleep_value = value;
+			}
+			fn inl(&mut self, _port: u16) -> u32 {
+				self.timer
+			}
+			fn outb(&mut self, _port: u16, _value: u8) {
+				self.smi_writes += 1;
+			}
+		}
+		let mut io = KernelMockIo {
+			timer: 0x0012_3456,
+			status: PM1_PWRBTN_STS | 0x8000,
+			writes: 0,
+			sleep_port: 0,
+			sleep_value: 0,
+			smi_writes: 0,
+		};
+		if read_pm_timer_io(&fadt, &mut io).map_err(|_| "port timer")? != 0x0012_3456 {
+			return Err("port timer value");
+		}
+		if read_pm1_status_io(&fadt, &mut io).map_err(|_| "port status")? != (PM1_PWRBTN_STS | 0x8000) {
+			return Err("port status value");
+		}
+		clear_pm1_status_io(&fadt, &mut io, PM1_PWRBTN_STS).map_err(|_| "port clear")?;
+		let ctl = enter_sleep_io(&fadt, &mut io, &SleepTypes::intel_s3(), SleepState::S3).map_err(|_| "port sleep")?;
+		if ctl != ((1 << 10) | PM1_SLP_EN)
+			|| io.writes != 2
+			|| io.sleep_port != 0x404
+			|| io.sleep_value != ctl
+		{
+			return Err("port sleep write");
+		}
+		if !acpi_enable_io(&fadt, &mut io) || io.smi_writes != 1 {
+			return Err("port acpi enable");
+		}
+		let mut stack = j_gpu::gpu_stack::GpuStack::new();
+		let edid_block = j_gpu::edid::build_test_edid(1920, 1080, 60);
+		let edid = j_gpu::edid::parse_edid(&edid_block).map_err(|_| "edid parse")?;
+		let preferred = edid.preferred.ok_or("edid preferred")?;
+		let chosen = j_gpu::pick_mode(&[preferred]).map_err(|_| "edid mode")?;
+		if chosen.width != 1920 || chosen.height != 1080 {
+			return Err("edid mode size");
+		}
+		let plan = j_gpu::modeset::plan_modeset(&chosen, 0x2000_0000, 7680).map_err(|_| "modeset plan")?;
+		if j_gpu::modeset::verify_modeset(&plan).map_err(|_| "modeset verify")? != (1920, 1080, 0x2000_0000, 7680) {
+			return Err("modeset round trip");
+		}
+		stack
+			.submit(j_gpu::gpu_stack::GpuCommand::Alloc { handle: 1, size: 1920 * 1080 * 4 })
+			.map_err(|_| "stack submit")?;
+		stack.execute_next().map_err(|_| "stack alloc")?;
+		let fb_addr = stack.buffer(1).ok_or("stack buffer")?.addr;
+		stack.set_mode(chosen, fb_addr, 7680).map_err(|_| "stack mode")?;
+		stack
+			.submit(j_gpu::gpu_stack::GpuCommand::DrawRect {
+				handle: 1,
+				x: 0,
+				y: 0,
+				width: 64,
+				height: 64,
+				color: 0xffff_ffff,
+			})
+			.map_err(|_| "stack submit")?;
+		stack.execute_next().map_err(|_| "stack draw")?;
+		stack
+			.submit(j_gpu::gpu_stack::GpuCommand::Flip { handle: 1 })
+			.map_err(|_| "stack submit")?;
+		stack.execute_next().map_err(|_| "stack flip")?;
+		if stack.flips() != 1 || stack.executed() != 3 {
+			return Err("stack counters");
+		}
+		let _ = writeln!(
+			crate::serial::Console,
+			"J: hw_bringup portio=ok sleep={} edid={}x{} modeset=ok stack=flips:{}",
+			ctl,
+			chosen.width,
+			chosen.height,
+			stack.flips()
+		);
+	}
 	Ok(())
 }
 

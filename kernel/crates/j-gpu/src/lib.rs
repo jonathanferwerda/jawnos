@@ -8,6 +8,13 @@
 //! reads and the `j-display` EDID mode list into these pure steps.
 #![cfg_attr(not(test), no_std)]
 
+/// EDID base-block model (Slice 8 on-hardware groundwork, job 00001375).
+pub mod edid;
+/// HD 530 / Iris Xe mode-set register model (Slice 8 on-hardware groundwork).
+pub mod modeset;
+/// User-space GPU stack model: the command ring over the KMS state.
+pub mod gpu_stack;
+
 /// Intel PCI vendor id.
 pub const INTEL_VENDOR: u16 = 0x8086;
 /// PCI class code for a display controller (0x03) and VGA subclass (0x00).
@@ -57,6 +64,14 @@ pub enum GpuError {
 	BadCursor,
 	/// No mode is set yet.
 	NoModeSet,
+	/// A GPU command was malformed or referenced an unknown buffer.
+	BadCommand,
+	/// The GPU command ring is full.
+	QueueFull,
+	/// The GPU command ring is empty.
+	RingEmpty,
+	/// The display aperture has no room for another buffer.
+	ApertureFull,
 }
 
 /// Classify a PCI function: vendor, device and the 32-bit class/rev word
