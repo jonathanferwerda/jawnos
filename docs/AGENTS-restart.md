@@ -51,8 +51,19 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   which only the master was left: the tree writes `good` for itself at boot and nothing took it back.
   The master now writes `good` only while the tree answers and `frozen: <why>` otherwise (the restart
   sequence, the watchdog's verdict, the boot watch's give-up). A boot that never comes up is retried
-  three times (~4.5 min bound), each attempt recorded as `refused: boot` with the reason in
+  three times (~9.5 min bound with the 180s grace), each attempt recorded as `refused: boot` with the reason in
   `restart.json`, and then the master stands down so a launcher starts a fresh one.
+
+  **The liveness probe waits for a busy tree.** `perl/probe.pl` `watch_policy()` asks
+  a port for `/manager/health` with a **5s** timeout (it was 2s), three misses 3s
+  apart (~21s) calling the tree down. On a loaded box the health route queues behind
+  the tree's other requests — the dev box under build/test load (load average ~25)
+  queued it behind 3-14s board reads (`claims_source`, `landing_queue`,
+  `agent/host/agents`) on the 2-5 worker pools — and three 2s probes restarted an
+  answering tree every 2-3 minutes for four hours (2027-01-01, job 00001401), which
+  then starved the boot until the 90s boot watch killed it too and left the box down
+  for minutes while the laptop's in-app IDE relay got no answer. The probe's own
+  alarm still bounds a stalled read, so the master cannot wedge on it.
 
   The master re-verifies the tree before it kills anything, and caches the verdict per file **content**
   in `~/.president/verify-manifest`: a restart with nothing new to judge is ~0.4s, a cold sweep (no

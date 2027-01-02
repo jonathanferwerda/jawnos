@@ -132,6 +132,16 @@ cmp_ok $policy{'confirm'}, '<', $policy{'rest'}, 'confirmation is tighter than t
 cmp_ok $policy{'rest'}, '>=', 30, 'a healthy phone still pays for only one resting probe a half-minute';
 cmp_ok $policy{'rest'} + ($policy{'strikes'} - 1) * $policy{'confirm'}, '<=', 60,
 	'a tree that really is down is noticed no later than the old two-30s-probe rule';
+# A probe that times out while the tree is merely busy restarts an answering
+# tree: on the dev box under build and test load /manager/health queued behind
+# 3-14s board reads on the 2-5 worker pools, and three 2s probes 3s apart
+# restarted an answering tree every 2-3 minutes (2027-01-01, job 00001401).
+# Each probe keeps its own alarm, so a stalled read cannot wedge the master;
+# the timeout can afford to wait for a busy worker.
+cmp_ok $policy{'timeout'}, '>=', 4,
+	'a busy tree gets more than two seconds before a probe counts it a miss';
+cmp_ok $policy{'timeout'} * $policy{'strikes'}, '<', 30,
+	'and three misses still name a wedged tree inside half a minute';
 
 # ./jawn must read that policy rather than carry its own copy of the numbers, or
 # the two drift apart the next time someone tunes one of them.

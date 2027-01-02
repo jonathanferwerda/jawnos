@@ -430,7 +430,7 @@ affects automated smoke runs — pass an explicit `-DIR` there.
 ## Troubleshooting
 
 **The first boot looks stuck.** The first run builds and seeds the database and
-starts the manager; the master's boot watchdog gives it 90 seconds and restarts
+starts the manager; the master's boot watchdog gives it 180 seconds and restarts
 the tree up to three times if the web port is late. A cold Perl runtime plus
 antivirus scanning can exceed that, so one self-restart is normal. Wait; then
 open `https://127.0.0.1:<working_port>/manager` (`working_port` in

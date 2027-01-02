@@ -246,7 +246,37 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    same request offers (a valid ML-DSA-65 SPKI, checked before openssl), then pins
    `pubkey_kind` and `pubkey_ml_dsa` on the row and keeps the pinned Ed25519 key as
    `pubkey`. A hybrid-pinned row still refuses Ed25519-only (no downgrade), a mismatched
-   Ed25519 half refuses, and a wrong ML-DSA-65 half refuses. Crest records carry `alg` (`ed25519` for an old or
+   Ed25519 half refuses, and a wrong ML-DSA-65 half refuses. **Recurrence (2027-01-01, job
+   00001401).** The owner's laptop Zed IDE lost the dev box again: both machines log `house
+   levels: <peer> no answer` (the signed health GET dies at the HTTP level, so the peer
+   rail is down both ways), the laptop logs `sesh_check peer login refused: <uuid> did not
+   sign`, and both masters were watchdog-restarted (`the web port stopped answering for
+   ~8s`, `status_before: frozen`). Diagnosis in progress. Findings so far (2027-01-01 22:35
+   EST): the crypto trust rail is NOT the fault this time — the signed peer handshake
+   answers both ways (`scripts/peer_pull.pl <peer> --status` returns counts from dev and
+   from the laptop; TLS negotiates X25519MLKEM768; the house CA and the pinned hybrid
+   keys match on both machines, remote_machines rows carry `ed25519+ml-dsa-65`). What
+   actually broke the owner's in-app IDE on the laptop is the dev tree itself: the laptop
+   relays the IDE panels to the coding host through `_claims_team_forward`
+   (`lib/JawnOS/Controller/manager_intelligence.pm:574`), and its
+   `GET /manager/intelligence/claims/person/messages` answered 400 after ~9s at 22:03:55
+   and 22:04:09 (the relay timeout). The dev tree was watchdog-restarted every ~2-3
+   minutes (wedge dumps `~/.president/wedge-*.txt` show several processes in D state on
+   I/O and a load average near 25), and since the tree updated to v0.2.49 at 03:30 UTC
+   its boot stops at `Can't exec "1": No such file or directory at ./perl/President.pl
+   line 273` and the master reports `the tree did not come up in 90s (attempt 1)`. Root cause
+   and fix (job 00001401): the **master liveness watchdog** in `perl/probe.pl` asked the
+   tree for `/manager/health` with a **2s** timeout, three misses 3s apart, and under the
+   dev box's build/test load (load average ~25, `claims_source`/`landing_queue`/
+   `agent/host/agents` taking 3-14s on the 2-5 worker pools) it called an answering tree
+   dead every 2-3 minutes — ~20 restarts between 23:45 and 03:35 UTC — and the restarts
+   then starved the boot until the boot watch's **90s** grace killed it too, leaving the
+   box down for minutes and the laptop's in-app IDE relay (`_claims_team_forward`) getting
+   no answer (400 after ~9s at 22:03-22:04 EST). `perl/probe.pl` `watch_policy()` now gives
+   a probe **5s** and `./jawn` `arm_boot_watch` gives a boot **180s** (`~21s` to call a
+   wedged tree down, `~9.5 min` to give up on a boot); `docs/AGENTS-restart.md` carries the
+   policy. The signed rail needs no change: the crypto-profile S4-S7 landings are not the
+   cause and the hybrid peer keys pinned on both sides verify. Crest records carry `alg` (`ed25519` for an old or
    bare-Ed25519 key, `ed25519+ml-dsa-87` for a new `CK3:` hybrid key, `ed25519+ml-dsa-65` for an
    older `CK2:` hybrid key, `ml-dsa-87` / `ml-dsa-65` for a pure record): `crest_key_generate`
    mints the `CK3:` hybrid key blob (Ed25519 seed + ML-DSA-87 private + 2614-byte SPKI public),

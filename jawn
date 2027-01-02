@@ -2049,7 +2049,12 @@ sub arm_boot_watch {
 	Mojo::IOLoop->remove($master_boot_watch) if $master_boot_watch;
 	$master_boot_watch = undef;
 	$master_boot_dead = 0;
-	my $deadline = time + 90;
+	# A boot on a loaded box is minutes, not seconds: the dev box's boot under
+	# build and test load forked its first subprocessor at ~75s, so the 90s
+	# deadline restarted a tree that was still coming up and that then missed
+	# the next 90s too (2027-01-01, job 00001401). Give the boot 180s.
+	my $grace = 180;
+	my $deadline = time + $grace;
 	# Same callback-argument rule as the master ticker: the id comes from the return
 	# value, never from the callback (it is not passed), so the "tree is back up"
 	# branch can actually remove this timer. Taken from the callback instead, it was
@@ -2071,8 +2076,8 @@ sub arm_boot_watch {
 		$master_boot_watch = undef;
 		$master_boot_tries = ($master_boot_tries || 0) + 1;
 		if ($master_boot_tries <= 3) {
-			my $why = 'the tree did not come up in 90s (attempt ' . $master_boot_tries . ')';
-			print "the tree did not come up in 90s; restarting it (attempt $master_boot_tries)\n";
+			my $why = 'the tree did not come up in ' . $grace . 's (attempt ' . $master_boot_tries . ')';
+			print "the tree did not come up in " . $grace . "s; restarting it (attempt $master_boot_tries)\n";
 			# The record is the answer a caller still waiting on a socket reads:
 			# a restart that was accepted and then failed to boot must not look
 			# like an accepted restart that worked.

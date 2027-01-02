@@ -38,12 +38,24 @@ use warnings;
 #   confirm  seconds between probes once one has failed
 #   strikes  consecutive failures that mean the tree is down
 #   timeout  seconds a single port gets before the probe counts it a miss
+#
+# timeout is 5, not 2 (job 00001401, 2027-01-01). On a loaded box the health
+# route queues behind the tree's other requests: on the dev box under build and
+# test load (load average ~25) /manager/health answered alone in 0.05-1.3s but
+# waited behind 3-14s board reads (claims_source, landing_queue, agent/host/
+# agents) on the 2-5 worker pools. Three 2s probes 3s apart called an answering
+# tree dead every 2-3 minutes all evening (~20 restarts in four hours), and the
+# restarts then starved the boot until the boot watch at 90s killed it too,
+# leaving the box down for minutes and the laptop's in-app IDE relay without an
+# answer. Five seconds still catches a wedged event loop - each attempt keeps
+# its own alarm, so a stalled read cannot wedge the master - and three strikes
+# are about 21s.
 sub watch_policy {
 	return (
 		rest    => 30,
 		confirm => 3,
 		strikes => 3,
-		timeout => 2,
+		timeout => 5,
 	);
 }
 
