@@ -126,6 +126,12 @@ sub action_14132 {
 		$crest_code =~ s/^\s+|\s+$//g;
 		my $crest_record;
 		if (length $crest_code) {
+			# A public form: cap crest checks per caller (each distinct record can
+			# cost an openssl spawn; the verify outcome is cached for a minute).
+			unless (&subs::crest_verify_rate_ok($c, 'ticket', 30, 600)) {
+				$c->render(json => { status => 'error', html => $c->render_to_string(template => 'store/ticket_request', error => 0, crest_error => 1, roles => $public_roles) });
+				return;
+			}
 			if (length $crest_code > 4000) {
 				my $content = $c->render_to_string(template => 'store/ticket_request', error => 0, crest_error => 1, roles => $public_roles);
 				$c->render(json => { status => 'error', html => $content });

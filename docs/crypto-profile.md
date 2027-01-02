@@ -266,8 +266,26 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    ML-DSA-65. The record code is `lib/JawnOS/Domain/Crypt.pm`,
    `lib/JawnOS/Domain/Crest.pm` (`crest_code_build` / vouches) and
    `lib/JawnOS/Domain/Accounting.pm` (`crest_rows_all`, which re-seals the CK2 key blob
-   unchanged). **Still to do:** Crest vouches (`crest_vouch_sign` / `crest_vouch_verify`)
+   unchanged; it re-seals CK2 and CK3 key blobs). **Still to do:** Crest vouches (`crest_vouch_sign` / `crest_vouch_verify`)
    remain Ed25519-only.
+   **Verify cache, rate limit and rollout (2027-01-01, job `00001397`).** A checked record's
+   outcome is cached for 60 s (256 entries, keyed by the canonical JSON plus both signatures;
+   the registry read-permission check runs before the cache), so repeated crest cards and the
+   Accounting loop do not fork openssl per record; the two public routes that call
+   `crest_verify_record` (the crest lookup `GET /crest/:uuid/profile`, `crest_misc.pm`, and the
+   store ticket form, `box_office_misc.pm`) are per-source rate limited at 30 crest checks per
+   10 minutes (`crest_verify_rate_ok`, failing open without a store; its predicate names every
+   `idx1_cache` column so the check is an index seek, not a scan of the cache table); the
+   manager/agent callers
+   are authed. `crest_key_generate` warns and records its chosen tag (`CK3` ML-DSA-87, `CK2`
+   ML-DSA-65 or bare `ed25519`) and the crest mint result carries `key_tag`, so a degraded box
+   shows in key-mint output; the pure-record branch requires a non-hybrid `lattice` row mapped to
+   `ml-dsa-<bits>`. **Minimum version before CK3/alg-87 is cut:** every house machine must run
+   v0.2.34 or newer (a pre-S7 `crest_key_ok` accepts only `CK2:` and a pre-S7
+   `crest_verify_record` has no `ed25519+ml-dsa-87` / `ml-dsa-87` row, so it refuses a CK3 key
+   blob and an alg-87 record). Rollout order: upgrade every machine to >= v0.2.34, then rotate
+   the CA root (`house_ca.pl init --force`, `peer --all --pq --force`, hand the bundle,
+   `retire-previous`), then mint the new Crest key (`CK3`) and re-sign the record.
 3. **CA leaf.** The leaf's SPKI names its algorithm already; a dual-trust window means the house CA
    can hold both a classical key (P-384) and an ML-DSA key and issue leaves under either while older
    clients update. `ca_fingerprint` (`scripts/house_ca.pl:138`, SHA-384) is printed once, so a CA

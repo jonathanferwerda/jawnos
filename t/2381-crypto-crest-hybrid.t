@@ -127,7 +127,8 @@ is(&subs::crest_verify_record($signed), 1, 'a hybrid record verifies with both h
 	require File::Slurp;
 	require File::Temp;
 	require Crypt::PK::Ed25519;
-	my ($real) = grep { -x "$_/openssl" } split /:/, $ENV{PATH};
+	my ($real_dir) = grep { -x "$_/openssl" } split /:/, $ENV{PATH};
+	my $real = "$real_dir/openssl";
 	my $shim_dir = File::Temp::tempdir('jawnos-crest-shim-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 	my $log = "$shim_dir/calls.log";
 	my $shim = "$shim_dir/openssl";

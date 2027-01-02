@@ -76,6 +76,12 @@ sub action_23546 {
 		return;
 	}
 	my $code = $c->param('code') || '';
+	# A public door: cap crest checks per caller (each distinct record can cost
+	# an openssl spawn; the verify outcome is cached for a minute).
+	if (length $code && !&subs::crest_verify_rate_ok($c, 'profile', 30, 600)) {
+		$c->render(json => { ok => 0, error => 'too many crest checks; try again shortly' }, status => 429);
+		return;
+	}
 	my $asker = length $code ? &subs::crest_code_parse($code) : undef;
 	unless ($asker && &subs::crest_verify_record($asker)) {
 		$c->render(json => { ok => 0, error => 'a crest is required to look this house up' });

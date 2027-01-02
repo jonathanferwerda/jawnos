@@ -1618,16 +1618,20 @@ sub crest_mldsa_verify {
 	return $ok ? 1 : 0;
 }
 
+our $crest_key_mint_tag = 'ed25519';
+
 # A new Crest key takes the highest-margin current hybrid row: CK3 carries the
 # Ed25519 seed (the public half stays the 32-byte key old code reads) plus an
 # ML-DSA-87 key pair minted by openssl (slice 7, CNSA 2.0 margin for long-lived
 # records); CK2 (ML-DSA-65) is the fallback and a box without either openssl
-# ML-DSA algorithm falls back to the bare Ed25519 key.
+# ML-DSA algorithm falls back to the bare Ed25519 key. The chosen tag is left in
+# $crest_key_mint_tag and warned so a degraded box is visible.
 sub crest_key_generate {
 	require Crypt::PK::Ed25519;
 	my $key = Crypt::PK::Ed25519->new->generate_key;
 	my $pub = $key->export_key_raw('public');
 	my $ed  = $key->export_key_raw('private');
+	$crest_key_mint_tag = 'ed25519';
 	for my $spec ( [ 'ml-dsa-87', 'ed25519+ml-dsa-87', 'CK3' ], [ 'ml-dsa-65', 'ed25519+ml-dsa-65', 'CK2' ] ) {
 		my ($md_id, $hy_id, $tag) = @{$spec};
 		my $md_row = &crypto_profile_row('crest_signature', $md_id);
@@ -1650,10 +1654,13 @@ sub crest_key_generate {
 			if (defined $pem && length $pem && defined $der
 				&& length($der) == ($md_row->{'spki_len'} // 0)
 				&& length($prefix) && substr($der, 0, length $prefix) eq $prefix) {
+				$crest_key_mint_tag = $tag;
+				warn "jawnos: crest key minted as $tag ($md_id)\n";
 				return ($pub, $tag . ':' . encode_base64($ed, '') . ':' . encode_base64($pem, '') . ':' . encode_base64($der, ''));
 			}
 		}
 	}
+	warn "jawnos: crest key minted as ed25519 (no ML-DSA in this openssl build)\n";
 	return ($pub, $ed);
 }
 
@@ -1707,7 +1714,17 @@ sub crest_sign_record {
 
 # Verify a Crest record by its alg (absent = 'ed25519' for records written before
 # the field). A hybrid record needs both halves; a retired or unknown alg is
-# refused.
+# refused. The outcome is cached for a short window (60 s, 256 entries), keyed by
+# the canonical JSON plus both signatures, because a CK3/hybrid check forks
+# openssl (ML-DSA-87 is heavier than ML-DSA-65) and the same record is verified
+# repeatedly (crest cards, the Accounting loop, pasted CREST1 codes). The
+# registry's read-permission check runs before the cache, so retiring a row still
+# refuses at once. The public routes that call this are per-source rate limited
+# through crest_verify_rate_ok (Freja II review of S7, job 00001397).
+our %crest_verify_cache;
+our $crest_verify_cache_ttl = 60;
+our $crest_verify_cache_max = 256;
+
 sub crest_verify_record {
 	my ($record) = @_;
 	return 0 unless ref $record eq 'HASH';
@@ -1716,6 +1733,13 @@ sub crest_verify_record {
 	return 0 unless $row && &crypto_profile_allows($row, 'read');
 	my $json = &crest_canonical_json($record);
 	return 0 unless defined $json;
+	my $ckey = &sha256_hex(join("\0", $alg, $json, $record->{'sig'} // '', $record->{'sig_mldsa'} // ''));
+	my $now = time;
+	if (my $hit = $crest_verify_cache{$ckey}) {
+		return $hit->{'ok'} ? 1 : 0 if $now - ($hit->{'at'} // 0) < $crest_verify_cache_ttl;
+		delete $crest_verify_cache{$ckey};
+	}
+	my $ok = 0;
 	my $sig = eval { decode_base64($record->{'sig'} || '') };
 	my $pub = eval { decode_base64($record->{'pubkey'} || '') };
 	if ($row->{'hybrid'}) {
@@ -1742,23 +1766,82 @@ sub crest_verify_record {
 			$parts{$md_id} = &crest_mldsa_verify($der, $msig, $json)
 				if length($prefix) && substr($der, 0, length $prefix) eq $prefix;
 		}
-		return &crypto_profile_hybrid_ok($row, \%parts) ? 1 : 0;
+		$ok = &crypto_profile_hybrid_ok($row, \%parts) ? 1 : 0;
 	}
-	if (($row->{'id'} // '') =~ /^ml-dsa-\d+$/) {
+	elsif (($row->{'family'} // '') eq 'lattice' && ($row->{'id'} // '') =~ /^ml-dsa-\d+$/) {
+		# A pure ML-DSA row: only a non-hybrid lattice row named ml-dsa-<bits>
+		# takes this branch (Freja II nit), so a future row cannot ride it by id.
 		my $der = eval { decode_base64($record->{'pubkey_mldsa'} || '') };
 		my $msig = eval { decode_base64($record->{'sig_mldsa'} || '') };
-		return 0 unless defined $der && defined $msig
+		if (defined $der && defined $msig
 			&& length($der) == ($row->{'spki_len'} // 0)
-			&& length($msig) == ($row->{'sig_len'} // 0);
-		my $prefix = pack('H*', $row->{'spki_prefix'} // '');
-		return 0 unless length($prefix) && substr($der, 0, length $prefix) eq $prefix;
-		return &crest_mldsa_verify($der, $msig, $json) ? 1 : 0;
+			&& length($msig) == ($row->{'sig_len'} // 0)) {
+			my $prefix = pack('H*', $row->{'spki_prefix'} // '');
+			$ok = &crest_mldsa_verify($der, $msig, $json) ? 1 : 0
+				if length($prefix) && substr($der, 0, length $prefix) eq $prefix;
+		}
 	}
-	return 0 unless defined $pub && length $pub == 32 && defined $sig && length $sig == 64;
-	require Crypt::PK::Ed25519;
-	my $key = Crypt::PK::Ed25519->new;
-	$key->import_key_raw($pub, 'public');
-	return $key->verify_message($sig, $json) ? 1 : 0;
+	elsif (defined $pub && length $pub == 32 && defined $sig && length $sig == 64) {
+		require Crypt::PK::Ed25519;
+		my $key = Crypt::PK::Ed25519->new;
+		if (eval { $key->import_key_raw($pub, 'public') }) {
+			$ok = $key->verify_message($sig, $json) ? 1 : 0;
+		}
+	}
+	# Store and keep the map bounded: drop the oldest entries when over the cap.
+	if (keys %crest_verify_cache >= $crest_verify_cache_max) {
+		my @old = sort { ($crest_verify_cache{$a}{'at'} // 0) <=> ($crest_verify_cache{$b}{'at'} // 0) } keys %crest_verify_cache;
+		my $drop = @old - $crest_verify_cache_max + 1;
+		delete @crest_verify_cache{ @old[0 .. $drop - 1] } if $drop > 0;
+	}
+	$crest_verify_cache{$ckey} = { ok => $ok ? 1 : 0, at => $now };
+	return $ok ? 1 : 0;
+}
+
+# Per-source rate limit for the public routes that call crest_verify_record
+# (Freja II review of S7): each distinct record can cost an openssl process
+# spawn (ML-DSA-87 is heavier than ML-DSA-65), so a bot trying many CREST1 codes
+# from one address is capped per window; the verify outcome itself is cached by
+# crest_verify_record. Fails open when the store is unavailable so a public door
+# keeps answering.
+sub crest_verify_rate_ok {
+	my ($c, $what, $limit, $window) = @_;
+	$what = 'crest' unless defined $what && length $what;
+	$limit = 30 unless defined $limit && $limit > 0;
+	$window = 600 unless defined $window && $window > 0;
+	my $caller = eval { $c && ref $c && $c->can('tx') ? ($c->tx->remote_address // '') : '' } // '';
+	$caller = 'unknown' unless length $caller;
+	my $context = 'crest_verify_' . $what;
+	my $over = 0;
+	my $ok = eval {
+		my $now_ms = &rightNow();
+		# Name every column of idx1_cache (app, device, context, subcontext) so the
+		# check is an index seek rather than a scan of the whole cache table; the
+		# caller address rides in `device` (Freja II speed review of job 00001397).
+		my $recent = &db_query(
+			'select count(*) as c from cache where app = ? and device = ? and context = ? and subcontext = ? and server_time > ?',
+			'__president', $caller, $context, $caller, $now_ms - $window * 1000
+		)->hashes->[0];
+		if ($recent && ($recent->{'c'} || 0) >= $limit) {
+			$over = 1;
+		}
+		else {
+			&db_query('delete from cache where app = ? and device = ? and context = ? and subcontext = ? and server_time < ?',
+				'__president', $caller, $context, $caller, $now_ms - $window * 1000);
+			&db_insert('cache', {
+				uuid => &random_string_creator(18),
+				app => '__president',
+				device => $caller,
+				context => $context,
+				subcontext => $caller,
+				server_time => $now_ms,
+				timestamp => $now_ms,
+			});
+		}
+		1;
+	};
+	return 1 unless $ok;
+	return $over ? 0 : 1;
 }
 
 sub crest_record_read {

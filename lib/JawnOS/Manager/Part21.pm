@@ -144,7 +144,7 @@ sub people_crest_install {
 	}
 	my $sync_image = &subs::crest_image_data_uri($color_enc, $suds, $standard, 512);
 	&subs::crest_image_sync_store($signed, $sync_image) if defined $sync_image;
-	return { ok => 1, crest => $signed };
+	return { ok => 1, crest => $signed, key_tag => $subs::crest_key_mint_tag };
 }
 
 # A construct's crest: the same signed record, card and compact code as the
