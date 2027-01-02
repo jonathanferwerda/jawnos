@@ -960,4 +960,45 @@ sub action_99755 {
 	});
 }
 
+# GET /manager/embedded/hid
+# State and the recent command log for the armed HID keyboard/mouse on a Pico
+# 2W. The board's acks arrive over /device/ws (action_801) and are stored by
+# embedded_hid_note_frame(); this route reads the synced audit row.
+sub action_44801 {
+	my $c = shift;
+	my $chip_id = $c->param('chip_id') || '';
+	my $edt = $c->param('edt') || '';
+	my $result = &subs::embedded_hid_state({ chip_id => $chip_id, edt => $edt });
+	$c->render(json => $result);
+}
+
+# POST /manager/embedded/hid
+# Actions: arm, disarm/off, release/release_all, state, type/text, key/combo,
+# move, wheel, click. Typed text is capped at 96 characters and only its length
+# is audited; HID travels only over the authenticated device socket.
+sub action_44802 {
+	my $c = shift;
+	my $chip_id = $c->param('chip_id') || '';
+	my $edt = $c->param('edt') || '';
+	my %p = (
+		chip_id => $chip_id,
+		edt => $edt,
+		op => $c->param('op') || '',
+		text => $c->param('text'),
+		key => $c->param('key'),
+		button => $c->param('button'),
+		dx => $c->param('dx'),
+		dy => $c->param('dy'),
+		wheel => $c->param('wheel'),
+		down => $c->param('down'),
+		id => $c->param('id'),
+	);
+	my $mods = $c->param('mods');
+	if (defined $mods) {
+		$p{'mods'} = ref $mods ? $mods : [ grep { defined $_ && length $_ } split /[,\s+]+/, "$mods" ];
+	}
+	my $result = &subs::embedded_hid_send(\%p);
+	$c->render(json => $result);
+}
+
 1;

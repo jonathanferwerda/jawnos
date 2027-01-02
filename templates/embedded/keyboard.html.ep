@@ -1,0 +1,54 @@
+<div class="embedded_settings" id="embedded_keyboard" data-chip="<%= $chip_id %>" data-edt="<%= $edt %>">
+	<div class="embedded_settings_card">
+		<h4><%= &subs::ui('Keyboard and mouse') %></h4>
+		<div class="embedded_note"><%= &subs::ui('Armed, this Pico acts as a USB keyboard and mouse for the computer it is plugged into. It starts unarmed; disarming, unplugging or losing the house link releases every key and button.') %></div>
+		<div id="embedded_hid_state" class="embedded_note"><%= &subs::ui('Unarmed') %></div>
+		<div class="embedded_actions" style="margin-top:8px;">
+			<button type="button" id="embedded_hid_arm" hint="<%= &subs::ui('Arm the Pico keyboard and mouse') %>"><%= &subs::ui('Arm') %></button>
+			<button type="button" id="embedded_hid_disarm" hint="<%= &subs::ui('Disarm and release every key and button') %>"><%= &subs::ui('Disarm') %></button>
+			<button type="button" id="embedded_hid_release" hint="<%= &subs::ui('Release every held key and mouse button') %>"><%= &subs::ui('Release all') %></button>
+			<button type="button" id="embedded_hid_refresh" hint="<%= &subs::ui('Read the current keyboard state') %>"><%= &subs::ui('Refresh') %></button>
+		</div>
+	</div>
+	<div class="embedded_settings_card">
+		<h4><%= &subs::ui('Type and keys') %></h4>
+		<div class="embedded_field">
+			<label for="embedded_hid_text"><%= &subs::ui('Text to type') %></label>
+			<input id="embedded_hid_text" maxlength="96" placeholder="<%= &subs::ui('Type into the computer') %>">
+		</div>
+		<div class="embedded_actions" style="margin-top:8px;">
+			<button type="button" id="embedded_hid_send_text" hint="<%= &subs::ui('Type the text on the computer') %>"><%= &subs::ui('Send text') %></button>
+			<button type="button" class="embedded_hid_key" data-key="Enter" hint="<%= &subs::ui('Press a key') %>"><%= &subs::ui('Enter') %></button>
+			<button type="button" class="embedded_hid_key" data-key="Tab" hint="<%= &subs::ui('Press a key') %>"><%= &subs::ui('Tab') %></button>
+			<button type="button" class="embedded_hid_key" data-key="Esc" hint="<%= &subs::ui('Press a key') %>"><%= &subs::ui('Escape') %></button>
+			<button type="button" class="embedded_hid_key" data-key="Backspace" hint="<%= &subs::ui('Press a key') %>"><%= &subs::ui('Backspace') %></button>
+			<button type="button" class="embedded_hid_key" data-key="Up" hint="<%= &subs::ui('Press a key') %>"><%= &subs::ui('Up') %></button>
+			<button type="button" class="embedded_hid_key" data-key="Down" hint="<%= &subs::ui('Press a key') %>"><%= &subs::ui('Down') %></button>
+			<button type="button" class="embedded_hid_key" data-key="Left" hint="<%= &subs::ui('Press a key') %>"><%= &subs::ui('Left') %></button>
+			<button type="button" class="embedded_hid_key" data-key="Right" hint="<%= &subs::ui('Press a key') %>"><%= &subs::ui('Right') %></button>
+		</div>
+		<div class="embedded_actions" style="margin-top:8px;">
+			<button type="button" class="embedded_hid_combo" data-mods="ctrl" data-key="c" hint="<%= &subs::ui('Press a key combination') %>"><%= &subs::ui('Ctrl+C') %></button>
+			<button type="button" class="embedded_hid_combo" data-mods="ctrl" data-key="v" hint="<%= &subs::ui('Press a key combination') %>"><%= &subs::ui('Ctrl+V') %></button>
+			<button type="button" class="embedded_hid_combo" data-mods="ctrl" data-key="a" hint="<%= &subs::ui('Press a key combination') %>"><%= &subs::ui('Ctrl+A') %></button>
+			<button type="button" class="embedded_hid_combo" data-mods="ctrl" data-key="z" hint="<%= &subs::ui('Press a key combination') %>"><%= &subs::ui('Ctrl+Z') %></button>
+		</div>
+	</div>
+	<div class="embedded_settings_card">
+		<h4><%= &subs::ui('Mouse') %></h4>
+		<div class="embedded_actions">
+			<button type="button" class="embedded_hid_move" data-dx="-30" data-dy="0" hint="<%= &subs::ui('Move the mouse') %>"><%= &subs::ui('Move left') %></button>
+			<button type="button" class="embedded_hid_move" data-dx="30" data-dy="0" hint="<%= &subs::ui('Move the mouse') %>"><%= &subs::ui('Move right') %></button>
+			<button type="button" class="embedded_hid_move" data-dx="0" data-dy="-30" hint="<%= &subs::ui('Move the mouse') %>"><%= &subs::ui('Move up') %></button>
+			<button type="button" class="embedded_hid_move" data-dx="0" data-dy="30" hint="<%= &subs::ui('Move the mouse') %>"><%= &subs::ui('Move down') %></button>
+			<button type="button" class="embedded_hid_click" data-button="left" hint="<%= &subs::ui('Click the mouse') %>"><%= &subs::ui('Left click') %></button>
+			<button type="button" class="embedded_hid_click" data-button="right" hint="<%= &subs::ui('Click the mouse') %>"><%= &subs::ui('Right click') %></button>
+			<button type="button" class="embedded_hid_wheel" data-dy="-3" hint="<%= &subs::ui('Scroll the mouse wheel') %>"><%= &subs::ui('Scroll up') %></button>
+			<button type="button" class="embedded_hid_wheel" data-dy="3" hint="<%= &subs::ui('Scroll the mouse wheel') %>"><%= &subs::ui('Scroll down') %></button>
+		</div>
+	</div>
+	<div class="embedded_settings_card">
+		<h4><%= &subs::ui('Recent commands') %></h4>
+		<div id="embedded_hid_log" class="embedded_note"></div>
+	</div>
+</div>

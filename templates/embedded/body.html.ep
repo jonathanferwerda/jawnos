@@ -43,6 +43,9 @@
 			<button type="button" class="embedded_pill" role="tab" data-pill="network" aria-selected="false" aria-controls="embedded_pill_network" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Network') %></button>
 			<button type="button" class="embedded_pill" role="tab" data-pill="firmware" aria-selected="false" aria-controls="embedded_pill_firmware" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Firmware') %></button>
 			<button type="button" class="embedded_pill" role="tab" data-pill="proxies" aria-selected="false" aria-controls="embedded_pill_proxies" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Proxies') %></button>
+			<% if ($edt eq 'microcontroller') { %>
+			<button type="button" class="embedded_pill" role="tab" data-pill="keyboard" aria-selected="false" aria-controls="embedded_pill_keyboard" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Keyboard') %></button>
+			<% } %>
 		</div>
 		<div class="embedded_pill_sections">
 		<section id="embedded_pill_settings" class="embedded_pill_section" data-pill="settings" role="tabpanel" hidden>
@@ -332,6 +335,12 @@
 				<div id="embedded_proxy_editor"></div>
 			</div>
 		</section>
+
+		<% if ($edt eq 'microcontroller') { %>
+		<section id="embedded_pill_keyboard" class="embedded_pill_section" data-pill="keyboard" role="tabpanel" hidden>
+			<%= include 'embedded/keyboard', chip_id => $chip_id, edt => $edt %>
+		</section>
+		<% } %>
 
 		<% if ($view eq 'gpio') { %>
 		

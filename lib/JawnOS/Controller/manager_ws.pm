@@ -840,8 +840,11 @@ sub action_801 {
 		if ($t eq 'ping') {
 			$ws->send(encode_json({ t => 'pong', timestamp => &subs::rightNow() }));
 		}
-		elsif ($t eq 'ack') {
-			&subs::device_ws_ack($chip_id, $m->{'id'});
+		elsif ($t eq 'ack' || $t eq 'err') {
+			# jkeyboard: a HID ack/err carries the board's armed/host state;
+			# store it beside the audit row before the usual receipt.
+			&subs::embedded_hid_note_frame($chip_id, $m);
+			if ($t eq 'ack') { &subs::device_ws_ack($chip_id, $m->{'id'}); }
 		}
 		elsif ($t eq 'millis') {
 			# The board's answer to a time frame: its own millis() and the epoch

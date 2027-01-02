@@ -130,11 +130,22 @@ arrives at the manager as a `host_report` frame; disarming or unplugging release
 
 **Estimate:** 3d
 
+**Status:** built 2027-01-02 (job 00001388) — `GET/POST /manager/embedded/hid` (routes 44801/44802,
+`action_44801`/`action_44802`) with `embedded_hid_state`, `embedded_hid_send` and `embedded_hid_note_frame`
+in `lib/JawnOS/Domain/Embedded.pm` (mapped in `Loader.pm`): explicit action allowlist, 96-char text /
+-127..127 mouse / key/mods/button bounds, rate limit, 20-row bounded synced `embedded.hid_audit` setting per
+chip (typed text stored only as its length), and **device-WS-only** sends (firmware refuses HID over the
+unauthenticated BLE NUS link; no BLE fallback). Board acks/errors feed state from
+`lib/JawnOS/Controller/manager_ws.pm` action_801. Embedded Keyboard pill in `templates/embedded/keyboard.html.ep`
++ `public/js/manager/embedded/07_keyboard.js` (arm/disarm/release/refresh, text, keys, combos, mouse,
+wheel, recent log) and the `embedded` help topic (`perl/help/topics_configure.pl`). Tests:
+`t/2385-jkeyboard-embedded-ui.t` (82 checks) plus route/JS/help/loader pins.
+
 - **Routes/actions:** add `GET/POST /manager/embedded/hid` (`lib/JawnOS/Routes/manager_embedded.pm`,
   `lib/JawnOS/Controller/manager_embedded.pm`) for state, arm/disarm, send, release_all; validate the
   action allowlist and bounds in a domain helper (`lib/JawnOS/Domain/Embedded.pm` or a small `Keyboard.pm`
-  mapped in `lib/JawnOS/Domain/Loader.pm` with its `t/91` pin); send through `device_ws_write_frame` with
-  the BLE fallback (`lib/JawnOS/Domain/Ble.pm`), refusing when the board is not armed or not present.
+  mapped in `lib/JawnOS/Domain/Loader.pm` with its `t/91` pin); send through `device_ws_write_frame` on the
+  authenticated device socket only (no BLE fallback for HID), refusing when the board is not armed or not present.
 - **Audit and safety:** record every sent action and arm/disarm in the house (bounded rows/log) with chip,
   time, action summary and result; apply rate limits; never log typed secrets beyond a redacted summary.
 - **Embedded UI:** add an `Embedded` panel section (`templates/embedded/...`, `public/js/manager/embedded/07_keyboard.js`,

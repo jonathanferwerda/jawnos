@@ -6,6 +6,7 @@
      04_pills.js - the section pills: one section at a time, remembered here
      05_proxies.js - the place proxies: list, load, here, edit and the follow toggle
      06_prompt_calibration.js - a pin's prompt compiled once, and a pot's calibration
+     07_keyboard.js - the Pico keyboard/mouse controls and audit log
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var edt = 'watch';

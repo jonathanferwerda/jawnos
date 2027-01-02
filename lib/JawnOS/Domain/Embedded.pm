@@ -906,4 +906,185 @@ sub restore_list {
 	return $returner;
 }
 
+# ---- jkeyboard: Embedded HID controls and audit ---------------------------
+# A Pico 2 W plugged into a computer can be a USB keyboard/mouse, but only when
+# its firmware is armed and only over the house-authenticated /device/ws socket
+# (the firmware refuses HID over the unauthenticated BLE NUS link). The audit
+# row lives in the synced `embedded.hid_audit` setting per chip; typed text is
+# never stored, only its length.
+
+sub embedded_hid_audit_read($chip_id) {
+	my $empty = { state => { armed => 0, begun => 0, host => 0, down => 0, cmds => 0, errs => 0, last => '' }, rows => [] };
+	return $empty unless defined $chip_id && length $chip_id;
+	my $raw = &setting_grabber({ app => 'embedded', setting => 'hid_audit', subsetting => $chip_id });
+	my $j = (defined $raw && length $raw) ? eval { decode_json($raw) } : undef;
+	$j = {} unless ref $j eq 'HASH';
+	my $state = ref $j->{'state'} eq 'HASH' ? $j->{'state'} : {};
+	my $rows = ref $j->{'rows'} eq 'ARRAY' ? $j->{'rows'} : [];
+	return { state => $state, rows => $rows };
+}
+
+sub embedded_hid_audit_write($chip_id, $state, $rows) {
+	return 0 unless defined $chip_id && length $chip_id;
+	$state = {} unless ref $state eq 'HASH';
+	my @rows = ref $rows eq 'ARRAY' ? @{$rows} : ();
+	splice(@rows, 0, scalar(@rows) - 20) if @rows > 20;
+	my $value = encode_json({ state => $state, rows => \@rows });
+	my $ok = eval {
+		&setting_setter({ app => 'embedded', setting => 'hid_audit', subsetting => $chip_id, value => $value });
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
+sub embedded_hid_state($params) {
+	my $p = ref $params eq 'HASH' ? $params : {};
+	my $chip = $p->{'chip_id'} || '';
+	my $audit = &embedded_hid_audit_read($chip);
+	my $online = (length $chip && eval { &device_ws_connected($chip) }) ? 1 : 0;
+	return {
+		ok => 1,
+		chip_id => $chip,
+		edt => $p->{'edt'} || '',
+		online => $online,
+		state => $audit->{'state'},
+		rows => $audit->{'rows'},
+	};
+}
+
+sub embedded_hid_note_frame($chip_id, $frame) {
+	# Called from the /device/ws message handler when a board answers a HID
+	# command with {"t":"ack"|"err", "op":...} or a hid_state frame. Only
+	# HID-shaped frames touch this row; other boards' acks are ignored.
+	return 0 unless defined $chip_id && length $chip_id && ref $frame eq 'HASH';
+	my $op = $frame->{'op'} || '';
+	my $is_hid = ($op =~ /\A(?:arm|disarm|off|release|release_all|state|type|text|key|combo|move|wheel|click)\z/)
+		|| exists $frame->{'armed'} || exists $frame->{'begun'} || exists $frame->{'host'};
+	return 0 unless $is_hid;
+	my $audit = &embedded_hid_audit_read($chip_id);
+	my $st = $audit->{'state'};
+	foreach my $k ( qw(armed begun host down) ) {
+		next unless defined $frame->{$k};
+		$st->{$k} = 0 + $frame->{$k};
+	}
+	my $ok = (($frame->{'t'} || '') eq 'ack');
+	my $now = &rightNow();
+	if ($ok) {
+		$st->{'last'} = '';
+		$st->{'last_ack'} = $op;
+		$st->{'last_ack_at'} = $now;
+		$st->{'cmds'} = 0 + ($st->{'cmds'} || 0) + 1;
+	}
+	else {
+		my $err = $frame->{'error'} || 'error';
+		$st->{'last'} = "$err";
+		$st->{'errs'} = 0 + ($st->{'errs'} || 0) + 1;
+	}
+	my @rows = @{$audit->{'rows'}};
+	push @rows, {
+		at => $now,
+		op => $op || 'state',
+		summary => 'ack',
+		sent => 1,
+		result => $ok ? 'ok' : ('error:' . ($frame->{'error'} || 'error')),
+	};
+	&embedded_hid_audit_write($chip_id, $st, \@rows);
+	return 1;
+}
+
+sub embedded_hid_send($params) {
+	my $p = ref $params eq 'HASH' ? $params : {};
+	my $chip = $p->{'chip_id'} || '';
+	my $op = lc($p->{'op'} || '');
+	my $audit = &embedded_hid_audit_read($chip);
+	my $state = $audit->{'state'};
+	my $rows = $audit->{'rows'};
+	my $now = &rightNow();
+	my $refuse = sub {
+		my ($err, $summary) = @_;
+		my @r = @{$rows};
+		push @r, { at => $now, op => ($op || '?'), summary => ($summary || 'refused'), sent => 0, result => $err };
+		&embedded_hid_audit_write($chip, $state, \@r);
+		return { ok => 0, sent => 0, error => $err, chip_id => $chip, state => $state, rows => \@r };
+	};
+	return $refuse->('no_chip') unless length $chip;
+	return $refuse->('bad_op') unless $op =~ /\A(?:arm|disarm|off|release|release_all|state|type|text|key|combo|move|wheel|click)\z/;
+	my $recent = scalar grep { ref $_ eq 'HASH' && ($_->{'sent'} || 0) && ($_->{'at'} || 0) > $now - 5000 } @{$rows};
+	return $refuse->('rate_limited')
+		if $recent >= 20 && $op !~ /\A(?:disarm|off|release|release_all)\z/;
+	my %frame = (
+		t => 'hid',
+		op => $op,
+		id => (defined $p->{'id'} && length $p->{'id'}) ? "$p->{'id'}" : ('hid-' . $now . '-' . int(rand(1000000))),
+	);
+	my $summary = $op;
+	if ($op eq 'type' || $op eq 'text') {
+		my $text = defined $p->{'text'} ? "$p->{'text'}" : '';
+		return $refuse->('empty_text') unless length $text;
+		$text = substr($text, 0, 96);
+		return $refuse->('bad_text', 'type') if $text =~ /[\x00]/;
+		$frame{'op'} = 'type';
+		$frame{'text'} = $text;
+		$summary = 'type ' . length($text) . ' chars';
+	}
+	elsif ($op eq 'key' || $op eq 'combo') {
+		my $key = defined $p->{'key'} ? "$p->{'key'}" : '';
+		return $refuse->('bad_key', $op) unless $key =~ /\A[A-Za-z0-9_\-+ ]{1,32}\z/;
+		$frame{'key'} = $key;
+		$summary = $op . ' ' . $key;
+		if (defined $p->{'mods'}) {
+			my @mods = ref $p->{'mods'} eq 'ARRAY' ? @{$p->{'mods'}} : split /[,\s+]+/, "$p->{'mods'}";
+			@mods = grep { defined $_ && $_ =~ /\A[a-z]{1,12}\z/i } @mods;
+			@mods = @mods[0 .. 5] if @mods > 6;
+			if (@mods) {
+				$frame{'mods'} = \@mods;
+				$summary .= ' [' . join('+', @mods) . ']';
+			}
+		}
+		if (defined $p->{'down'} && "$p->{'down'}" =~ /\A(?:0|1|true|false|yes|no)\z/i) {
+			$frame{'down'} = ("$p->{'down'}" =~ /\A(?:1|true|yes)\z/i) ? 1 : 0;
+		}
+	}
+	elsif ($op eq 'move' || $op eq 'wheel') {
+		foreach my $k ( qw(dx dy wheel) ) {
+			next unless defined $p->{$k} && "$p->{$k}" =~ /\A-?\d{1,3}\z/;
+			my $v = 0 + $p->{$k};
+			$v = -127 if $v < -127;
+			$v = 127 if $v > 127;
+			$frame{$k} = $v;
+		}
+		if ($op eq 'wheel') {
+			if (!defined $frame{'wheel'} && defined $frame{'dy'}) { $frame{'wheel'} = $frame{'dy'}; }
+			$frame{'dx'} = 0;
+			$frame{'dy'} = 0;
+		}
+		$summary = $op . ' ' . join(',', map { $frame{$_} // 0 } qw(dx dy wheel));
+	}
+	elsif ($op eq 'click') {
+		my $b = lc($p->{'button'} || 'left');
+		return $refuse->('bad_button', 'click') unless $b =~ /\A(?:left|right|middle)\z/;
+		$frame{'button'} = $b;
+		$summary = 'click ' . $b;
+	}
+	# HID only travels on the authenticated device socket; the firmware refuses
+	# it over the unauthenticated BLE NUS link, so no BLE fallback here.
+	my $sent = 0;
+	eval { $sent = &device_ws_write_frame($chip, \%frame) ? 1 : 0; 1 };
+	return $refuse->('not_connected', $summary) unless $sent;
+	if ($op eq 'arm') { $state->{'armed'} = 1; }
+	elsif ($op eq 'disarm' || $op eq 'off') {
+		$state->{'armed'} = 0;
+		$state->{'begun'} = 0;
+		$state->{'host'} = 0;
+		$state->{'down'} = 0;
+	}
+	elsif ($op eq 'release' || $op eq 'release_all') { $state->{'down'} = 0; }
+	$state->{'last_op'} = $op;
+	$state->{'last_sent_at'} = $now;
+	my @r = @{$rows};
+	push @r, { at => $now, op => $op, summary => $summary, sent => 1, result => 'sent' };
+	&embedded_hid_audit_write($chip, $state, \@r);
+	return { ok => 1, sent => 1, op => $op, chip_id => $chip, state => $state, rows => \@r };
+}
+
 1;
