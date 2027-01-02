@@ -47,6 +47,9 @@ like($shim, qr/capability_rank\(cached\)/, 'the shim probes the APK copy when th
 like($shim, qr/runtime libjawn_web_android\.so lacks the A8\.2 content/, 'and names the stale runtime copy');
 like($shim, qr/refreshRuntimeCopy\(/, 'it refreshes the stale runtime copy from the APK copy');
 like($shim, qr/Java_com_jawnos_app_JawnWebEngine_nativeLibraryInfo\b/, 'the selected library info export');
+like($shim, qr/nativeError[\s\S]*error_text\(\)/, 'nativeError falls back to the Rust ABI error (job 00001427)');
+like($shim, qr/content load is not in this build/, 'nativeError names a missing content symbol');
+like($shim, qr/the engine rejected the call with no error text/, 'nativeError never reports an empty reason');
 
 my $facade = slurp("$root/app/src/main/java/com/jawnos/app/JawnWebEngine.java");
 like($facade, qr/loadLibrary\("jawnaudio"\)/, 'JawnWebEngine loads the shim');

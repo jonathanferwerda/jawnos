@@ -520,7 +520,25 @@ Java_com_jawnos_app_JawnWebEngine_nativeSetBridge(JNIEnv *env, jclass, jobject h
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_jawnos_app_JawnWebEngine_nativeError(JNIEnv *env, jclass) {
-    std::string text = engine().error;
+    WebEngine &e = engine();
+    std::string text = e.error;
+    // Job 00001427: when the library loaded, the reason a call was refused is
+    // the Rust ABI's last error (`jawn_web_android_error`), not the dlopen
+    // error. The old read returned the empty dlopen string, so the app logged
+    // "engine rejected page: " with no reason. Prefer the ABI error, and name
+    // the missing content symbol when the library predates A8.2.
+    if (text.empty() && e.content_load == nullptr) {
+        text = "content load is not in this build (jawn_web_android_content_load missing)";
+    }
+    if (text.empty() && e.error_text != nullptr) {
+        const char *rust = e.error_text();
+        if (rust != nullptr && rust[0] != '\0') {
+            text = rust;
+        }
+    }
+    if (text.empty()) {
+        text = "the engine rejected the call with no error text";
+    }
     return env->NewStringUTF(text.c_str());
 }
 
