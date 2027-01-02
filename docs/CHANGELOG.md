@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.67 - jawnql: compound SELECT trailing ORDER BY/LIMIT applies to the compound result (job 00001331)
 - v0.2.66 - perf(agent_write): skip hint subprocesses for prose/scratch writes, one claim guard per worktree - hints: a prose write (docs/, *.md, a skill file) still asks tests_for.pl (tests   claim docs) but skips the where.pl help lookup (no help topic's template is   prose); a .shots/ scratch write asks neither. Measured on the live checkout:   a scratch dry-run 1.84s / 0.84s user -> 0.37s / 0.28s user; a docs dry-run   0.58s user. - claim_guard_problem memoizes per worktree: agent_claim.pl write-guard checks   the worktree's claim and its linked slice job, not the file (its --paths goes   unused), so a --batch write to several files runs one guard call, not one per   file. - The board cost this tool carried was its two subprocesses: agent_claim.pl   write-guard -> agent_jobs.pl guard (6.77s user before v0.2.50, ~0.35s user   with the board cache) and agent_claim.pl warn (0.11s user). Tests: t/2077-agent-write.t (+13 assertions: prose skips where.pl, scratch skips both, batch runs write-guard once and warn once); passing t/2116, t/2117, t/2202, t/183, t/49. Docs: docs/agent-write-mcp.md, .agents/skills/agent-write/SKILL.md. Jawn-Job: 00001399
 - v0.2.65 - fix(watchdog): wait 5s for a busy tree and give a slow boot 180s
 - v0.2.64 - junderground client: sign the ML-DSA half from a hybrid crest key, and accept CK2/CK3 crest keys

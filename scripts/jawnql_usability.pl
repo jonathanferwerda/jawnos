@@ -192,8 +192,7 @@ my @PROBES = (
 
 	# set operations
 	{ cat => 'set', name => 'union_all',
-	  sql => q{SELECT app FROM appointments UNION ALL SELECT app FROM settings ORDER BY app LIMIT 6},
-	  gap => '00001331' },
+	  sql => q{SELECT app FROM appointments UNION ALL SELECT app FROM settings ORDER BY app LIMIT 6} },
 	{ cat => 'set', name => 'union_order',
 	  sql => q{SELECT app FROM settings WHERE setting = 'pos' UNION SELECT app FROM settings WHERE setting = 'mab' ORDER BY app} },
 	{ cat => 'set', name => 'except',
@@ -269,8 +268,7 @@ my @PROBES = (
 	{ cat => 'catalog', name => 'pragma_table_info',
 	  sql => q{SELECT name FROM pragma_table_info('appointments') ORDER BY cid} },
 	{ cat => 'catalog', name => 'pragma_index_list',
-	  sql => q{SELECT name FROM pragma_index_list('settings') ORDER BY name},
-	  gap => '00001332' },
+	  sql => q{SELECT name FROM pragma_index_list('settings') ORDER BY name} },
 
 	# FTS5
 	{ cat => 'fts', name => 'fts_match',

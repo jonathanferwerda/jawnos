@@ -3583,6 +3583,62 @@ mod tests {
     }
 
     #[test]
+    fn compound_select_trailing_order_and_limit_apply_to_the_compound_result() {
+        let catalog = catalog();
+        // job 00001331: ORDER BY / LIMIT after the last branch sort and cap the
+        // whole compound result (eight rows before the cap, four per branch).
+        assert_eq!(
+            run_sql(
+                "select city from users union all select city from users order by city limit 3",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("lyon")], vec![t("lyon")], vec![t("lyon")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select city from users union all select city from users order by city limit 2 offset 2",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("lyon")], vec![t("lyon")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select city from users union all select city from users order by 1 desc limit 2",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![t("oslo")], vec![t("oslo")]]
+        );
+        assert_eq!(
+            run_sql(
+                "select 2 union all select 1 order by 1 limit 1",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![Value::Int(1)]]
+        );
+        assert_eq!(
+            run_sql(
+                "select city from users union all select city from users order by city",
+                &catalog,
+                &[users()]
+            )
+            .len(),
+            8
+        );
+        assert_eq!(
+            run_sql(
+                "select 2 as x union select 1 order by x limit 1",
+                &catalog,
+                &[users()]
+            ),
+            vec![vec![Value::Int(1)]]
+        );
+    }
+
+    #[test]
     fn row_value_comparisons_and_in_lists_execute() {
         let catalog = catalog();
         assert_eq!(

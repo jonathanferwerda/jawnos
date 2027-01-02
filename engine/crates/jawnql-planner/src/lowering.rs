@@ -1073,6 +1073,118 @@ fn literal_offset(expr: &SqlExpr) -> Result<u64, LowerError> {
     Ok(if value < 0 { 0 } else { value as u64 })
 }
 
+/// Wrap a plan in its SELECT's LIMIT/OFFSET (job 00001331 factored this out so
+/// a compound SELECT and a plain SELECT share the same rule).
+fn apply_select_limit(
+    plan: Plan,
+    limit: Option<&SqlExpr>,
+    offset: Option<&SqlExpr>,
+) -> Result<Plan, LowerError> {
+    if let Some(limit_expr) = limit {
+        let limit = literal_limit(limit_expr)?;
+        let offset = offset.map(literal_offset).transpose()?.unwrap_or(0);
+        Ok(Plan::Limit {
+            input: Box::new(plan),
+            limit,
+            offset,
+        })
+    } else if offset.is_some() {
+        Err(unsupported("OFFSET without LIMIT"))
+    } else {
+        Ok(plan)
+    }
+}
+
+/// The parser attaches the ORDER BY / LIMIT / OFFSET written after the last
+/// branch of a compound SELECT to that branch's Select. SQLite applies that
+/// trailing clause to the whole compound result (job 00001331), so lift it
+/// off the branch and wrap the compound with it.
+fn split_compound_trailing(
+    branch: &SqlSelect,
+) -> (
+    SqlSelect,
+    Vec<jawnql_sql_parser::OrderBy>,
+    Option<SqlExpr>,
+    Option<SqlExpr>,
+) {
+    let mut stripped = branch.clone();
+    let order_by = std::mem::take(&mut stripped.order_by);
+    let limit = stripped.limit.take();
+    let offset = stripped.offset.take();
+    (stripped, order_by, limit, offset)
+}
+
+/// Resolve a compound SELECT's ORDER BY terms against the first branch's
+/// result columns, as SQLite does: a result alias, a column name, or a 1-based
+/// ordinal. Any other expression fails with SQLite's "does not match any
+/// column in the result set" rule (job 00001331).
+fn compound_order_keys(
+    order_by: &[jawnql_sql_parser::OrderBy],
+    output_names: &[Option<String>],
+    wildcards: bool,
+    aliases: &[(String, Expr)],
+) -> Result<Vec<OrderKey>, LowerError> {
+    let mut keys = Vec::with_capacity(order_by.len());
+    for order in order_by {
+        if order.nulls.is_some() {
+            return Err(unsupported("ORDER BY NULLS FIRST/LAST"));
+        }
+        let key_expr = match &order.expr {
+            SqlExpr::Literal(jawnql_sql_parser::Literal::Integer(n)) => {
+                let idx = if *n >= 1 { (*n as usize) - 1 } else { usize::MAX };
+                match output_names.get(idx).and_then(|name| name.clone()) {
+                    Some(name) => Expr::Column(name),
+                    None => {
+                        return Err(unsupported(
+                            "compound ORDER BY term does not match any column in the result set",
+                        ))
+                    }
+                }
+            }
+            SqlExpr::Column { name, .. } => {
+                let alias_hit = aliases
+                    .iter()
+                    .find(|(alias, _)| alias.eq_ignore_ascii_case(name));
+                match alias_hit {
+                    Some((_, Expr::Column(target))) => Expr::Column(target.clone()),
+                    Some(_) => {
+                        return Err(unsupported("compound ORDER BY over a computed result column"))
+                    }
+                    None => {
+                        let named = output_names
+                            .iter()
+                            .flatten()
+                            .find(|col| col.eq_ignore_ascii_case(name))
+                            .cloned();
+                        match named {
+                            Some(col) => Expr::Column(col),
+                            None if wildcards => Expr::Column(name.clone()),
+                            None => {
+                                return Err(unsupported(
+                                    "compound ORDER BY term does not match any column in the result set",
+                                ))
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    "compound ORDER BY term does not match any column in the result set",
+                ))
+            }
+        };
+        keys.push(OrderKey {
+            expr: key_expr,
+            desc: matches!(
+                order.direction,
+                Some(jawnql_sql_parser::SortDirection::Desc)
+            ),
+        });
+    }
+    Ok(keys)
+}
+
 fn aggregate_kind(name: &str) -> Option<AggKind> {
     match name {
         "count" => Some(AggKind::Count),
@@ -1178,6 +1290,7 @@ fn lower_constant_select(
         columns.push(alias.clone().unwrap_or_else(|| format!("column{}", idx + 1)));
         row.push(value);
     }
+    let output_names: Vec<Option<String>> = columns.iter().cloned().map(Some).collect();
     let mut plan = Plan::Values {
         columns,
         rows: vec![row],
@@ -1198,13 +1311,24 @@ fn lower_constant_select(
     } else if select.offset.is_some() {
         return Err(unsupported("OFFSET without LIMIT"));
     }
-    for (op, rhs) in &select.compounds {
-        let right = lower_select(rhs)?;
+    let mut trailing_order: Vec<jawnql_sql_parser::OrderBy> = Vec::new();
+    let mut trailing_limit: Option<SqlExpr> = None;
+    let mut trailing_offset: Option<SqlExpr> = None;
+    for (idx, (op, rhs)) in select.compounds.iter().enumerate() {
         let plan_op = match op {
             SqlCompoundOp::Union => CompoundOp::Union,
             SqlCompoundOp::UnionAll => CompoundOp::UnionAll,
             SqlCompoundOp::Intersect => CompoundOp::Intersect,
             SqlCompoundOp::Except => CompoundOp::Except,
+        };
+        let right = if idx == select.compounds.len() - 1 {
+            let (branch, order_by, limit, offset) = split_compound_trailing(rhs);
+            trailing_order = order_by;
+            trailing_limit = limit;
+            trailing_offset = offset;
+            lower_select(&branch)?
+        } else {
+            lower_select(rhs)?
         };
         plan = Plan::Compound {
             op: plan_op,
@@ -1212,6 +1336,11 @@ fn lower_constant_select(
             right: Box::new(right),
         };
     }
+    if !trailing_order.is_empty() {
+        let keys = compound_order_keys(&trailing_order, &output_names, false, &[])?;
+        plan = plan.order(keys);
+    }
+    plan = apply_select_limit(plan, trailing_limit.as_ref(), trailing_offset.as_ref())?;
     if let Some(ctes) = ctes {
         plan = Plan::With {
             ctes,
@@ -1825,6 +1954,16 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
         project.clear();
     }
     let wildcard_columns = project.iter().any(|expr| matches!(expr, Expr::Wildcard));
+    // Result-column names of the first branch, for a compound SELECT's
+    // trailing ORDER BY resolution (job 00001331); captured before the
+    // projection takes ownership of `project`.
+    let output_names: Vec<Option<String>> = project
+        .iter()
+        .map(|expr| match expr {
+            Expr::Column(name) => Some(name.rsplit('.').next().unwrap_or(name).to_string()),
+            _ => None,
+        })
+        .collect();
 
     let mut group_by = Vec::with_capacity(select.group_by.len());
     for expr in &select.group_by {
@@ -1900,13 +2039,25 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     } else if select.offset.is_some() {
         return Err(unsupported("OFFSET without LIMIT"));
     }
-    for (op, rhs) in &select.compounds {
-        let right = lower_select(rhs)?;
+    let select_wildcards = wildcard || wildcard_columns;
+    let mut trailing_order: Vec<jawnql_sql_parser::OrderBy> = Vec::new();
+    let mut trailing_limit: Option<SqlExpr> = None;
+    let mut trailing_offset: Option<SqlExpr> = None;
+    for (idx, (op, rhs)) in select.compounds.iter().enumerate() {
         let plan_op = match op {
             SqlCompoundOp::Union => CompoundOp::Union,
             SqlCompoundOp::UnionAll => CompoundOp::UnionAll,
             SqlCompoundOp::Intersect => CompoundOp::Intersect,
             SqlCompoundOp::Except => CompoundOp::Except,
+        };
+        let right = if idx == select.compounds.len() - 1 {
+            let (branch, order_by, limit, offset) = split_compound_trailing(rhs);
+            trailing_order = order_by;
+            trailing_limit = limit;
+            trailing_offset = offset;
+            lower_select(&branch)?
+        } else {
+            lower_select(rhs)?
         };
         plan = Plan::Compound {
             op: plan_op,
@@ -1914,6 +2065,16 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
             right: Box::new(right),
         };
     }
+    if !trailing_order.is_empty() {
+        let keys = compound_order_keys(
+            &trailing_order,
+            &output_names,
+            select_wildcards,
+            &aliases,
+        )?;
+        plan = plan.order(keys);
+    }
+    plan = apply_select_limit(plan, trailing_limit.as_ref(), trailing_offset.as_ref())?;
     if let Some(ctes) = ctes {
         plan = Plan::With {
             ctes,
@@ -3379,5 +3540,82 @@ mod tests {
             lower_statement(&unsupported),
             Err(LowerError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn lowers_compound_trailing_order_and_limit_on_the_compound_result() {
+        // job 00001331: ORDER BY / LIMIT after the last branch belong to the
+        // whole compound result, not to that branch.
+        let statement = parse_statement(
+            "select app from appointments union all select app from settings order by app limit 6",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::Limit {
+            input,
+            limit,
+            offset,
+        } = plan
+        else {
+            panic!("expected Limit over the compound, got {plan:?}");
+        };
+        assert_eq!((limit, offset), (6, 0));
+        let Plan::Order { keys, input } = *input else {
+            panic!("expected Order over the compound, got {input:?}");
+        };
+        assert_eq!(keys[0].expr, Expr::Column("app".to_string()));
+        let Plan::Compound { op, right, .. } = *input else {
+            panic!("expected Compound, got {input:?}");
+        };
+        assert_eq!(op, CompoundOp::UnionAll);
+        assert!(
+            !matches!(*right, Plan::Limit { .. }),
+            "the trailing LIMIT must not stay on the last branch"
+        );
+
+        // A 1-based ordinal names a result column of the first branch.
+        let ordinal =
+            parse_statement("select 2 as n union all select 1 order by 1 limit 1").unwrap();
+        let plan = lower_statement(&ordinal).unwrap();
+        let Plan::Limit { input, limit, .. } = plan else {
+            panic!("expected Limit, got {plan:?}");
+        };
+        assert_eq!(limit, 1);
+        let Plan::Order { keys, input } = *input else {
+            panic!("expected Order, got {input:?}");
+        };
+        assert_eq!(keys[0].expr, Expr::Column("n".to_string()));
+        assert!(matches!(*input, Plan::Compound { .. }));
+
+        // A term that names no result column is refused like SQLite.
+        let bad = parse_statement(
+            "select app from appointments union all select app from settings order by lower(app)",
+        )
+        .unwrap();
+        let err = lower_statement(&bad).unwrap_err();
+        assert!(
+            matches!(&err, LowerError::Unsupported(message) if message.contains("does not match any column")),
+            "unexpected error: {err:?}"
+        );
+
+        // A named computed result column is a recorded limitation for now.
+        let computed = parse_statement(
+            "select a + b as total from items union all select a from items order by total",
+        )
+        .unwrap();
+        let err = lower_statement(&computed).unwrap_err();
+        assert!(
+            matches!(&err, LowerError::Unsupported(message) if message.contains("computed result column")),
+            "unexpected error: {err:?}"
+        );
+
+        // A constant compound resolves a result alias through its column name.
+        let aliased = parse_statement("select 1 as x union all select 2 order by x").unwrap();
+        let plan = lower_statement(&aliased).unwrap();
+        let Plan::Order { keys, input } = plan else {
+            panic!("expected Order, got {plan:?}");
+        };
+        assert_eq!(keys[0].expr, Expr::Column("x".to_string()));
+        assert!(matches!(*input, Plan::Compound { .. }));
     }
 }
