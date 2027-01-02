@@ -659,6 +659,7 @@ fn run_isolated_host(
     seconds: Option<f32>,
     content_view: bool,
     content_app_id: &str,
+    atspi: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let program = std::env::current_exe()?.to_string_lossy().to_string();
     let page_url = url.unwrap_or("https://localhost/");
@@ -672,6 +673,62 @@ fn run_isolated_host(
         height,
         unix_ms(),
     )?;
+    // A9: when requested, publish this window on the session accessibility
+    // bus (job 00001428). The bus thread serves AtspiHost; the host loop
+    // refreshes the walker from the content process and drains screen-reader
+    // requests into it.
+    let atspi = atspi
+        || std::env::var("JAWN_WEB_ATSPI")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+    #[cfg(unix)]
+    let atspi_host = if atspi {
+        let walker = host
+            .accessibility_walker()
+            .unwrap_or(None)
+            .unwrap_or_default();
+        let service = jawn_web::AtspiHost::new(walker);
+        let service_for_thread = service.clone();
+        std::thread::spawn(move || {
+            let (mut connection, bus_name) = match jawn_web::connect_atspi_bus() {
+                Ok(connected) => connected,
+                Err(error) => {
+                    eprintln!("jawn-web: atspi bus connect failed: {error}");
+                    return;
+                }
+            };
+            let root = "/org/a11y/atspi/accessible/root";
+            let plug = jawn_web::DbusValue::Struct(vec![
+                jawn_web::DbusValue::Str(bus_name.clone()),
+                jawn_web::DbusValue::ObjPath(root.to_string()),
+            ]);
+            if let Err(error) = connection.call(
+                "org.a11y.atspi.Registry",
+                root,
+                "org.a11y.atspi.Socket",
+                "Embed",
+                "(so)",
+                &[plug],
+            ) {
+                eprintln!("jawn-web: atspi embed failed: {error}");
+                return;
+            }
+            eprintln!("jawn-web: atspi embedded bus={bus_name}");
+            if let Err(error) =
+                jawn_web::serve_host(&mut connection, &service_for_thread, &bus_name, 0)
+            {
+                eprintln!("jawn-web: atspi serve ended: {error}");
+            }
+        });
+        Some(service)
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let atspi_host: Option<jawn_web::AtspiHost> = {
+        let _ = atspi;
+        None
+    };
     let content_page_id = content_view_page_id(content_app_id);
     let row_bound = isolated_host_row_bound(content_view, &content_page_id);
     let mut window = if row_bound {
@@ -780,11 +837,39 @@ fn run_isolated_host(
                         pixels = host.capture().unwrap_or(None);
                         present_pixels_changed(&mut window, &pixels, &mut presented)?;
                     }
+                    if pumped.changed {
+                        if let Some(service) = atspi_host.as_ref() {
+                            if let Ok(Some(walker)) = host.accessibility_walker() {
+                                service.refresh(walker);
+                            }
+                        }
+                    }
                 }
                 Err(error) => {
                     let message = format!("jawn-web: content process pump: {error}");
                     if let Some(line) = pump_log.record(&message, unix_ms()) {
                         eprintln!("{line}");
+                    }
+                }
+            }
+        }
+        if let Some(service) = atspi_host.as_ref() {
+            while let Some(request) = service.take_request() {
+                let (handle, action) = match request {
+                    jawn_web::HostA11yRequest::Focus(handle) => {
+                        (handle, jawn_web::AccessibilityAction::Focus)
+                    }
+                    jawn_web::HostA11yRequest::Activate(handle) => {
+                        (handle, jawn_web::AccessibilityAction::Activate)
+                    }
+                };
+                if let Ok(true) = host.send_accessibility_action(handle, action) {
+                    if visible {
+                        pixels = host.capture().unwrap_or(None);
+                        present_pixels_changed(&mut window, &pixels, &mut presented)?;
+                    }
+                    if let Ok(Some(walker)) = host.accessibility_walker() {
+                        service.refresh(walker);
                     }
                 }
             }
@@ -1282,6 +1367,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut window_id_arg: Option<String> = None;
     let mut rect_size: Option<(u32, u32)> = None;
     let mut settle_ms: Option<u64> = None;
+    let mut atspi = false;
 
     let mut args = raw_args.into_iter();
     while let Some(arg) = args.next() {
@@ -1342,6 +1428,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--rect" => {
                 let value = args.next().ok_or("--rect wants X,Y,W,H")?;
                 rect_size = Some(parse_rect(&value));
+            }
+            "--atspi" => {
+                atspi = true;
             }
             "--capabilities" => {
                 capabilities = true;
@@ -1446,6 +1535,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             seconds,
             content_view,
             &content_app_id,
+            atspi,
         );
     }
     let mut page = jawn_web::Page::parse(&html);

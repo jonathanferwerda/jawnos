@@ -16,6 +16,9 @@ my $root = abs_path("$FindBin::Bin/..");
 my $host = "$root/engine/crates/jawn-web-host";
 my $a11ydir = "$root/engine/crates/jawn-web-a11y";
 my $bridge = read_file("$a11ydir/src/atspi_bridge.rs");
+my $ipc = read_file("$root/engine/crates/jawn-web-host/src/ipc.rs");
+my $content_process = read_file("$root/engine/crates/jawn-web-host/src/content_process.rs");
+my $host_bin = read_file("$root/engine/crates/jawn-web/src/bin/jawn_web.rs");
 my $lib = join('', map { read_file("$root/engine/crates/jawn-web-host/src/$_") } qw(lib.rs page.rs exports.rs));
 my $test = read_file("$root/engine/crates/jawn-web/tests/a9_atspi_bridge.rs");
 my $a11y = read_file("$a11ydir/src/accessibility.rs");
@@ -76,6 +79,26 @@ like($host_service, qr/pub fn refresh/, 'the host loop publishes the page tree')
 like($host_service, qr/pub fn take_request/, 'screen-reader actions are queued for the host loop');
 like($host_test, qr/fn host_service_answers_from_the_latest_snapshot_and_records_requests/,
     'the host-service scripted-bus test is present');
+
+# Job 00001428: content-process accessibility IPC and host binary AT-SPI bus thread.
+like($ipc, qr/Accessibility \{/, 'ipc.rs has the host->content Accessibility request');
+like($ipc, qr/AccessibilityTree \{/, 'and the content->host AccessibilityTree reply');
+like($ipc, qr/"accessibilityTree" => Ok\(IpcMessage::AccessibilityTree/, 'the reply codec round-trips');
+like($a11y, qr/fn to_wire\(&self\) -> String/, 'AtspiWalker serializes for the wire');
+like($a11y, qr/fn from_wire\(text: &str\) -> Option<AtspiWalker>/, 'and parses back on the host');
+like($a11y, qr/fn wire_name\(self\) -> &'static str/, 'roles have a unique wire name');
+like($a11y, qr/fn walker_wire_round_trips_entries_and_rejects_malformed_text\(/, 'the wire round-trip test is present');
+like($content_process, qr/pub fn accessibility_walker\(&mut self\)/, 'WindowContentHost asks the guest for the walker');
+like($content_process, qr/pub fn send_accessibility_action\(/, 'and relays focus/activate actions to the guest');
+like($content_process, qr/pub enum AccessibilityAction/, 'with an AccessibilityAction focus/activate enum');
+like($content_process, qr/fn content_process_session_answers_accessibility_walker_and_applies_actions\(/, 'the content-session request/reply test is present');
+like($content_process, qr/fn window_content_host_relays_accessibility_walker_and_actions\(/, 'the host action-relay test is present');
+like($host_bin, qr/"--atspi" =>/, 'the host binary accepts --atspi');
+like($host_bin, qr/JAWN_WEB_ATSPI/, 'and JAWN_WEB_ATSPI=1');
+like($host_bin, qr/jawn_web::serve_host\(/, 'the host loop serves the AT-SPI bus on a thread');
+like($host_bin, qr/org\.a11y\.atspi\.Socket/, 'embedding the window as an AT-SPI socket');
+like($compat_doc, qr/A9: content-process accessibility IPC/, 'the compatibility doc records the content-process accessibility IPC');
+like($engine_doc, qr/A9: content-process accessibility IPC/, 'the engine design doc records it too');
 
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {

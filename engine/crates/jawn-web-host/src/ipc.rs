@@ -115,6 +115,17 @@ pub enum IpcMessage {
         changed: bool,
         next_wakeup_ms: Option<u64>,
     },
+    /// Host asks the content process for the window page's accessibility
+    /// walker (job 00001428).
+    Accessibility {
+        window_id: u64,
+    },
+    /// Content process reply to `Accessibility`: the flat walker encoded by
+    /// `AtspiWalker::to_wire` (job 00001428).
+    AccessibilityTree {
+        window_id: u64,
+        entries: String,
+    },
     Crash {
         process_id: u64,
         reason: String,
@@ -144,6 +155,8 @@ impl IpcMessage {
             IpcMessage::Pixels { .. } => "pixels",
             IpcMessage::Pump { .. } => "pump",
             IpcMessage::Pumped { .. } => "pumped",
+            IpcMessage::Accessibility { .. } => "accessibility",
+            IpcMessage::AccessibilityTree { .. } => "accessibilityTree",
             IpcMessage::Crash { .. } => "crash",
             IpcMessage::Shutdown { .. } => "shutdown",
             IpcMessage::Ping { .. } => "ping",
@@ -164,7 +177,9 @@ impl IpcMessage {
             | IpcMessage::Capture { window_id, .. }
             | IpcMessage::Pixels { window_id, .. }
             | IpcMessage::Pump { window_id, .. }
-            | IpcMessage::Pumped { window_id, .. } => Some(*window_id),
+            | IpcMessage::Pumped { window_id, .. }
+            | IpcMessage::Accessibility { window_id, .. }
+            | IpcMessage::AccessibilityTree { window_id, .. } => Some(*window_id),
             _ => None,
         }
     }
@@ -271,6 +286,16 @@ impl IpcMessage {
                     field_u64(&mut out, "nextWakeupMs", *wakeup);
                 }
             }
+            IpcMessage::Accessibility { window_id } => {
+                field_u64(&mut out, "windowId", *window_id);
+            }
+            IpcMessage::AccessibilityTree {
+                window_id,
+                entries,
+            } => {
+                field_u64(&mut out, "windowId", *window_id);
+                field_str(&mut out, "entries", entries);
+            }
             IpcMessage::Crash { process_id, reason } => {
                 field_u64(&mut out, "processId", *process_id);
                 field_str(&mut out, "reason", reason);
@@ -356,6 +381,13 @@ impl IpcMessage {
                 window_id: required_u64(&fields, "windowId")?,
                 changed: required_bool(&fields, "changed")?,
                 next_wakeup_ms: optional_u64(&fields, "nextWakeupMs")?,
+            }),
+            "accessibility" => Ok(IpcMessage::Accessibility {
+                window_id: required_u64(&fields, "windowId")?,
+            }),
+            "accessibilityTree" => Ok(IpcMessage::AccessibilityTree {
+                window_id: required_u64(&fields, "windowId")?,
+                entries: required_str(&fields, "entries")?,
             }),
             "crash" => Ok(IpcMessage::Crash {
                 process_id: required_u64(&fields, "processId")?,

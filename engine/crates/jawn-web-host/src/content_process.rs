@@ -11,6 +11,7 @@ use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, ExitStatus};
 
 use crate::encoding::{base64_decode, base64_encode};
+use crate::accessibility::{build_accessibility_tree, AtspiWalker};
 use crate::ipc::{IpcChannel, IpcError, IpcMessage};
 use crate::policy::PagePolicy;
 use crate::process::{
@@ -527,11 +528,50 @@ impl ContentProcessSession {
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
             }
-            IpcMessage::Action { window_id, .. } => {
+            IpcMessage::Action {
+                window_id,
+                kind,
+                target,
+                value,
+            } => {
                 let window_id = *window_id;
                 self.actions += 1;
+                let applied = if kind == "accessibility" {
+                    self.apply_accessibility_action(window_id, target, value)
+                } else {
+                    false
+                };
+                if applied {
+                    // Re-render the window so the frame reflects the focused or
+                    // activated control (job 00001428).
+                    if let Some(previous) = self.documents.remove(&window_id) {
+                        let (width, height) = (previous.width, previous.height);
+                        self.documents.insert(
+                            window_id,
+                            render_existing_document(previous, width, height),
+                        );
+                        self.redraws += 1;
+                    }
+                }
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
+            }
+            IpcMessage::Accessibility { window_id } => {
+                let window_id = *window_id;
+                let entries = self
+                    .documents
+                    .get(&window_id)
+                    .map(|document| {
+                        build_accessibility_tree(&document.page.dom)
+                            .atspi_walker()
+                            .to_wire()
+                    })
+                    .unwrap_or_default();
+                self.handled.push(message);
+                Some(IpcMessage::AccessibilityTree {
+                    window_id,
+                    entries,
+                })
             }
             IpcMessage::Navigate {
                 window_id,
@@ -623,6 +663,23 @@ impl ContentProcessSession {
                 self.handled.push(message);
                 None
             }
+        }
+    }
+
+    /// Apply a host-relayed AT-SPI action (`focus` / `activate`) to the live
+    /// page DOM by snapshot handle (job 00001428).
+    fn apply_accessibility_action(&mut self, window_id: u64, target: &str, value: &str) -> bool {
+        let Ok(handle) = target.parse::<usize>() else {
+            return false;
+        };
+        let Some(document) = self.documents.get_mut(&window_id) else {
+            return false;
+        };
+        let walker = build_accessibility_tree(&document.page.dom).atspi_walker();
+        match value {
+            "focus" => walker.focus(&mut document.page.dom, handle),
+            "activate" => walker.activate(&mut document.page.dom, handle),
+            _ => false,
         }
     }
 
@@ -802,6 +859,15 @@ pub struct PumpStatus {
 /// handshake, sends the window surface and document, captures the rendered
 /// frame as RGB bytes and restarts the guest with the supervisor's backoff
 /// after a crash.
+/// A host-relayed AT-SPI action for the content process (job 00001428).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessibilityAction {
+    /// `Component.GrabFocus` on the snapshot handle.
+    Focus,
+    /// `Action.DoAction` on the snapshot handle.
+    Activate,
+}
+
 pub struct WindowContentHost {
     pub host: ProcessHost,
     pub window_id: u64,
@@ -1183,6 +1249,62 @@ impl WindowContentHost {
             return Ok(());
         };
         self.send_input(&kind, &detail)
+    }
+
+    /// Ask the guest for the window page's accessibility walker (job
+    /// 00001428). Returns `None` when no child is alive or the reply is not a
+    /// walker.
+    pub fn accessibility_walker(&mut self) -> Result<Option<AtspiWalker>, ProcessError> {
+        let Some(spawned) = self.spawned.as_mut() else {
+            return Ok(None);
+        };
+        spawned
+            .send(&IpcMessage::Accessibility {
+                window_id: self.window_id,
+            })
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let reply = spawned
+            .recv()
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if let Some(id) = self.process {
+            let _ = self.host.ingest_message(id, &reply, 0);
+        }
+        match reply {
+            IpcMessage::AccessibilityTree { entries, .. } => Ok(AtspiWalker::from_wire(&entries)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Relay a screen-reader action on a snapshot handle to the guest, where
+    /// the content session applies it to its live DOM (job 00001428). Returns
+    /// whether the guest accepted the action.
+    pub fn send_accessibility_action(
+        &mut self,
+        handle: usize,
+        action: AccessibilityAction,
+    ) -> Result<bool, ProcessError> {
+        let Some(spawned) = self.spawned.as_mut() else {
+            return Ok(false);
+        };
+        let value = match action {
+            AccessibilityAction::Focus => "focus",
+            AccessibilityAction::Activate => "activate",
+        };
+        spawned
+            .send(&IpcMessage::Action {
+                window_id: self.window_id,
+                kind: "accessibility".to_string(),
+                target: handle.to_string(),
+                value: value.to_string(),
+            })
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let reply = spawned
+            .recv()
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if let Some(id) = self.process {
+            let _ = self.host.ingest_message(id, &reply, 0);
+        }
+        Ok(matches!(reply, IpcMessage::Frame { .. }))
     }
 
     /// Poll child health: detect a crash (recorded by the supervisor) and,
@@ -2507,6 +2629,127 @@ done
             "no document for site B was ever sent to site A's process: {log}"
         );
         let _ = std::fs::remove_file(&log_path);
+        host.shutdown();
+    }
+
+    #[test]
+    fn content_process_session_answers_accessibility_walker_and_applies_actions() {
+        let mut session =
+            ContentProcessSession::new(SiteKey::new("https://example.test", "default"));
+        let navigate = IpcMessage::Navigate {
+            window_id: 1,
+            url: "https://example.test/a11y".to_string(),
+            html: "<html><body><main><button id=\"go\" aria-label=\"Go\">Go</button>\
+                   <input id=\"name\" aria-label=\"Name\"></main></body></html>"
+                .to_string(),
+        };
+        assert!(matches!(
+            session.handle(navigate),
+            Some(IpcMessage::Frame { .. })
+        ));
+        let reply = session
+            .handle(IpcMessage::Accessibility { window_id: 1 })
+            .expect("accessibility reply");
+        let IpcMessage::AccessibilityTree { window_id, entries } = reply else {
+            panic!("expected AccessibilityTree, got {reply:?}");
+        };
+        assert_eq!(window_id, 1);
+        let walker = AtspiWalker::from_wire(&entries).expect("walker parses");
+        assert!(!walker.is_empty(), "the walker has entries");
+        let button = walker
+            .entries()
+            .iter()
+            .find(|entry| entry.role == crate::accessibility::Role::Button)
+            .expect("button entry");
+        assert_eq!(button.name, "Go");
+        let textbox = walker
+            .entries()
+            .iter()
+            .find(|entry| entry.role == crate::accessibility::Role::TextBox)
+            .expect("textbox entry");
+        let textbox_handle = textbox.handle;
+        let button_handle = button.handle;
+
+        let focus = session.handle(IpcMessage::Action {
+            window_id: 1,
+            kind: "accessibility".to_string(),
+            target: textbox_handle.to_string(),
+            value: "focus".to_string(),
+        });
+        assert!(matches!(focus, Some(IpcMessage::Frame { .. })));
+        let reply = session
+            .handle(IpcMessage::Accessibility { window_id: 1 })
+            .expect("accessibility reply after focus");
+        let IpcMessage::AccessibilityTree { entries, .. } = reply else {
+            panic!("expected AccessibilityTree, got {reply:?}");
+        };
+        let focused = AtspiWalker::from_wire(&entries).expect("walker parses after focus");
+        let textbox = focused
+            .entry(textbox_handle)
+            .expect("textbox still in the walker");
+        assert!(
+            textbox.states.iter().any(|state| state == "focused"),
+            "focus action applied to the live DOM: {:?}",
+            textbox.states
+        );
+
+        let activate = session.handle(IpcMessage::Action {
+            window_id: 1,
+            kind: "accessibility".to_string(),
+            target: button_handle.to_string(),
+            value: "activate".to_string(),
+        });
+        assert!(matches!(activate, Some(IpcMessage::Frame { .. })));
+    }
+
+    #[test]
+    fn window_content_host_relays_accessibility_walker_and_actions() {
+        let site = SiteKey::new("https://example.test", "default");
+        let script = r#"while read line; do
+  case "$line" in
+    *'"type":"surface"'*) printf '%s\n' '{"type":"frame","windowId":1,"sequence":1}' ;;
+    *'"type":"navigate"'*) printf '%s\n' '{"type":"frame","windowId":1,"sequence":2}' ;;
+    *'"type":"capture"'*) printf '%s\n' '{"type":"pixels","windowId":1,"sequence":2,"width":1,"height":1,"format":"rgb24","data":"////"}' ;;
+    *'"type":"accessibility"'*) printf '%s\n' '{"type":"accessibilityTree","windowId":1,"entries":"1\t0\t\tdocument\t6d61696e\t\t\t0\t-"}' ;;
+    *'"type":"action"'*) printf '%s\n' '{"type":"frame","windowId":1,"sequence":3}' ;;
+    *'"type":"shutdown"'*) exit 0 ;;
+  esac
+done"#;
+        let launch = ProcessLaunch {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), script.to_string()],
+            env: Vec::new(),
+            working_directory: None,
+            site: site.clone(),
+            sandbox: SandboxProfile::untrusted(),
+        };
+        let mut host = WindowContentHost::open_with_launch(
+            1,
+            "https://example.test/page",
+            "<p>a</p>",
+            launch,
+            1,
+            1,
+            100,
+        )
+        .unwrap();
+        let walker = host
+            .accessibility_walker()
+            .unwrap()
+            .expect("walker reply");
+        assert_eq!(walker.entries().len(), 1);
+        assert_eq!(walker.entries()[0].role, crate::accessibility::Role::Document);
+        assert_eq!(walker.entries()[0].name, "main");
+        assert!(
+            host.send_accessibility_action(1, AccessibilityAction::Focus)
+                .unwrap(),
+            "the guest accepted the focus action"
+        );
+        assert!(
+            host.send_accessibility_action(1, AccessibilityAction::Activate)
+                .unwrap(),
+            "the guest accepted the activate action"
+        );
         host.shutdown();
     }
 }

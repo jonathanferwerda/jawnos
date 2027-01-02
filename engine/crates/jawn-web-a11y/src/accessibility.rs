@@ -1284,6 +1284,277 @@ impl AtspiWalker {
         self.node_for_handle(handle)
             .map_or(false, |node| activate_accessibility_node(dom, node))
     }
+
+    /// Build a walker from wire entries the content process sent (job
+    /// 00001428). The entries carry no DOM node ids: the host relays actions
+    /// back to the content process by snapshot handle.
+    pub fn from_entries(entries: Vec<AtspiEntry>) -> AtspiWalker {
+        AtspiWalker { entries }
+    }
+
+    /// Serialize the walker for the host/content-process IPC (job 00001428):
+    /// one line per entry with tab-separated fields;
+    /// `handle parent children role name_hex description_hex states level value`.
+    /// Text fields are hex-encoded so arbitrary names, descriptions and states
+    /// survive the JSON line protocol with no escaping.
+    pub fn to_wire(&self) -> String {
+        let mut out = String::new();
+        for entry in &self.entries {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            let children = entry
+                .children
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let states = entry
+                .states
+                .iter()
+                .map(|state| hex_encode(state.as_bytes()))
+                .collect::<Vec<_>>()
+                .join(",");
+            let value = match &entry.value {
+                Some(value) => format!("+{}", hex_encode(value.as_bytes())),
+                None => "-".to_string(),
+            };
+            out.push_str(&format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                entry.handle,
+                entry.parent.unwrap_or(0),
+                children,
+                entry.role.wire_name(),
+                hex_encode(entry.name.as_bytes()),
+                hex_encode(entry.description.as_bytes()),
+                states,
+                entry.level.unwrap_or(0),
+                value
+            ));
+        }
+        out
+    }
+
+    /// Rebuild a walker from [`Self::to_wire`] text; `None` when the text is
+    /// malformed (job 00001428). An empty string is the empty walker.
+    pub fn from_wire(text: &str) -> Option<AtspiWalker> {
+        let mut entries = Vec::new();
+        if text.is_empty() {
+            return Some(AtspiWalker { entries });
+        }
+        for line in text.split('\n') {
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.len() != 9 {
+                return None;
+            }
+            let handle: usize = fields[0].parse().ok()?;
+            if handle != entries.len() + 1 {
+                return None;
+            }
+            let parent_raw: usize = fields[1].parse().ok()?;
+            let parent = if parent_raw == 0 {
+                None
+            } else {
+                Some(parent_raw)
+            };
+            let children = if fields[2].is_empty() {
+                Vec::new()
+            } else {
+                fields[2]
+                    .split(',')
+                    .map(|value| value.parse::<usize>().ok())
+                    .collect::<Option<Vec<_>>>()?
+            };
+            let role = Role::from_wire_name(fields[3])?;
+            let name = hex_decode(fields[4])?;
+            let description = hex_decode(fields[5])?;
+            let states = if fields[6].is_empty() {
+                Vec::new()
+            } else {
+                fields[6]
+                    .split(',')
+                    .map(hex_decode)
+                    .collect::<Option<Vec<_>>>()?
+            };
+            let level_raw: u8 = fields[7].parse().ok()?;
+            let level = if level_raw == 0 {
+                None
+            } else {
+                Some(level_raw)
+            };
+            let value = match fields[8].strip_prefix('+') {
+                Some(hex) => Some(hex_decode(hex)?),
+                None if fields[8] == "-" => None,
+                None => return None,
+            };
+            entries.push(AtspiEntry {
+                handle,
+                parent,
+                children,
+                node: None,
+                role,
+                name,
+                description,
+                states,
+                level,
+                value,
+            });
+        }
+        Some(AtspiWalker { entries })
+    }
+}
+
+impl Role {
+    /// The unique wire name for a role in the host/content accessibility
+    /// walker message (job 00001428). `atspi_role_name` is lossy (several
+    /// roles share `landmark`), so the wire uses the variant name instead.
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Role::Document => "document",
+            Role::Banner => "banner",
+            Role::Navigation => "navigation",
+            Role::Main => "main",
+            Role::ContentInfo => "contentinfo",
+            Role::Region => "region",
+            Role::Form => "form",
+            Role::Heading => "heading",
+            Role::Link => "link",
+            Role::Button => "button",
+            Role::TextBox => "textbox",
+            Role::SearchBox => "searchbox",
+            Role::CheckBox => "checkbox",
+            Role::RadioButton => "radiobutton",
+            Role::ComboBox => "combobox",
+            Role::ListBox => "listbox",
+            Role::List => "list",
+            Role::ListItem => "listitem",
+            Role::Option => "option",
+            Role::Image => "image",
+            Role::Paragraph => "paragraph",
+            Role::Table => "table",
+            Role::Row => "row",
+            Role::Cell => "cell",
+            Role::ColumnHeader => "columnheader",
+            Role::Group => "group",
+            Role::Separator => "separator",
+            Role::Dialog => "dialog",
+            Role::Slider => "slider",
+            Role::ProgressBar => "progressbar",
+            Role::Switch => "switch",
+            Role::RowHeader => "rowheader",
+            Role::Tab => "tab",
+            Role::TabPanel => "tabpanel",
+            Role::Toolbar => "toolbar",
+            Role::MenuItem => "menuitem",
+            Role::Alert => "alert",
+            Role::Status => "status",
+            Role::Note => "note",
+            Role::Article => "article",
+            Role::Complementary => "complementary",
+            Role::Search => "search",
+            Role::TabList => "tablist",
+            Role::Menu => "menu",
+            Role::MenuBar => "menubar",
+            Role::Tooltip => "tooltip",
+            Role::Tree => "tree",
+            Role::TreeItem => "treeitem",
+            Role::RowGroup => "rowgroup",
+            Role::Generic => "generic",
+            Role::Text => "text",
+        }
+    }
+
+    /// Inverse of [`Self::wire_name`] for [`AtspiWalker::from_wire`].
+    pub fn from_wire_name(name: &str) -> Option<Role> {
+        Some(match name {
+            "document" => Role::Document,
+            "banner" => Role::Banner,
+            "navigation" => Role::Navigation,
+            "main" => Role::Main,
+            "contentinfo" => Role::ContentInfo,
+            "region" => Role::Region,
+            "form" => Role::Form,
+            "heading" => Role::Heading,
+            "link" => Role::Link,
+            "button" => Role::Button,
+            "textbox" => Role::TextBox,
+            "searchbox" => Role::SearchBox,
+            "checkbox" => Role::CheckBox,
+            "radiobutton" => Role::RadioButton,
+            "combobox" => Role::ComboBox,
+            "listbox" => Role::ListBox,
+            "list" => Role::List,
+            "listitem" => Role::ListItem,
+            "option" => Role::Option,
+            "image" => Role::Image,
+            "paragraph" => Role::Paragraph,
+            "table" => Role::Table,
+            "row" => Role::Row,
+            "cell" => Role::Cell,
+            "columnheader" => Role::ColumnHeader,
+            "group" => Role::Group,
+            "separator" => Role::Separator,
+            "dialog" => Role::Dialog,
+            "slider" => Role::Slider,
+            "progressbar" => Role::ProgressBar,
+            "switch" => Role::Switch,
+            "rowheader" => Role::RowHeader,
+            "tab" => Role::Tab,
+            "tabpanel" => Role::TabPanel,
+            "toolbar" => Role::Toolbar,
+            "menuitem" => Role::MenuItem,
+            "alert" => Role::Alert,
+            "status" => Role::Status,
+            "note" => Role::Note,
+            "article" => Role::Article,
+            "complementary" => Role::Complementary,
+            "search" => Role::Search,
+            "tablist" => Role::TabList,
+            "menu" => Role::Menu,
+            "menubar" => Role::MenuBar,
+            "tooltip" => Role::Tooltip,
+            "tree" => Role::Tree,
+            "treeitem" => Role::TreeItem,
+            "rowgroup" => Role::RowGroup,
+            "generic" => Role::Generic,
+            "text" => Role::Text,
+            _ => return None,
+        })
+    }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn hex_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let value = |byte: u8| -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    let mut index = 0;
+    while index < bytes.len() {
+        let high = value(bytes[index])?;
+        let low = value(bytes[index + 1])?;
+        out.push((high << 4) | low);
+        index += 2;
+    }
+    String::from_utf8(out).ok()
 }
 
 fn collect_atspi_walker(
@@ -1829,5 +2100,40 @@ mod tests {
         assert!(!walker.activate(&mut dom, off_handle));
         assert!(!walker.focus(&mut dom, 0));
         assert!(!walker.focus(&mut dom, walker.len() + 1));
+    }
+
+    #[test]
+    fn walker_wire_round_trips_entries_and_rejects_malformed_text() {
+        let dom = Dom::parse(
+            "<html><body><main><button aria-label=\"Go\">Go</button>\
+             <input aria-label=\"Name\" value=\"cats\">\
+             <h2>Title</h2></main></body></html>",
+        );
+        let tree = build_accessibility_tree(&dom);
+        let walker = tree.atspi_walker();
+        let wire = walker.to_wire();
+        let back = AtspiWalker::from_wire(&wire).expect("wire parses");
+        assert_eq!(back.entries().len(), walker.entries().len());
+        for (original, decoded) in walker.entries().iter().zip(back.entries()) {
+            assert_eq!(decoded.handle, original.handle);
+            assert_eq!(decoded.parent, original.parent);
+            assert_eq!(decoded.children, original.children);
+            assert_eq!(decoded.role, original.role);
+            assert_eq!(decoded.name, original.name);
+            assert_eq!(decoded.description, original.description);
+            assert_eq!(decoded.states, original.states);
+            assert_eq!(decoded.level, original.level);
+            assert_eq!(decoded.value, original.value);
+            assert!(decoded.node.is_none(), "wire entries carry no DOM node ids");
+        }
+        assert_eq!(
+            Role::from_wire_name(Role::Table.wire_name()),
+            Some(Role::Table)
+        );
+        assert_eq!(Role::from_wire_name("not-a-role"), None);
+        assert!(AtspiWalker::from_wire("")
+            .is_some_and(|walker| walker.is_empty()));
+        assert!(AtspiWalker::from_wire("bad\tline").is_none());
+        assert!(AtspiWalker::from_wire("2\t0\t\tdocument\t\t\t\t0\t-").is_none());
     }
 }
