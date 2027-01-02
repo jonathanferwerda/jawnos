@@ -727,7 +727,10 @@ sub _instantiate_plan {
 	my $plan = {
 		plan    => 'scan',
 		table   => $template->{'table'},
-		columns => ($template->{'star'} ? [] : [ @{$template->{'columns'}} ]),
+		# Scan every column so a WHERE can test a column the SELECT does not
+		# project (the same shape the SQL lowering produces); the project
+		# node below picks the result columns.
+		columns => [],
 	};
 	$plan = { plan => 'filter', input => $plan, predicate => $predicate } if $predicate;
 	$plan = {
@@ -958,7 +961,10 @@ sub plan {
 	my $plan = {
 		plan    => 'scan',
 		table   => $self->table,
-		columns => ($star ? [] : [ @names ]),
+		# Scan every column so a where() may test a column the select() does
+		# not project (the SQL-lowered plan has the same shape); the project
+		# node below picks the result columns.
+		columns => [],
 	};
 	if (my $pred = $self->predicate) {
 		$plan = { plan => 'filter', input => $plan, predicate => $pred };

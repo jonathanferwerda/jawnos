@@ -1295,6 +1295,53 @@ mod tests {
     }
 
     #[test]
+    fn typed_builder_plan_filters_on_a_column_it_does_not_project() {
+        // The JawnOS::DB typed select builder (and its SQL subset) emits a
+        // full-column scan, then Filter, then Project, so a WHERE can test a
+        // column the select list does not name (job 00001352).
+        let reply = run(json!({
+            "plan": "order",
+            "keys": [ { "expr": { "type": "column", "name": "name" }, "desc": 0 } ],
+            "input": {
+                "plan": "project",
+                "columns": [ { "type": "column", "name": "name" } ],
+                "input": {
+                    "plan": "filter",
+                    "input": { "plan": "scan", "table": "people", "columns": [] },
+                    "predicate": {
+                        "type": "binary", "op": "Eq",
+                        "left": { "type": "column", "name": "note" },
+                        "right": { "type": "literal", "value": "x" }
+                    }
+                }
+            }
+        }));
+        assert_eq!(reply["columns"], json!(["name"]));
+        assert_eq!(reply["rows"], json!([["ada"]]));
+
+        // A scan narrowed to the projected column hides `note` from the filter:
+        // the shape the builder used to emit before 00001352.
+        let err = execute_ir_json(
+            &serde_json::to_vec(&json!({
+                "plan": "filter",
+                "input": { "plan": "scan", "table": "people", "columns": ["name"] },
+                "predicate": {
+                    "type": "binary", "op": "Eq",
+                    "left": { "type": "column", "name": "note" },
+                    "right": { "type": "literal", "value": "x" }
+                }
+            }))
+            .unwrap(),
+            &mut scan_people,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("no such column: note"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn scan_star_and_aggregate_count_sum() {
         let star = run(json!({
             "plan": "scan", "table": "people", "columns": []

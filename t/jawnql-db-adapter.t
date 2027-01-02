@@ -195,7 +195,7 @@ is_deeply($q->plan, {
 						expr => { type => 'column', name => 'deleted' },
 					},
 				},
-				input => { plan => 'scan', table => 'people', columns => [ 'id', 'name' ] },
+				input => { plan => 'scan', table => 'people', columns => [] },
 			},
 		},
 	},
@@ -278,7 +278,7 @@ is_deeply($calls[-1], {
 						expr => { type => 'column', name => 'deleted' },
 					},
 				},
-				input => { plan => 'scan', table => 'people', columns => [ 'id', 'name' ] },
+				input => { plan => 'scan', table => 'people', columns => [] },
 			},
 		},
 	},
@@ -371,10 +371,33 @@ is($rawcalls[0][0], 'SELECT count(*) AS n FROM people', 'raw_sql receives the or
 					left  => { type => 'column', name => 'app' },
 					right => { type => 'literal', value => 'jawn' },
 				},
-				input => { plan => 'scan', table => 'people', columns => ['name'] },
+				input => { plan => 'scan', table => 'people', columns => [] },
 			},
 		},
 	}, 'select() lowers through the same builder IR');
+}
+
+# job 00001352: the select() builder (and the SQL subset) scans every column so
+# a where() on a column the select list does not name resolves on the service
+# (the SQL-lowered plan has the same scan-all-then-filter shape).
+{
+	my $b = DBTestBackend->new(next => [ { columns => ['name'], rows => [ ['Ada'] ] } ]);
+	my $db = JawnOS::DB->new(engine => 'jawnql', backend => $b);
+	$db->select('people', ['name'], { app => 'phone' });
+	my @c = $b->calls;
+	is_deeply($c[0], {
+		plan    => 'project',
+		columns => [ { type => 'column', name => 'name' } ],
+		input   => {
+			plan      => 'filter',
+			predicate => {
+				type  => 'binary', op => 'Eq',
+				left  => { type => 'column', name => 'app' },
+				right => { type => 'literal', value => 'phone' },
+			},
+			input => { plan => 'scan', table => 'people', columns => [] },
+		},
+	}, 'a where() on a column outside the select list scans every column');
 }
 
 # ------------------------------------------------------------ result defaults
