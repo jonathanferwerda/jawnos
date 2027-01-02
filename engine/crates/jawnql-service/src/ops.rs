@@ -351,6 +351,143 @@ pub fn backup(db: &Path, key: &KeyHolder, dest: &Path) -> Result<BackupReport, S
     store.backup(dest)
 }
 
+/// Result of pruning snapshots beside a backup destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PruneReport {
+    /// Snapshots left after the prune.
+    pub kept: usize,
+    /// Snapshot files removed, oldest first.
+    pub removed: Vec<PathBuf>,
+}
+
+/// The snapshot family root: the file stem with every trailing `_<digits>` or
+/// `-<digits>` group stripped (`store_0007` -> `store`,
+/// `store-20270101-120000` -> `store`).
+fn snapshot_base_stem(stem: &str) -> &str {
+    let mut base = stem;
+    while let Some(pos) = base.rfind(|c| c == '_' || c == '-') {
+        let tail = &base[pos + 1..];
+        if pos > 0 && !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) {
+            base = &base[..pos];
+        } else {
+            break;
+        }
+    }
+    base
+}
+
+/// Whether `stem` names a snapshot of the family rooted at `base`: the root
+/// itself, or the root followed by a `_`/`-` suffix that carries a digit (a
+/// timestamp or sequence number) and only file-name characters.
+fn snapshot_family_member(stem: &str, base: &str) -> bool {
+    if stem == base {
+        return true;
+    }
+    let Some(rest) = stem
+        .strip_prefix(base)
+        .and_then(|tail| tail.strip_prefix(|c| c == '_' || c == '-'))
+    else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && rest.bytes().any(|b| b.is_ascii_digit())
+}
+
+fn split_file_ext(name: &str) -> (&str, Option<&str>) {
+    match name.rfind('.') {
+        Some(pos) if pos > 0 => (&name[..pos], Some(&name[pos + 1..])),
+        _ => (name, None),
+    }
+}
+
+/// Prune old snapshots beside `dest` after a successful backup, keeping the
+/// `keep` newest by modification time (ties broken by name). This is the
+/// retention option behind `jawnql store backup --keep N`, `jawnql backup
+/// --keep N` and `jawnqld backup --keep N` (job 00001363).
+///
+/// A snapshot family is `dest` plus the siblings in its directory that share
+/// its extension and whose stem is the destination's base stem (`store_0007`
+/// -> `store`) or a `_`/`-` suffix of it carrying a digit (a timestamp or a
+/// sequence number, e.g. `store-20270101-120000.jawnql`). Unrelated files are
+/// never touched, and the just-written snapshot and the newest snapshot are
+/// never removed.
+pub fn prune_snapshots(dest: &Path, keep: usize) -> Result<PruneReport, String> {
+    if keep == 0 {
+        return Err("keep must be at least 1 (the newest snapshot is never pruned)".to_string());
+    }
+    let name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("backup destination '{}' has no file name", dest.display()))?;
+    let (stem, ext) = split_file_ext(name);
+    let base = snapshot_base_stem(stem);
+    let parent = match dest.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let entries = fs::read_dir(parent)
+        .map_err(|e| format!("cannot list snapshots in '{}': {e}", parent.display()))?;
+    let mut members: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let (member_stem, member_ext) = split_file_ext(file_name);
+        if member_ext != ext || !snapshot_family_member(member_stem, base) {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        members.push((path, modified));
+    }
+    // Newest first; equal mtimes sort by name so the choice is deterministic.
+    members.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    let newest = members.first().map(|(path, _)| path.clone());
+    let mut removed = Vec::new();
+    for (idx, (path, _)) in members.iter().enumerate() {
+        if idx < keep || path == dest || Some(path) == newest.as_ref() {
+            continue;
+        }
+        fs::remove_file(path)
+            .map_err(|e| format!("cannot prune snapshot '{}': {e}", path.display()))?;
+        removed.push(path.clone());
+    }
+    Ok(PruneReport { kept: members.len() - removed.len(), removed })
+}
+
+/// Parse the `--keep N` retention option (a positive snapshot count).
+pub fn keep_option(raw: Option<&str>) -> Result<Option<usize>, String> {
+    match raw {
+        None => Ok(None),
+        Some(text) => {
+            let value: usize = text
+                .trim()
+                .parse()
+                .map_err(|_| format!("--keep wants a positive integer (got '{text}')"))?;
+            if value == 0 {
+                return Err(
+                    "--keep must be at least 1 (the newest snapshot is never pruned)".to_string()
+                );
+            }
+            Ok(Some(value))
+        }
+    }
+}
+
+fn prune_after_backup(dest: &Path, keep: Option<usize>) -> Result<Option<PruneReport>, String> {
+    match keep {
+        Some(keep) => prune_snapshots(dest, keep).map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Restore `src` into `db` and verify the result.
 pub fn restore(src: &Path, db: &Path, key: &KeyHolder) -> Result<RestoreReport, StorageError> {
     Store::restore(src, db, key.house_key())
@@ -428,7 +565,7 @@ usage:
   jawnqld jawncode --socket PATH --query TEXT [--surface S] [--app A] [--limit N] [--client-name NAME] [--auth-token-file PATH] [--json]
   jawnqld doctor  --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
   jawnqld verify  --db PATH [--json] [--key-file PATH | --key-hex HEX]
-  jawnqld backup  --socket PATH --dest PATH [--client-name NAME] [--auth-token-file PATH] [--json]
+  jawnqld backup  --socket PATH --dest PATH [--keep N] [--client-name NAME] [--auth-token-file PATH] [--json]
   jawnqld restore --socket PATH --src PATH --dest PATH [--client-name NAME] [--auth-token-file PATH] [--json]
 
 status, health, power, backup and restore talk to a running jawnqld over its
@@ -973,7 +1110,11 @@ pub fn dispatch_doctor(args: &[String], verify: bool) -> OpsOutcome {
 /// `jawnqld backup --socket PATH --dest PATH [--client-name NAME] [--json]` —
 /// an online backup requested from a running daemon.
 pub fn dispatch_backup(args: &[String]) -> OpsOutcome {
-    let flags = match parse_flags(args, &["socket", "dest", "client-name", "auth-token-file"], &["json", "help"]) {
+    let flags = match parse_flags(
+        args,
+        &["socket", "dest", "client-name", "auth-token-file", "keep"],
+        &["json", "help"],
+    ) {
         Ok(f) => f,
         Err(e) => return OpsOutcome::usage(e),
     };
@@ -986,6 +1127,10 @@ pub fn dispatch_backup(args: &[String]) -> OpsOutcome {
     };
     let dest = match flags.require("dest") {
         Ok(value) => value.to_string(),
+        Err(e) => return OpsOutcome::usage(e),
+    };
+    let keep = match keep_option(flags.value("keep")) {
+        Ok(value) => value,
         Err(e) => return OpsOutcome::usage(e),
     };
     let client_name = flags.value("client-name").unwrap_or("jawnqld-ops");
@@ -1006,18 +1151,37 @@ pub fn dispatch_backup(args: &[String]) -> OpsOutcome {
         Ok(values) => values,
         Err(e) => return OpsOutcome::fail(format!("backup report: {}", e)),
     };
+    let pruned = match prune_after_backup(Path::new(&dest), keep) {
+        Ok(report) => report,
+        Err(e) => {
+            return OpsOutcome::fail(format!("backup wrote {dest} but pruning failed: {e}"))
+        }
+    };
+    let pruned_field = match &pruned {
+        Some(report) => format!(",\"pruned\":{}", report.removed.len()),
+        None => String::new(),
+    };
+    let prune_text = match &pruned {
+        Some(report) => format!(
+            ", kept {} snapshot(s), pruned {}",
+            report.kept,
+            report.removed.len()
+        ),
+        None => String::new(),
+    };
     if flags.switch("json") {
         return OpsOutcome::ok(format!(
-            "{{\"ok\":true,\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"snapshot_seq\":{}}}\n",
+            "{{\"ok\":true,\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"snapshot_seq\":{}{}}}\n",
             json_escape(&dest),
             pages,
             bytes,
-            snapshot_seq
+            snapshot_seq,
+            pruned_field
         ));
     }
     OpsOutcome::ok(format!(
-        "backup: ok ({} pages, {} bytes, snapshot {} -> {})\n",
-        pages, bytes, snapshot_seq, dest
+        "backup: ok ({} pages, {} bytes, snapshot {} -> {}{})\n",
+        pages, bytes, snapshot_seq, dest, prune_text
     ))
 }
 
@@ -1100,6 +1264,59 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn touch(path: &Path, unix_secs: u64) {
+        fs::write(path, b"snapshot").unwrap();
+        OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(unix_secs))
+            .unwrap();
+    }
+
+    #[test]
+    fn prune_snapshots_keeps_the_newest_and_the_just_written_backup() {
+        let dir = temp_dir("prune");
+        let dest = dir.join("store-20270104-000004.jawnql");
+        touch(&dir.join("store-20270101-000001.jawnql"), 1_700_000_001);
+        touch(&dir.join("store-20270102-000002.jawnql"), 1_700_000_002);
+        touch(&dir.join("store-20270103-000003.jawnql"), 1_700_000_003);
+        touch(&dest, 1_700_000_004);
+        // Not part of the family: another stem, another extension, and a
+        // suffix without a digit.
+        touch(&dir.join("other-000001.jawnql"), 1_700_000_000);
+        touch(&dir.join("store-20270101-000001.json"), 1_700_000_000);
+        touch(&dir.join("store-backup.jawnql"), 1_700_000_000);
+
+        let report = prune_snapshots(&dest, 2).unwrap();
+        assert_eq!(report.kept, 2);
+        assert_eq!(report.removed.len(), 2);
+        assert!(!dir.join("store-20270101-000001.jawnql").exists());
+        assert!(!dir.join("store-20270102-000002.jawnql").exists());
+        assert!(dir.join("store-20270103-000003.jawnql").exists());
+        assert!(dest.exists());
+        assert!(dir.join("other-000001.jawnql").exists());
+        assert!(dir.join("store-20270101-000001.json").exists());
+        assert!(dir.join("store-backup.jawnql").exists());
+
+        // The just-written snapshot is protected even when the caller names an
+        // older file as the destination.
+        let older = dir.join("store-20270101-000001.jawnql");
+        touch(&older, 1_700_000_001);
+        let report = prune_snapshots(&older, 1).unwrap();
+        assert_eq!(report.kept, 2);
+        assert!(older.exists(), "the destination is never pruned");
+        assert!(dest.exists(), "the newest snapshot is never pruned");
+        assert!(!dir.join("store-20270103-000003.jawnql").exists());
+
+        assert!(prune_snapshots(&dest, 0).is_err());
+        assert_eq!(keep_option(None).unwrap(), None);
+        assert_eq!(keep_option(Some("3")).unwrap(), Some(3));
+        assert!(keep_option(Some("0")).is_err());
+        assert!(keep_option(Some("two")).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn page_payload(page_type: jawnql_page::PageType) -> Vec<u8> {

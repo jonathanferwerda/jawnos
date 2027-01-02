@@ -20,7 +20,7 @@ usage:
   jawnql --version
   jawnql store check   --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
   jawnql store compact --db PATH [--json] [--key-file PATH | --key-hex HEX]
-  jawnql store backup  --db PATH --dest PATH [--json] [--key-file PATH | --key-hex HEX]
+  jawnql store backup  --db PATH --dest PATH [--keep N] [--json] [--key-file PATH | --key-hex HEX]
   jawnql store restore --src PATH --db PATH [--json] [--key-file PATH | --key-hex HEX]
   jawnql store rekey   --db PATH --epoch N [--new-key-file PATH | --new-key-hex HEX]
                        [--json] [--key-file PATH | --key-hex HEX]
@@ -28,6 +28,9 @@ usage:
 The house key is 32 raw bytes in --key-file (or 64 hex characters);
 --key-hex takes the 64 hex characters directly. rekey rewraps the file DEK
 under the new house key/epoch (same key when --new-key-* is omitted).
+backup --keep N prunes older snapshots beside --dest after a successful backup
+(store_0001.jawnql, store-0002.jawnql, ...) keeping the N newest; the newest
+snapshot is never removed.
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +55,7 @@ impl Outcome {
 }
 
 const VALUE_FLAGS: &[&str] = &[
-    "db", "dest", "src", "key-file", "key-hex", "new-key-file", "new-key-hex", "epoch",
+    "db", "dest", "src", "key-file", "key-hex", "new-key-file", "new-key-hex", "epoch", "keep",
 ];
 const SWITCH_FLAGS: &[&str] = &["json", "quick", "help"];
 
@@ -239,6 +242,10 @@ fn cmd_backup(p: &Parsed) -> Outcome {
         Ok(v) => v,
         Err(e) => return Outcome::usage(e),
     };
+    let keep = match jawnql_service::ops::keep_option(p.flag("keep")) {
+        Ok(value) => value,
+        Err(e) => return Outcome::usage(e),
+    };
     let key = match load_key(p, "key-file", "key-hex") {
         Ok(k) => k,
         Err(e) => return Outcome::usage(e),
@@ -251,22 +258,44 @@ fn cmd_backup(p: &Parsed) -> Outcome {
         Ok(r) => r,
         Err(e) => return Outcome::fail(err_text(e)),
     };
+    let pruned = match keep {
+        Some(keep) => match jawnql_service::ops::prune_snapshots(&dest, keep) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                return Outcome::fail(format!(
+                    "backup wrote {} but pruning failed: {e}",
+                    dest.display()
+                ))
+            }
+        },
+        None => None,
+    };
+    let pruned_field = match &pruned {
+        Some(r) => format!(",\"pruned\":{}", r.removed.len()),
+        None => String::new(),
+    };
+    let prune_text = match &pruned {
+        Some(r) => format!(", kept {} snapshot(s), pruned {}", r.kept, r.removed.len()),
+        None => String::new(),
+    };
     if p.switch("json") {
         let body = format!(
-            "{{\"ok\":true,\"path\":\"{}\",\"pages\":{},\"bytes\":{},\"snapshot_seq\":{}}}\n",
+            "{{\"ok\":true,\"path\":\"{}\",\"pages\":{},\"bytes\":{},\"snapshot_seq\":{}{}}}\n",
             json_escape(&report.path.to_string_lossy()),
             report.pages,
             report.bytes,
-            report.snapshot_seq
+            report.snapshot_seq,
+            pruned_field
         );
         return Outcome::ok(body);
     }
     Outcome::ok(format!(
-        "backup: ok ({} pages, {} bytes, snapshot {} -> {})\n",
+        "backup: ok ({} pages, {} bytes, snapshot {} -> {}{})\n",
         report.pages,
         report.bytes,
         report.snapshot_seq,
-        report.path.display()
+        report.path.display(),
+        prune_text
     ))
 }
 
@@ -376,5 +405,65 @@ mod tests {
     #[test]
     fn json_escaping_handles_quotes_and_controls() {
         assert_eq!(json_escape("a\"b\\c\n"), "a\\\"b\\\\c\\n");
+    }
+
+    #[test]
+    fn store_backup_keep_prunes_older_snapshots() {
+        use std::fs::OpenOptions;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = std::env::temp_dir().join(format!(
+            "jawnql-store-backup-keep-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("house.jawnql");
+        let key = [0x44u8; 32];
+        Store::create(&db, &key, 0, jawnql_storage::StoreOptions::default()).unwrap();
+        let hex = "44".repeat(32);
+        for (name, secs) in [("snap-1.jawnql", 1_700_000_001u64), ("snap-2.jawnql", 1_700_000_002)] {
+            let path = dir.join(name);
+            fs::write(&path, b"old snapshot").unwrap();
+            OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(secs))
+                .unwrap();
+        }
+        let dest = dir.join("snap-3.jawnql");
+        let out = dispatch(&[
+            "backup".to_string(),
+            "--db".to_string(),
+            db.display().to_string(),
+            "--dest".to_string(),
+            dest.display().to_string(),
+            "--keep".to_string(),
+            "2".to_string(),
+            "--key-hex".to_string(),
+            hex.clone(),
+            "--json".to_string(),
+        ]);
+        assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+        assert!(out.stdout.contains("\"pruned\":1"), "stdout: {}", out.stdout);
+        assert!(dest.exists());
+        assert!(dir.join("snap-2.jawnql").exists());
+        assert!(!dir.join("snap-1.jawnql").exists());
+
+        let usage = dispatch(&[
+            "backup".to_string(),
+            "--db".to_string(),
+            db.display().to_string(),
+            "--dest".to_string(),
+            dir.join("snap-4.jawnql").display().to_string(),
+            "--keep".to_string(),
+            "0".to_string(),
+            "--key-hex".to_string(),
+            hex,
+        ]);
+        assert_eq!(usage.code, 2);
+        assert!(!dir.join("snap-4.jawnql").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

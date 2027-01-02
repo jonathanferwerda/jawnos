@@ -112,8 +112,7 @@ my $fixture_mode = defined $opt{db} ? 'existing' : 'built';
 my @PROBES = (
 	# SELECT lists, wildcards, aliases
 	{ cat => 'read', name => 'select_star_limit',
-	  sql => q{SELECT * FROM appointments ORDER BY uuid LIMIT 2},
-	  gap => '00001333' },
+	  sql => q{SELECT * FROM appointments ORDER BY uuid LIMIT 2} },
 	{ cat => 'read', name => 'select_list_aliases',
 	  sql => q{SELECT app AS a, setting AS s, value AS v FROM settings ORDER BY setting, value, device, uuid LIMIT 5} },
 	{ cat => 'read', name => 'select_expression',
@@ -151,11 +150,9 @@ my @PROBES = (
 	{ cat => 'order', name => 'limit_offset',
 	  sql => q{SELECT uuid FROM appointments ORDER BY uuid LIMIT 2 OFFSET 1} },
 	{ cat => 'order', name => 'limit_minus_one_offset',
-	  sql => q{SELECT uuid FROM appointments ORDER BY uuid LIMIT -1 OFFSET 2},
-	  gap => '00001282' },
+	  sql => q{SELECT uuid FROM appointments ORDER BY uuid LIMIT -1 OFFSET 2} },
 	{ cat => 'order', name => 'distinct',
-	  sql => q{SELECT DISTINCT app FROM appointments ORDER BY app},
-	  gap => '00001333' },
+	  sql => q{SELECT DISTINCT app FROM appointments ORDER BY app} },
 	{ cat => 'order', name => 'distinct_count',
 	  sql => q{SELECT count(DISTINCT app) AS n FROM appointments} },
 
@@ -169,8 +166,7 @@ my @PROBES = (
 	{ cat => 'aggregate', name => 'group_concat_member_order', allow => 'group_concat_order',
 	  sql => q{SELECT group_concat(setting) AS g FROM settings ORDER BY 1} },
 	{ cat => 'aggregate', name => 'scalar_two_arg_max_min',
-	  sql => q{SELECT max(app, setting) AS mx, min(app, setting) AS mn FROM settings LIMIT 1},
-	  gap => '00001293' },
+	  sql => q{SELECT max(app, setting) AS mx, min(app, setting) AS mn FROM settings LIMIT 1} },
 
 	# joins
 	{ cat => 'join', name => 'join_inner',
@@ -207,8 +203,7 @@ my @PROBES = (
 
 	# CTEs, views
 	{ cat => 'cte', name => 'cte_plain',
-	  sql => q{WITH pos AS (SELECT app FROM settings WHERE setting = 'pos') SELECT app FROM pos ORDER BY app},
-	  gap => '00001333' },
+	  sql => q{WITH pos AS (SELECT app FROM settings WHERE setting = 'pos') SELECT app FROM pos ORDER BY app} },
 	{ cat => 'cte', name => 'cte_recursive',
 	  sql => q{WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 5) SELECT count(*) AS n FROM cnt},
 	  gap => '00001288' },
@@ -986,7 +981,6 @@ sub maintenance_results {
 		maint_service_restore maint_dbd_backup_restore maint_sync_peer maint_backup_retention
 	);
 	my %GAP = (
-		maint_backup_retention => '00001363',
 	);
 	my $mk = sub {
 		my ($name, $status, $detail) = @_;
@@ -1119,12 +1113,26 @@ sub maintenance_results {
 		$stext =~ s/\s+/ /g;
 		push @results, $mk->('maint_sync_peer', 'gap', 'peer sync daemon did not start: ' . substr($stext, 0, 180));
 	}
-	# retention: does the backup CLI expose a keep/retain/rotate option?
-	my ($hr, $ho, $he) = $run->(15, $jawnql, 'store', 'backup', '--keep', '2', '--db', $store, '--key-hex', $key, '--json');
-	if ($hr == 0) {
-		push @results, $mk->('maint_backup_retention', 'pass', 'store backup accepts a --keep retention option');
+	# retention: three snapshots in one family with --keep 2 leave the two
+	# newest and prune the oldest (job 00001363).
+	my $snapdir = "$dir/retention";
+	mkdir $snapdir;
+	my @snap_run;
+	for my $n (1 .. 3) {
+		my ($r, $o, $e) = $run->(60, $jawnql, 'store', 'backup', '--db', $store,
+			'--dest', "$snapdir/store-$n.jawnql", '--keep', '2', '--key-hex', $key, '--json');
+		push @snap_run, [$r, $o, $e];
+		select(undef, undef, undef, 0.05);
+	}
+	my @snaps = sort grep { -f $_ } glob("$snapdir/store-*.jawnql");
+	if ($snap_run[2][0] == 0 && @snaps == 2 && !-e "$snapdir/store-1.jawnql"
+		&& -e "$snapdir/store-2.jawnql" && -e "$snapdir/store-3.jawnql") {
+		push @results, $mk->('maint_backup_retention', 'pass',
+			'store backup --keep 2 kept the 2 newest snapshots and pruned the oldest (' . scalar(@snaps) . ' left)');
 	} else {
-		push @results, $mk->('maint_backup_retention', 'gap', 'no backup retention option: --keep refused: ' . substr($he, 0, 140));
+		my $why = $snap_run[2][0] != 0 ? $snap_run[2][2] : 'left ' . scalar(@snaps) . ' snapshots';
+		push @results, $mk->('maint_backup_retention', 'gap',
+			'backup retention failed: ' . substr($why // '', 0, 140));
 	}
 	return @results;
 }

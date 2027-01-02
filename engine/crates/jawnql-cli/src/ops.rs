@@ -25,14 +25,14 @@ usage:
   jawnql --version
   jawnql store check    --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
   jawnql store compact  --db PATH [--json] [--key-file PATH | --key-hex HEX]
-  jawnql store backup   --db PATH --dest PATH [--json] [--key-file PATH | --key-hex HEX]
+  jawnql store backup   --db PATH --dest PATH [--keep N] [--json] [--key-file PATH | --key-hex HEX]
   jawnql store restore  --src PATH --db PATH [--json] [--key-file PATH | --key-hex HEX]
   jawnql store rekey    --db PATH --epoch N [--new-key-file PATH | --new-key-hex HEX]
                         [--json] [--key-file PATH | --key-hex HEX]
   jawnql status         --socket PATH [--client-name NAME] [--json]
   jawnql doctor         --db PATH [--quick] [--json] [--key-file PATH | --key-hex HEX]
   jawnql verify         --db PATH [--json] [--key-file PATH | --key-hex HEX]
-  jawnql backup         --socket PATH --dest PATH [--client-name NAME] [--json]
+  jawnql backup         --socket PATH --dest PATH [--keep N] [--client-name NAME] [--json]
   jawnql restore        --socket PATH --src PATH --dest PATH [--client-name NAME] [--json]
 ";
 
@@ -128,10 +128,11 @@ fn open_session(
     Ok((client, session, token))
 }
 
-/// `jawnql backup --socket PATH --dest PATH [--json]` — an online backup
-/// requested from the running jawnqld.
+/// `jawnql backup --socket PATH --dest PATH [--keep N] [--json]` — an online
+/// backup requested from the running jawnqld, optionally pruning older
+/// snapshots beside `--dest` to the `--keep` newest.
 pub fn dispatch_backup(args: &[String]) -> Outcome {
-    let parsed = match parse(args, &["socket", "dest", "client-name"], &["json", "help"]) {
+    let parsed = match parse(args, &["socket", "dest", "client-name", "keep"], &["json", "help"]) {
         Ok(p) => p,
         Err(e) => return usage(e),
     };
@@ -144,6 +145,10 @@ pub fn dispatch_backup(args: &[String]) -> Outcome {
     };
     let dest = match parsed.require_flag("dest") {
         Ok(v) => v.to_string(),
+        Err(e) => return usage(e),
+    };
+    let keep = match jawnql_service::ops::keep_option(parsed.flag("keep")) {
+        Ok(v) => v,
         Err(e) => return usage(e),
     };
     let client_name = parsed.flag("client-name").unwrap_or("jawnql-cli");
@@ -160,18 +165,34 @@ pub fn dispatch_backup(args: &[String]) -> Outcome {
         Ok(v) => v,
         Err(e) => return fail(format!("backup report: {}", e)),
     };
+    let pruned = match keep {
+        Some(keep) => match jawnql_service::ops::prune_snapshots(Path::new(&dest), keep) {
+            Ok(r) => Some(r),
+            Err(e) => return fail(format!("backup wrote {dest} but pruning failed: {e}")),
+        },
+        None => None,
+    };
+    let pruned_field = match &pruned {
+        Some(r) => format!(",\"pruned\":{}", r.removed.len()),
+        None => String::new(),
+    };
+    let prune_text = match &pruned {
+        Some(r) => format!(", kept {} snapshot(s), pruned {}", r.kept, r.removed.len()),
+        None => String::new(),
+    };
     if parsed.switch("json") {
         return ok(format!(
-            "{{\"ok\":true,\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"snapshot_seq\":{}}}\n",
+            "{{\"ok\":true,\"dest\":\"{}\",\"pages\":{},\"bytes\":{},\"snapshot_seq\":{}{}}}\n",
             json_escape(&dest),
             pages,
             bytes,
-            snapshot_seq
+            snapshot_seq,
+            pruned_field
         ));
     }
     ok(format!(
-        "backup: ok ({} pages, {} bytes, snapshot {} -> {})\n",
-        pages, bytes, snapshot_seq, dest
+        "backup: ok ({} pages, {} bytes, snapshot {} -> {}{})\n",
+        pages, bytes, snapshot_seq, dest, prune_text
     ))
 }
 
@@ -420,6 +441,51 @@ mod tests {
         assert!(out.stdout.contains("status: sessions=1"));
         assert!(out.stdout.contains("latency_ms: p50=0"));
         handle.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn online_backup_keep_prunes_older_snapshots() {
+        use jawnql_service::embedded::DurableHandler;
+        use jawnql_service::{transport::LocalServer, ServiceCore};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = temp_dir("backup-keep");
+        let db = dir.join("house.jawnql");
+        let dest = dir.join("snap-3.jawnql");
+        let socket = dir.join("jawnqld.sock");
+        for (name, secs) in [("snap-1.jawnql", 1_700_000_001u64), ("snap-2.jawnql", 1_700_000_002)] {
+            let path = dir.join(name);
+            fs::write(&path, b"old snapshot").unwrap();
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(secs))
+                .unwrap();
+        }
+        let handler = DurableHandler::open_default(&db, &[0x55u8; 32]).unwrap();
+        let server = LocalServer::bind(&socket).unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut core = ServiceCore::new(handler, 5);
+            server.serve_n(&mut core, 1).unwrap();
+        });
+        let out = dispatch_backup(&[
+            "--socket".to_string(),
+            socket.display().to_string(),
+            "--dest".to_string(),
+            dest.display().to_string(),
+            "--keep".to_string(),
+            "2".to_string(),
+            "--json".to_string(),
+        ]);
+        handle.join().unwrap();
+        assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+        assert!(out.stdout.contains("\"pruned\":1"), "stdout: {}", out.stdout);
+        assert!(dest.exists());
+        assert!(dir.join("snap-2.jawnql").exists());
+        assert!(!dir.join("snap-1.jawnql").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

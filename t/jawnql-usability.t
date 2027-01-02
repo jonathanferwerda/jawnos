@@ -37,10 +37,14 @@ like($src, qr/--check\b.*fail/m, 'the --check accounting contract is documented'
 like($src, qr/sub store_write_results/, 'the store-path writes pass is pinned (bench --writes dml/group-commit)');
 like($src, qr/sub realpath_results/, 'the real JawnOS paths pass is pinned (jawnqld + DBD::JawnQL + JawnOS::DB + Minion)');
 like($src, qr/sub maintenance_results/, 'the maintenance matrix pass is pinned (store check/compact/backup/restore/rekey + daemon health/backup/restore)');
+like($src, qr/store-\$n\.jawnql/, 'the backup retention probe runs snapshot files with --keep and checks pruning (job 00001363)');
+like($src, qr/maint_backup_retention/, 'the backup retention probe is pinned');
 like($src, qr/sub sync_results/, 'the sync/replication pass is pinned (two peer-mode daemons, change replication, peer envelope client)');
 like($src, qr/realpath_daemon_opens_imported_store/, 'a real-path probe is pinned');
 like($src, qr/alarm \$timeout/, 'the bench write pass has a bounded timeout guard');
-like($src, qr/gap\s+=>\s+'00001282'/, 'a declared gap job is pinned (LIMIT -1 OFFSET)');
+like($src, qr/gap\s+=>\s+'00001288'/, 'a declared gap job is pinned (recursive CTE)');
+like($src, qr/name => 'limit_minus_one_offset',/, 'the LIMIT -1 OFFSET probe is declared (job 00001282 landed, no gap job)');
+like($src, qr/name => 'scalar_two_arg_max_min',/, 'the scalar two-arg max/min probe is declared (job 00001293 landed, no gap job)');
 like($src, qr/allowed non-pass answers|declares the gap job/,
 	'the harness documents that every non-pass probe names its gap job');
 

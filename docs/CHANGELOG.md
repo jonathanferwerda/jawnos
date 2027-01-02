@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.41 - jawnql: backup retention --keep N on store backup, backup and jawnqld backup
 - v0.2.40 - automatic build from b11a916adb
 - v0.2.39 - fix(j-kernel): pin j-media's 15 crate tests in t/2362 and t/2380
 - fix(j-kernel): DAC test expects the four period interrupts it drives
