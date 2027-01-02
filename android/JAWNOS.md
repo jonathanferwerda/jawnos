@@ -2337,3 +2337,25 @@ Dependencies added: `androidx.health.connect:connect-client:1.1.0`, `org.jetbrai
   for tmpfs fds); a missing library or symbol falls back to the APK's `nativeLibraryDir` copy.
   `JawnAudioEngine` and `JawnNativeUi` pass `JawnConstants.TERMUX_LIB_PREFIX_DIR_PATH` before
   first use.
+
+
+## jawn-web Android host: real soft-keyboard IME, hardware Back and live run notes (A8.3, job 00000322, 2027-01-02)
+
+- **IME wiring.** `JawnNativeWebActivity` now hosts a `PageSurface extends SurfaceView`
+  that reports `onCheckIsTextEditor` while the in-process host is attached and returns a
+  `PageInputConnection extends BaseInputConnection`; `commitText`, `setComposingText`
+  (begin/update/cancel), `deleteSurroundingText`, `setSelection` and `sendKeyEvent` forward
+  to `JawnWebEngine.imeCommit/imeUpdate/imeBegin/imeCancel/imeDelete/imeSelection/imeKey`,
+  and `showSoftKeyboard` requests focus first. Before this the activity had no
+  InputConnection and the native ime_* ABI had no Java caller, so the system keyboard
+  could not type into the native page.
+- **Hardware Back.** `onBackPressed` now calls `applyBack()` (hide keyboard → page
+  `windowFullViewportBack` → history popstate → exit); previously `applyBack` had no
+  caller and Back finished the activity.
+- **Lifecycle evidence.** `onResume`/`onPause`/`onStop` log `resume|pause|stop lifecycle=<bits>`
+  for the on-device run.
+- **Live on the SM-S721W (0.118.632):** in-process `attached 1080x2340` + `loadHtml=1`
+  pass; default content mode attaches but `content load=0 null` (gap job filed); the phone
+  went offline mid-window, so device taps/IME/Back/HOME/background-audio re-run stays under
+  job 00000797. Pinned by `t/2390-jawn-native-web-input.t`; details in
+  `docs/engine-a-compatibility.md`.

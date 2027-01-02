@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.93 - fix(android): jawn-web host IME InputConnection, hardware Back and lifecycle logs (A8.3)
 - v0.2.92 - perf(tests_for): cache the parsed test-header index
 - perf(where): cache walked source lists and parsed help topics
 - v0.2.91 - test(jawncode): regenerate emitted-registry golden fixture for embedded_hid (job 00001389)

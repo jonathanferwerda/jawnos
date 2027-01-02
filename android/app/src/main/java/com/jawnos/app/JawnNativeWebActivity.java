@@ -1,11 +1,14 @@
 package com.jawnos.app;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -13,6 +16,9 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 
@@ -40,7 +46,7 @@ public class JawnNativeWebActivity extends Activity {
 
     private static final String TAG = "JawnNativeWeb";
 
-    private SurfaceView surfaceView;
+    private PageSurface surfaceView;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService fetchPool = Executors.newSingleThreadExecutor();
     private boolean attached;
@@ -81,7 +87,7 @@ public class JawnNativeWebActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        surfaceView = new SurfaceView(this);
+        surfaceView = new PageSurface(this);
         surfaceView.setFocusable(true);
         surfaceView.setFocusableInTouchMode(true);
         setContentView(surfaceView);
@@ -300,11 +306,119 @@ public class JawnNativeWebActivity extends Activity {
         ui.post(refresh);
     }
 
+    /** The page surface reports itself as a text editor so the system keyboard
+     *  serves it; the InputConnection below forwards composing, commits, deletes
+     *  and selection to the jawn-web host's IME bridge (A8.3). */
+    private final class PageSurface extends SurfaceView {
+        PageSurface(Context context) {
+            super(context);
+        }
+
+        @Override public boolean onCheckIsTextEditor() {
+            return attached && !contentMode;
+        }
+
+        @Override public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            if (!attached || contentMode) return null;
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+            return new PageInputConnection(this);
+        }
+    }
+
+    private final class PageInputConnection extends BaseInputConnection {
+        private boolean composing;
+
+        PageInputConnection(View target) {
+            super(target, false);
+        }
+
+        @Override public boolean commitText(CharSequence text, int newCursorPosition) {
+            composing = false;
+            String value = text == null ? "" : text.toString();
+            if (!value.isEmpty()) JawnWebEngine.imeCommit(value);
+            return true;
+        }
+
+        @Override public boolean setComposingText(CharSequence text, int newCursorPosition) {
+            String value = text == null ? "" : text.toString();
+            if (value.isEmpty()) {
+                if (composing) {
+                    composing = false;
+                    JawnWebEngine.imeCancel();
+                }
+                return true;
+            }
+            if (!composing) {
+                JawnWebEngine.imeBegin();
+                composing = true;
+            }
+            JawnWebEngine.imeUpdate(value);
+            return true;
+        }
+
+        @Override public boolean finishComposingText() {
+            composing = false;
+            return true;
+        }
+
+        @Override public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+            JawnWebEngine.imeDelete(Math.max(0, beforeLength), Math.max(0, afterLength));
+            return true;
+        }
+
+        @Override public boolean setSelection(int start, int end) {
+            JawnWebEngine.imeSelection(Math.max(0, start), Math.max(0, end));
+            return true;
+        }
+
+        @Override public boolean sendKeyEvent(KeyEvent event) {
+            if (event == null || event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            String key = imeKeyName(event.getKeyCode());
+            if (key == null) return true;
+            JawnWebEngine.imeKey(key);
+            return true;
+        }
+
+        @Override public CharSequence getTextBeforeCursor(int n, int flags) {
+            return "";
+        }
+
+        @Override public CharSequence getTextAfterCursor(int n, int flags) {
+            return "";
+        }
+
+        @Override public CharSequence getSelectedText(int flags) {
+            return "";
+        }
+    }
+
+    private static String imeKeyName(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DEL: return "Backspace";
+            case KeyEvent.KEYCODE_FORWARD_DEL: return "Delete";
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER: return "Enter";
+            case KeyEvent.KEYCODE_TAB: return "Tab";
+            case KeyEvent.KEYCODE_ESCAPE: return "Escape";
+            case KeyEvent.KEYCODE_DPAD_LEFT: return "ArrowLeft";
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return "ArrowRight";
+            case KeyEvent.KEYCODE_DPAD_UP: return "ArrowUp";
+            case KeyEvent.KEYCODE_DPAD_DOWN: return "ArrowDown";
+            default: return null;
+        }
+    }
+
     private void showSoftKeyboard() {
         try {
             InputMethodManager imm =
                 (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(surfaceView, InputMethodManager.SHOW_IMPLICIT);
+            if (imm != null) {
+                if (surfaceView != null) surfaceView.requestFocus();
+                imm.showSoftInput(surfaceView, InputMethodManager.SHOW_IMPLICIT);
+            }
         } catch (Throwable ignored) { }
     }
 
@@ -320,7 +434,8 @@ public class JawnNativeWebActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
-        JawnWebEngine.lifecycle(1);
+        int bits = JawnWebEngine.lifecycle(1);
+        Log.i(TAG, "resume lifecycle=" + bits);
         if (attached) scheduleLoops();
     }
 
@@ -329,14 +444,22 @@ public class JawnNativeWebActivity extends Activity {
         resumed = false;
         ui.removeCallbacks(tick);
         ui.removeCallbacks(refresh);
-        JawnWebEngine.lifecycle(0);
+        int bits = JawnWebEngine.lifecycle(0);
+        Log.i(TAG, "pause lifecycle=" + bits);
         super.onPause();
     }
 
     @Override
     protected void onStop() {
-        JawnWebEngine.lifecycle(2);
+        int bits = JawnWebEngine.lifecycle(2);
+        Log.i(TAG, "stop lifecycle=" + bits);
         super.onStop();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (applyBack()) return;
+        super.onBackPressed();
     }
 
     @Override
