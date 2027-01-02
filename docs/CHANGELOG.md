@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.73 - docs(AGENTS-restart): record that an overloaded dev box still outruns the 5s probe (job 00001413)
 - v0.2.72 - fix(j-kernel): j-acpi 17-test pin and width-aware ACPI port checks
 - feat(j-kernel): slice 8 groundwork — ACPI port-I/O glue, EDID, mode-set register and GPU stack models
 - v0.2.71 - docs(engine-a): QA-box live after-number for the DOM-change click on v0.2.67 (job 00000981)

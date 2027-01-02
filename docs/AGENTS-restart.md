@@ -65,6 +65,19 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   for minutes while the laptop's in-app IDE relay got no answer. The probe's own
   alarm still bounds a stalled read, so the master cannot wedge on it.
 
+  **An overloaded box still outruns the policy (measured 2027-01-02 04:20-04:31 UTC,
+  dev, 8 cores, load average 23-28).** With the 5s probe and 180s grace live
+  (v0.2.67), `/manager/health` still took 40-261s under the load - the main workers
+  sat behind the land trains' test suites, cargo/qemu/gradle builds and Coding
+  processes - so the watchdog still called the tree down at ~24s twice more
+  (restart.json 04:28:24 and 04:31:18, v0.2.70/v0.2.71) and the laptop relay saw
+  `refused the connection` while it restarted. A long-lived
+  `scripts/agent_write_mcp.pl` child was also burning ~59% of one core and ~1.6 GB
+  RSS after 6h44m (pid 318298 at 04:32 UTC - check for a leak/spin). The policy is
+  the right shape for a busy tree; the remaining driver is the machine's load, so
+  the next step is to cut the load (pause the trains' heavy suites) or raise
+  strikes again only with a measurement in hand. Follow-up job 00001413.
+
   The master re-verifies the tree before it kills anything, and caches the verdict per file **content**
   in `~/.president/verify-manifest`: a restart with nothing new to judge is ~0.4s, a cold sweep (no
   manifest, new manifest version, `node` newly installed, or the last run failed) is ~2 min. Delete that
