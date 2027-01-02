@@ -73,6 +73,7 @@ pub fn run_all() {
 	report.record("smp", test_smp());
 	report.record("storage", storage::selftest());
 	report.record("vpn_l3", test_vpn_l3());
+	report.record("hw_bringup", test_hw_bringup());
 	report.finish();
 }
 
@@ -1063,6 +1064,105 @@ fn test_vpn_l3() -> Result<(), &'static str> {
 			return Err("vpn net inner packet changed");
 		}
 		vpn_bridge::reset();
+	}
+	Ok(())
+}
+
+// --- real-hardware bring-up groundwork (Slice 8) ----------------------------
+
+fn hw_fadt_table() -> [u8; 110] {
+	let mut t = [0u8; 110];
+	t[0..4].copy_from_slice(b"FACP");
+	t[4..8].copy_from_slice(&110u32.to_le_bytes());
+	t[46..48].copy_from_slice(&9u16.to_le_bytes());
+	t[48..52].copy_from_slice(&0xB2u32.to_le_bytes());
+	t[52] = 0xA1;
+	t[53] = 0xA0;
+	t[56..60].copy_from_slice(&0x400u32.to_le_bytes());
+	t[64..68].copy_from_slice(&0x404u32.to_le_bytes());
+	t[76..80].copy_from_slice(&0x408u32.to_le_bytes());
+	t[80..84].copy_from_slice(&0x420u32.to_le_bytes());
+	let sum = t.iter().fold(0u8, |a, b| a.wrapping_add(*b));
+	t[109] = 0u8.wrapping_sub(sum);
+	t
+}
+
+fn test_hw_bringup() -> Result<(), &'static str> {
+	use j_acpi::hardware::{
+		decode_pm1_status, lid_event as acpi_lid_event, parse_fadt, pm_ticks_to_ms, sleep_control,
+		PmTimer, PowerEvent as AcpiPowerEvent, SleepState, SleepTypes, PM1_PWRBTN_STS, PM1_SLP_EN,
+	};
+	let table = hw_fadt_table();
+	let fadt = parse_fadt(&table).map_err(|_| "fadt parse")?;
+	if fadt.pm1a_control_block != 0x404 || fadt.pm_timer_block != 0x408 {
+		return Err("fadt fields");
+	}
+	let mut pm = PmTimer::new();
+	pm.sample(0x00FF_FFF0);
+	if pm.sample(0x0000_0010) != 32 || pm_ticks_to_ms(3_579_545) != 1000 {
+		return Err("pm timer");
+	}
+	if decode_pm1_status(PM1_PWRBTN_STS) != AcpiPowerEvent::PowerButton {
+		return Err("pm1 decode");
+	}
+	let ctl = sleep_control(&SleepTypes::intel_s3(), SleepState::S3).map_err(|_| "sleep control")?;
+	if ctl != ((1 << 10) | PM1_SLP_EN) {
+		return Err("sleep control value");
+	}
+	if acpi_lid_event(true, false) != Some(AcpiPowerEvent::LidClose) {
+		return Err("acpi lid edge");
+	}
+	// GPU: the box's HD 530 classifies, probes and sets its preferred mode.
+	let kind = j_gpu::classify(j_gpu::INTEL_VENDOR, j_gpu::SKYLAKE_HD530, j_gpu::PCI_CLASS_DISPLAY)
+		.map_err(|_| "gpu classify")?;
+	let bars = j_gpu::BarModel {
+		mmio_base: 0xDF00_0000,
+		mmio_bytes: j_gpu::MIN_MMIO_BYTES,
+		aperture_base: 0xC000_0000,
+		aperture_bytes: j_gpu::MIN_APERTURE_BYTES,
+	};
+	let info = j_gpu::probe(kind, j_gpu::SKYLAKE_HD530, &bars).map_err(|_| "gpu probe")?;
+	if info.kind != j_gpu::GpuKind::SkylakeGt2 {
+		return Err("gpu kind");
+	}
+	let modes = [
+		j_gpu::Mode { width: 800, height: 600, refresh_mhz: 60_000, preferred: false },
+		j_gpu::Mode { width: 1920, height: 1080, refresh_mhz: 60_000, preferred: true },
+	];
+	let mode = j_gpu::pick_mode(&modes).map_err(|_| "gpu mode")?;
+	let mut kms = j_gpu::Kms::new();
+	kms.set_mode(mode, 0x2000_0000, 7680).map_err(|_| "kms set_mode")?;
+	kms.page_flip(0x3000_0000).map_err(|_| "kms flip")?;
+	kms.set_cursor(true, 100, 200).map_err(|_| "kms cursor")?;
+	if kms.flips() != 1 || kms.cursor() != (true, 100, 200) {
+		return Err("kms state");
+	}
+	// Power: lid close -> suspend -> lid open -> resume, and a failed suspend
+	// rolls back to Running.
+	let mut p = j_power::PowerManager::new(30);
+	p.handle(j_power::PowerEvent::LidClose).map_err(|_| "lid close")?;
+	if p.state() != j_power::PowerState::SuspendRequested {
+		return Err("lid close state");
+	}
+	p.handle(j_power::PowerEvent::IdleTick { ticks: 30 }).map_err(|_| "idle tick")?;
+	p.handle(j_power::PowerEvent::SuspendEntered).map_err(|_| "suspend")?;
+	if p.state() != j_power::PowerState::Suspended {
+		return Err("suspended state");
+	}
+	p.handle(j_power::PowerEvent::LidOpen).map_err(|_| "lid open")?;
+	p.handle(j_power::PowerEvent::ResumeDone).map_err(|_| "resume")?;
+	if p.state() != j_power::PowerState::Running || p.counters() != (1, 1, 0) {
+		return Err("resume state");
+	}
+	let mut f = j_power::PowerManager::new(5);
+	f.handle(j_power::PowerEvent::SleepButton).map_err(|_| "sleep button")?;
+	f.handle(j_power::PowerEvent::IdleTick { ticks: 5 }).map_err(|_| "sleep idle")?;
+	f.handle(j_power::PowerEvent::SuspendFailed).map_err(|_| "suspend failed")?;
+	if f.state() != j_power::PowerState::WakeFailed || f.counters() != (0, 0, 1) {
+		return Err("failed suspend rollback");
+	}
+	if j_power::lid_event(true, false) != Some(j_power::PowerEvent::LidClose) {
+		return Err("power lid edge");
 	}
 	Ok(())
 }

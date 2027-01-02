@@ -730,6 +730,21 @@ state partition, survives a power-cut injection and syncs to a peer; tests pass.
 
 **Paths:** `kernel/crates/j-acpi/`, `kernel/crates/j-gpu/`, `kernel/crates/j-power/`
 
+**Status:** host-testable groundwork built 2027-01-01 (job 00001131; the physical bring-up is a later owner-approved window — nothing here changes the box's or laptop's boot order):
+
+- `kernel/crates/j-acpi/src/hardware.rs` (exported as `j_acpi::hardware`): `parse_fadt` over the fixed FADT layout (SCI_INT, SMI_CMD/ACPI_ENABLE/ACPI_DISABLE, the PM1a/PM1b event and control blocks, PM timer, GPE0/GPE1 blocks, flags; signature/length/checksum/PM1a-control checks), the 3.579545 MHz PM timer (`PM_TIMER_HZ`, `pm_ticks_to_us`/`pm_ticks_to_ms`, `PmTimer` 24-bit wrap tracker), PM1 status decoding (`decode_pm1_status`: power button, sleep button, RTC alarm, wake status), the lid switch edge (`lid_event`) and the S3 sleep control value (`sleep_control` + `SleepTypes::intel_s3`, SLP_TYP in bits 10..12 with `PM1_SLP_EN`; S4/S5 refused as suspend targets).
+- `kernel/crates/j-gpu`: the Intel GPU/KMS bring-up model — `classify` (Intel vendor 0x8086 + display class; `SKYLAKE_HD530` 0x1912 for the box, `ALDERLAKE_IRIS_XE` 0x46A6 for the laptop, other Intel display devices as `IntelOther`, non-Intel/non-display refused), `probe` (MMIO >= 16 MiB and aperture >= 64 MiB, both non-zero and page aligned), `pick_mode` (preferred supported EDID mode else first supported, limits 320..4096 x 200..2304), `Kms` (`set_mode` with a page-aligned framebuffer and a 64-byte-aligned stride, `page_flip`, `set_cursor` clamped inside the mode, flip count).
+- `kernel/crates/j-power`: the power management state machine — `PowerState` (Running, SuspendRequested, Suspending, Suspended, Resuming, WakeFailed), `PowerEvent` (lid, power/sleep button, idle tick, suspend entered/failed, wake, resume done), `PowerManager::handle` (lid close or sleep/power button -> SuspendRequested, idle-timeout suspend of a closed lid, S3 entry, lid-open/power-button wake -> Resuming -> Running, a failed suspend rolling back through WakeFailed with counters), `PowerError::BadTransition` for events that do not fit the state, `lid_event` for the lid edge.
+- `kernel/crates/j-core/src/selftest.rs`: the `hw_bringup` QEMU selftest (`J: selftest hw_bringup ok`, run by `scripts/j_kernel.pl --selftest`) drives the FADT/PM timer/S3 control value, the HD 530 classification/probe/mode-set/flip/cursor and the lid-close -> suspend -> lid-open -> resume plus failed-suspend rollback flow. Host tests: `cargo test --offline --manifest-path kernel/Cargo.toml -p j-acpi -p j-gpu -p j-power` (14 + 5 + 5) and `t/2384-j-hw-bringup.t` (static pins, the host tests and the QEMU selftest boot).
+
+**Bring-up plan and runbook (box first, then laptop; read-only until the owner opens a window):**
+
+1. **Box — i5-6500T, Skylake HD 530.** Read the ACPI tables off the box (root required, read-only: `cp /sys/firmware/acpi/tables/{FACP,APIC,DSDT} /tmp/` and `iasl -d /tmp/DSDT` to read `_S3`'s SLP_TYP for `SleepTypes::intel_s3`), check the HD 530 PCI ids (0x1912, class 0x030000, BAR0 MMIO >= 16 MiB, aperture >= 64 MiB), record the Ethernet/NVMe/USB-HID PCI ids and the EDID modes. Stage the J image on a separate ESP and a UEFI NVRAM entry for J beside the Linux entry; boot Linux by default until the acceptance numbers are met.
+2. **QEMU ladder (headless, ks5 VM 104 via `perl scripts/j_kernel_vm.pl --matrix`):** every mechanism lands and passes there first — the FADT/PM timer/power events, the GPU model (with the Skylake ids supplied as a fixture), the power state machine, and the existing slice selftests.
+3. **Box daily-driver acceptance (measured against the same machine's Linux baseline):** boot J from disk to the JawnOS desktop compositor over the framebuffer; **suspend/resume** — close the lid or sleep button -> S3, wake by lid open or power button, the desktop returns; **idle CPU/PSS targets** — idle package C-state/PSS residency and idle watts at or below the Linux baseline (idle CPU % and package power recorded by the same meter both sides), no timer wakeups above the Linux baseline; **audio** (speaker/headset playback through the audio service), **network** (Ethernet DHCP + a peer sync round trip), **compositor** (a window drag at the refresh rate with damage, no tearing) and the **JawnOS UI** (Manager page load and the taskbar clock ticking). Record each number in this section; only then make J the default boot entry.
+4. **Laptop — i5-1235U, Iris Xe.** Repeat the ladder with the Iris Xe ids (0x46A6) and the same acceptance numbers, and keep the **Linux dual-boot rollback**: the Linux ESP entry stays in the UEFI boot order (and a boot USB beside it) so the laptop can return to Linux at any boot until the acceptance holds for two weeks.
+5. **Rollback.** Any step that fails returns the box/laptop to the Linux entry; nothing in this slice changes GRUB/systemd-boot/ESP defaults, and the bring-up itself is a later owner-approved window (follow-up jobs carry the on-hardware steps).
+
 - ACPI/APIC/timers, NVMe/SATA, USB HID, Ethernet/WiFi and power management (suspend, lid) on the
   box (i5-6500T, Skylake HD 530).
 - Intel GPU/KMS bring-up and the user-space GPU stack; then repeat the ladder on the laptop
@@ -740,6 +755,8 @@ state partition, survives a power-cut injection and syncs to a peer; tests pass.
 Exit: the box boots J from disk to the JawnOS desktop, suspends and resumes, plays
 audio, networks and runs the compositor with measured idle cost at or below the Linux baseline;
 the laptop follows with the rollback kept.
+
+**Remainder (on-hardware, later owner-approved window):** NVMe/SATA and USB HID drivers, the Ethernet/WiFi virtio/real-NIC paths, the real port I/O glue for the FADT/PM1/S3 registers, the HD 530/Iris Xe mode-set registers and the user-space GPU stack, the box and laptop measurements, and switching the default boot entry once the acceptance numbers hold.
 
 ### Slice 9 — Priority-based CPU load and user-touch classes
 

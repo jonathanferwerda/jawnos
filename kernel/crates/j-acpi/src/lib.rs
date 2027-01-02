@@ -17,6 +17,8 @@
 //! malformed table answers an [`AcpiError`] instead of panicking.
 #![cfg_attr(not(test), no_std)]
 
+pub mod hardware;
+
 /// RSDP signature.
 pub const RSDP_SIG: [u8; 8] = *b"RSDP    ";
 /// RSDT signature.
@@ -63,6 +65,8 @@ pub enum AcpiError {
 	NotFound,
 	/// The RSDP revision is not 0 or 2.
 	UnsupportedRevision,
+	/// A sleep state other than S3 was asked for as a suspend target.
+	UnsupportedSleep,
 }
 
 /// A validated ACPI RSDP.

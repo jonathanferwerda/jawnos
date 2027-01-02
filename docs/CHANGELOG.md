@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.24 - feat(kernel): slice 8 real-hardware groundwork - ACPI power model, Intel GPU/KMS model, power state machine, runbook
 - v0.2.23 - docs(restart): note the engine-on-kernel dependent unit (jawnos-vpnd on j-vpn)
 - fix(t/2383): j-vpn maps to the kernel manifest; engine manifest only for jawnos-vpnd
 - v0.2.22 - utf8 output layer: tinyasr_build.pl and jawnql_usability.pl (t/2289 trunk fix)

@@ -29,10 +29,12 @@ dependencies = [
 name = "j-core"
 version = "0.1.0"
 dependencies = [
+ "j-acpi",
  "j-block",
  "j-display",
  "j-drivers",
  "j-fs",
+ "j-gpu",
  "j-hal",
  "j-handoff",
  "j-input",
@@ -40,6 +42,7 @@ dependencies = [
  "j-media-router",
  "j-net",
  "j-pci",
+ "j-power",
  "j-reload",
  "j-route",
  "j-socket",
@@ -75,6 +78,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "j-gpu"
+version = "0.1.0"
+
+[[package]]
 name = "j-grant"
 version = "0.1.0"
 
@@ -107,6 +114,10 @@ version = "0.1.0"
 
 [[package]]
 name = "j-pci"
+version = "0.1.0"
+
+[[package]]
+name = "j-power"
 version = "0.1.0"
 
 [[package]]

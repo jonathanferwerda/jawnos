@@ -1,0 +1,12 @@
+[package]
+name = "j-gpu"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J kernel Intel GPU/KMS bring-up model: device classification, BAR/GTT probe, mode set, page flip and cursor (no_std, no dependencies)"
+
+[lib]
+name = "j_gpu"
+crate-type = ["rlib"]
+
+[dependencies]

@@ -90,7 +90,7 @@ SKIP: {
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p j-acpi 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-acpi passes') or diag($out);
-	like($out, qr/test result: ok\. 9 passed; 0 failed/, 'the j-acpi tests ran');
+	like($out, qr/test result: ok\. 14 passed; 0 failed/, 'the j-acpi tests ran (9 MADT/RSDP + 5 hardware)');
 	like($out, qr/find_rsdp_v0_and_v2_by_signature_and_checksum/, 'the RSDP find test is covered');
 	like($out, qr/madt_bsp_and_one_ap_returns_both_apic_ids_and_flags/, 'and the MADT BSP+AP parse');
 }

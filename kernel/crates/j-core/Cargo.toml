@@ -29,3 +29,6 @@ j-input = { path = "../j-input" }
 j-vpn-l3 = { path = "../j-vpn-l3" }
 j-media = { path = "../j-media" }
 j-media-router = { path = "../j-media-router" }
+j-acpi = { path = "../j-acpi" }
+j-gpu = { path = "../j-gpu" }
+j-power = { path = "../j-power" }

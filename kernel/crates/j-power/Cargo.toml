@@ -1,0 +1,12 @@
+[package]
+name = "j-power"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J kernel power management state machine: lid, suspend/resume, idle suspend and rollback (no_std, no dependencies)"
+
+[lib]
+name = "j_power"
+crate-type = ["rlib"]
+
+[dependencies]

@@ -51,7 +51,10 @@ is_deeply(\@core_dep_lines, [
 		'j-input = { path = "../j-input" }',
 		'j-vpn-l3 = { path = "../j-vpn-l3" }',
 		'j-media = { path = "../j-media" }',
-		'j-media-router = { path = "../j-media-router" }'],
+		'j-media-router = { path = "../j-media-router" }',
+		'j-acpi = { path = "../j-acpi" }',
+		'j-gpu = { path = "../j-gpu" }',
+		'j-power = { path = "../j-power" }'],
 	'j-core depends only on internal j-* path crates');
 like(read_file("$root/kernel/crates/j-boot/Cargo.toml"), qr/^name = "j-boot"$/m,
 	'j-boot manifest names j-boot');
