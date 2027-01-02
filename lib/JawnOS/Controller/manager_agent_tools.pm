@@ -440,7 +440,12 @@ sub action_86208 {
 			my $mtime = (defined $dir && length $dir) ? ((stat($dir))[9] // 0) : 0;
 			$snap = &subs::land_queue_summary_cached(undef, $dir, $mtime);
 		}
-		$snap = &subs::land_queue_snapshot({ cache => 1, history => 1 })
+		# The thirty-second poll asks for the summary; a summary cache miss must
+		# build a summary (counts and live/recent rows from the queue's index),
+		# not decode every one of the thousands of history tickets.
+		$snap = &subs::land_queue_snapshot($summary_only
+			? { cache => 1, summary => 1 }
+			: { cache => 1, history => 1 })
 			unless ref $snap eq 'HASH';
 	}
 	else {

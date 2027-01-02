@@ -29,6 +29,7 @@ use IPC::Open3 qw(open3);
 use JSON::PP ();
 use Mojo::JSON qw(decode_json);
 use Symbol qw(gensym);
+use Time::HiRes ();
 use Time::Piece;
 
 # The agent groups the Agents panel draws, and the roles each one owns. A role
@@ -607,7 +608,36 @@ my $_peasants_run = sub {
 	return \@rows;
 };
 
-my $_teams_run = sub {
+# A message file decoded, kept by its stat signature (subsecond mtime, size,
+# inode): the board rebuild and the personal-message poll read one note per
+# new or changed file instead of decoding the whole ~1.3k-note store (~2 s of
+# JSON::PP) on every change. Bounded so a long-lived worker cannot grow it
+# without limit.
+my %_msg_file_cache;
+my $_file_sig = sub {
+	my ($path) = @_;
+	my @st = Time::HiRes::stat($path);
+	return @st ? sprintf('%.6f:%d:%d', $st[9], $st[7], $st[1]) : 'none';
+};
+my $_msg_file_read = sub {
+	my ($path) = @_;
+	my @st = Time::HiRes::stat($path);
+	return undef unless @st;
+	my $sig = sprintf('%.6f:%d:%d', $st[9], $st[7], $st[1]);
+	my $hit = $_msg_file_cache{$path};
+	return $hit->{'m'} if ref $hit eq 'HASH' && ($hit->{'sig'} // '') eq $sig;
+	open(my $fh, '<:raw', $path) or return undef;
+	local $/;
+	my $raw = <$fh> // '';
+	close $fh;
+	my $m = eval { decode_json($raw) };
+	if (ref $m ne 'HASH') { delete $_msg_file_cache{$path}; return undef; }
+	%_msg_file_cache = () if keys %_msg_file_cache > 3000;
+	$_msg_file_cache{$path} = { sig => $sig, m => $m };
+	return $m;
+};
+
+sub intelligence_team_rows {
 	my ($dir) = @_;
 	return [] unless defined $dir && length $dir;
 	my $tdir = $dir . '/teams';
@@ -645,16 +675,26 @@ my $_teams_run = sub {
 	if (@ids && opendir(my $mdh, $mdir)) {
 		my @mnames = sort grep { /^[0-9]+[.]json$/ } readdir($mdh);
 		closedir $mdh;
-		for my $name (@mnames) {
-			open(my $fh, '<:raw', $mdir . '/' . $name) or next;
-			local $/;
-			my $raw = <$fh> // '';
-			close $fh;
-			my $m = eval { decode_json($raw) };
-			next unless ref $m eq 'HASH';
+		# Each team keeps only its newest 60 messages (trimmed below), so walk
+		# the notes newest-first and stop once every team is full: a board
+		# rebuild no longer decodes the whole message store per change, and a
+		# note already seen is served from $_msg_file_read by its stat sig.
+		my %have = map { $_ => 0 } @ids;
+		my $left = scalar @ids;
+		my $want = 60;
+		for my $name (reverse @mnames) {
+			last unless $left;
+			my $m = $_msg_file_read->("$mdir/$name") or next;
 			my $tid = (defined $m->{'team_id'} && !ref $m->{'team_id'}) ? $m->{'team_id'} : '';
 			next unless length $tid && $teams{$tid};
+			next if $have{$tid} >= $want;
 			push @{ $teams{$tid}->{'messages'} }, $m;
+			$have{$tid}++;
+			$left-- if $have{$tid} >= $want;
+		}
+		for my $id (@ids) {
+			my $msgs = $teams{$id}->{'messages'};
+			@{ $msgs } = reverse @$msgs;
 		}
 	}
 	for my $id (@ids) {
@@ -2425,34 +2465,20 @@ sub intelligence_person_messages {
 		@names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
 		closedir $dh;
 	}
-	my @raw;
+	# The token is each note's stat signature (subsecond mtime, size, inode)
+	# plus the small side files': a poll stats the store (about 20 ms) instead
+	# of reading and hashing 5 MB, and a changed token rebuilds the rows from
+	# $_msg_file_read, which decodes only the new or changed note.
 	my @tok_parts;
 	for my $fn (@names) {
-		open(my $fh, '<:raw', "$mdir/$fn") or next;
-		local $/;
-		my $raw = <$fh> // '';
-		close $fh;
-		push @raw, [ $fn, $raw ];
-		push @tok_parts, $fn . ':' . md5_hex($raw);
+		push @tok_parts, $fn . ':' . $_file_sig->("$mdir/$fn");
 	}
 	for my $extra ('names.json', 'person-state.json') {
-		my $raw = '';
-		if (open(my $fh, '<:raw', "$dir/$extra")) {
-			local $/;
-			$raw = <$fh> // '';
-			close $fh;
-		}
-		push @tok_parts, $extra . ':' . md5_hex($raw);
+		push @tok_parts, $extra . ':' . $_file_sig->("$dir/$extra");
 	}
 	if (opendir(my $tdh, "$dir/teams")) {
 		for my $fn (sort grep { /^[A-Za-z0-9_.-]+[.]json$/ } readdir($tdh)) {
-			my $raw = '';
-			if (open(my $tfh, '<:raw', "$dir/teams/$fn")) {
-				local $/;
-				$raw = <$tfh> // '';
-				close $tfh;
-			}
-			push @tok_parts, "teams/$fn:" . md5_hex($raw);
+			push @tok_parts, "teams/$fn:" . $_file_sig->("$dir/teams/$fn");
 		}
 		closedir $tdh;
 	}
@@ -2467,10 +2493,8 @@ sub intelligence_person_messages {
 	my ($leader_of, $team_of) = $_person_conv_leaders->($dir);
 	my @rows;
 	my $max_incoming = 0;
-	for my $pair (@raw) {
-		my ($fn, $raw) = @{$pair};
-		my $m = eval { decode_json($raw) };
-		next unless ref $m eq 'HASH';
+	for my $fn (@names) {
+		my $m = $_msg_file_read->("$mdir/$fn") or next;
 		my $id = (defined $m->{'id'} && !ref $m->{'id'} && length "$m->{'id'}")
 			? "$m->{'id'}" : ($fn =~ /^([0-9]+)\.json$/ ? $1 : '');
 		next unless length $id;
@@ -3454,7 +3478,7 @@ sub intelligence_claim_board {
 					my $jobs_raw = $_job_run->($repo, $dir);
 					$raw->{'jobs'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'jobs'} eq 'ARRAY') ? $jobs_raw->{'jobs'} : [];
 						$raw->{'eta_calibration'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'calibration'} eq 'HASH') ? $jobs_raw->{'calibration'} : {};
-						$raw->{'teams'} = $_teams_run->($dir);
+						$raw->{'teams'} = &intelligence_team_rows($dir);
 						$raw->{'peasants'} = $_peasants_run->($dir);
 						$raw->{'team_feedback'} = $_team_feedback_run->($dir);
 				}

@@ -13,6 +13,7 @@ use File::Path qw(make_path);
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json decode_json);
 use Encode ();
+use Time::HiRes ();
 
 # The module is a subs-domain file; the test supplies the two clock/home
 # helpers the app's domain layer would already have loaded at runtime.
@@ -172,6 +173,39 @@ ok(!defined &subs::land_queue_summary_cached($cache, "$queue/other", $queue_mtim
 ok(!defined &subs::land_queue_summary_cached($cache, $queue, $queue_mtime),
 	'a remote sidecar is not treated as a local summary');
 
+# A summary cache miss builds a summary-only snapshot from the queue's index
+# (counts, live rows, a recent window) instead of decoding every history
+# ticket; the history drawer still rebuilds the full snapshot on its own ask.
+my $q2 = tempdir(CLEANUP => 1);
+my $c2 = "$cache_dir/q2_land_queue.json";
+for my $n (1, 2) {
+	my $id = sprintf('%08d', $n);
+	open(my $fh, '>:raw', "$q2/$id.json") or die "write $q2/$id.json: $!";
+	print $fh encode_json({ id => $id, branch => "agent/$id", state => 'landed',
+		submitted_at => 100 + $n, started_at => 110 + $n, finished_at => 120 + $n });
+	close $fh;
+}
+my @q2st = Time::HiRes::stat($q2);
+my $q2m = @q2st ? sprintf('%.6f', $q2st[9]) : '0';
+open(my $ix, '>:raw', "$q2.index") or die "write $q2.index: $!";
+print $ix join("\n",
+	join("\t", 'landq', '2', $q2m, 3),
+	join("\t", '00000001', 'landed', 101, 'agent/1', 120, '', 111, 121),
+	join("\t", '00000002', 'landed', 102, 'agent/2', 120, '', 112, 122),
+	join("\t", '00000003', 'queued', 103, 'agent/3', 120, '', 0, 0),
+), "\n";
+close $ix;
+my $s_only = &subs::land_queue_snapshot({ dir => $q2, cache => 1, cache_path => $c2, summary => 1 });
+ok($s_only->{'ok'}, 'a summary cache miss builds a summary-only snapshot');
+ok($s_only->{'summary_only'}, 'marked summary-only');
+is($s_only->{'total'}, 3, 'the total is counted from the queue index');
+is($s_only->{'counts'}{'queued'}, 1, 'the counts come from the index rows');
+ok(!exists $s_only->{'history'}, 'no history rows are carried');
+is(scalar @{ $s_only->{'recent'} || [] }, 2, 'the recent window comes from the index');
+my $full = &subs::land_queue_snapshot({ dir => $q2, cache => 1, cache_path => $c2 });
+ok(ref $full->{'history'} eq 'ARRAY', 'a history request rebuilds a full snapshot from the summary cache');
+is(scalar @{ $full->{'history'} }, 2, 'with every ticket on disk');
+
 # The authority pushes its shaped summary to machines whose IDE Land pane is
 # open; the peer route stores it and nudges local tabs.
 my $peer_cache = "$cache_dir/peer_land_queue.json";
@@ -204,6 +238,8 @@ like($routes, qr/\[86209,\s*'post',\s*'\/manager\/agent_tools\/landing_queue_pee
 my $controller = read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_agent_tools.pm");
 like($controller, qr/land_queue_summary_cached/,
 	'the summary route reads the sidecar before the full cache');
+like($controller, qr/\$summary_only\s*\?\s*\{\s*cache\s*=>\s*1,\s*summary\s*=>\s*1\s*\}\s*:\s*\{\s*cache\s*=>\s*1,\s*history\s*=>\s*1\s*\}/s,
+	'a summary cache miss builds a summary, not the full history');
 like($controller, qr/sub action_86209\b/, 'the landing queue peer push action exists');
 like($controller, qr/peer_verify/, 'the peer push action verifies the signed peer');
 like($controller, qr/land_queue_peer_accept/, 'the peer push stores the summary snapshot');

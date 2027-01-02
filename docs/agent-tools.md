@@ -521,6 +521,10 @@ coordinator mirrors the runner's finished/total test count to `<git-common-dir>/
 `landing_queue_peer` push that counter as a `land_queue_progress` websocket frame and the Land panel updates the running
 row in place without fetching the summary.
 
+A `summary=1` poll whose sidecar is stale builds a summary-only snapshot from `<git-common-dir>/land-queue.index`
+(`land_queue_build_from_index` in `lib/JawnOS/Domain/Land.pm`) instead of decoding every history ticket; the history
+drawer's `history=1` request still rebuilds the full snapshot (`t/1193-landing-queue.t`).
+
 Controller actions live in `lib/JawnOS/Controller/manager_agent_tools.pm`
 (package `Manager`). Every action renders JSON. The routes never accept an
 `actor` param: they pass `person`. The Guide and Coding call the domain

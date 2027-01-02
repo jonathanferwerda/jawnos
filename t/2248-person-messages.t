@@ -112,6 +112,33 @@ is($notes[0][0]{'conversation'}, 'msg-agent-agent-a', 'the notification names th
 my $tick2 = subs::intelligence_person_message_tick(dir => $ac, name => 'Marie', notify => sub { push @notes, [@_]; 1 });
 is($tick2->{'sent'}, 0, 'a second tick does not notify the same message again');
 
+# The inbox token is each note's stat signature and the rows come from the
+# decoded-file cache: a new note appears, a rewritten note decodes again, a
+# removed note goes, and a corrupt note is skipped without emptying the inbox.
+my $cdir = "$tmp/cached-claims";
+make_path("$cdir/messages");
+put_file("$cdir/names.json", $JSON->encode({ 'agent-a' => { agent => 'agent-a', name => 'Alice' } }));
+put_file("$cdir/messages/00000001.json", $JSON->encode({ id => '00000001', from => 'agent-a', to => 'me', person => 1, text => 'first note', time => 1000 }));
+put_file("$cdir/messages/00000002.json", $JSON->encode({ id => '00000002', from => 'agent-b', to => 'Marie', text => 'second note', time => 1001 }));
+put_file("$cdir/messages/00000003.json", $JSON->encode({ id => '00000003', from => 'Marie', to => 'team:alpha', text => 'third note', time => 1002 }));
+my $vcache = subs::intelligence_person_messages($cdir, name => 'Marie');
+is(scalar @{ $vcache->{'messages'} }, 3, 'the inbox reads every note');
+my $vcache2 = subs::intelligence_person_messages($cdir, name => 'Marie');
+is($vcache2->{'messages'}[0]{'id'}, '00000003', 'an unchanged store answers from cache');
+put_file("$cdir/messages/00000007.json", $JSON->encode({ id => '00000007', from => 'agent-b', to => 'me', person => 1, text => 'a fresh note', time => 1007 }));
+my $vnew = subs::intelligence_person_messages($cdir, name => 'Marie');
+is($vnew->{'messages'}[0]{'id'}, '00000007', 'a new note invalidates the inbox token');
+put_file("$cdir/messages/00000001.json", $JSON->encode({ id => '00000001', from => 'agent-a', to => 'me', person => 1, text => 'first note, rewritten', time => 1000 }));
+my ($vold) = grep { $_->{'id'} eq '00000001' } @{ subs::intelligence_person_messages($cdir, name => 'Marie')->{'messages'} };
+is($vold->{'text'}, 'first note, rewritten', 'a rewritten note is decoded again');
+unlink "$cdir/messages/00000002.json" or die "unlink: $!";
+my $vdel = subs::intelligence_person_messages($cdir, name => 'Marie');
+ok(!(grep { $_->{'id'} eq '00000002' } @{ $vdel->{'messages'} }), 'a removed note leaves the inbox');
+put_file("$cdir/messages/00000008.json", '{not json');
+my $vbad = subs::intelligence_person_messages($cdir, name => 'Marie');
+ok($vbad->{'ok'}, 'a corrupt note does not break the inbox');
+is(scalar @{ $vbad->{'messages'} }, 3, 'and a corrupt note is skipped');
+
 # A fresh board with no messages persists an empty notified mark, so the first
 # personal message that arrives later is notified instead of seeded as history.
 my $fresh = "$tmp/fresh/agent-claims";

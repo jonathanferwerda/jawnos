@@ -11,6 +11,7 @@ use warnings;
 use utf8;
 
 use Cwd qw(abs_path);
+use File::Path qw(make_path);
 use File::Temp qw(tempdir);
 use FindBin;
 use JSON::PP ();
@@ -163,5 +164,48 @@ my $bad3 = subs::intelligence_claim_message_send(common => $common, target => 'a
 ok(!$bad3->{'ok'}, 'an empty message is refused');
 my $bad4 = subs::intelligence_claim_message_send(common => $common, target => 'bogus', text => 'x');
 ok(!$bad4->{'ok'}, 'an unknown target is refused');
+
+# ---- team rows: newest 60 per team, ascending, from the decoded-file cache ---
+my $troot = tempdir(CLEANUP => 1);
+my $tc = "$troot/agent-claims";
+make_path("$tc/teams", "$tc/messages");
+sub put_json {
+	my ($path, $data) = @_;
+	open(my $fh, '>:raw', $path) or die "write $path: $!";
+	print $fh $JSON->encode($data);
+	close $fh;
+}
+for my $id (qw(alpha beta gamma)) {
+	put_json("$tc/teams/$id.json", { id => $id, leader => 'lead-a', members => { 'lead-a' => { agent => 'lead-a', role => 'leader' } }, task => $id });
+}
+my $n = 0;
+for my $team ('alpha', 'beta') {
+	my $want = $team eq 'alpha' ? 70 : 5;
+	for (1 .. $want) {
+		$n++;
+		my $id = sprintf('%08d', $n);
+		put_json("$tc/messages/$id.json", { id => $id, team_id => $team, from => 'work-a1', to => "team:$team", text => "note $n", time => 1000 + $n, type => 'note' });
+	}
+}
+my $rows = subs::intelligence_team_rows($tc);
+is(scalar @$rows, 3, 'every team has a row');
+my %by_team = map { ($_->{'id'} => $_) } @$rows;
+my $amsgs = $by_team{'alpha'}{'messages'} || [];
+is(scalar @$amsgs, 60, 'a team keeps only its newest 60 messages');
+is($amsgs->[0]{'id'}, sprintf('%08d', 11), 'the newest 60 start at note 11');
+is($amsgs->[-1]{'id'}, sprintf('%08d', 70), 'and end at the newest note');
+is(scalar @{ $by_team{'beta'}{'messages'} || [] }, 5, 'a short team keeps all its notes');
+is(scalar @{ $by_team{'gamma'}{'messages'} || [] }, 0, 'a team with no notes is empty');
+$n++;
+put_json("$tc/messages/" . sprintf('%08d', $n) . '.json', { id => sprintf('%08d', $n), team_id => 'beta', from => 'work-a1', to => 'team:beta', text => 'fresh note', time => 2000, type => 'note' });
+my $rows2 = subs::intelligence_team_rows($tc);
+my %by_team2 = map { ($_->{'id'} => $_) } @$rows2;
+is(scalar @{ $by_team2{'beta'}{'messages'} || [] }, 6, 'a new note appears on the next read');
+is($by_team2{'beta'}{'messages'}[5]{'text'}, 'fresh note', 'and is the newest at the end');
+put_json("$tc/messages/" . sprintf('%08d', $n) . '.json', { id => sprintf('%08d', $n), team_id => 'beta', from => 'work-a1', to => 'team:beta', text => 'fresh note, edited', time => 2000, type => 'note' });
+my $rows3 = subs::intelligence_team_rows($tc);
+my %by_team3 = map { ($_->{'id'} => $_) } @$rows3;
+is($by_team3{'beta'}{'messages'}[5]{'text'}, 'fresh note, edited', 'an edited note is decoded again');
+
 
 done_testing();
