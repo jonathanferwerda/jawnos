@@ -37,6 +37,7 @@ name = "j-core"
 version = "0.1.0"
 dependencies = [
  "j-acpi",
+ "j-ahci",
  "j-block",
  "j-display",
  "j-drivers",
@@ -48,6 +49,8 @@ dependencies = [
  "j-media",
  "j-media-router",
  "j-net",
+ "j-nic",
+ "j-nvme",
  "j-pci",
  "j-power",
  "j-reload",

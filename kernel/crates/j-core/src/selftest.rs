@@ -74,6 +74,9 @@ pub fn run_all() {
 	report.record("storage", storage::selftest());
 	report.record("vpn_l3", test_vpn_l3());
 	report.record("hw_bringup", test_hw_bringup());
+	report.record("nvme_driver", test_nvme_driver());
+	report.record("ahci_driver", test_ahci_driver());
+	report.record("nic_dhcp", test_nic_dhcp());
 	report.finish();
 }
 
@@ -1267,6 +1270,154 @@ fn test_hw_bringup() -> Result<(), &'static str> {
 			chosen.height,
 			stack.flips()
 		);
+	}
+	Ok(())
+}
+
+// --- Slice 8 host driver-model selftests (job 00001467) ----------------------
+
+fn test_nvme_driver() -> Result<(), &'static str> {
+	use j_block::BlockDevice;
+	use j_nvme::{plan_prp, MockNvme, NvmeCommand, NvmeDisk, Prp2, QueueRing};
+	let mut raw = [0u8; j_nvme::SUBMISSION_ENTRY_SIZE];
+	let read = NvmeCommand::io_read(1, 0x42, 0x0000_0001_0000_0002, 8, 0x1000_0000, 0x1000_1000);
+	read.encode(&mut raw);
+	let decoded = NvmeCommand::decode(&raw);
+	if decoded.opcode != j_nvme::OP_IO_READ
+		|| decoded.cid != 0x42
+		|| decoded.slba() != 0x0000_0001_0000_0002
+		|| decoded.block_count() != 8
+	{
+		return Err("nvme command round trip");
+	}
+	let mut ring = QueueRing::new(8).map_err(|_| "nvme ring")?;
+	for i in 0..7u16 {
+		if ring.push_command() != Ok(i) {
+			return Err("nvme ring push");
+		}
+	}
+	if ring.push_command() != Err(j_nvme::NvmeError::QueueFull) {
+		return Err("nvme ring full");
+	}
+	let _ = ring.post_completion().map_err(|_| "nvme complete")?;
+	if ring.pop_completion(false) != Some(0) || ring.pop_completion(false).is_some() {
+		return Err("nvme ring pop");
+	}
+	let mut list = [0u64; 8];
+	let plan = plan_prp(0x1000_0000, 3 * 4096, 4096, 0x1000_9000, &mut list).map_err(|_| "nvme prp")?;
+	if plan.prp2 != Prp2::List(0x1000_9000) || plan.list_len != 1 || list[0] != 0x1000_2000 {
+		return Err("nvme prp plan");
+	}
+	let mut backing = [0u8; 512 * 4];
+	let mock = MockNvme::new(&mut backing, 512).map_err(|_| "nvme mock")?;
+	let mut disk = NvmeDisk::identify(mock, 1).map_err(|_| "nvme identify")?;
+	if disk.block_count() != 4 || disk.block_size() != 512 {
+		return Err("nvme geometry");
+	}
+	let mut block = [0u8; 512];
+	for (i, byte) in block.iter_mut().enumerate() {
+		*byte = (i % 251) as u8;
+	}
+	disk.write_block(3, &block).map_err(|_| "nvme write")?;
+	let mut out = [0u8; 512];
+	disk.read_block(3, &mut out).map_err(|_| "nvme read")?;
+	if out != block {
+		return Err("nvme readback");
+	}
+	Ok(())
+}
+
+fn test_ahci_driver() -> Result<(), &'static str> {
+	use j_ahci::{
+		build_prdt, AhciDisk, H2dFis, MockAhci, Prd, ATA_READ_DMA_EXT,
+	};
+	let identify = H2dFis::identify_device();
+	let raw = identify.encode();
+	if raw[0] != j_ahci::FIS_REGISTER_H2D || raw[2] != j_ahci::ATA_IDENTIFY_DEVICE {
+		return Err("ahci fis encode");
+	}
+	if H2dFis::decode(&raw) != Ok(identify) {
+		return Err("ahci fis decode");
+	}
+	let read = H2dFis::read_dma_ext(0x1234, 2);
+	let read_raw = read.encode();
+	if read_raw[2] != ATA_READ_DMA_EXT || H2dFis::decode(&read_raw).map_err(|_| "ahci read fis")?.lba != 0x1234 {
+		return Err("ahci lba round trip");
+	}
+	let mut entries = [Prd { dba: 0, dbc: 0, interrupt: false }; j_ahci::MAX_PRDT_ENTRIES];
+	let n = build_prdt(0x003F_0000, 0x20000, &mut entries).map_err(|_| "ahci prdt")?;
+	if n != 2 || entries[0].interrupt || !entries[1].interrupt || entries[1].dba != j_ahci::PRD_4MIB_BOUNDARY {
+		return Err("ahci prdt split");
+	}
+	let mut backing = [0u8; 512 * 2];
+	let mock = MockAhci::new(&mut backing).map_err(|_| "ahci mock")?;
+	let mut disk = AhciDisk::identify(mock).map_err(|_| "ahci identify")?;
+	use j_block::BlockDevice;
+	if disk.block_count() != 2 {
+		return Err("ahci geometry");
+	}
+	let mut block = [0u8; 512];
+	for (i, byte) in block.iter_mut().enumerate() {
+		*byte = ((i * 7) % 251) as u8;
+	}
+	disk.write_block(1, &block).map_err(|_| "ahci write")?;
+	let mut out = [0u8; 512];
+	disk.read_block(1, &mut out).map_err(|_| "ahci read")?;
+	if out != block {
+		return Err("ahci readback");
+	}
+	let transport = disk.into_transport();
+	if transport.writes() != 1 || transport.flushes() != 1 || transport.reads() != 1 || transport.identifys() != 1 {
+		return Err("ahci counters");
+	}
+	Ok(())
+}
+
+fn test_nic_dhcp() -> Result<(), &'static str> {
+	use j_nic::{
+		apply_lease, mac_registers, parse_mac, DescRing, DhcpClient, DhcpState, MockNic, NicTransport,
+	};
+	use j_route::{Ipv4Addr, RouteTable};
+	let mac = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56];
+	let (ral, rah) = mac_registers(mac);
+	if parse_mac(ral, rah) != mac {
+		return Err("nic mac registers");
+	}
+	if j_nic::ring_length_bytes(8) != Ok(128) {
+		return Err("nic ring length");
+	}
+	let mut ring = DescRing::new(8).map_err(|_| "nic ring")?;
+	if ring.push() != Ok(0) || ring.push() != Ok(1) || ring.complete() != Ok(0) || ring.in_flight() != 1 {
+		return Err("nic ring");
+	}
+	let mut nic = MockNic::new(mac);
+	let mut client = DhcpClient::new(mac, 0x1234_5678);
+	let lease = client.acquire(&mut nic).map_err(|_| "nic dhcp acquire")?;
+	if client.state() != DhcpState::Bound || nic.tx_count() != 2 || nic.rx_count() != 2 {
+		return Err("nic dhcp exchange");
+	}
+	if lease.ip != [10, 0, 2, 15]
+		|| lease.subnet_mask != [255, 255, 255, 0]
+		|| lease.router != [10, 0, 2, 2]
+		|| lease.lease_seconds != 86_400
+	{
+		return Err("nic dhcp lease");
+	}
+	if !nic.link_up() || nic.mac() != mac {
+		return Err("nic transport");
+	}
+	let mut table = RouteTable::new();
+	let index = apply_lease(&lease, &mut table).map_err(|_| "nic apply lease")?;
+	if index != 0 || table.interface_count() != 1 || table.gateway() != Some(Ipv4Addr::new([10, 0, 2, 2])) {
+		return Err("nic route apply");
+	}
+	let on_link = table.lookup(Ipv4Addr::new([10, 0, 2, 99])).map_err(|_| "nic lookup")?;
+	if !on_link.on_link {
+		return Err("nic on-link route");
+	}
+	let remote = table.lookup(Ipv4Addr::new([203, 0, 113, 1])).map_err(|_| "nic gateway lookup")?;
+	if remote.next_hop != Ipv4Addr::new([10, 0, 2, 2]) {
+		return Err("nic gateway route");
 	}
 	Ok(())
 }

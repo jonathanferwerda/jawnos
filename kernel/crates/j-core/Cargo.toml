@@ -32,3 +32,6 @@ j-media-router = { path = "../j-media-router" }
 j-acpi = { path = "../j-acpi" }
 j-gpu = { path = "../j-gpu" }
 j-power = { path = "../j-power" }
+j-nvme = { path = "../j-nvme" }
+j-ahci = { path = "../j-ahci" }
+j-nic = { path = "../j-nic" }
