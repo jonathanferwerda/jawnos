@@ -325,6 +325,7 @@ my @PROBES = (
 my %CATEGORIES = map { $_ => 1 } @PROBES;
 $CATEGORIES{realpath} = 1;
 $CATEGORIES{maintenance} = 1;
+$CATEGORIES{sync} = 1;
 
 # --- the deterministic fixture database -------------------------------------
 
@@ -667,6 +668,7 @@ $| = 1;
 my ($mode, $sock) = @ARGV;
 use JSON::PP ();
 my $json = JSON::PP->new->canonical;
+use Time::HiRes ();
 sub emit { my ($step, $ok, $detail) = @_; print $json->encode({ step => $step, ok => ($ok ? 1 : 0), detail => $detail }), "\n"; }
 sub errstr { my ($e) = @_; $e //= ''; $e =~ s/\s+/ /g; $e =~ s/^\s+|\s+$//g; return substr($e, 0, 220); }
 require DBI;
@@ -730,6 +732,45 @@ elsif ($mode eq 'minion') {
 	my $jid = ref $job eq 'HASH' ? ($job->{id} // $id) : $id;
 	my $fin = eval { $b->finish_job($jid, 0, 'ok') };
 	emit('minion_enqueue', ($fin ? 1 : 0), 'job=' . $jid . ($fin ? ' enqueued, dequeued and finished' : ' finish failed: ' . errstr($@)));
+}
+elsif ($mode eq 'sync') {
+	my ($sockB) = @ARGV[2];
+	require JawnOS::DB;
+	my $b = eval { DBD::JawnQL::Backend->new(socket => $sock) };
+	if (!$b) {
+		emit('insert_a', 0, 'daemon A connect: ' . errstr($@));
+		emit('replicate_b', 0, 'daemon A unavailable');
+	} else {
+		my $db = JawnOS::DB->new(engine => 'jawnql', backend => $b);
+		my $r = eval { $db->insert('settings', { setting => 'pos', value => 'person', app => 'phone', id => 1 }) };
+		if ($@) {
+			emit('insert_a', 0, errstr($@));
+			emit('replicate_b', 0, 'insert on A failed');
+		} else {
+			emit('insert_a', 1, 'rows=' . $r->rows . ' inserted on daemon A');
+			my $bb = eval { DBD::JawnQL::Backend->new(socket => $sockB) };
+			if (!$bb) {
+				emit('replicate_b', 0, 'daemon B connect: ' . errstr($@));
+			} else {
+				my $db2 = JawnOS::DB->new(engine => 'jawnql', backend => $bb);
+				my ($found, $qerr) = (0, '');
+				for (1 .. 4) {
+					Time::HiRes::sleep(0.5);
+					my $q = eval { $db2->query('SELECT setting, value FROM settings WHERE setting = ?', 'pos') };
+					if ($@) { $qerr = errstr($@); next }
+					if ($q) { my @a = @{ $q->arrays }; $found = 1 if @a; }
+				}
+				emit('replicate_b', ($found ? 1 : 0), $found
+					? 'the row inserted on A is visible on B'
+					: 'the row inserted on A is absent on B after 2s' . ($qerr ne '' ? " (B query: $qerr)" : ''));
+			}
+		}
+	}
+	my $dbh = eval { DBI->connect("dbi:JawnQL:socket=$sock", '', '', { RaiseError => 1, PrintError => 0 }) };
+	my $pe = $dbh && eval { $dbh->func('envelope', 'jawnql_peer_envelope'); 1 };
+	emit('peer_envelope', ($pe ? 1 : 0), $pe ? 'jawnql_peer_envelope accepted a signed envelope'
+		: 'no jawnql_peer_envelope function on DBD::JawnQL (' . errstr($@) . ')');
+	eval { $dbh->disconnect } if $dbh;
 }
 elsif ($mode eq 'maint') {
 	my ($src, $dest) = @ARGV[2, 3];
@@ -941,7 +982,6 @@ sub maintenance_results {
 		maint_service_restore maint_dbd_backup_restore maint_sync_peer maint_backup_retention
 	);
 	my %GAP = (
-		maint_sync_peer        => '00001364',
 		maint_backup_retention => '00001363',
 	);
 	my $mk = sub {
@@ -1081,6 +1121,104 @@ sub maintenance_results {
 		push @results, $mk->('maint_backup_retention', 'pass', 'store backup accepts a --keep retention option');
 	} else {
 		push @results, $mk->('maint_backup_retention', 'gap', 'no backup retention option: --keep refused: ' . substr($he, 0, 140));
+	}
+	return @results;
+}
+
+# --- sync/replication pass ---------------------------------------------------
+#
+# Two real jawnqld daemons in peer mode (--node/--sync-key-file, one shared
+# sync key, own stores/sockets): does a change made on A reach B, and can the
+# Perl house seam exchange a signed Peer=13 envelope at all (job 00001364).
+sub sync_results {
+	my @names = qw(
+		sync_two_daemons_peer_mode sync_two_daemon_change_replication sync_peer_envelope_client
+	);
+	my %GAP = (
+		sync_two_daemon_change_replication => '00001372',
+		sync_peer_envelope_client          => '00001372',
+	);
+	my $mk = sub {
+		my ($name, $status, $detail) = @_;
+		my %r = (category => 'sync', name => $name,
+			sql => 'two jawnqld daemons in peer mode (--node/--sync-key-file)',
+			status => $status, detail => $detail, sync => 1);
+		$r{gap} = $GAP{$name} if $GAP{$name} && $status ne 'pass';
+		return \%r;
+	};
+	my $jawnql = resolve_engine_bin();
+	my $jawnqld = find_tool('jawnqld', qw(JAWNQLD_BIN JAWNQLD));
+	unless (defined $jawnql && -x $jawnql && defined $jawnqld && -x $jawnqld) {
+		return map { $mk->($_, 'unavailable', 'no jawnql/jawnqld binary on this host') } @names;
+	}
+	require DBI;
+	my $dir = tempdir('jawnql-usability-sync-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $key = join('', map { sprintf('%02x', int(rand(256))) } 1 .. 32);
+	my $sfile = "$dir/sync.key";
+	open my $sfh, '>', $sfile or return map { $mk->($_, 'error', "cannot write sync key: $!") } @names;
+	print {$sfh} pack('H*', $key);
+	close $sfh;
+	my $client = "$dir/sync-client.pl";
+	open my $cfh, '>', $client or return map { $mk->($_, 'error', "cannot write client: $!") } @names;
+	print {$cfh} $REAL_CLIENT;
+	close $cfh;
+	my @results;
+	my %daemons;
+	for my $tag (qw(a b)) {
+		my $sock = "$dir/$tag.sock";
+		my $err = "$dir/$tag.err";
+		my $pid = fork();
+		next unless defined $pid;
+		if (!$pid) {
+			open STDOUT, '>', "$dir/$tag.out" or exit 127;
+			open STDERR, '>', $err or exit 127;
+			exec($jawnqld, '--db', "$dir/$tag.jawnql", '--key-hex', $key, '--socket', $sock,
+				'--device-class', 'leaf', '--node', "usab-$tag", '--sync-key-file', $sfile, '--json');
+			exit 127;
+		}
+		$daemons{$tag} = { pid => $pid, sock => $sock, err => $err };
+	}
+	my $deadline = Time::HiRes::time() + 5;
+	while (Time::HiRes::time() < $deadline) {
+		last if -S $daemons{a}{sock} && -S $daemons{b}{sock};
+		Time::HiRes::sleep(0.05);
+	}
+	my $both = -S $daemons{a}{sock} && -S $daemons{b}{sock};
+	if ($both) {
+		push @results, $mk->('sync_two_daemons_peer_mode', 'pass',
+			'both jawnqld daemons started with --node usab-a|usab-b and the shared --sync-key-file');
+		my ($co, $ce, $cc) = run_capture(25, $^X, "-I$ROOT/lib", $client, 'sync',
+			$daemons{a}{sock}, $daemons{b}{sock});
+		my %by;
+		for my $line (split /\n/, $co // '') {
+			my $d = eval { $json->decode($line) };
+			$by{ $d->{step} } = $d if ref $d eq 'HASH' && defined $d->{step};
+		}
+		my $ins = $by{insert_a};
+		if (!@results || !$ins) {
+			my $why = ($ce // '') . ' ' . ($co // '');
+			$why =~ s/\s+/ /g;
+			push @results, $mk->('sync_two_daemon_change_replication', 'gap',
+				'client produced no insert step line: ' . substr($why, 0, 160) . ($cc == -1 ? ' (timed out)' : ''));
+		} elsif (!$ins->{ok}) {
+			push @results, $mk->('sync_two_daemon_change_replication', 'gap', 'insert on A failed: ' . ($ins->{detail} // ''));
+		} else {
+			my $rep = $by{replicate_b};
+			my $ok = $rep && $rep->{ok};
+			push @results, $mk->('sync_two_daemon_change_replication', $ok ? 'pass' : 'gap',
+				$rep ? (($ins->{detail} // '') . '; ' . ($rep->{detail} // '')) : 'no replication step reported');
+		}
+		my $pe = $by{peer_envelope};
+		my $pe_ok = $pe && $pe->{ok};
+		push @results, $mk->('sync_peer_envelope_client', $pe_ok ? 'pass' : 'gap',
+			$pe ? ($pe->{detail} // '') : 'client did not report the peer_envelope step');
+	} else {
+		push @results, $mk->('sync_two_daemons_peer_mode', 'error', 'daemons did not bind both sockets');
+		push @results, map { $mk->($_, 'gap', 'peer-mode daemons unavailable') }
+			qw(sync_two_daemon_change_replication sync_peer_envelope_client);
+	}
+	for my $tag (qw(a b)) {
+		stop_real_daemon($daemons{$tag}{pid}) if $daemons{$tag};
 	}
 	return @results;
 }
@@ -1255,6 +1393,19 @@ if (!$opt{only} || $opt{only} eq 'realpath') {
 # Maintenance matrix pass (backup/restore/doctor/check/compact/rekey + sync/retention).
 if (!$opt{only} || $opt{only} eq 'maintenance') {
 	for my $s (maintenance_results($sqlite_db)) {
+		$counts{$s->{status}}++;
+		if ($s->{status} eq 'unavailable' || $s->{status} eq 'pass' || $s->{status} eq 'pass_allowed') {
+			# nothing to account for
+		} elsif (!$s->{gap}) {
+			push @unaccounted, "$s->{name}: $s->{status}" . (defined $s->{detail} ? " ($s->{detail})" : '');
+		}
+		push @results, $s;
+	}
+}
+
+# Sync/replication pass (two peer-mode daemons, change replication, peer envelope client).
+if (!$opt{only} || $opt{only} eq 'sync') {
+	for my $s (sync_results()) {
 		$counts{$s->{status}}++;
 		if ($s->{status} eq 'unavailable' || $s->{status} eq 'pass' || $s->{status} eq 'pass_allowed') {
 			# nothing to account for

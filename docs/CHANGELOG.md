@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.18 - jawnql usability slice 5: sync/replication probes (job 00001364, child of 00001312)
 - v0.2.17 - jawnql: accept LIMIT -1 (unbounded) with OFFSET and treat negative OFFSET as 0
 - v0.2.16 - jawnql import-bundle writes the jawnql-txn DurableTxnStore so jawnqld opens and serves the imported store (job 00001355)
 - v0.2.15 - android app: prefer the fuller engine copy (A8.2 content symbols), refresh the stale runtime copy, report the selected library (job 00001358)

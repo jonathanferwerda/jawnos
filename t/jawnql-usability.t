@@ -37,6 +37,7 @@ like($src, qr/--check\b.*fail/m, 'the --check accounting contract is documented'
 like($src, qr/sub store_write_results/, 'the store-path writes pass is pinned (bench --writes dml/group-commit)');
 like($src, qr/sub realpath_results/, 'the real JawnOS paths pass is pinned (jawnqld + DBD::JawnQL + JawnOS::DB + Minion)');
 like($src, qr/sub maintenance_results/, 'the maintenance matrix pass is pinned (store check/compact/backup/restore/rekey + daemon health/backup/restore)');
+like($src, qr/sub sync_results/, 'the sync/replication pass is pinned (two peer-mode daemons, change replication, peer envelope client)');
 like($src, qr/realpath_daemon_opens_imported_store/, 'a real-path probe is pinned');
 like($src, qr/alarm \$timeout/, 'the bench write pass has a bounded timeout guard');
 like($src, qr/gap\s+=>\s+'00001282'/, 'a declared gap job is pinned (LIMIT -1 OFFSET)');
@@ -73,7 +74,7 @@ my %allowed = map { $_ => 1 } qw(
 );
 
 SKIP: {
-	skip 'no jawnql engine binary on this host', 19 unless @engines;
+	skip 'no jawnql engine binary on this host', 22 unless @engines;
 	my $bin = $engines[0];
 	($code, $out, $err) = run_script('--jawnql-bin', $bin, '--json', '--check');
 	is($code, 0, 'full matrix --check exits 0 with the engine') or diag($err);
@@ -122,6 +123,19 @@ SKIP: {
 	} else {
 		pass('maintenance probes unavailable (no jawnql/jawnqld binary on this host)');
 		pass('maintenance gap accounting skipped (no engine binary)');
+	}
+	my @sy = grep { $_->{sync} } @{ $rep->{results} || [] };
+	is(scalar @sy, 3, 'the sync/replication pass reported its 3 probes');
+	my @sy_ran = grep { $_->{status} ne 'unavailable' } @sy;
+	my @sy_pass = grep { $_->{status} eq 'pass' } @sy;
+	my @sy_nogap = grep { $_->{status} ne 'pass' && $_->{status} ne 'unavailable' && !defined $_->{gap} } @sy;
+	if (@sy_ran) {
+		cmp_ok(scalar @sy_pass, '>=', 1, 'at least the two-daemon peer-mode start passes');
+		is(scalar @sy_nogap, 0, 'every failing sync/replication probe names its gap job')
+			or diag(join('; ', map { $_->{name} . ':' . $_->{status} } @sy_nogap));
+	} else {
+		pass('sync probes unavailable (no jawnql/jawnqld binary on this host)');
+		pass('sync gap accounting skipped (no engine binary)');
 	}
 }
 
