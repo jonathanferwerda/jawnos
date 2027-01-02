@@ -6,9 +6,10 @@
 #            check; the map stays bounded; retiring the registry row refuses at
 #            once even with a cached ok), crest_key_generate records its chosen
 #            tag in $crest_key_mint_tag (CK3 on this box), the public routes
-#            that verify a crest code call crest_verify_rate_ok and the cleanup
-#            fails open without a store, and the registry's pure ml-dsa rows are
-#            non-hybrid lattice rows.
+#            that verify a crest code call crest_verify_rate_ok (its cache row
+#            keeps the caller in subcontext and the constant crest in device,
+#            job 00001448) and the cleanup fails open without a store, and the
+#            registry's pure ml-dsa rows are non-hybrid lattice rows.
 
 use strict;
 use warnings;
@@ -115,13 +116,17 @@ is($calls->(), 0, 'from the cache, with no openssl spawn');
 	my $box = read_file("$root/lib/JawnOS/Controller/box_office_misc.pm");
 	like($box, qr/crest_verify_rate_ok\(\$c, 'ticket'/, 'the public store ticket form is per-source rate limited');
 	ok(&subs::crest_verify_rate_ok(undef, 'test', 1, 60), 'the rate limit fails open without a caller or store');
+		my $crypt_pm = read_file("$root/lib/JawnOS/Domain/Crypt.pm");
+		like($crypt_pm, qr/device => 'crest'/, 'the rate-limit row keeps the device column the constant crest');
+		like($crypt_pm, qr/subcontext => \$caller/, 'the caller address rides in subcontext only');
+		like($crypt_pm, qr/'__president', 'crest', \$context, \$caller, \$now_ms/, 'the count and delete predicates name the constant device and the caller subcontext');
 	# The check names every column of idx1_cache (app, device, context, subcontext)
 	# so it is an index seek rather than a scan of the cache table (Freja II speed).
 	require DBI;
 	my $dbh = DBI->connect('dbi:SQLite:dbname=:memory:', '', '', { RaiseError => 1, PrintError => 0 });
 	$dbh->do('CREATE TABLE cache (timestamp VARCHAR(255), server_time VARCHAR(255), app LONGTEXT, context VARCHAR(255), warranty VARCHAR(25), subcontext VARCHAR(25), device VARCHAR(10), uuid VARCHAR(255) unique, ost VARCHAR(25), data BLOB)');
 	$dbh->do('CREATE INDEX idx1_cache on cache (app,device,context,subcontext)');
-	my $plan = $dbh->selectall_arrayref(q{EXPLAIN QUERY PLAN select count(*) as c from cache where app = ? and device = ? and context = ? and subcontext = ? and server_time > ?}, { Slice => {} }, '__president', '10.0.0.2', 'crest_verify_profile', '10.0.0.2', 0);
+	my $plan = $dbh->selectall_arrayref(q{EXPLAIN QUERY PLAN select count(*) as c from cache where app = ? and device = ? and context = ? and subcontext = ? and server_time > ?}, { Slice => {} }, '__president', 'crest', 'crest_verify_profile', '10.0.0.2', 0);
 	my $plan_text = join(' ', map { $_->{'detail'} // '' } @$plan);
 	like($plan_text, qr/idx1_cache/, 'the rate-limit count uses the idx1_cache index rather than a scan');
 	$dbh->disconnect;

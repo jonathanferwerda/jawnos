@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.109 - Crest verify rate limit: one caller column (subcontext), constant device in the cache row (job 00001448) - crest_verify_rate_ok now stores the caller address in `subcontext` only and keeps `device` the constant `crest` (Freja II nit from job 00001397), with the count and delete predicates naming the same pair so the idx1_cache seek is unchanged. - t/2386-crest-verify-cache.t pins the row shape and predicate pair (source assertions plus the EXPLAIN idx1_cache check with 'crest' as device) and docs/crypto-profile.md records the column shape. Jawn-Job: 00001448
 - v0.2.108 - feat(jkeyboard): slice 4 table condition reporter over Pico serial relay
 - v0.2.107 - jawn-web: scope class-toggle style-cache invalidation (job 00001410 partial)
 - v0.2.105 - fix(dns): UTF-8 output layer on the resolver script, log the /dev/urandom fallback

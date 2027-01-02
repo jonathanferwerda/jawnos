@@ -1817,21 +1817,22 @@ sub crest_verify_rate_ok {
 		my $now_ms = &rightNow();
 		# Name every column of idx1_cache (app, device, context, subcontext) so the
 		# check is an index seek rather than a scan of the whole cache table; the
-		# caller address rides in `device` (Freja II speed review of job 00001397).
+		# caller address rides in `subcontext` only, `device` stays the constant
+		# `crest` scope (Freja II notes on jobs 00001397 and 00001448).
 		my $recent = &db_query(
 			'select count(*) as c from cache where app = ? and device = ? and context = ? and subcontext = ? and server_time > ?',
-			'__president', $caller, $context, $caller, $now_ms - $window * 1000
+			'__president', 'crest', $context, $caller, $now_ms - $window * 1000
 		)->hashes->[0];
 		if ($recent && ($recent->{'c'} || 0) >= $limit) {
 			$over = 1;
 		}
 		else {
 			&db_query('delete from cache where app = ? and device = ? and context = ? and subcontext = ? and server_time < ?',
-				'__president', $caller, $context, $caller, $now_ms - $window * 1000);
+				'__president', 'crest', $context, $caller, $now_ms - $window * 1000);
 			&db_insert('cache', {
 				uuid => &random_string_creator(18),
 				app => '__president',
-				device => $caller,
+				device => 'crest',
 				context => $context,
 				subcontext => $caller,
 				server_time => $now_ms,

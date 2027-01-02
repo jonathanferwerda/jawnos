@@ -304,7 +304,8 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    Accounting loop do not fork openssl per record; the two public routes that call
    `crest_verify_record` (the crest lookup `GET /crest/:uuid/profile`, `crest_misc.pm`, and the
    store ticket form, `box_office_misc.pm`) are per-source rate limited at 30 crest checks per
-   10 minutes (`crest_verify_rate_ok`, failing open without a store; its predicate names every
+   10 minutes (`crest_verify_rate_ok`, failing open without a store; the caller
+   address rides in `subcontext` and `device` stays the constant `crest`; its predicate names every
    `idx1_cache` column so the check is an index seek, not a scan of the cache table); the
    manager/agent callers
    are authed. `crest_key_generate` warns and records its chosen tag (`CK3` ML-DSA-87, `CK2`
