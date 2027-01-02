@@ -192,8 +192,55 @@ sub where_privacy_filter {
 		$where_pf_state = eval { subs::privacy_filter_index_state() };
 		return "[privacy filter unavailable: output withheld]\n" unless ref $where_pf_state eq 'HASH';
 	}
-	my $out = eval { subs::privacy_filter_apply($where_pf_state, $text) };
-	return defined $out ? $out : "[privacy filter failed: output withheld]\n";
+	# Locator metadata is code, never prose: the kind/identifier columns, a path
+	# with its line number (`help::<topic>\tperl/help/topics_apps.pl:106`) and the
+	# indented rows such as `app:`, `end:` and `bytes:`. A help topic id, app
+	# name or symbol that happens to sit on a filter word list must still resolve,
+	# or the locator could not name the thing it found. Shield those fields, run
+	# the filter over the remaining prose, bodies and snippets, then restore the
+	# metadata verbatim. A body line arrives as two spaces plus code and can keep
+	# a tab in its own indent, so only a row starting at column 0 (or the
+	# indented `near' and `file' rows ending in a path) is a structured row; an
+	# outline row carries a line number first and its symbol name stays filtered,
+	# and a `key: value' row counts only with a single-token value.
+	my @shielded;
+	my $shield = sub {
+		my ($s) = @_;
+		push @shielded, $s;
+		return "\x01P" . $#shielded . "\x02";
+	};
+	my %meta_key = map { $_ => 1 }
+		qw(app end bytes start name topic id file path line page crate tool tools
+		   tests verify source env help category template);
+	my @lines = split /\n/, $text, -1;
+	for my $i (0 .. $#lines) {
+		my $line = $lines[$i];
+		if ($line =~ /\t/ && $line !~ /\A\d+\t/ && (
+			$line !~ /\A\s/
+			|| $line =~ /\A  near\t\S+\t[\w.\/\-]+(?::\d+)?\z/
+			|| $line =~ /\A  file\t[\w.\/\-]+(?::\d+)?\z/
+		)) {
+			my @f = split /\t/, $line, -1;
+			for my $j (0 .. $#f) {
+				next if !length $f[$j];
+				my $keep = 0;
+				$keep = 1 if $j <= 1;
+				$keep = 1 if $j == 2 && $f[$j] =~ /\A[\w.\/\-]+(?::\d+)?\z/;
+				$f[$j] = $shield->($f[$j]) if $keep;
+			}
+			$lines[$i] = join("\t", @f);
+			next;
+		}
+		if ($line =~ /\A  ([a-z_]+):\s+(\S+)\z/ && $meta_key{$1}) {
+			my ($key, $value) = ($1, $2);
+			$lines[$i] = "  $key: " . $shield->($value);
+		}
+	}
+	my $input = join("\n", @lines);
+	my $out = eval { subs::privacy_filter_apply($where_pf_state, $input) };
+	return "[privacy filter failed: output withheld]\n" unless defined $out;
+	$out =~ s/\x01P(\d+)\x02/$shielded[$1]/g if @shielded;
+	return $out;
 }
 # The lookup flow: every branch prints to the selected handle and returns an
 # exit code, so the CLI wrapper and the serve worker share one implementation.
@@ -414,6 +461,18 @@ sub package_files {
 	$package_map = \%map;
 	$package_at = time();
 	return $package_map;
+}
+
+# Packages that share a bare word as their last segment (the ambiguous-package
+# count package_lookup uses for its near leads).
+sub package_last_segment_count {
+	my ($name) = @_;
+	my $map = package_files();
+	my $count = 0;
+	for my $pkg (keys %$map) {
+		$count++ if (split /::/, $pkg)[-1] eq $name;
+	}
+	return $count;
 }
 
 # Answer a package query with the file that declares it. A full name looks for
@@ -928,7 +987,17 @@ sub lookup {
 		# are a choice, so locations alone keep the output small.
 		my $auto = @decl == 1 && !is_perl($decl[0][0]);
 		print_declaration($name, $_->[0], $_->[1], $auto) for @decl;
-		return scalar @decl;
+		# A bare word that is also a small package ambiguity (2-5 packages, e.g.
+		# Audio::Engine and Video::Engine for `Engine`) still prints the near
+		# package leads beside a non-Perl declaration; a qualified name, a unique
+		# package or a broad one answers with the declaration alone.
+		if ($name !~ /::/ && $auto) {
+			my $segments = package_last_segment_count($name);
+			return scalar @decl unless $segments >= 2 && $segments <= 5;
+		}
+		else {
+			return scalar @decl;
+		}
 	}
 
 	# A bare word may be a package's last segment (`SystemMix`), but a sub of

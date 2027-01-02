@@ -686,7 +686,11 @@ night that could not count leaves no point rather than a zero. The note always
 names the short SHA and a `+dirty` marker, because `loc.pl` counts the tracked
 files as they are on disk: a nightly on a dirty checkout is counting edits
 nobody committed. Vendored libraries and generated data are excluded and only
-reported under the table. A count takes seconds and needs no network.
+reported under the table. A count takes seconds and needs no network. `loc.pl`'s language
+table also names C++ (`.cc`), Java, HTML and Assembly, and its non-code buckets
+put `editorconfig`/`gitattributes`/`gradle`/`pro`/`properties` under config,
+`jar`/`ogg`/`rgba`/`tflite` under assets and `canonical`/`jsonl` under data, so a
+file of those shapes counts in a known language or bucket instead of unknown.
 
 The trend is `$QA_ROOT/reports/loc/trend.jsonl`, one JSON object a night
 (`stamp`, `sha`, `dirty`, `authored_code`, `authored_files` and the line

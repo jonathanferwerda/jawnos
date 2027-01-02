@@ -71,6 +71,10 @@ paste the failing lines rather than re-running the suite. **Ask the locator, not
 `jawnos_where` (`perl scripts/where.pl <name>`; Coding agent `locate`) for a known name,
 `jawnos_semantic` (`perl scripts/code_index.pl --query "<words>"`; Coding agent `semantic`) when you
 cannot name it; `--tech <app>` prints the technical brief; `--tools` lists the shareable probes.
+A bare word that is the last segment of 2-5 packages prints the nearby-package
+leads beside a non-Perl declaration (`struct Engine`) instead of answering with
+that declaration alone; a qualified name or a unique package still gets the
+declaration alone.
 A bare-identifier grep (CamelCase or snake_case) bounces once until the locator answers that name,
 in every access mode, and the Coding agent's first grep waits for locate or semantic; the Zed/MCP
 `jawnos_grep` and a shell `rg`/`grep` of a bare name inside `jawnos_run` apply the same bounce.

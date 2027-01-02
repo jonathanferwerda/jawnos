@@ -89,7 +89,12 @@ embedding endpoint, so a local Ollama embedding call is untouched.
   source paths remain editable. The Zed profile disables native `read_file`,
   `grep` and `terminal` so the MCP path is the only source read.
 - **Locator and indexes:** `scripts/where.pl` buffers all output and filters it
-  on exit. The local semantic indexes (help `Semantic`, `MemoryIndex`,
+  on exit. Locator row metadata — the tab row's kind/identifier columns, a path
+  with its line number (`help::<topic>\tperl/help/topics_apps.pl:106`) and the
+  indented `app:`, `category:`, `end:`, `bytes:` and `template:` rows — is
+  shielded from the filter and restored verbatim, so a help topic id, app name
+  or symbol that sits on a word list still resolves; bodies, context lines,
+  mentions, outline symbol names and all prose stay filtered. The local semantic indexes (help `Semantic`, `MemoryIndex`,
   `EvaluationIndex` and `CodeIndex`) keep raw local text, tokens, hashes and
   vectors with no index-side filter; their versions were bumped once so an
   index built with the old filtered text rebuilds raw. Document and query text

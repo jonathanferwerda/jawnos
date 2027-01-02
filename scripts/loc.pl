@@ -50,11 +50,15 @@ my %LANGUAGE = (
 	ino => 'C/C++ (Arduino)',
 	c   => 'C',
 	cpp => 'C++',
+	cc  => 'C++',
 	h   => 'C/C++ header',
 	sh  => 'Shell',
 	rs  => 'Rust',
 	sql => 'SQL',
 	cs  => 'C#',
+	java => 'Java',
+	html => 'HTML',
+	asm => 'Assembly',
 	ps1 => 'PowerShell',
 	iss => 'Inno Setup',
 	PL  => 'Perl',
@@ -77,6 +81,9 @@ my %STYLE = (
 	'Shell'                 => 'hash',
 	'Rust'                  => 'c',
 	'C#'                    => 'c',
+	'Java'                  => 'c',
+	'HTML'                  => 'c',
+	'Assembly'              => 'c',
 	'SQL'                   => 'sql',
 	'PowerShell'            => 'hash',
 	'Inno Setup'            => 'iss',
@@ -129,6 +136,7 @@ my %VENDOR = (
 my %TEXT = map { $_ => 1 } qw(
 	md txt json yml yaml ini conf service timer svg xml patch desktop in
 	iss bat csv env tmpfiles preset network os-release gitignore example
+	canonical editorconfig gitattributes gradle jsonl pro properties
 );
 
 # Extensions that are deliberately not code, with what they are. The bucket is
@@ -148,14 +156,18 @@ my %NONCODE = (
 	net => 'config', sysusers => 'config', tmpfiles => 'config',
 	install => 'config', bash_profile => 'config',
 	'lintian-overrides' => 'config',
+	editorconfig => 'config', gitattributes => 'config', gradle => 'config',
+	pro => 'config', properties => 'config',
 	# images, audio and the vendored bitmap font format
 	svg => 'assets', png => 'assets', jpg => 'assets', webp => 'assets',
 	mp3 => 'assets', wav => 'assets', vlw => 'assets', xcf => 'assets', ico => 'assets',
 	wasm => 'assets', task => 'assets',
+	jar => 'assets', ogg => 'assets', rgba => 'assets', tflite => 'assets',
 	# the boot splash theme (its .script is not a shell script)
 	plymouth => 'theme', script => 'theme',
 	# data the app reads, not code it runs
 	csv => 'data', jawn => 'data', enc => 'data', jawncode => 'data',
+	canonical => 'data', jsonl => 'data',
 	# no extension at all: licences, VERSION, PKGBUILD, debian/rules
 	none => 'extensionless',
 );
