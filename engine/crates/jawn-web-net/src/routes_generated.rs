@@ -633,6 +633,17 @@ pub static ROUTES: &[RouteSpec] = &[
 		confirm: Some("I can turn the flashlight. Confirm it and I will."),
 	},
 	RouteSpec {
+		name: "embedded.hid",
+		app: "embedded",
+		action: "hid",
+		method: "post",
+		path: "/manager/embedded/hid",
+		kind: RouteKind::Write,
+		params: &["button", "chip_id", "down", "dx", "dy", "edt", "key", "mods", "op", "text", "wheel"],
+		required: &["chip_id", "op"],
+		confirm: Some("I can send that keyboard or mouse action to the board. Confirm it and I will."),
+	},
+	RouteSpec {
 		name: "embedded.nfc",
 		app: "embedded",
 		action: "nfc",

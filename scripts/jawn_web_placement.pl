@@ -39,6 +39,10 @@
 use strict;
 use warnings;
 
+# Decoded JSON and page text print through the UTF-8 output layer (t/2289).
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 use Cwd qw(abs_path);
 use File::Basename qw(basename dirname);
 use File::Spec;

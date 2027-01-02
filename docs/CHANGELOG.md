@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.123 - fix(trunk): regenerate the engine route catalogue (t/2109) and add the UTF-8 output layer to jawn_web_placement.pl (t/2289)
 - v0.2.122 - jawnql peer replication: record committed rows in the change feed, push them between daemons, peer_envelope in DBD::JawnQL
 - v0.2.121 - j-kernel: host-testable Ethernet real-NIC + DHCP model (job 00001460)
 - v0.2.120 - fix(crypto): guard peer_verify's hybrid upgrade and persist it for mirror entries (job 00001379)
