@@ -96,6 +96,9 @@ sub jg_key {
 # exactly the fresh first line a transient needs. The body, the pass, the grant
 # and the key are never logged.
 our %jg_failure_logged;
+# One line per distinct signing problem per process (same reason as the poll
+# suppression above): a broken openssl provider should be diagnosable once.
+our %jg_warned;
 
 sub jg_log_failure {
 	my ($method, $path, $http, $error, $ts, $nonce) = @_;
@@ -139,7 +142,19 @@ sub jg_call {
 		my $mldsa = &subs::crest_private_mldsa($priv);
 		if (defined $mldsa && length $mldsa) {
 			my $md_sig = &subs::crest_mldsa_sign($mldsa, $msg);
-			$headers{'x-jg-signature-mldsa'} = encode_base64($md_sig, '') if defined $md_sig && length $md_sig;
+			if (defined $md_sig && length $md_sig) {
+				$headers{'x-jg-signature-mldsa'} = encode_base64($md_sig, '');
+			}
+			else {
+				# A hybrid crest whose ML-DSA half will not sign (a broken openssl
+				# provider or an unreadable PEM) would send only the Ed25519 header and
+				# the switch answers bad_signature, which reads like a key mismatch.
+				# Warn once per process so the cause is visible without a log flood
+				# from jg_remote_pending's 6 s poll.
+				unless ($jg_warned{'mldsa-sign'}++) {
+					warn "junderground: crest_mldsa_sign failed for the hybrid crest key; sending no x-jg-signature-mldsa header\n";
+				}
+			}
 		}
 	}
 

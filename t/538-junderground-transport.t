@@ -6,7 +6,9 @@
 #            signed headers and body. A connection with no response is the
 #            switch not answering, not a crash. A hybrid crest key (CK2/CK3)
 #            also signs the ML-DSA half (X-JG-Signature-MLDSA) beside the
-#            Ed25519 one; a bare Ed25519 crest sends only that.
+#            Ed25519 one; a bare Ed25519 crest sends only that. A hybrid crest
+#            whose ML-DSA half will not sign warns once per process and still
+#            sends the Ed25519 signature.
 
 use strict;
 use warnings;
@@ -16,6 +18,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Cwd qw(abs_path);
 use MIME::Base64 qw(encode_base64 decode_base64);
+use File::Temp qw(tempdir);
 use JawnOSTest;
 
 # junderground.pl declares package Manager itself. Load it from the repo, not
@@ -132,8 +135,9 @@ subtest 'no response is the switch not answering' => sub {
 # Build a CK2 (Ed25519 + ML-DSA-65) crest key blob from a real openssl ML-DSA-65
 # key, the form jawnos crest_key_generate mints.
 sub hybrid_crest {
-	my $tmp = "/tmp/jg-mldsa-$$-" . int(rand(1_000_000));
-	mkdir $tmp or return undef;
+	# An ephemeral key dir under File::Temp's 0700 temporary directory instead of a
+	# predictable /tmp/jg-mldsa-$$-rand name (Freja II, job 00001408).
+	my $tmp = tempdir('jawnos-jg-mldsa-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
 	my $ok = system('openssl', 'genpkey', '-algorithm', 'ML-DSA-65', '-out', "$tmp/k.pem") == 0
 		&& system('openssl', 'pkey', '-in', "$tmp/k.pem", '-pubout', '-outform', 'DER', '-out', "$tmp/k.der") == 0;
 	my ($pem, $der) = ('', '');
@@ -142,8 +146,6 @@ sub hybrid_crest {
 		if (open my $pf, '<', "$tmp/k.pem") { $pem = <$pf>; close $pf }
 		if (open my $df, '<:raw', "$tmp/k.der") { $der = <$df>; close $df }
 	}
-	unlink "$tmp/k.pem", "$tmp/k.der";
-	rmdir $tmp;
 	return undef unless length $pem && length $der;
 	return 'CK2:' . encode_base64($PRIV, '') . ':' . encode_base64($pem, '') . ':' . encode_base64($der, '');
 }
@@ -170,6 +172,30 @@ subtest 'a hybrid crest signs the ML-DSA half beside the Ed25519 one' => sub {
 		ok(length $h->{'x-jg-signature'}, 'a bare Ed25519 crest still signs');
 		ok(!exists $h->{'x-jg-signature-mldsa'}, 'and sends no ML-DSA half');
 	});
+};
+subtest 'a failing ML-DSA half warns once and keeps the Ed25519 signature' => sub {
+	my $CK = hybrid_crest();
+	plan skip_all => 'openssl has no ML-DSA-65' unless $CK;
+	my $ua = FakeUA->new(FakeRes->new(code => 200, body => '{"ok":1}'));
+	my @warned;
+	%Manager::jg_warned = ();
+	subtest 'one warning per process' => sub {
+		with_switch($ua, sub {
+			no warnings 'redefine';
+			local *Manager::jg_key = sub { $CK };
+			local *subs::crest_mldsa_sign = sub { undef };
+			local $SIG{'__WARN__'} = sub { push @warned, $_[0] };
+			for my $call (1, 2) {
+				Manager::jg_call(undef, 'GET', '/v1/houses/test_house', '', 1);
+			}
+		});
+		is(scalar @warned, 1, 'the failed ML-DSA signing warns once per process');
+		like($warned[0] // '', qr/crest_mldsa_sign failed/, 'and the warning names the real cause');
+		my $h = $ua->{'calls'}[0]{'headers'};
+		ok(length $h->{'x-jg-signature'}, 'the call still carries the Ed25519 signature');
+		ok(!exists $h->{'x-jg-signature-mldsa'}, 'and sends no ML-DSA half');
+		is(scalar @{ $ua->{'calls'} }, 2, 'both calls still reached the switch');
+	};
 };
 
 done_testing();

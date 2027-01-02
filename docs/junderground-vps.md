@@ -339,7 +339,11 @@ A hybrid crest key (the `CK2`/`CK3` blob the crest now mints) also signs the
 ML-DSA half of the same message and sends it as `X-JG-Signature-MLDSA` beside
 `X-JG-Signature` (`perl/junderground.pl`); the switch verifies it against the
 house record's `pubkey_mldsa` and refuses a wrong half. A bare Ed25519 crest
-sends only the Ed25519 header. The switch accepts both during the dual-trust
+sends only the Ed25519 header. If the ML-DSA half cannot be signed (a broken
+openssl provider or an unreadable PEM) the client warns once per process
+(`junderground: crest_mldsa_sign failed ...`) and still sends the Ed25519
+header, so the switch's `bad_signature` stays diagnosable rather than looking
+like a key mismatch (job 00001408). The switch accepts both during the dual-trust
 window.
 
 The timestamp must be within ±300 s of the switch's clock (`max_skew` in
