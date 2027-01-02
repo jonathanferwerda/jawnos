@@ -23,7 +23,7 @@ unlike($crate_manifest, qr/^\[dependencies\]/m, 'j-dns has no dependencies');
 my $lock = read_file("$root/kernel/Cargo.lock");
 like($lock, qr/name = "j-dns"\nversion = "0\.1\.0"/, 'the kernel lock records j-dns');
 my $lib = read_file("$root/kernel/crates/j-dns/src/lib.rs");
-like($lib, qr/#!\[cfg_attr\(not\(test\), no_std\)\]/, 'j-dns is no_std outside tests');
+like($lib, qr/#!\[cfg_attr\(not\(any\(test, feature = "std"\)\), no_std\)\]/, 'j-dns is no_std outside tests and the std feature');
 like($lib, qr/pub const HOUSE_ZONE: &str = "house\.internal";/, 'the dedicated house zone is pinned');
 like($lib, qr/pub const HEADER_LEN: usize = 12;/, 'the header is 12 bytes');
 like($lib, qr/pub const MAX_LABEL_LEN: usize = 63;/, 'a label is at most 63 bytes');

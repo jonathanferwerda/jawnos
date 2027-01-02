@@ -434,3 +434,48 @@ sub house_dns_cache_prune {
 }
 
 1;
+
+# The zone snapshot text the Rust daemon reads (kernel/crates/j-dns host.rs):
+#
+#   jpndns 1
+#   zone house.internal
+#   digest <sha256>
+#   ttl <seconds>
+#   name <label> <ttl> <lan-list|-> <vpn-list|-> <aaaa-list|-> [txt ...]
+#   ptr <ip> <full name>
+#   srv <name> <target> <port> <priority> <weight>
+#   client <ip>
+#
+# It is plain data: the daemon parses it, refuses a snapshot it cannot read and
+# keeps the previous zone when a new publish is malformed.
+sub house_dns_zone_snapshot {
+	my ($zone) = @_;
+	return '' unless ref $zone eq 'HASH';
+	my $apex = defined $zone->{'zone'} ? $zone->{'zone'} : $HOUSE_DNS_ZONE;
+	my $ttl = defined $zone->{'ttl'} ? $zone->{'ttl'} : $HOUSE_DNS_DEFAULT_TTL;
+	my @lines = ('# house DNS zone snapshot', 'jpndns 1', "zone $apex", 'digest ' . ($zone->{'digest'} // 'none'), "ttl $ttl");
+	for my $label (@{ $zone->{'order'} || [] }) {
+		my $entry = $zone->{'names'}{$label};
+		next unless ref $entry eq 'HASH';
+		my $lan = @{ $entry->{'a_lan'} || [] } ? join(',', @{ $entry->{'a_lan'} }) : '-';
+		my $vpn = @{ $entry->{'a_vpn'} || [] } ? join(',', @{ $entry->{'a_vpn'} }) : '-';
+		my $aaaa = @{ $entry->{'aaaa'} || [] } ? join(',', @{ $entry->{'aaaa'} }) : '-';
+		my @txt = map { my $t = $_; $t =~ s/\s+/_/g; $t } @{ $entry->{'txt'} || [] };
+		push @lines, join(' ', 'name', $label, ($entry->{'ttl'} // $ttl), $lan, $vpn, $aaaa, @txt);
+	}
+	for my $ip (sort keys %{ $zone->{'ptr'} || {} }) {
+		push @lines, 'ptr ' . $ip . ' ' . $zone->{'ptr'}{$ip};
+	}
+	for my $row (@{ $zone->{'srv'} || [] }) {
+		next unless ref $row eq 'HASH';
+		push @lines, join(' ', 'srv', $row->{'name'}, $row->{'target'}, $row->{'port'}, ($row->{'priority'} // 1), ($row->{'weight'} // 1));
+	}
+	my %client;
+	for my $ip (sort keys %{ $zone->{'ptr'} || {} }) {
+		$client{$ip} = 1;
+	}
+	for my $ip (sort keys %client) {
+		push @lines, "client $ip";
+	}
+	return join("\n", @lines) . "\n";
+}

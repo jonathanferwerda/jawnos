@@ -8,3 +8,15 @@ description = "J house DNS wire codec: no_std, no-dependency, allocation-free he
 [lib]
 name = "j_dns"
 crate-type = ["rlib"]
+
+[features]
+default = []
+# The host daemon half (zone snapshot parser, responder, UDP listener) is std
+# and lives behind this feature: the wire codec above it stays no_std and
+# dependency-free, so the kernel crates that use j-dns are unaffected.
+std = []
+
+[[bin]]
+name = "jawnos_dnsd"
+path = "src/bin/jawnos_dnsd.rs"
+required-features = ["std"]

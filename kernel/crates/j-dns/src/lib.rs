@@ -17,7 +17,7 @@
 //! Names are the ASCII bytes DNS carries. Converting a person's label to its
 //! punycode/IDN form belongs to the house helper (`perl/subroutines.pl`), not
 //! this crate: a label here is already wire form.
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(not(any(test, feature = "std")), no_std)]
 
 /// The dedicated house zone decided in `docs/house-dns.md` section 8.
 pub const HOUSE_ZONE: &str = "house.internal";
@@ -1084,3 +1084,9 @@ mod tests {
 		assert_eq!(name_of(&back, len), full);
 	}
 }
+
+/// RCODE SERVFAIL.
+pub const RCODE_SERVFAIL: u8 = 2;
+
+#[cfg(feature = "std")]
+pub mod host;

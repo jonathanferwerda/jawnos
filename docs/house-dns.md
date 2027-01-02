@@ -5,7 +5,14 @@ umbrella job **00001313** (`vpn-engine`, team `vpn`). Owner decisions recorded i
 house zone `house.internal`, public names fail cleanly in a blackout, no DNS for guests). Slice 1
 (`j-dns` wire codec, job 00001324) is built: `kernel/crates/j-dns`; the resolver core (zone, split
 horizon, PTR/SRV, cache, guest and upstream refusals, job 00001323) is built: `lib/JawnOS/Domain/Dns.pm`.
-Still open on 00001323: the `:53` daemon and the wire bridge to the Rust codec, and the client wiring.
+Still open on 00001323: the client wiring (Linux resolver order, Android VpnService DNS,
+`/manager/network/status` + help). The `:53` daemon landed in kernel/crates/j-dns (feature `std`):
+`src/host.rs` (zone snapshot parser, responder, UDP listener) and `src/bin/jawnos_dnsd.rs`,
+reading the snapshot `house_dns_zone_snapshot` in `lib/JawnOS/Domain/Dns.pm` publishes. The daemon binds
+**loopback by default** (`127.0.0.1:53`); a real house bind is an explicit `--bind` on a LAN/VPN address, never a
+wildcard. Port 53 below 1024 needs `CAP_NET_BIND_SERVICE`. Freja's review notes still open on the daemon: a
+per-source token-bucket rate limit (the roster allowlist is source-IP based and spoofable on the LAN), and the
+upstream anti-poisoning rules (reply txid/question/source match, bailiwick, TTL cap, no cache resurrection).
 **Single home:** the house name service — the wire codec, the zone built from the roster, the resolver
 service, and how peers and the phone get their names.
 **Read with:** `docs/home-vpn-engine.md` (the VPN engine that carries it), `docs/j-kernel.md` (kernel
@@ -113,8 +120,9 @@ Under umbrella **00001313** (task `vpn-engine`):
 - House DNS service — authoritative zone built from `remote_machines` + the VPN address table, PTR, SRV/TXT,
   split horizon, TTL from roster freshness, cache + upstream forwarder, `:53` UDP/TCP listener. Core built
   in `lib/JawnOS/Domain/Dns.pm` (house_dns_zone_build / house_dns_lookup / house_dns_lookup_ptr /
-  house_dns_client_allowed / house_dns_refuse_guest / house_dns_upstream_refusal / house_dns_cache_*); the
-  `:53` daemon, the wire bridge to `j-dns` and the client wiring remain.
+  house_dns_client_allowed / house_dns_refuse_guest / house_dns_upstream_refusal / house_dns_cache_* /
+  house_dns_zone_snapshot); the `:53` daemon is built in `kernel/crates/j-dns` (`--features std`:
+  `host.rs` + `bin/jawnos_dnsd.rs`); the client wiring remains.
 - Client wiring — Linux resolver setup, Android `VpnService` DNS setting, `/manager/network/status` and the
   `network` help topic.
 - Kernel endpoint — the `j-socket` port-53 capability path once slice 4 lands.
