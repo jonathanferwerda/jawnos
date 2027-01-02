@@ -17,16 +17,16 @@
       "aarch64" : {
          "engine" : {
             "bins" : [],
-            "file" : "jawnrt-aarch64-engine-0.2.101.zip",
+            "file" : "jawnrt-aarch64-engine-0.2.121.zip",
             "min_core" : "0.0.0",
             "optional" : true,
             "provides" : [
                "usr/lib/libjawn_audio.so",
                "usr/lib/libjawn_ui.so"
             ],
-            "sha256" : "8b189150978d66531f663daa27a56dfe51c244eed71c9aeeda4768e9ed993fb6",
+            "sha256" : "d99f70a8890c2044df42daa970ad06f337901466c217436165b4eaad58991297",
             "size" : 857637,
-            "version" : "0.2.101"
+            "version" : "0.2.121"
          },
          "media" : {
             "bins" : [

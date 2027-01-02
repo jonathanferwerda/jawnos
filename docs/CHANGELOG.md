@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.128 - automatic build from dece14fb9f
 - v0.2.127 - fix(layout): record boxes for SVG child elements and inline elements (A8/placement S1, job 00001449)
 - v0.2.126 - junderground switch server.key rotated to a hybrid CK3 key (live 2027-01-02 07:33 UTC): runbook record - docs/junderground-vps.md records the 2027-01-02 live rotation: /opt/junderground merged upstream working a896f9a over master 92dffcc (merge commit 17b817e), /var/lib/junderground/server.key rewritten as pubkey_b64:base64(CK3 blob) keeping the same Ed25519 half (pubkey RKENz... unchanged, no rotate record since the switch is not a house handle), fresh ML-DSA-87 half; /v1/meta now advertises alg ed25519+ml-dsa-87 and pubkey_mldsa, grants are JG2, houses 11, /v1/houses/dev 200, Token.mint -> JG2 verifies :ok, log at info. - adds the "Rotate the switch's server.key to a hybrid key" procedure (backup, stop, rotate without printing, verify, rollback to 92dffcc + the old key) and the backup names (/var/backups/junderground/junderground-20270102T072839Z.tar.gz, /root/jg-server.key.before-rotate-20270102T073317Z). Jawn-Job: 00001462
 - v0.2.125 - feat(j-input): Slice 8 host-testable USB HID driver model (xHCI/OHCI + HID class driver)
