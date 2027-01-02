@@ -262,15 +262,18 @@ if ($config->{'open_browser'} eq 'yes') {
 	elsif ($device eq 'computer') {
 		# A detached open is enough, and removing `use threads` leaves the
 		# no-fork Windows path with one concurrency model instead of two.
+		# The first argument of system() is the program: a stray `1` used to sit
+		# there, so Perl tried to exec "1" and every boot logged `Can't exec "1"`
+		# while no browser opened (2027-01-02, job 00001407).
 		if ($^O eq 'MSWin32') {
-			system(1, 'cmd.exe', '/c', 'start', '', $url);
+			system('cmd.exe', '/c', 'start', '', $url);
 		}
 		elsif ($^O eq 'darwin') {
-			system(1, 'open', $url);
+			system('open', $url);
 		}
 		else {
 			local $ENV{'DISPLAY'} = ':0';
-			system(1, 'sh', '-c', 'chromium "$0" >/dev/null 2>&1 &', $url);
+			system('sh', '-c', 'chromium "$0" >/dev/null 2>&1 &', $url);
 		}
 	}
 }
