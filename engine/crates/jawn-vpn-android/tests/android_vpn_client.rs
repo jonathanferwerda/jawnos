@@ -235,6 +235,58 @@ fn client_thread_runs_polls_and_stops() {
 	client.stop();
 }
 
+#[test]
+fn overlapping_prefixes_route_to_the_longest_match() {
+	let wide = UdpSocket::bind("127.0.0.1:0").expect("wide udp");
+	wide.set_nonblocking(true).expect("wide nonblocking");
+	let narrow = UdpSocket::bind("127.0.0.1:0").expect("narrow udp");
+	narrow.set_nonblocking(true).expect("narrow nonblocking");
+	let tun_pair = UnixDatagram::pair().expect("tun pair");
+	let tun_fd = tun_pair.0.into_raw_fd();
+	let local = UdpSocket::bind("127.0.0.1:0").expect("local udp");
+	let mut wide_grant = PeerGrant::new();
+	wide_grant
+		.add_prefix(Prefix::new(u32::from_be_bytes([10, 1, 0, 0]), 16).expect("wide prefix"))
+		.expect("wide grant");
+	let mut narrow_grant = PeerGrant::new();
+	narrow_grant
+		.add_prefix(Prefix::new(u32::from_be_bytes([10, 1, 2, 0]), 24).expect("narrow prefix"))
+		.expect("narrow grant");
+	let peers = vec![
+		(
+			PeerConfig {
+				peer_id: peer_id(11),
+				addr: wide.local_addr().expect("wide addr"),
+				epoch: 1,
+				grant: wide_grant,
+			},
+			DynSuite(Box::new(TestSuite { key: 1 })),
+		),
+		(
+			PeerConfig {
+				peer_id: peer_id(12),
+				addr: narrow.local_addr().expect("narrow addr"),
+				epoch: 1,
+				grant: narrow_grant,
+			},
+			DynSuite(Box::new(TestSuite { key: 2 })),
+		),
+	];
+	let tun = FdTun::from_fd(tun_fd).expect("fd tun");
+	let mut engine = VpnEngine::new(Box::new(tun), local, peers).expect("engine");
+	tun_pair
+		.1
+		.send(&ipv4_packet([10, 0, 0, 1], [10, 1, 2, 5]))
+		.expect("write to tun");
+	let (from_tun, _) = engine.poll_once().expect("poll");
+	assert_eq!(from_tun, 1);
+	let mut wire = [0u8; 2048];
+	assert!(wide.recv_from(&mut wire).is_err(), "the /16 peer must not win over the /24");
+	let (n, _) = narrow.recv_from(&mut wire).expect("the /24 peer takes the packet");
+	let (header, _) = parse_data_packet(&wire[..n]).expect("j-vpn header");
+	assert_eq!(header.peer, peer_id(12));
+}
+
 unsafe extern "C" fn test_seal(
 	_user: *mut c_void,
 	_aad: *const u8,

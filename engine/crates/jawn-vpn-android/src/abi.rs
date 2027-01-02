@@ -110,7 +110,7 @@ impl CryptoSuite for VtableSuite {
 				out.len(),
 			)
 		};
-		if n < 0 {
+		if n < 0 || (n as usize) > out.len() {
 			Err(VpnError::BadChecksum)
 		} else {
 			Ok(n as usize)
@@ -131,7 +131,7 @@ impl CryptoSuite for VtableSuite {
 				out.len(),
 			)
 		};
-		if n < 0 {
+		if n < 0 || (n as usize) > out.len() {
 			Err(VpnError::BadChecksum)
 		} else {
 			Ok(n as usize)
@@ -151,6 +151,10 @@ struct AbiConfig {
 	listen: String,
 	peers: Vec<AbiPeer>,
 }
+
+/// A bounded peer table, like the kernel's `MAX_PEERS` (the ABI table is a
+/// little larger to allow a house roster with a few spares).
+const MAX_ABI_PEERS: usize = 64;
 
 static CONFIG: Mutex<Option<AbiConfig>> = Mutex::new(None);
 static SUITE: Mutex<Option<VtableSuite>> = Mutex::new(None);
@@ -173,11 +177,13 @@ fn set_error(message: impl Into<String>) {
 	}
 }
 
-fn c_text<'a>(ptr: *const c_char) -> Option<&'a str> {
+/// The string behind a caller-owned C pointer. # Safety: `ptr` must be null
+/// or a valid NUL-terminated string for the duration of the call.
+unsafe fn c_text<'a>(ptr: *const c_char) -> Option<&'a str> {
 	if ptr.is_null() {
 		return None;
 	}
-	unsafe { CStr::from_ptr(ptr) }.to_str().ok()
+	CStr::from_ptr(ptr).to_str().ok()
 }
 
 fn parse_hex_peer(text: &str) -> Option<PeerId> {
@@ -237,7 +243,7 @@ pub extern "C" fn jawn_vpn_android_config_reset() -> c_int {
 /// Set the local UDP bind address (default `0.0.0.0:0`).
 #[no_mangle]
 pub extern "C" fn jawn_vpn_android_config_listen(addr: *const c_char) -> c_int {
-	let Some(addr) = c_text(addr) else {
+	let Some(addr) = (unsafe { c_text(addr) }) else {
 		set_error("the listen address is missing");
 		return 0;
 	};
@@ -263,7 +269,7 @@ pub extern "C" fn jawn_vpn_android_config_peer(
 	epoch: u32,
 	allow_exit: c_int,
 ) -> c_int {
-	let (Some(hex), Some(addr)) = (c_text(peer_hex), c_text(addr)) else {
+	let (Some(hex), Some(addr)) = (unsafe { c_text(peer_hex) }, unsafe { c_text(addr) }) else {
 		set_error("the peer id or address is missing");
 		return -1;
 	};
@@ -279,6 +285,10 @@ pub extern "C" fn jawn_vpn_android_config_peer(
 		return -1;
 	};
 	let config = guard.get_or_insert_with(|| AbiConfig { listen: "0.0.0.0:0".to_string(), peers: Vec::new() });
+	if config.peers.len() >= MAX_ABI_PEERS {
+		set_error("too many peers (max 64)");
+		return -1;
+	}
 	config.peers.push(AbiPeer {
 		peer_id,
 		addr: addr.to_string(),
@@ -292,7 +302,7 @@ pub extern "C" fn jawn_vpn_android_config_peer(
 /// Add a routed prefix (e.g. `10.0.0.0/24`) to peer `index`'s grant.
 #[no_mangle]
 pub extern "C" fn jawn_vpn_android_config_prefix(index: c_int, prefix: *const c_char) -> c_int {
-	let Some(text) = c_text(prefix) else {
+	let Some(text) = (unsafe { c_text(prefix) }) else {
 		set_error("the prefix is missing");
 		return 0;
 	};
@@ -347,8 +357,11 @@ pub extern "C" fn jawn_vpn_android_set_crypto(vtable: *const VpnCryptoVtable) ->
 	0
 }
 
-/// Start the client on a TUN fd (the VpnService parcel fd detached to the
-/// native side). Returns 1 started, 0 refused (the status record names why).
+/// Start the client on a TUN fd. Returns 1 started, 0 refused (the status
+/// record names why). `tun_fd` ownership transfers on success: Java must pass
+/// `ParcelFileDescriptor.detachFd()`, never `getFd()`. The fd is closed when
+/// the client stops, or when `VpnEngine` construction fails after the fd was
+/// taken (the status error says so; re-establish the interface).
 #[no_mangle]
 pub extern "C" fn jawn_vpn_android_start(tun_fd: c_int) -> c_int {
 	clear_error();
@@ -398,13 +411,6 @@ pub extern "C" fn jawn_vpn_android_start(tun_fd: c_int) -> c_int {
 			return 0;
 		}
 	};
-	let tun = match FdTun::from_fd(tun_fd) {
-		Ok(tun) => tun,
-		Err(error) => {
-			set_error(format!("bad tun fd: {error}"));
-			return 0;
-		}
-	};
 	let socket = match UdpSocket::bind(listen) {
 		Ok(socket) => socket,
 		Err(error) => {
@@ -412,6 +418,10 @@ pub extern "C" fn jawn_vpn_android_start(tun_fd: c_int) -> c_int {
 			return 0;
 		}
 	};
+	if let Err(error) = socket.set_nonblocking(true) {
+		set_error(format!("udp nonblocking failed: {error}"));
+		return 0;
+	}
 	let mut peers = Vec::new();
 	for peer in &config.peers {
 		let addr: SocketAddr = match peer.addr.parse() {
@@ -437,10 +447,22 @@ pub extern "C" fn jawn_vpn_android_start(tun_fd: c_int) -> c_int {
 		};
 		peers.push((PeerConfig { peer_id: peer.peer_id, addr, epoch: peer.epoch, grant }, DynSuite(Box::new(injected))));
 	}
+	// The fd is taken LAST, after every fallible check: from_fd transfers
+	// ownership (File closes it on drop), so an earlier failure leaves the
+	// caller's fd open.
+	let tun = match FdTun::from_fd(tun_fd) {
+		Ok(tun) => tun,
+		Err(error) => {
+			set_error(format!("bad tun fd: {error}"));
+			return 0;
+		}
+	};
 	let engine = match VpnEngine::new(Box::new(tun), socket, peers) {
 		Ok(engine) => engine,
 		Err(error) => {
-			set_error(format!("vpn engine: {error}"));
+			set_error(format!(
+				"vpn engine: {error} (the tun fd was taken and closed; re-establish the VpnService interface)"
+			));
 			return 0;
 		}
 	};

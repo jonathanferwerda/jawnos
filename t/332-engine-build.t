@@ -182,6 +182,7 @@ if [ "$1" = "build" ]; then
 		case " $* " in
 		*" --bin "*) printf '#!/bin/sh\necho "fake-guest-%s"\n' "$profile" > "$out/$bin_name" ;;
 		*" -p jawn-ui "*) printf '#!/bin/sh\nexit 0\n' > "$out/libjawn_ui.so" ;;
+		*" -p jawn-vpn-android "*) printf '#!/bin/sh\nexit 0\n' > "$out/libjawn_vpn_android.so" ;;
 		*" -p jawn-web-android "*) printf '#!/bin/sh\nexit 0\n' > "$out/libjawn_web_android.so" ;;
 		*) printf '#!/bin/sh\nexit 0\n' > "$out/libjawn_audio.so" ;;
 		esac
@@ -842,6 +843,8 @@ SH
 		ok( -f "$dir/jniLibs/arm64-v8a/libjawn_audio.so", 'and stages libjawn_audio.so' );
 		ok( -x "$dir/jniLibs/arm64-v8a/libjawn_web_host.so",
 			'and the executable content-process guest as libjawn_web_host.so' );
+		ok( -f "$dir/jniLibs/arm64-v8a/libjawn_vpn_android.so",
+			'and stages the Android VPN client as libjawn_vpn_android.so' );
 	}
 	{
 		my $android_libs = "$dir/android-sherpa-lib";

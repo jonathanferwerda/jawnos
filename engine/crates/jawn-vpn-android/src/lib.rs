@@ -59,11 +59,18 @@ impl CryptoSuite for DynSuite {
 pub trait TunIo: Send {
 	fn read_packet(&mut self, buf: &mut [u8]) -> io::Result<usize>;
 	fn write_packet(&mut self, buf: &[u8]) -> io::Result<usize>;
+	/// The underlying fd when the TUN is a real fd (for poll(2)); None for a
+	/// test seam that cannot be polled.
+	fn raw_fd(&self) -> Option<RawFd> {
+		None
+	}
 }
 
 /// A TUN fd from `VpnService.Builder.establish()` (parcel fd detached to the
-/// native side) made non-blocking. The client owns the fd and closes it on
-/// drop, which closes the VPN interface only after the client stops.
+/// native side with `ParcelFileDescriptor.detachFd()`, never `getFd()`) made
+/// non-blocking. Ownership transfers here: the client closes the fd on drop
+/// (stop or a failed start after the fd was taken), which closes the VPN
+/// interface, so Java must re-establish the interface after a failed start.
 pub struct FdTun {
 	file: File,
 }
@@ -94,6 +101,10 @@ impl TunIo for FdTun {
 
 	fn write_packet(&mut self, buf: &[u8]) -> io::Result<usize> {
 		self.file.write(buf)
+	}
+
+	fn raw_fd(&self) -> Option<RawFd> {
+		Some(self.fd())
 	}
 }
 
@@ -195,14 +206,24 @@ impl<S: CryptoSuite> VpnEngine<S> {
 		self.peers.len()
 	}
 
+	/// The TUN fd (when the seam is a real fd) and the UDP socket fd, for the
+	/// client thread's poll(2) wait.
+	pub fn tun_fd(&self) -> Option<RawFd> {
+		self.tun.raw_fd()
+	}
+
+	pub fn socket_fd(&self) -> RawFd {
+		self.socket.as_raw_fd()
+	}
+
 	/// One pass: drain every queued packet from the TUN (seal + send) and every
 	/// queued UDP datagram (open + write to the TUN). Returns
 	/// `(packets read from the tun, packets written to the tun)`.
 	pub fn poll_once(&mut self) -> io::Result<(usize, usize)> {
 		let mut from_tun = 0usize;
 		let mut to_tun = 0usize;
+		let mut buf = [0u8; MAX_PAYLOAD];
 		while from_tun < DRAIN_LIMIT {
-			let mut buf = [0u8; MAX_PAYLOAD];
 			match self.tun.read_packet(&mut buf) {
 				Ok(n) if n > 0 => {
 					self.send_from_tun(&buf[..n]);
@@ -213,11 +234,12 @@ impl<S: CryptoSuite> VpnEngine<S> {
 				Err(_) => break,
 			}
 		}
+		let mut wire = packet_buffer();
+		let mut out = [0u8; MAX_PAYLOAD];
 		while to_tun < DRAIN_LIMIT {
-			let mut wire = packet_buffer();
 			match self.socket.recv_from(&mut wire) {
 				Ok((n, _from)) => {
-					if self.handle_from_peer(&wire[..n]) {
+					if self.handle_from_peer(&wire[..n], &mut out) {
 						to_tun += 1;
 					}
 				}
@@ -228,11 +250,20 @@ impl<S: CryptoSuite> VpnEngine<S> {
 		Ok((from_tun, to_tun))
 	}
 
-	/// Route an outbound packet: the most specific prefix in a peer's grant,
-	/// or an exit node's default route. A packet no grant allows is refused.
+	/// Route an outbound packet: the longest prefix in any peer's grant, or an
+	/// exit node's default route. A packet no grant allows is refused.
 	fn route_index(&self, dest: Option<u32>) -> Option<usize> {
 		if let Some(dest) = dest {
-			if let Some(index) = self.peers.iter().position(|peer| peer.grant.lookup(dest).is_some()) {
+			let mut best: Option<(usize, u8)> = None;
+			for (index, peer) in self.peers.iter().enumerate() {
+				if let Some(prefix) = peer.grant.lookup(dest) {
+					let longer = best.map(|(_, len)| prefix.prefix_len > len).unwrap_or(true);
+					if longer {
+						best = Some((index, prefix.prefix_len));
+					}
+				}
+			}
+			if let Some((index, _)) = best {
 				return Some(index);
 			}
 		}
@@ -266,7 +297,7 @@ impl<S: CryptoSuite> VpnEngine<S> {
 		}
 	}
 
-	fn handle_from_peer(&mut self, packet: &[u8]) -> bool {
+	fn handle_from_peer(&mut self, packet: &[u8], out: &mut [u8]) -> bool {
 		if packet.len() > MAX_DATA_PACKET_LEN {
 			self.stats.refused += 1;
 			return false;
@@ -279,8 +310,7 @@ impl<S: CryptoSuite> VpnEngine<S> {
 			self.stats.refused += 1;
 			return false;
 		};
-		let mut out = [0u8; MAX_PAYLOAD];
-		let opened = match self.peers[index].session.open(packet, &mut out) {
+		let opened = match self.peers[index].session.open(packet, out) {
 			Ok(n) => n,
 			Err(VpnError::Replay) => {
 				self.stats.replay_refused += 1;
@@ -326,6 +356,28 @@ impl<S: CryptoSuite> VpnEngine<S> {
 	}
 }
 
+/// Wait until the TUN fd or the UDP socket is readable, or `timeout_ms`
+/// elapses (`libc::poll(2)`). The client thread wakes when a packet arrives
+/// and backs off to a 50 ms poll timeout when idle instead of spinning at
+/// 200 wakeups/s (Freja II review, job 00001384).
+fn wait_readable(tun_fd: Option<RawFd>, socket_fd: RawFd, timeout_ms: i32) {
+	let Some(tun_fd) = tun_fd else {
+		std::thread::sleep(Duration::from_millis(timeout_ms.max(1) as u64));
+		return;
+	};
+	if socket_fd < 0 {
+		std::thread::sleep(Duration::from_millis(timeout_ms.max(1) as u64));
+		return;
+	}
+	let mut fds = [
+		libc::pollfd { fd: tun_fd, events: libc::POLLIN, revents: 0 },
+		libc::pollfd { fd: socket_fd, events: libc::POLLIN, revents: 0 },
+	];
+	unsafe {
+		libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms);
+	}
+}
+
 /// A running VPN client: the engine on a polling thread (5 ms idle cadence),
 /// stop-flag driven. `status_json` is safe to call from the JNI thread.
 pub struct VpnClient<S: CryptoSuite + Send + 'static> {
@@ -343,11 +395,24 @@ impl<S: CryptoSuite + Send + 'static> VpnClient<S> {
 		let thread = std::thread::Builder::new()
 			.name("jawn-vpn".to_string())
 			.spawn(move || {
+				let mut idle_ms: i32 = 0;
 				while !thread_stop.load(Ordering::Relaxed) {
-					if let Ok(mut guard) = thread_engine.lock() {
-						let _ = guard.poll_once();
+					let (traffic, tun_fd, socket_fd) = match thread_engine.lock() {
+						Ok(mut guard) => {
+							let traffic = guard
+								.poll_once()
+								.map(|(from_tun, to_tun)| from_tun + to_tun)
+								.unwrap_or(0);
+							(traffic, guard.tun_fd(), guard.socket_fd())
+						}
+						Err(_) => (0, None, -1),
+					};
+					if traffic > 0 {
+						idle_ms = 0;
+						continue;
 					}
-					std::thread::sleep(Duration::from_millis(5));
+					idle_ms = if idle_ms == 0 { 5 } else { (idle_ms * 5).min(50) };
+					wait_readable(tun_fd, socket_fd, idle_ms);
 				}
 			})
 			.ok();

@@ -59,32 +59,33 @@ struct VpnNative {
 };
 
 VpnNative &library() {
-    static VpnNative cached;
-    static bool tried = false;
-    if (tried) return cached;
-    tried = true;
-    void *handle = jawn_engine_lib::open(kLibrary, kTag);
-    if (handle == nullptr) {
-        const char *why = dlerror();
-        cached.error = std::string("the vpn engine library is not in this build: ")
-                + (why == nullptr ? kLibrary : why);
-        __android_log_print(ANDROID_LOG_WARN, kTag, "%s", cached.error.c_str());
-        return cached;
-    }
-    cached.config_reset = reinterpret_cast<ConfigResetFn>(dlsym(handle, "jawn_vpn_android_config_reset"));
-    cached.config_listen = reinterpret_cast<ConfigListenFn>(dlsym(handle, "jawn_vpn_android_config_listen"));
-    cached.config_peer = reinterpret_cast<ConfigPeerFn>(dlsym(handle, "jawn_vpn_android_config_peer"));
-    cached.config_prefix = reinterpret_cast<ConfigPrefixFn>(dlsym(handle, "jawn_vpn_android_config_prefix"));
-    cached.set_crypto = reinterpret_cast<SetCryptoFn>(dlsym(handle, "jawn_vpn_android_set_crypto"));
-    cached.start = reinterpret_cast<StartFn>(dlsym(handle, "jawn_vpn_android_start"));
-    cached.stop = reinterpret_cast<StopFn>(dlsym(handle, "jawn_vpn_android_stop"));
-    cached.status = reinterpret_cast<StatusFn>(dlsym(handle, "jawn_vpn_android_status"));
-    if (cached.config_reset == nullptr || cached.config_peer == nullptr
-            || cached.set_crypto == nullptr || cached.start == nullptr
-            || cached.stop == nullptr || cached.status == nullptr) {
-        cached.error = "libjawn_vpn_android.so does not export the jawn_vpn_android_* symbols";
-        __android_log_print(ANDROID_LOG_WARN, kTag, "%s", cached.error.c_str());
-    }
+    // C++11 magic static: initialised once, thread-safe (Freja II nit #7).
+    static VpnNative cached = [] {
+        VpnNative vpn;
+        void *handle = jawn_engine_lib::open(kLibrary, kTag);
+        if (handle == nullptr) {
+            const char *why = dlerror();
+            vpn.error = std::string("the vpn engine library is not in this build: ")
+                    + (why == nullptr ? kLibrary : why);
+            __android_log_print(ANDROID_LOG_WARN, kTag, "%s", vpn.error.c_str());
+            return vpn;
+        }
+        vpn.config_reset = reinterpret_cast<ConfigResetFn>(dlsym(handle, "jawn_vpn_android_config_reset"));
+        vpn.config_listen = reinterpret_cast<ConfigListenFn>(dlsym(handle, "jawn_vpn_android_config_listen"));
+        vpn.config_peer = reinterpret_cast<ConfigPeerFn>(dlsym(handle, "jawn_vpn_android_config_peer"));
+        vpn.config_prefix = reinterpret_cast<ConfigPrefixFn>(dlsym(handle, "jawn_vpn_android_config_prefix"));
+        vpn.set_crypto = reinterpret_cast<SetCryptoFn>(dlsym(handle, "jawn_vpn_android_set_crypto"));
+        vpn.start = reinterpret_cast<StartFn>(dlsym(handle, "jawn_vpn_android_start"));
+        vpn.stop = reinterpret_cast<StopFn>(dlsym(handle, "jawn_vpn_android_stop"));
+        vpn.status = reinterpret_cast<StatusFn>(dlsym(handle, "jawn_vpn_android_status"));
+        if (vpn.config_reset == nullptr || vpn.config_peer == nullptr
+                || vpn.set_crypto == nullptr || vpn.start == nullptr
+                || vpn.stop == nullptr || vpn.status == nullptr) {
+            vpn.error = "libjawn_vpn_android.so does not export the jawn_vpn_android_* symbols";
+            __android_log_print(ANDROID_LOG_WARN, kTag, "%s", vpn.error.c_str());
+        }
+        return vpn;
+    }();
     return cached;
 }
 
@@ -97,11 +98,29 @@ std::string toStd(JNIEnv *env, jstring value) {
     return out;
 }
 
+std::string jsonEscape(const std::string &text) {
+    std::string out;
+    out.reserve(text.size());
+    for (char c : text) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (static_cast<unsigned char>(c) >= 0x20) out.push_back(c);
+                break;
+        }
+    }
+    return out;
+}
+
 jstring statusString(JNIEnv *env) {
     VpnNative &vpn = library();
     if (!vpn.error.empty() || vpn.status == nullptr) {
         std::string json = std::string("{\"running\":false,\"remote\":\"udp\",\"relay\":\"unavailable\",\"error\":\"")
-                + (vpn.error.empty() ? std::string("unavailable") : vpn.error) + "\"}";
+                + jsonEscape(vpn.error.empty() ? std::string("unavailable") : vpn.error) + "\"}";
         return env->NewStringUTF(json.c_str());
     }
     const char *status = vpn.status();
