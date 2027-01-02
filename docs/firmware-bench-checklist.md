@@ -201,6 +201,19 @@ time,up_s,event,mv,pct,vbus,rx,naps
    row with `vbus=1` in the middle of a run (it was charging), or a file that
    stops growing across a whole day with the screen used.
 
+## 9. Pico 2 W HID and serial relay (jkeyboard)
+
+Run on the table with the Pico 2 W plugged into its USB port; one operation at a time (flash, serial read, HID check). Stage with `perl scripts/stage_firmware.pl --build --bump --target alarmclock --from origin/working` and flash `jp/alarmclock` before the check.
+
+1. **Unarmed by default.** `JAWNCFG?` shows `hid:{"armed":"0"}`; the USB id is `2e8a:f00f` and there is no HID input device yet.
+2. **Composite HID on arm.** `JAWNARM 1` (or Embedded Keyboard pill Arm) moves the USB id to `2e8a:f00c`; the kernel creates `Raspberry Pi Pico 2W Keyboard` and `Raspberry Pi Pico 2W Mouse` (`/proc/bus/input/devices`); `JAWNHID?` reads `armed=1 begun=1 host=1`.
+3. **Mouse.** Movement gives `REL_X`/`REL_Y`; `wheel` gives `REL_WHEEL` only (no `REL_Y`); click gives `BTN_LEFT 1` then `0`. UEFI/BIOS boot menus and GRUB respond to the HID keyboard and mouse on the table.
+4. **Keyboard.** With the owner's okay and a scratch window, type a line and press Enter; no typed text appears in the Embedded Recent commands audit (only `type N chars`).
+5. **Release and safety.** `JAWNARM 0` removes both HID input devices and returns the USB id to `2e8a:f00f`; an unarmed `JAWNHID` move is refused `not_armed`; unplugging the Pico, losing `/device/ws` or BLE, and the idle timeout release every key and button. OTA to the new build keeps the composite device working.
+6. **Serial relay.** `perl scripts/table_report.pl --once` (or the installed service) writes `JAWNREPORT` to the Pico CDC port; with the Pico's house socket up, Embedded Keyboard pill Table condition shows the boot id, uptime, load, memory, root disk, OS, kernel and failed units; Report now produces a fresh report; no password or raw log is in the report.
+
+Fail if the HID devices never appear, wheel moves the pointer, disarm leaves a key/button held, or a typed text lands in the synced audit row.
+
 ## Results
 
 | # | Check | Watch | Deck | Notes |

@@ -213,6 +213,8 @@ same Pico serial channel.
 
 **Estimate:** 4d
 
+**Status:** built 2027-01-02 (job 00001391) — `scripts/table_boot.pl` leaves a boot marker through the table reporter, sends the reboot chord (HID Ctrl+Alt+Delete) and the UEFI/GRUB boot-menu key sequence through `scripts/jkeyboard.pl` with dry-run, bounds and validation; the table runbook, bench checklist and `docs/j-kernel.md` slice-8 pointer are in this change. LUKS passphrases are never accepted, stored or sent by the scripts. Tests: `t/2388-jkeyboard-runbook.t`.
+
 - **Boot control:** add `scripts/table_boot.pl` able to request the reporter write a boot marker, reboot
   the table, wait for UEFI/GRUB, and send the HID key sequence for the boot menu/USB entry (`Esc`/`F9`/
   arrow/`Enter`, configurable) using the Slice 3 surface; report whether the Pico saw a host disconnect and
@@ -235,6 +237,19 @@ same Pico serial channel.
 Exit: from the house with no ssh, a person/agent reboots the table, selects the boot entry with the Pico
 HID keyboard, boots the J kernel or JawnOS live image, observes the table condition, and returns to
 Manjaro; the loop and exact keys are recorded in the runbook and the bench checklist.
+
+### Runbook — table boot, diagnosis and J kernel/JawnOS install
+
+The table is the i5-6500T HP box. Its UEFI boot order read 2027-01-02 (`efibootmgr`): `Boot000E Manjaro` first, `Boot000A` NVMe second, with the USB entries `Boot000C`/`Boot000D USB:` present. Firmware keys: `Esc` Startup Menu, `F9` Boot Menu (the USB device menu), `F10` BIOS Setup; use the same `F9` menu to return to Manjaro. The Pico 2 W sits on the table's USB port and stays unarmed until a window starts.
+
+1. **Coordinate and claim the window.** Check the claim board/jawn-web for a table test; one agent or operation at a time on the Pico; write the window in the task note. Never type a LUKS passphrase through a script or write one into a note — the owner types it in the Embedded panel or at the console.
+2. **Arm the Pico.** `perl scripts/jkeyboard.pl boards` finds the board; `perl scripts/jkeyboard.pl --chip <chip> arm` arms it (USB becomes `2e8a:f00c` with `Raspberry Pi Pico 2W Keyboard` and `Mouse`). The Pico needs its house WiFi/Now Me pair so its `/device/ws` socket is up; the Embedded Keyboard pill shows armed/host state.
+3. **Reporter on the table.** `perl scripts/table_report_install.pl --machine table`; `--status` checks the systemd user service; the Embedded Keyboard pill Table condition card reads the latest report. The reporter sends bounded `JAWNREPORT` fields and answers only `JAWNCMD report_now`/`collect`.
+4. **Marker and reboot.** Dry-run first, then run `perl scripts/table_boot.pl --chip <chip> --marker "jkernel-install" --reboot --boot-menu-keys f9 --wait-after-reboot 8`. The marker goes through `~/.local/bin/jawnos-table-report.pl --marker`; `--reboot` sends the HID Ctrl+Alt+Delete chord (systemd `ctrl-alt-del.target`). If the desktop swallows that chord, run `sudo -n systemctl reboot` on the table while Manjaro is still up (ssh is available then).
+5. **Select the boot target.** After the reboot, `F9` opens the HP boot menu; `Down`/`Up` selects a USB entry (`Boot000C`/`Boot000D USB`) or Manjaro/NVMe. Boot the live JawnOS USB (`desktop/mkosi` install-to-disk image) or the J EFI image (`perl/kernel/jawn-kernel.efi`, staged by `scripts/build_engine.pl --kernel-vpn`); in a GRUB/EFI shell menu use the same HID keyboard (`exit`, arrows, `Enter`). Watch the Table condition card for the new boot id and marker.
+6. **Diagnose and install.** In the live OS/installer or the J kernel console, use the Keyboard pill or `scripts/jkeyboard.pl` to type commands and `Enter`; read the table condition (boot id, uptime, load, memory, root disk, OS, kernel, failed services) and the marker. Confirm the EFI/kernel files and JawnOS image against `docs/j-kernel.md` slice 8 and `docs/roadmap-handoff.md#operating-system-backbones`.
+7. **Return to Manjaro and release.** Reboot, `F9`, choose Manjaro; wait for a heartbeat with a new boot id and the marker cleared; `perl scripts/jkeyboard.pl --chip <chip> off` disarms (release_all) and the HID input devices disappear. Report the window and release the device claim.
+8. **Known gap.** The table reporter only runs once an OS is running; pre-OS and J kernel console capture over a UART bridge (Pico UART pins to the table serial header) or J kernel USB CDC support is a follow-up job, not a blocker for HID boot control.
 
 ## 5. Dependencies and write windows
 
