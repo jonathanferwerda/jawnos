@@ -91,6 +91,7 @@ like($hid, qr/HID_IDLE_RELEASE_MS/, 'an idle release timeout exists');
 like($hid, qr/millis\(\) - hid_last_cmd_ms\) > HID_IDLE_RELEASE_MS/, 'the idle timeout is enforced');
 like($hid, qr/#define HID_TEXT_MAX 96/, 'typed text is length-capped');
 like($hid, qr/hid_clamp\(dx, -127, 127\)/, 'mouse motion is clamped to HID range');
+like($hid, qr/if \(op == "wheel"\) \{\s*\/\/ A scroll is vertical wheel only; never yank the pointer by dy too\.\s*if \(wheel == 0\) \{ wheel = dy; \}\s*dx = 0;\s*dy = 0;/, 'wheel-only scroll does not move the pointer');
 like($hid, qr/if \(text\.length\(\) > HID_TEXT_MAX\)/, 'the text cap is enforced at execution');
 like($hid, qr/hid_input_pump\(\)/, 'typing and key taps are pumped from core 0');
 like($hid, qr/hid_type_active/, 'typing is a non-blocking state machine');

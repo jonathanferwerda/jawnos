@@ -215,7 +215,8 @@ owns the roadmap.
   execution).
 - **Commands.** `/device/ws` frames `{"t":"hid","op":...}` and the USB console
   `JAWNHID <json>` carry `arm`, `disarm`, `type`/`text`, `key`/`combo` (with
-  `mods` and optional `down`), `move` (`dx`/`dy`/`wheel`), `click`
+  `mods` and optional `down`), `move` (`dx`/`dy`/`wheel`), `wheel` (vertical
+  wheel only — `dy` maps to the wheel axis and never moves the pointer), `click`
   (`left`/`right`/`middle`), `release_all` and `state`. Ack/err frames
   (`{"t":"ack",...}` / `{"t":"err",...}`) and `{"t":"host_report","report":{...}}`
   leave through `hid_relay_poll()` on core 1: `dev_ws_send_out()` first, BLE NUS

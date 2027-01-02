@@ -552,7 +552,12 @@ static void hid_execute_obj(JSONVar cmd) {
     int dx = (int)jint(cmd["dx"]);
     int dy = (int)jint(cmd["dy"]);
     int wheel = (int)jint(cmd["wheel"]);
-    if (op == "wheel" && wheel == 0) { wheel = dy; }
+    if (op == "wheel") {
+      // A scroll is vertical wheel only; never yank the pointer by dy too.
+      if (wheel == 0) { wheel = dy; }
+      dx = 0;
+      dy = 0;
+    }
     dx = hid_clamp(dx, -127, 127);
     dy = hid_clamp(dy, -127, 127);
     wheel = hid_clamp(wheel, -127, 127);
