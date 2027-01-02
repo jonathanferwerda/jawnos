@@ -1685,3 +1685,5 @@ shell places that toplevel at the page's picture rect with the jawnos-compositor
 Windowed and theatre modes play; fullscreen "behind" and captions are refused with named
 reasons (the jawn-web surface is opaque, the compositor has no lower-than-page video row, and
 the waylandsink shell draws no caption overlay), so those runs keep the page fallback.
+
+**Media service pipeline descriptor (j-kernel slice 6 engine port, job 00001369):** `engine/crates/jawn-video/src/media_service.rs` (exported from `engine/crates/jawn-video/src/lib.rs` as `pub mod media_service`) describes the video service's pipeline as bounded data: `decode -> scale -> render` stages over the RGBA8 format tag (`FORMAT_VIDEO_RGBA8` 0x0201, frame bound 32768 bytes), the `camera` capture device and `capture_required` (false for a plain render pipeline), with a host test pinning the stage chain, formats and bounds. The kernel's privileged video service mirrors this descriptor when it registers its pipeline on the media router (`kernel/crates/j-media-router` `register_pipeline`, gated by `PermissionGate`, `CaptureDenied` for an ungranted camera), pinned by `t/2381-j-media-services.t`.
