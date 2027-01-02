@@ -3,8 +3,13 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2027-01-02
+
+- v0.2.6 - docs(gate): record why t/332-engine-build.t needs no audio-engine doc edit
+
 ## 2027-01-01
 
+- feat(build): build_engine builds and stages the J kernel image and VPN crates
 - v0.2.5 - jawnql: INSERT OR REPLACE/IGNORE conflict policies and RETURNING for INSERT/UPDATE/DELETE
 - v0.2.4 - fix(vpn): unambiguous length-prefixed canonical HMAC and v==1 for Tunnel control frames
 - v0.2.3 - feat(dns): house name service core — zone, split horizon, refusals, cache (job 00001323 partial) lib/JawnOS/Domain/Dns.pm: pure resolver core over the roster the house already keeps. house_dns_zone_build turns remote_machines rows into the dedicated house zone house.internal (house_dns_label validates a label; a conflict between two rows for one label is reported and the addresses merged, never silently dropped); house_dns_lookup answers A/AAAA/TXT/SRV per path with split horizon (lan vs vpn addresses), NXDOMAIN for a name not in the roster and OUT_OF_HOUSE for a foreign name; house_dns_lookup_ptr reverse-resolves a roster address; SRV rows come from the roster ws_port. The three owner decisions live here: dedicated zone, guests refused whole (house_dns_client_allowed / house_dns_refuse_guest), and a WAN blackout out-of-house name failing cleanly (house_dns_upstream_refusal, no stale cache answer, error says resolve by address). The cache is digest-keyed and TTL-aware (house_dns_cache_get/put/prune) so a roster change invalidates at once. Subs mapped in Domain/Loader.pm; t/2382-j-dns-zone.t (53 assertions) pins the zone, split horizon, refusals, cache, digest invalidation and the j-dns HOUSE_ZONE agreement. docs/house-dns.md records the core and the remainder. Remainder (job 00001323 stays open, child job posted): the :53 daemon (scripts/jawnos_dnsd.pl) with the wire bridge to j-dns, and the client wiring (Linux resolver order, Android VpnService DNS, /manager/network/status + help). No Jawn-Job trailer: this is the core half of 00001323, not its completion.
