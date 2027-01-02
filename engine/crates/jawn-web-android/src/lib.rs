@@ -28,9 +28,10 @@ mod system;
 mod abi;
 
 pub use accessibility::{
-    element_path, perform_action, role_name, snapshot, AccessibilityActionError,
-    AccessibilityActionOutcome, AccessibilityBounds, AndroidAccessibilityAction,
-    AndroidAccessibilityNode, DOCUMENT_ACCESSIBILITY_ID, SCROLL_STEP_PX,
+    dump_text, element_path, node_json, perform_action, role_name, snapshot, snapshot_json,
+    AccessibilityActionError, AccessibilityActionOutcome, AccessibilityBounds,
+    AndroidAccessibilityAction, AndroidAccessibilityNode, DOCUMENT_ACCESSIBILITY_ID,
+    SCROLL_STEP_PX,
 };
 pub use bridge::{
     find_class, find_method, AndroidBridge, BridgeCall, BridgeError, BridgeTransport,

@@ -622,6 +622,78 @@ pub fn snapshot_json(nodes: &[AndroidAccessibilityNode]) -> String {
     out
 }
 
+/// Render the flat bridge tree as a uiautomator-style dump: one indented line
+/// per node with its Android class, bridge id, text/description/value, state
+/// flags and laid-out bounds. The A9.2 harness and the Android preload runner
+/// print this record so a dump can be compared across host and phone
+/// (job 00000325).
+///
+pub fn dump_text(nodes: &[AndroidAccessibilityNode]) -> String {
+    let mut out = String::new();
+    for node in nodes {
+        let mut depth = 0usize;
+        let mut parent = node.parent;
+        while parent != 0 && depth < 64 {
+            match nodes.iter().find(|entry| entry.id == parent) {
+                Some(entry) => {
+                    depth += 1;
+                    parent = entry.parent;
+                }
+                None => break,
+            }
+        }
+        for _ in 0..depth {
+            out.push_str("  ");
+        }
+        out.push_str(node.android_class);
+        out.push_str(&format!(" id={}", node.id));
+        if !node.name.is_empty() {
+            out.push_str(&format!(" text=\"{}\"", node.name.replace('"', "\\\"")));
+        }
+        if !node.description.is_empty() {
+            out.push_str(&format!(" desc=\"{}\"", node.description.replace('"', "\\\"")));
+        }
+        if let Some(value) = &node.value {
+            if !value.is_empty() {
+                out.push_str(&format!(" value=\"{}\"", value.replace('"', "\\\"")));
+            }
+        }
+        let mut states = Vec::new();
+        if node.focusable {
+            states.push(if node.focused { "focused" } else { "focusable" });
+        }
+        if node.clickable {
+            states.push("clickable");
+        }
+        if node.editable {
+            states.push("editable");
+        }
+        if node.checkable {
+            states.push(if node.checked { "checked" } else { "unchecked" });
+        }
+        if node.scrollable {
+            states.push("scrollable");
+        }
+        if node.disabled {
+            states.push("disabled");
+        }
+        if !node.visible {
+            states.push("hidden");
+        }
+        if !states.is_empty() {
+            out.push_str(" [");
+            out.push_str(&states.join(" "));
+            out.push(']');
+        }
+        out.push_str(&format!(
+            " bounds={},{}-{},{}",
+            node.bounds.left, node.bounds.top, node.bounds.right, node.bounds.bottom
+        ));
+        out.push('\n');
+    }
+    out
+}
+
 #[cfg(test)]
 mod android_a11y_contract_tests {
     use super::*;
@@ -695,5 +767,18 @@ mod android_a11y_contract_tests {
     fn json_escape_handles_quotes_newlines() {
         assert_eq!(json_escape("x\ny"), "x\\ny");
         assert_eq!(json_escape("a\"b"), "a\\\"b");
+    }
+
+    #[test]
+    fn dump_text_lists_classes_states_and_bounds() {
+        let page = shop_page();
+        let nodes = snapshot(&page);
+        let dump = dump_text(&nodes);
+        assert!(dump.contains("android.widget.Button"), "{dump}");
+        assert!(dump.contains("id=1"), "{dump}");
+        assert!(dump.contains("text=\"Shop\""), "{dump}");
+        assert!(dump.contains("clickable") || dump.contains("focusable"), "{dump}");
+        assert!(dump.contains("bounds="), "{dump}");
+        assert_eq!(dump.lines().count(), nodes.len(), "{dump}");
     }
 }

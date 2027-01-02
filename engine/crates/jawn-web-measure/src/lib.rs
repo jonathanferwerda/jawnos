@@ -11,7 +11,7 @@
 //!
 //! Environment:
 //!   JAWN_MEASURE_PRELOAD=1        enable the constructor
-//!   JAWN_MEASURE_MODE             base | threads | native | external | gated
+//!   JAWN_MEASURE_MODE             base | threads | native | external | gated | ime | a11y
 //!   JAWN_WEB_MACHINE              machine label (default "android")
 //!   JAWN_RUNTIME                  jawnjs (default)
 //!   JAWN_MEASURE_FRAMES           frames (default 30)
@@ -20,7 +20,7 @@
 use std::io::Write;
 
 use jawn_web::{measure_page, select_runtime, JQueryPolicy, JsValue, Page, PagePolicy};
-use jawn_web_android::{AndroidImeEvent, AndroidPageHost};
+use jawn_web_android::{dump_text, AndroidImeEvent, AndroidPageHost};
 
 const URL: &str = "https://box.jawnos.test/manager/clock";
 const THREADS_URL: &str = "https://box.jawnos.test/manager/office";
@@ -408,6 +408,102 @@ fn measure_ime(runtime_name: &str) -> String {
     )
 }
 
+const A11Y_PAGE: &str = r#"<html><head><style>
+#list { height: 20px; width: 160px; overflow-y: auto; }
+#list div { height: 16px; }
+</style></head><body>
+<h1>Accessibility bridge</h1>
+<button id="go" aria-expanded="false">Go</button>
+<input id="q" type="text" placeholder="Find">
+<input id="cb" type="checkbox" checked>
+<div id="list"><div>One</div><div>Two</div><div>Three</div></div>
+<button id="off" disabled>Off</button>
+<script>
+globalThis.__a11y = { clicks: 0, input: 0 };
+var go = document.getElementById('go');
+go.addEventListener('click', function () { __a11y.clicks += 1; go.setAttribute('aria-expanded', 'true'); });
+var q = document.getElementById('q');
+q.addEventListener('input', function () { __a11y.input += 1; });
+</script>
+</body></html>"#;
+
+// A9.2: dump the accessibility tree the way uiautomator sees it and drive the
+// TalkBack actions (Focus/SetText/Click/ScrollForward/ClearFocus) through the
+// Android bridge, so the same record can be printed on the host and on the
+// phone (LD_PRELOAD runner).
+fn measure_a11y(runtime_name: &str) -> String {
+    let machine = machine_label();
+    let mut host = match AndroidPageHost::new(A11Y_PAGE, "https://jawnos.test", 320, 200, true) {
+        Ok(host) => host,
+        Err(error) => return error_json(&machine, "a11y", &error),
+    };
+    let snapshot = host.accessibility_snapshot();
+    let dump = dump_text(&snapshot);
+    let button = snapshot.iter().find(|node| node.name == "Go").cloned();
+    let input = snapshot.iter().find(|node| node.editable).cloned();
+    let scrollable = snapshot.iter().find(|node| node.scrollable).cloned();
+    let (Some(button), Some(input), Some(scrollable)) = (button, input, scrollable) else {
+        return error_json(
+            &machine,
+            "a11y",
+            "missing the Go button, an editable input or a scrollable list",
+        );
+    };
+    let focus = host.accessibility_action(input.id, 1, None, None);
+    let set_text = host.accessibility_action(input.id, 32, Some("typed"), None);
+    let click = host.accessibility_action(button.id, 16, None, None);
+    let scroll = host.accessibility_action(scrollable.id, 4096, None, None);
+    let clear = host.accessibility_action(input.id, 2, None, None);
+    let after = host.accessibility_snapshot();
+    let expanded = after
+        .iter()
+        .find(|node| node.id == button.id)
+        .and_then(|node| node.expanded)
+        == Some(true);
+    let js = host
+        .runtime_mut()
+        .eval("__a11y.clicks + ',' + __a11y.input")
+        .ok()
+        .and_then(|value| value.as_str().map(|text| text.to_string()))
+        .unwrap_or_default();
+    let focus_ok = focus.as_ref().map(|outcome| outcome.handled).unwrap_or(false);
+    let set_value = set_text
+        .as_ref()
+        .ok()
+        .and_then(|outcome| outcome.value.clone())
+        .unwrap_or_default();
+    let set_ok = set_value == "typed";
+    let click_ok = click.as_ref().map(|outcome| outcome.handled).unwrap_or(false);
+    let scroll_offset = scroll.as_ref().ok().and_then(|outcome| outcome.scroll);
+    let clear_ok = clear.as_ref().map(|outcome| outcome.handled).unwrap_or(false);
+    let ok = focus_ok
+        && set_ok
+        && click_ok
+        && scroll_offset.is_some()
+        && clear_ok
+        && expanded
+        && js == "1,1";
+    format!(
+        "{{\"machine\":\"{}\",\"mode\":\"a11y\",\"runtime\":\"{}\",\"runner\":\"android-preload\",\"ok\":{},\"nodes\":{},\"focusable\":{},\"clickable\":{},\"editable\":{},\"scrollable\":{},\"focus_handled\":{},\"set_text\":\"{}\",\"click_handled\":{},\"scroll_handled\":{},\"scroll_top\":{},\"expanded_true\":{},\"js\":\"{}\",\"dump\":\"{}\"}}",
+        escape(&machine),
+        escape(runtime_name),
+        ok,
+        snapshot.len(),
+        snapshot.iter().filter(|node| node.focusable).count(),
+        snapshot.iter().filter(|node| node.clickable).count(),
+        snapshot.iter().filter(|node| node.editable).count(),
+        snapshot.iter().filter(|node| node.scrollable).count(),
+        focus_ok,
+        escape(&set_value),
+        click_ok,
+        scroll_offset.is_some(),
+        scroll_offset.map(|(_, top)| top).unwrap_or(0),
+        expanded,
+        escape(&js),
+        escape(&dump),
+    )
+}
+
 fn error_json(machine: &str, mode: &str, error: &str) -> String {
     format!(
         "{{\"machine\":\"{}\",\"mode\":\"{}\",\"error\":\"{}\",\"runner\":\"android-preload\"}}",
@@ -428,6 +524,8 @@ pub fn run_from_env() {
         measure_base(&runtime_name, frames, width, height)
     } else if mode == "ime" {
         measure_ime(&runtime_name)
+    } else if mode == "a11y" {
+        measure_a11y(&runtime_name)
     } else if mode == "threads" {
         measure_threads(&runtime_name, frames, width, height)
     } else {
@@ -462,6 +560,15 @@ mod tests {
         let line = measure_ime("jawnjs");
         assert!(line.contains("\"ok\":true"), "{line}");
         assert!(line.contains("\"value\":\"か\""), "{line}");
+    }
+
+    #[test]
+    fn a11y_probe_passes_on_the_host() {
+        let line = measure_a11y("jawnjs");
+        assert!(line.contains("\"ok\":true"), "{line}");
+        assert!(line.contains("\"mode\":\"a11y\""), "{line}");
+        assert!(line.contains("android.widget.Button"), "{line}");
+        assert!(line.contains("text=\\\"Accessibility bridge\\\""), "{line}");
     }
 
 }

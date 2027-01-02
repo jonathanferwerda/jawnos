@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.30 - android a11y: uiautomator-style dump_text, TalkBack walk harness and --a11y preload probe with a phone row (job 00000325 partial)
 - v0.2.29 - jawnql: lower two-argument max()/min() as scalar functions
 - v0.2.28 - Teams: one leader may lead many teams (leader seats not exclusive; worker stays one team)
 - v0.2.27 - jawnql dualread adapter: typed rows for SELECT * and WITH ... SELECT (job 00001333)
