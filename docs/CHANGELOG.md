@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.113 - feat(jawn-web): placement baseline harness S1 — geometry diff vs Qt WebEngine on the Manager view
 - v0.2.112 - j-kernel: host-testable SATA/AHCI driver model (job 00001447)
 - v0.2.111 - fix(where,loc): ambiguous bare word leads and privacy-shielded locator rows
 - v0.2.110 - android vpn: roster join by peer key, exit grant and resolver DNS (job 00001382)

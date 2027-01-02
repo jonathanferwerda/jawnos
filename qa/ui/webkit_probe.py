@@ -4,7 +4,12 @@
 The file keeps its old name so existing QA commands keep working; the engine is
 Qt WebEngine (PySide6), the same engine the desktop app uses.
 
-    xvfb-run -a python3 webkit_probe.py <url> <out.json>
+    xvfb-run -a python3 webkit_probe.py <url> <out.json> [--width N] [--height N] [--geometry FILE]
+
+--geometry FILE also writes the element geometry JSON (every element in document
+order: i, selector, tag, id, cls, x, y, w, h from getBoundingClientRect, rounded
+to 0.1 px) for scripts/jawn_web_placement.pl to diff against the jawn-web probe.
+--width/--height set the view size (default 1280x900).
 
 The QA instance runs with `live`, so a loopback request is the machine in
 someone's hands and opens the manager without a cookie. The self-signed
@@ -263,6 +268,59 @@ PROBE = r"""(() => {
     };
 })()"""
 
+GEOMETRY_JS = r"""(() => {
+    const r1 = v => Math.round(v * 10) / 10;
+    const selectorOf = el => {
+        const tag = el.tagName.toLowerCase();
+        if (el.id) { return tag + '#' + el.id; }
+        const cls = (typeof el.className === 'string' && el.className.trim())
+            ? el.className.trim().split(/\s+/)[0] : '';
+        if (cls) { return tag + '.' + cls; }
+        const parent = el.parentElement;
+        const idx = parent ? (Array.prototype.indexOf.call(parent.children, el) + 1) : 1;
+        return tag + ':nth-of-type(' + idx + ')';
+    };
+    const geometry = Array.prototype.slice.call(document.querySelectorAll('*')).map((el, i) => {
+        const r = el.getBoundingClientRect();
+        return { i, selector: selectorOf(el), tag: el.tagName.toLowerCase(),
+            id: el.getAttribute('id') || '', cls: el.getAttribute('class') || '',
+            x: r1(r.left), y: r1(r.top), w: r1(r.width), h: r1(r.height) };
+    });
+    return { engine: 'qtwebengine', page: location.href,
+        viewport: { width: window.innerWidth, height: window.innerHeight }, geometry };
+})()"""
+
+
+def parse_cli(argv):
+    """<url> <out.json> with optional --width N --height N --geometry FILE."""
+    url = out = geometry = None
+    width, height = 1280, 900
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--width", "--height", "--geometry"):
+            if i + 1 >= len(argv):
+                raise SystemExit(f"webkit_probe: {arg} wants a value")
+            value = argv[i + 1]
+            if arg == "--width":
+                width = int(value)
+            elif arg == "--height":
+                height = int(value)
+            else:
+                geometry = value
+            i += 2
+            continue
+        if arg.startswith("--"):
+            raise SystemExit(f"webkit_probe: unknown option {arg}")
+        if url is None:
+            url = arg
+        elif out is None:
+            out = arg
+        else:
+            raise SystemExit(f"webkit_probe: unexpected argument {arg}")
+        i += 1
+    return url, out, width, height, geometry
+
 
 def _accept_certificate(error):
     """Accept the house's self-signed certificate when Qt lets us override it."""
@@ -321,10 +379,11 @@ def _grant_permissions(page):
 
 
 def main() -> int:
-    if len(sys.argv) < 3:
-        print("usage: webkit_probe.py <url> <out.json>", file=sys.stderr)
+    url, out, width, height, geometry = parse_cli(sys.argv[1:])
+    if url is None or out is None:
+        print("usage: webkit_probe.py <url> <out.json> [--width N] [--height N] [--geometry FILE]",
+              file=sys.stderr)
         return 2
-    url, out = sys.argv[1], sys.argv[2]
     state = {"done": False, "load": "none", "url": url, "errors": [],
              "events": [], "tls": 0, "probed": False}
 
@@ -340,7 +399,7 @@ def main() -> int:
     app.setApplicationName("jawnos-qa-probe")
 
     view = QWebEngineView()
-    view.resize(1280, 900)
+    view.resize(width, height)
     page = view.page()
     page.setBackgroundColor(QColor("black"))
     _grant_permissions(page)
@@ -398,6 +457,24 @@ def main() -> int:
         data["engine"] = "qtwebengine"
         data["load"] = state["load"]
         data["errors"] = list(state["errors"])
+        if geometry:
+            page.runJavaScript("JSON.stringify(" + GEOMETRY_JS + ")",
+                               lambda res: on_geometry(res, data))
+        else:
+            screenshot(data)
+            finish(data)
+
+    def on_geometry(result, data):
+        try:
+            geo = result if isinstance(result, dict) else json.loads(result)
+            geo["engine"] = "qtwebengine"
+            geo["width"] = width
+            geo["height"] = height
+            geo.setdefault("page", page.url().toString())
+            with open(geometry, "w") as fh:
+                json.dump(geo, fh)
+        except Exception as exc:  # noqa: BLE001
+            data["geometry_error"] = str(exc)
         screenshot(data)
         finish(data)
 

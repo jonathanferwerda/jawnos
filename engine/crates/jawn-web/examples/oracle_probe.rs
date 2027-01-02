@@ -18,6 +18,11 @@
 //!   --width N       viewport width (default 480)
 //!   --height N      viewport height (default 320)
 //!   --out FILE      write the report JSON here instead of stdout
+//!   --geometry FILE also write the element geometry JSON (every element in
+//!                   document order: selector, tag, id, cls, x, y, w, h) for
+//!                   scripts/jawn_web_placement.pl against the Qt probe
+//!   --runtime NAME  run the page scripts with this runtime (jawnjs, the
+//!                   host's own runtime) before the boxes are computed
 //!   --ppm FILE      also write the rendered frame as a binary PPM (HTML mode)
 //!   --url LABEL     url/title label for the report (defaults to the file path)
 //!   --help          this text
@@ -39,7 +44,7 @@ use jawn_web::{
     ElementBox, Node as HtmlNode, Page, StyleSheet,
 };
 
-const USAGE: &str = "usage: oracle_probe <page.html> [--width N] [--height N] [--out FILE] [--ppm FILE] [--url LABEL]\n       oracle_probe --state <state.json> [--width N] [--height N] [--out FILE]";
+const USAGE: &str = "usage: oracle_probe <page.html> [--width N] [--height N] [--out FILE] [--geometry FILE] [--runtime NAME] [--ppm FILE] [--url LABEL]\n       oracle_probe --state <state.json> [--width N] [--height N] [--out FILE]";
 
 struct Options {
     html: Option<String>,
@@ -47,6 +52,8 @@ struct Options {
     width: i32,
     height: i32,
     out: Option<String>,
+    geometry: Option<String>,
+    runtime: Option<String>,
     ppm: Option<String>,
     url: Option<String>,
     help: bool,
@@ -59,6 +66,8 @@ fn parse_args() -> Result<Options, String> {
         width: 480,
         height: 320,
         out: None,
+        geometry: None,
+        runtime: None,
         ppm: None,
         url: None,
         help: false,
@@ -83,6 +92,8 @@ fn parse_args() -> Result<Options, String> {
                     .map_err(|_| "--height needs a number")?;
             }
             "--out" => o.out = Some(args.next().ok_or("--out needs a file")?),
+            "--geometry" => o.geometry = Some(args.next().ok_or("--geometry needs a file")?),
+            "--runtime" => o.runtime = Some(args.next().ok_or("--runtime needs a name")?),
             "--ppm" => o.ppm = Some(args.next().ok_or("--ppm needs a file")?),
             "--url" => o.url = Some(args.next().ok_or("--url needs a label")?),
             "--help" | "-h" => o.help = true,
@@ -660,14 +671,69 @@ fn write_ppm(path: &str, frame: &jawn_ui::FrameBuffer) -> Result<(), String> {
     fs::write(path, &out).map_err(|error| format!("cannot write {path}: {error}"))
 }
 
+fn geometry_json(
+    label: &str,
+    width: i32,
+    height: i32,
+    found: &[Found],
+    by_path: &HashMap<Vec<usize>, &ElementBox>,
+) -> String {
+    let mut rows = String::new();
+    for (i, entry) in found.iter().enumerate() {
+        if i > 0 {
+            rows.push(',');
+        }
+        let el = entry.el;
+        let (x, y, w, h) = by_path
+            .get(&entry.path)
+            .map(|b| (b.x, b.y, b.width, b.height))
+            .unwrap_or((0, 0, 0, 0));
+        rows.push_str(&format!(
+            "{{\"i\":{},\"selector\":{},\"tag\":{},\"id\":{},\"cls\":{},\"x\":{:.1},\"y\":{:.1},\"w\":{:.1},\"h\":{:.1}}}",
+            i,
+            json_str(&selector_of(entry)),
+            json_str(el.tag.as_str()),
+            json_str(el.attr("id").unwrap_or("")),
+            json_str(el.attr("class").unwrap_or("")),
+            x as f64,
+            y as f64,
+            w as f64,
+            h as f64
+        ));
+    }
+    format!(
+        "{{\"engine\":\"jawnweb\",\"page\":{},\"width\":{},\"height\":{},\"geometry\":[{}]}}",
+        json_str(label),
+        width,
+        height,
+        rows
+    )
+}
+
 fn html_report(
     html: &str,
     label: &str,
     width: i32,
     height: i32,
     ppm_path: Option<&str>,
+    geometry_path: Option<&str>,
+    runtime_name: Option<&str>,
 ) -> Result<String, String> {
-    let page = Page::parse(html);
+    let mut page = Page::parse(html);
+    if let Some(name) = runtime_name {
+        if name != "none" {
+            let mut runtime = jawn_web::select_runtime(Some(name))
+                .map_err(|error| format!("runtime {name}: {error}"))?;
+            let policy = jawn_web::PagePolicy::first_party();
+            let page_url = if label.starts_with("http://") || label.starts_with("https://") {
+                label
+            } else {
+                "https://box.jawnos.test/manager"
+            };
+            page.run_page(page_url, &mut *runtime, &policy, 100_000)
+                .map_err(|error| format!("run_page with {name}: {error}"))?;
+        }
+    }
     let document: Document = page.dom.to_document();
     let boxes = layout_element_boxes(&document, &page.stylesheet, width, height);
     let by_path: HashMap<Vec<usize>, &ElementBox> =
@@ -879,6 +945,11 @@ fn html_report(
         let frame = page.frame(width, height);
         write_ppm(path, &frame)?;
         screenshot = json_str(path);
+    }
+    if let Some(path) = geometry_path {
+        let doc = geometry_json(label, width, height, &found, &by_path);
+        fs::write(path, format!("{doc}\n"))
+            .map_err(|error| format!("cannot write {path}: {error}"))?;
     }
 
     let nodes = found.len();
@@ -1264,7 +1335,15 @@ fn run() -> Result<(String, Option<String>), String> {
         (Some(path), None) => {
             let html = fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
             let label = label.unwrap_or_else(|| path.to_string());
-            html_report(&html, &label, opts.width, opts.height, opts.ppm.as_deref())?
+            html_report(
+                &html,
+                &label,
+                opts.width,
+                opts.height,
+                opts.ppm.as_deref(),
+                opts.geometry.as_deref(),
+                opts.runtime.as_deref(),
+            )?
         }
         (None, Some(path)) => {
             let text = fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
