@@ -2559,6 +2559,66 @@ sub house_vpn_plan {
 	};
 }
 
+# The house VPN daemon's own status file (`engine/crates/jawnos-vpnd`).
+# Written atomically by the daemon; read only from JAWNOS_VPND_STATUS or the
+# documented state path, and only the documented fields are returned, so a key
+# or secret can never ride the file into the Network page. No file (or an
+# unreadable/invalid one) answers present => 0, never an error; a control-only
+# start reports prepared rather than running so the card never claims a tunnel
+# that is not carrying packets yet.
+sub house_vpn_status {
+	my $path = $ENV{'JAWNOS_VPND_STATUS'} // '';
+	if (!length $path) {
+		my $home = $ENV{'HOME'} // '';
+		$path = "$home/.local/state/jawnos/vpnd.json" if length $home;
+	}
+	return { present => 0 } unless length $path && -f $path && -r _;
+	open my $fh, '<:raw', $path or return { present => 0 };
+	my $raw = '';
+	read($fh, $raw, 65536);
+	close $fh;
+	my $data = eval { $JSON->decode($raw) };
+	return { present => 0 } unless ref $data eq 'HASH';
+	my $peer_list = ref $data->{'peers'} eq 'ARRAY' ? $data->{'peers'} : [];
+	my @peers;
+	foreach my $peer ( @{$peer_list} ) {
+		next unless ref $peer eq 'HASH';
+		next if scalar @peers >= 16;
+		my $name = defined $peer->{'name'} && !ref $peer->{'name'} ? substr($peer->{'name'}, 0, 80) : '';
+		my $ip = defined $peer->{'ip'} && !ref $peer->{'ip'} ? substr($peer->{'ip'}, 0, 45) : '';
+		my $transport = defined $peer->{'transport'} && !ref $peer->{'transport'} ? substr($peer->{'transport'}, 0, 16) : '';
+		push @peers, {
+			name => $name,
+			ip => $ip,
+			exit => ($peer->{'exit'} ? 1 : 0),
+			online => ($peer->{'online'} ? 1 : 0),
+			transport => $transport,
+		};
+	}
+	my $text = sub {
+		my ($value) = @_;
+		return defined $value && !ref $value ? substr($value, 0, 64) : '';
+	};
+	my $number = sub {
+		my ($value) = @_;
+		return defined $value && !ref $value && $value =~ /\A\d{1,16}\z/ ? 0 + $value : 0;
+	};
+	return {
+		present => 1,
+		running => ($data->{'running'} ? 1 : 0),
+		prepared => ($data->{'prepared'} ? 1 : 0),
+		interface => $text->($data->{'interface'}),
+		mtu => $number->($data->{'mtu'}),
+		listen => $text->($data->{'listen'}),
+		local_ip => $text->($data->{'local_ip'}),
+		transport => $text->($data->{'transport'}),
+		exit_node => $text->($data->{'exit_node'}),
+		crypto => $text->($data->{'crypto'}),
+		peers => \@peers,
+		updated_at => $number->($data->{'updated_at'}),
+	};
+}
+
 sub vpn_status {
 	my @wireguard;
 	foreach my $file ( sort glob('/etc/wireguard/*.conf') ) {
@@ -2576,6 +2636,7 @@ sub vpn_status {
 		tailscale => tailscale_status(),
 		wireguard => \@wireguard,
 		openvpn   => \@openvpn,
+		house     => house_vpn_status(),
 	};
 }
 

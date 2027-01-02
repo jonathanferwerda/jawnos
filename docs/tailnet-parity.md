@@ -27,6 +27,15 @@ and the peer HTTP listener reach a peer, sync and remote control work, the phone
 exit node exists, and a NAT'd peer is reachable — with the WAN control plane down as
 `docs/blackout.md` requires. The parity summary at the end maps the bar to these rows.
 
+**Status (2027-01-01, job 00001318 Linux half):** `engine/crates/jawnos-vpnd` is real: TUN config
+and Linux `/dev/net/tun`, roster-derived peer table and route plan, j-vpn framing with two-phase
+replay, direct-UDP transport seam (Tunnel relay seam pending job 00001315) and the atomic status
+file. `scripts/jawnos_network.pl` `vpn_status` reports it as `house` and the Network app draws a
+House VPN card; so row C "Network status / VPN card" now has the house source beside Tailscale.
+Rows B "Android embedded tailnet" and "Desktop dashboard tailnet control" are still Tailscale-only;
+the hybrid crypto suite, taskbar exit-node delegation and the Android `VpnService` client remain
+before the parity gate below can go green.
+
 ---
 
 ## A. Names, addresses and routing

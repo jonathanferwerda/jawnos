@@ -1,0 +1,21 @@
+[package]
+name = "jawnos-vpnd"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "JawnOS house VPN user-space daemon: Linux TUN, j-vpn framing/replay, route plan and status for the Network app"
+
+[lib]
+name = "jawnos_vpnd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jawnos-vpnd"
+path = "src/main.rs"
+
+[dependencies]
+# The kernel-side framing crate is no_std, no-dependency and allocation-free;
+# the daemon speaks exactly that protocol (60-byte data header, replay window,
+# peer grants). Crypto stays behind j-vpn's CryptoSuite/HandshakeSuite seams:
+# this crate never implements a cipher of its own (docs/crypto-profile.md).
+j-vpn = { path = "../../../kernel/crates/j-vpn" }

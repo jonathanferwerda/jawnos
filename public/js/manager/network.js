@@ -837,6 +837,22 @@ function networkRenderVpn(vpn) {
 	var box = networkDom('#network_vpn_content').empty();
 	var any = false;
 
+	var house = vpn.house || {};
+	if (house.present) {
+		any = true;
+		var house_card = $('<div>').addClass('network_vpn_card network_vpn_house');
+		var house_info = $('<div>').css({ 'flex': '1 1 160px', 'min-width': '0' });
+		house_info.append($('<h5>').text('House VPN'));
+		house_info.append($('<div>').addClass('network_vpn_line').text(house.running ? networkT('Connected') : networkT('Not running')));
+		if (house.interface) { house_info.append($('<div>').addClass('network_vpn_line network_mono').text(house.interface)); }
+		if (house.local_ip) { house_info.append($('<div>').addClass('network_vpn_line network_mono').text(house.local_ip)); }
+		if (house.exit_node) {
+			house_info.append($('<div>').addClass('network_vpn_line').text(networkT('Exit node') + ': ' + house.exit_node));
+		}
+		house_card.append(house_info);
+		box.append(house_card);
+	}
+
 	var tailscale = vpn.tailscale || {};
 	if (tailscale.present) {
 		any = true;

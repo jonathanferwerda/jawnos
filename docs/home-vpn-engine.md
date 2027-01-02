@@ -214,10 +214,18 @@ kernel). `j-remote::TransportAuth` for the relay/direct-UDP path remains a later
 
 ## 9. Clients and UI
 
-- **Linux (`jawnos-vpnd`):** Rust daemon over `/dev/net/tun`, sharing the `j-vpn` core, joining through the
-  Tunnel relay, programming peer and exit routes, reporting into `scripts/jawnos_network.pl` (`vpn_status`)
-  so `/manager/network/status`, `/manager/network/vpn`, `public/js/manager/network.js` and the taskbar panel
-  list it beside the wg-quick/openvpn/tailscale entries. Device key from the existing peer key.
+- **Linux (`jawnos-vpnd`, job 00001318):** the user-space daemon crate is `engine/crates/jawnos-vpnd`
+  (std, no external deps; path-depends on the no_std `j-vpn` framing crate). Landed: TUN config and
+  Linux `/dev/net/tun` open, the roster-derived peer table and route plan (`ip link/addr/route`
+  commands), j-vpn data framing with the two-phase replay window behind the `CryptoSuite` seam, a
+  direct-UDP transport seam plus the pending Tunnel-relay seam (job 00001315), and the atomic status
+  file that `scripts/jawnos_network.pl` `vpn_status` reports as `house` (the Network app's House VPN
+  card). `jawnos-vpnd --dry-run` prints the plan and status; `run --control-only` brings the TUN and
+  routes up and reports prepared, never running. Remaining for this package: the hybrid
+  X25519 + ML-KEM-768 suite (handshake + AEAD) on the `j-vpn` seams, the Tunnel relay channel, the
+  Android `VpnService` client behind `JawnVpnBridge` (app-side job posted), and taskbar exit-node
+  delegation (the remote-control/taskbar exit button still reads the tailnet status until the
+  daemon's exit grant is wired). Device key from the existing peer key.
 - **Android:** a `VpnService` client replacing `libtailscale.aar`; `JawnTailnetService`/`Controller`/`Network`/
   `Builder`/`Parcel` become the house VPN classes and `JawnVpnBridge` keeps its `status()`/`setExitNode()`
   surface so the page does not change shape. Key in the Android Keystore where it fits.
@@ -238,6 +246,12 @@ Along the way these docs move with the code: `docs/infrastructure-roadmap.md` P4
 node), `docs/blackout.md` (the name and route order), `docs/android-perf.md` (the tailnet retry ladder),
 `docs/app-release-notes.md` (the app's Tailnet card), `perl/help/topics_web.pl` (the VPN section),
 `docs/AGENTS-facts.md` (`tailnet_ip`).
+
+**Status (2027-01-01, job 00001318 Linux half):** `engine/crates/jawnos-vpnd` carries the TUN config,
+route plan, j-vpn framing/replay, direct-UDP seam and status file; `scripts/jawnos_network.pl`
+`vpn_status` reports `house` and `public/js/manager/network.js` draws the House VPN card. The hybrid
+crypto suite, the Tunnel relay channel, the taskbar exit-node read and the Android `VpnService`
+client are the remaining work (app-side job posted); the parity gate stays red until they land.
 
 ## 11. Honest limits
 
