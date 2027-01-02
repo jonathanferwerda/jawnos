@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.134 - docs(jawnql): hub production-readiness audit on v0.2.122 (job 00001425)
 - v0.2.133 - docs(AGENTS-restart): record the boot open_browser system() program-name fix (job 00001407)
 - fix(boot): open_browser names the program instead of exec'ing "1"
 - v0.2.132 - A9 accessibility pickup: host relay test hello handshake fix + measured cargo results (job 00001428)
