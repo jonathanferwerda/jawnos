@@ -102,6 +102,9 @@ like(slurp("$crate/src/planner.rs"), qr/IMPLICIT_ROWID/, 'the implicit rowid col
 like($lib, qr/Plan::Rowid/, 'rowid support is in the executor plan');
 like($lib, qr/Plan::Values/, 'constant rows are in the executor plan');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_with_cte_and_pragma_shapes/, 'the planner WITH/PRAGMA lowering test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn maintenance_pragma_tooling\(/, 'maintenance/tuning PRAGMAs name the tooling replacement in the refusal (job 00001339)');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/refuses_maintenance_pragmas_naming_the_tooling/, 'the maintenance PRAGMA tooling-refusal test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/is a maintenance\/tuning pragma refused on the query path/, 'the refusal names the query path and the tooling');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_compound_trailing_order_and_limit_on_the_compound_result/, 'the planner compound ORDER BY/LIMIT lowering test is pinned');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_subqueries_compounds_row_values_and_parameters/, 'the planner subquery/compound/row-value/parameter lowering test is pinned');
 like(slurp("$crate/src/planner.rs"), qr/fn compile_compound\(/, 'compound SELECTs compile to the executor');

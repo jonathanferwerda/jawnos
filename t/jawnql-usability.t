@@ -45,6 +45,11 @@ like($src, qr/alarm \$timeout/, 'the bench write pass has a bounded timeout guar
 like($src, qr/gap\s+=>\s+'00001288'/, 'a declared gap job is pinned (recursive CTE)');
 like($src, qr/name => 'limit_minus_one_offset',/, 'the LIMIT -1 OFFSET probe is declared (job 00001282 landed, no gap job)');
 like($src, qr/name => 'scalar_two_arg_max_min',/, 'the scalar two-arg max/min probe is declared (job 00001293 landed, no gap job)');
+like($src, qr/name => 'pragma_integrity_check',/, 'the read-side PRAGMA integrity_check probe is declared (job 00001339)');
+like($src, qr/name => 'pragma_foreign_keys',/, 'the read-side PRAGMA foreign_keys probe is declared (job 00001339)');
+like($src, qr/tooling => '`jawnql store check` \/ `jawnql doctor`'/, 'the integrity_check probe names the store tooling replacement');
+like($src, qr/\$p->\{tooling\}/, 'a maintenance PRAGMA probe records the expected tooling refusal');
+like($src, qr/\$r\{status\} eq 'tooling'/, 'the tooling refusal is accounted for without a gap job');
 like($src, qr/allowed non-pass answers|declares the gap job/,
 	'the harness documents that every non-pass probe names its gap job');
 
@@ -74,7 +79,7 @@ my @engines = grep { defined $_ && -f $_ && -x $_ } (
 	"$root/perl/jawnql/jawnql",
 );
 my %allowed = map { $_ => 1 } qw(
-	pass pass_allowed pass_rows gap error diff write_path unavailable golden_error
+	pass pass_allowed pass_rows gap error diff write_path unavailable golden_error tooling
 );
 
 SKIP: {

@@ -24,6 +24,8 @@
 #   pass         both engines ok, columns and canonical values equal
 #   diff         both engines ok, the result (or allowed order) differs
 #   gap          jawnql answered pending with a code (a gap job must exist)
+#   tooling      jawnql refused a maintenance/tuning PRAGMA on purpose; the
+#                probe names the tooling that replaces it (no gap job owed)
 #   error        jawnql returned a query error
 #   write_path   the read bench adapter refused a DML/DDL statement (writes
 #                are exercised by the store/exec crate tests and the SQL
@@ -314,9 +316,16 @@ my @PROBES = (
 	  sql => q{CREATE INDEX usability_value_idx ON settings (value)} },
 	{ cat => 'write', name => 'fts_rebuild', write => 1,
 	  sql => q{INSERT INTO appointments_fts (appointments_fts) VALUES ('rebuild')} },
-	{ cat => 'write', name => 'pragma_integrity_check', write => 1,
+	# maintenance/tuning PRAGMAs (job 00001339): refused on the query path by
+	# design - integrity is the store tooling (`jawnql store check`/`doctor`),
+	# connection tuning is service/storage policy. The read-side classification
+	# records the expected tooling refusal instead of a gap job.
+	{ cat => 'catalog', name => 'pragma_integrity_check',
 	  sql => q{PRAGMA integrity_check},
-	  gap => '00001339' },
+	  tooling => '`jawnql store check` / `jawnql doctor`' },
+	{ cat => 'catalog', name => 'pragma_foreign_keys',
+	  sql => q{PRAGMA foreign_keys},
+	  tooling => 'store/service connection policy (not SQL)' },
 );
 
 my %CATEGORIES = map { $_ => 1 } @PROBES;
@@ -1302,9 +1311,19 @@ for my $p (@probes) {
 			$r{code} = 'ENGINE_UNAVAILABLE';
 			$r{detail} = $resp->{error} // $resp->{blocker};
 		} elsif (exists $resp->{pending} && $resp->{pending}) {
-			$r{status} = 'gap';
-			$r{code} = $resp->{code} // 'PENDING';
-			$r{detail} = $resp->{error} // $resp->{blocker};
+			if ($p->{tooling}) {
+				# An expected tooling refusal (job 00001339): the engine refuses a
+				# maintenance/tuning PRAGMA on purpose and the probe names the
+				# tooling that does the job instead; no gap job is owed.
+				$r{status} = 'tooling';
+				$r{code} = $resp->{code} // 'PENDING';
+				$r{detail} = "expected tooling refusal: $p->{tooling} (engine: "
+					. ($resp->{error} // $resp->{blocker} // 'refused') . ')';
+			} else {
+				$r{status} = 'gap';
+				$r{code} = $resp->{code} // 'PENDING';
+				$r{detail} = $resp->{error} // $resp->{blocker};
+			}
 		} elsif (defined $resp->{error} && !exists $resp->{rows}) {
 			$r{status} = 'error';
 			$r{detail} = $resp->{error};
@@ -1357,6 +1376,11 @@ for my $p (@probes) {
 	# declared gap that now passes is stale.
 	if ($r{status} eq 'pass' || $r{status} eq 'pass_allowed') {
 		push @stale, "$r{name} (declared $p->{gap}) passes now" if $p->{gap} && $r{status} eq 'pass';
+		push @stale, "$r{name} (declared tooling $p->{tooling}) passes now"
+			if $p->{tooling} && $r{status} eq 'pass';
+	} elsif ($r{status} eq 'tooling') {
+		push @unaccounted, "$r{name}: tooling refusal without a declared tooling replacement"
+			unless $p->{tooling};
 	} elsif ($r{status} eq 'unavailable') {
 		# No engine binary on this host: nothing to judge here; --check does
 		# not fail on an unavailable engine (the report says so).

@@ -228,6 +228,9 @@
          "pragma_query",
          "setup@122"
       ],
+      "pragma_maintenance" : [
+         "setup@122"
+      ],
       "pragma_table_info" : [
          "alter_add_column_query",
          "alter_drop_column_query",
@@ -3370,7 +3373,7 @@
       }
    },
    "dialect_file" : "t/fixtures/jawnql-dialect.sql",
-   "dialect_sha256" : "b9fb518b4218144c3ce08103a4121a8783a78278cd9ce4486bd432c70df65138",
+   "dialect_sha256" : "577a8f913327e2e41e06eedd4c28897cd25b7257a8d7f56f541a0051293a00a7",
    "generator" : "scripts/jawnql_differential.pl",
    "schema" : 1,
    "schema_file" : "database/schema.sql",

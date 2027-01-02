@@ -173,7 +173,8 @@ my @FEATURES = (
 	[ 'trigger', sub { $_[0] =~ /\bcreate\s+(?:temp\s+)?trigger\b/i }, 5, '00000705', 'deferred', 'FTS sync triggers become engine-maintained indexes + change feed' ],
 	[ 'partial_index', sub { $_[0] =~ /\bcreate\s+(?:unique\s+)?index\b[^;]*\bwhere\b/i }, 3, '00000703', 'target', 'partial indexes' ],
 	[ 'expression_index', sub { $_[0] =~ /\bcreate\s+(?:unique\s+)?index\b[^;]*\([^;]*\b(?:cast|substr|coalesce|json_extract|lower|upper|ifnull|trim|printf|length|typeof)\s*\(/i }, 3, '00000703', 'target', 'expression indexes' ],
-	[ 'pragma', sub { $_[0] =~ /^\s*pragma\s+[a-z_]+/i }, 6, '00000706', 'engine', 'connection tuning pragmas (busy_timeout/journal/cache/synchronous/mmap) are service and storage policy, not SQL' ],
+	[ 'pragma', sub { $_[0] =~ /^\s*pragma\s+[a-z_]+/i }, 6, '00000706', 'engine', 'connection tuning pragmas are service and storage policy, not SQL; the maintenance/tuning set is pragma_maintenance' ],
+	[ 'pragma_maintenance', sub { $_[0] =~ /^\s*pragma\s+(?:integrity_check|quick_check|optimize|analysis_limit|wal_checkpoint|incremental_vacuum|auto_vacuum|foreign_keys|defer_foreign_keys|recursive_triggers|ignore_check_constraints|journal_mode|synchronous|cache_size|busy_timeout|mmap_size|temp_store|locking_mode|query_only|journal_size_limit|cache_spill|max_page_count|page_size|encoding|user_version|application_id|schema_version|read_uncommitted|secure_delete|trusted_schema|reverse_unordered_selects|case_sensitive_like|legacy_file_format|legacy_alter_table|automatic_index|cell_size_check|checkpoint_fullfsync|threads|writable_schema|hard_heap_limit|soft_heap_limit|page_count|freelist_count)\b/i }, 1, '00000701', 'engine', 'maintenance/tuning PRAGMAs are refused on the query path by design (job 00001339): integrity_check/quick_check are jawnql store check / jawnql doctor, compaction is jawnql store compact, connection tuning is service/storage policy' ],
 	[ 'pragma_table_info', sub { $_[0] =~ /\bpragma_(?:table_info|index_list|table_xinfo|foreign_key_list|index_info|index_xinfo)\b/i }, 3, '00000703', 'target', 'table-valued pragma shims' ],
 	[ 'sqlite_master', sub { $_[0] =~ /\bsqlite_(?:master|schema|temp_master)\b/i }, 3, '00000703', 'target', 'sqlite_master/sqlite_schema shim' ],
 	[ 'rowid', sub { $_[0] =~ /\browid\b/i }, 3, '00000703', 'target', 'rowid' ],
@@ -184,7 +185,7 @@ my @FEATURES = (
 	[ 'analyze', sub { $_[0] =~ /^\s*analyze\b/i }, 1, '00000701', 'engine', 'planner statistics maintenance replaces ANALYZE' ],
 	[ 'reindex', sub { $_[0] =~ /^\s*reindex\b/i }, 1, '00000701', 'engine', 'reindex is compact/rebuild' ],
 	[ 'attach', sub { $_[0] =~ /^\s*(?:attach|detach)\b/i }, 6, '00000706', 'deferred', 'multiple database files are separate services or slices' ],
-	[ 'integrity_check', sub { $_[0] =~ /\bintegrity_check\b|\bquick_check\b/i }, 1, '00000701', 'engine', 'check CLI replaces PRAGMA integrity_check/quick_check' ],
+	[ 'integrity_check', sub { $_[0] =~ /\bintegrity_check\b|\bquick_check\b/i }, 1, '00000701', 'engine', 'check CLI replaces PRAGMA integrity_check/quick_check: jawnql store check (--quick) / jawnql doctor' ],
 	[ 'fts_auxiliary', sub { $_[0] =~ /\b(?:fts5vocab|fts3_tokenizer)\b/i }, 5, '00000705', 'deferred', 'FTS auxiliary modules' ],
 );
 
@@ -200,7 +201,7 @@ sub features_of {
 	my @out;
 	for my $rule (@FEATURES) {
 		my ($name, $det) = @$rule;
-		next if $name =~ /^(?:pragma|transaction|vacuum|analyze|reindex|attach)\z/
+		next if $name =~ /^(?:pragma|pragma_maintenance|transaction|vacuum|analyze|reindex|attach)\z/
 			&& $sql !~ /(?:^\s*|;)\s*(?:pragma|begin|commit|rollback|savepoint|release|vacuum|analyze|reindex|attach|detach)\b/i;
 		push @out, $name if $det->($sql);
 	}

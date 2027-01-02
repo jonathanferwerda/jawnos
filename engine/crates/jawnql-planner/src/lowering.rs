@@ -2165,12 +2165,54 @@ fn pragma_plan(name: &str, args: Vec<Expr>) -> Result<Plan, LowerError> {
                 return Err(unsupported("PRAGMA table_list takes no argument"));
             }
         }
-        _ => return Err(unsupported(format!("PRAGMA {name}"))),
+        _ => return Err(refuse_pragma(name)),
     }
     Ok(Plan::Pragma {
         name: name.to_string(),
         args,
     })
+}
+
+fn refuse_pragma(name: &str) -> LowerError {
+    if let Some(tooling) = maintenance_pragma_tooling(name) {
+        return unsupported(format!(
+            "PRAGMA {name} is a maintenance/tuning pragma refused on the query path: use {tooling}"
+        ));
+    }
+    unsupported(format!("PRAGMA {name}"))
+}
+
+/// Maintenance and tuning PRAGMAs that SQLite callers use and jawnql refuses on
+/// the query path by design (job 00001339): a store integrity check needs the
+/// store and its key, compaction is `jawnql store compact`, and the tuning
+/// knobs are service/storage connection policy, not SQL. Returns the tooling
+/// replacement named in the refusal. The corpus classification
+/// (`scripts/jawnql_sql_corpus.pl` feature `pragma_maintenance`) lists the same
+/// set as engine-tooling, and `scripts/jawnql_usability.pl` records the
+/// expected refusal on the `pragma_integrity_check` and `pragma_foreign_keys`
+/// probes.
+fn maintenance_pragma_tooling(name: &str) -> Option<&'static str> {
+    match name {
+        "integrity_check" => Some("`jawnql store check` (or `jawnql doctor`)"),
+        "quick_check" => Some("`jawnql store check --quick` (or `jawnql doctor`)"),
+        "optimize" | "analysis_limit" | "wal_checkpoint" | "incremental_vacuum" | "auto_vacuum" => {
+            Some("`jawnql store compact` / `jawnql doctor`")
+        }
+        "foreign_keys" | "defer_foreign_keys" | "recursive_triggers" | "ignore_check_constraints" => {
+            Some("the store/service write path (connection policy, not SQL)")
+        }
+        "journal_mode" | "synchronous" | "cache_size" | "busy_timeout" | "mmap_size"
+        | "temp_store" | "locking_mode" | "query_only" | "journal_size_limit" | "cache_spill"
+        | "max_page_count" | "page_size" | "encoding" | "user_version" | "application_id"
+        | "schema_version" | "read_uncommitted" | "secure_delete" | "trusted_schema"
+        | "reverse_unordered_selects" | "case_sensitive_like" | "legacy_file_format"
+        | "legacy_alter_table" | "automatic_index" | "cell_size_check"
+        | "checkpoint_fullfsync" | "threads" | "writable_schema" | "hard_heap_limit"
+        | "soft_heap_limit" | "page_count" | "freelist_count" => {
+            Some("the store/service connection policy, not SQL")
+        }
+        _ => None,
+    }
 }
 
 fn lower_pragma(pragma: &PragmaStatement) -> Result<Plan, LowerError> {
@@ -2181,7 +2223,15 @@ fn lower_pragma(pragma: &PragmaStatement) -> Result<Plan, LowerError> {
             .iter()
             .map(lower_pragma_argument)
             .collect::<Result<Vec<_>, _>>()?,
-        Some(PragmaValue::Assign(_)) => return Err(unsupported("PRAGMA assignment")),
+        Some(PragmaValue::Assign(_)) => {
+            return Err(if let Some(tooling) = maintenance_pragma_tooling(&name) {
+                unsupported(format!(
+                    "PRAGMA {name} = <value> is a maintenance/tuning pragma refused on the query path: use {tooling}"
+                ))
+            } else {
+                unsupported("PRAGMA assignment")
+            });
+        }
     };
     pragma_plan(&name, args)
 }
@@ -3652,6 +3702,29 @@ mod tests {
             lower_statement(&unsupported),
             Err(LowerError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn refuses_maintenance_pragmas_naming_the_tooling() {
+        for (sql, replacement) in [
+            ("pragma integrity_check", "jawnql store check"),
+            ("pragma quick_check", "jawnql store check --quick"),
+            ("pragma optimize", "jawnql store compact"),
+            ("pragma foreign_keys", "connection policy"),
+            ("pragma journal_mode", "connection policy"),
+            ("pragma journal_mode = wal", "connection policy"),
+        ] {
+            let statement = parse_statement(sql).unwrap();
+            let Err(LowerError::Unsupported(message)) = lower_statement(&statement) else {
+                panic!("{sql} did not refuse with an unsupported lowering");
+            };
+            assert!(message.contains(replacement), "{sql}: {message}");
+        }
+        assert_eq!(
+            maintenance_pragma_tooling("integrity_check"),
+            Some("`jawnql store check` (or `jawnql doctor`)")
+        );
+        assert_eq!(maintenance_pragma_tooling("not_a_pragma"), None);
     }
 
     #[test]

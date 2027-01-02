@@ -118,7 +118,7 @@ ANALYZE;
 -- @feature reindex
 REINDEX;
 
--- @feature pragma
+-- @feature pragma,pragma_maintenance
 PRAGMA busy_timeout = 15000;
 
 -- ---- delete and delete-limit setup -----------------------------------------

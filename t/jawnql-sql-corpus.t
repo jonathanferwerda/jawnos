@@ -281,6 +281,9 @@ like($err, qr/drift: 1 added/, 'and names the added count');
 	is_deeply(\@unassigned, [], 'every feature in the fixture has an owner assignment');
 	my @not_unsupported = grep { $_->{'supported_in_target'} } @{ $fixture->{'unsupported'} };
 	is_deeply(\@not_unsupported, [], 'no assignment marked target appears in the unsupported list');
+	my ($pm) = grep { $_->{'feature'} eq 'pragma_maintenance' } @{ $fixture->{'assignments'} };
+	is($pm && $pm->{'status'}, 'engine', 'maintenance/tuning PRAGMAs are classified engine-tooling (job 00001339)');
+	like($pm->{'note'} // '', qr/jawnql store check.*jawnql store compact/, 'the classification names the tooling replacement');
 	ok(scalar(@{ $fixture->{'statements'} }) > 1000, 'the snapshot holds the whole tree corpus');
 
 	# --check compares the snapshot with the tree and exits 1 when line numbers or
