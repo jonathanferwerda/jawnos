@@ -705,6 +705,32 @@ push @gb::app_actions_fallback, (
 			return ucfirst($name) . ' now shows ' . $word . ($n == 1 ? ' room.' : ' rooms.');
 		},
 	},
+	{
+		app => 'embedded', do => 'hid', kind => 'write',
+		method => 'post', route => '/manager/embedded/hid',
+		params => {
+			edt => 'the device type, microcontroller by default',
+			chip_id => 'the Pico chip id',
+			op => 'arm, disarm, off, release_all, state, type, text, key, combo, move, wheel or click',
+			text => 'the text to type (96 characters max), for op type',
+			key => 'the key name, for op key or combo',
+			mods => 'modifier keys such as ctrl, shift or alt, for op key or combo',
+			button => 'left, right or middle, for op click',
+			dx => 'horizontal mouse move -127..127, for op move',
+			dy => 'vertical mouse move or wheel delta -127..127',
+			wheel => 'wheel delta -127..127, for op wheel',
+			down => '1 to hold the key, 0 to release it, optional for op key',
+		},
+		required => { chip_id => 'the Pico chip id', op => 'the action to run' },
+		confirm => 'I can send that keyboard or mouse action to the board. Confirm it and I will.',
+		desc => 'drive the Pico board\'s USB keyboard and mouse (arm, type, keys, mouse move, click, wheel, release)',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			return 'I sent the keyboard action to the board.' if $d->{'ok'};
+			my $why = ($d->{'error'} // '') ne '' ? $d->{'error'} : 'the board did not answer';
+			return 'I could not send the keyboard action: ' . $why . '.';
+		},
+	},
 
 	# ---- Sound -----------------------------------------------------------
 	{

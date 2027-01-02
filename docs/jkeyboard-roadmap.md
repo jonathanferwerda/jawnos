@@ -163,6 +163,8 @@ table, sees arms/host/ack state and the recent command log; disarming releases a
 
 **Estimate:** 2d
 
+**Status:** built 2027-01-02 (job 00001389) — `scripts/jkeyboard.pl` (boards, state/report, arm, off/disarm, release/release_all, type, key/combo, move, click, wheel; app-ticket loopback session, JSON output, bounds and exit codes) and the jawncode app action `embedded_hid` (fallback row in `perl/gb/11_voice_actions_system.pl`, form in `perl/gb/app_actions.jawncode`, generated module + fixture; app-action count 213 -> 214, t/631/t/642 updated; `--guard` current). The CLI is the Coding agent's shell path through the audited `/manager/embedded/hid`; the app action gives the Guide/assistant the same route. Coding-tool and guide-tool counts are unchanged (no new coding executor was added). Tests: `t/2386-jkeyboard-agent.t` + registry pins.
+
 - **CLI:** add `scripts/jkeyboard.pl` with subcommands `boards`, `state`, `arm`, `off`, `type <text>`,
   `key <name> [--mods ctrl,alt,...]`, `combo`, `move <dx> <dy>`, `click [left|right|middle]`,
   `wheel <dy>`, `release`, `report`; resolve the board by chip/signatorial, call the Manager embedded

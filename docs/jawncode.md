@@ -1,7 +1,7 @@
 # Jawncode — the capability language
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
-**runtime flip** and the **condition/schedule VM** have landed. All 213
+**runtime flip** and the **condition/schedule VM** have landed. All 214
 `@gb::app_actions` rows, all 102 `@gb::guide_tools` entries, the 29
 `@gb::coding_tools` verbs and the five hand-written policy rows are emitted as
 jawncode, compiled, and compared with the live contract
@@ -713,7 +713,7 @@ the compilers are not.
 `t/628-jawncode-golden.t` emits every registry entry, compiles the whole source,
 and compares:
 
-- 203 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
+- 214 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
   **required** slots vs `required`, the parameter and required prose
   (`params`/`required` maps), write-confirm, `desc`, `route`, `method`,
   `returns`, `answers`, `cost`, `scope`, `permission`, the real voice
@@ -962,7 +962,7 @@ reference and the fallback when the generated file is absent. Speech is code, so
 it is never serialized; the coderefs stay in `perl/gb/03` and `09..13`, so a
 checkout that has not run the emitter still boots.
 `t/631-jawncode-registry-flip.t` compares the built registry to the fallback row
-by row, pins 203 rows, and refuses a stale or mutated module; a stale fixture or
+by row, pins 214 rows, and refuses a stale or mutated module; a stale fixture or
 module fails `--check`/`--module-check`.
 
 The guide tools and the policy use the same shape. `perl/gb/03` reads
