@@ -881,7 +881,14 @@ pub fn verify_upstream_reply(
 /// match, the question match and the bailiwick check. When `/dev/urandom`
 /// cannot be read the client's id is kept and the caller logs that it was.
 pub fn forward_query(request: &[u8], upstream: SocketAddr, timeout_ms: u64) -> Result<Vec<u8>, ForwardError> {
-	forward_query_with_id(request, upstream, timeout_ms, random_txid())
+	let txid = match random_txid() {
+		Some(id) => Some(id),
+		None => {
+			eprintln!("jawnos-dnsd: /dev/urandom unavailable; keeping the client transaction id");
+			None
+		},
+	};
+	forward_query_with_id(request, upstream, timeout_ms, txid)
 }
 
 /// Read a fresh 16-bit transaction id from the system CSPRNG (`/dev/urandom`).

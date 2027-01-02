@@ -34,7 +34,7 @@ order (the house resolver leads on the LAN or VPN path, the machine's own resolv
 (`binmode(STDOUT/STDERR, ':encoding(UTF-8)')`) so decoded house names never warn or double-encode (`t/2289`).
 The forwarded query now carries a fresh 16-bit transaction
 id from the system CSPRNG (`/dev/urandom`; the client's id is restored in the reply, and a failed draw keeps
-the client id), the resolver order refuses any address that is not a strict dotted quad (no 999 octet, no
+the client id and logs `jawnos-dnsd: /dev/urandom unavailable; keeping the client transaction id`), the resolver order refuses any address that is not a strict dotted quad (no 999 octet, no
 leading zero, no newline), and the publisher writes the snapshot and status files atomically (temp beside
 the file, then rename) into a 0700 state dir. Remaining: the Android `VpnService` DNS setting on the phone
 client side (raised with Spock on the phone client slice).
