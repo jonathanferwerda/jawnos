@@ -6,6 +6,10 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
 
 - **Entry:** `./jawn` (master) → `President.pl` in a PTY → workers keyed by `$ENV{PURPOSE}`
   (`manager`, `websocket`, …) running `Manager.pl`, `Websocket.pl`.
+- **Boot browser open:** `open_browser: yes` on a `computer` device opens the house URL with
+  `system(program, …)` — the program name is the first argument (`cmd.exe`, `open` or
+  `sh -c chromium`). A stray `1` there made Perl exec `"1"` and log `Can't exec "1"` on
+  every boot (fixed 2027-01-02, job 00001407; pinned by `t/2388-president-open-browser.t`).
 - **Agent toolchain environment:** `./jawn`, `perl/President.pl`, the test runners
   (`scripts/run_tests.pl`, `scripts/run_tests_fork.pl`) and `scripts/agent_write_mcp.pl`
   apply `lib/JawnOS/Platform/Toolchain.pm` to `PATH` and `PERL5LIB` — cargo, java and the
