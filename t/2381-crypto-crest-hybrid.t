@@ -9,7 +9,10 @@
 #            ML-DSA-65 half, a missing half or a changed body is refused), an
 #            old Ed25519 record (no alg) still verifies, a bare Ed25519 key
 #            signs as alg ed25519, a pure ML-DSA-65 record verifies, and an
-#            unknown alg is refused.
+#            unknown alg is refused. The hybrid branch bounds pubkey_mldsa
+#            (exactly 1974 bytes with the ML-DSA-65 SPKI prefix) and sig_mldsa
+#            (exactly 3309 bytes) before any openssl call: oversize, undersize
+#            and forged-prefix halves are refused without running openssl.
 
 use strict;
 use warnings;
@@ -107,6 +110,73 @@ is(&subs::crest_verify_record($signed), 1, 'a hybrid record verifies with both h
 {
 	my $bad = { %$signed, alg => 'mt-1999' };
 	is(&subs::crest_verify_record($bad), 0, 'an unknown alg is refused');
+}
+
+# --- the hybrid branch bounds both ML-DSA-65 halves before openssl -----------
+{
+	# A PATH shim around the real openssl logs each call, so a refused bound
+	# proves no openssl run (and so no temp-file write) happened.
+	require File::Slurp;
+	require File::Temp;
+	require Crypt::PK::Ed25519;
+	my ($real) = grep { -x "$_/openssl" } split /:/, $ENV{PATH};
+	my $shim_dir = File::Temp::tempdir('jawnos-crest-shim-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $log = "$shim_dir/calls.log";
+	my $shim = "$shim_dir/openssl";
+	File::Slurp::write_file($shim, "#!/bin/sh\necho \"\$*\" >> '$log'\nexec '$real' \"\$@\"\n");
+	chmod 0755, $shim;
+	local $ENV{PATH} = "$shim_dir:$ENV{PATH}";
+
+	my $sign_ed = sub {
+		my ($rec) = @_;
+		my $json = &subs::crest_canonical_json($rec);
+		my $k = Crypt::PK::Ed25519->new;
+		$k->import_key_raw(&subs::crest_private_ed($priv), 'private');
+		$rec->{'sig'} = encode_base64($k->sign_message($json), '');
+		return $rec;
+	};
+	my $openssl_calls = sub {
+		my $text = -e $log ? File::Slurp::read_file($log) : '';
+		unlink $log if -e $log;
+		return scalar(() = $text =~ /\n/g);
+	};
+
+	{
+		my $rec = { %$signed, pubkey_mldsa => encode_base64(decode_base64($signed->{'pubkey_mldsa'}) . 'x', '') };
+		$sign_ed->($rec);
+		is(&subs::crest_verify_record($rec), 0, 'an oversize ML-DSA-65 public key is refused');
+		is($openssl_calls->(), 0, 'and openssl is never called for it');
+	}
+	{
+		my $raw = decode_base64($signed->{'pubkey_mldsa'});
+		chop $raw;
+		my $rec = { %$signed, pubkey_mldsa => encode_base64($raw, '') };
+		$sign_ed->($rec);
+		is(&subs::crest_verify_record($rec), 0, 'an undersize ML-DSA-65 public key is refused');
+		is($openssl_calls->(), 0, 'and openssl is never called for it');
+	}
+	{
+		my $raw = decode_base64($signed->{'pubkey_mldsa'});
+		substr($raw, 0, 1) = chr(ord(substr($raw, 0, 1)) ^ 1);
+		my $rec = { %$signed, pubkey_mldsa => encode_base64($raw, '') };
+		$sign_ed->($rec);
+		is(&subs::crest_verify_record($rec), 0, 'a forged ML-DSA-65 SPKI prefix is refused');
+		is($openssl_calls->(), 0, 'and openssl is never called for it');
+	}
+	{
+		my $rec = { %$signed, sig_mldsa => encode_base64(decode_base64($signed->{'sig_mldsa'}) . 'x', '') };
+		$sign_ed->($rec);
+		is(&subs::crest_verify_record($rec), 0, 'an oversize ML-DSA-65 signature is refused');
+		is($openssl_calls->(), 0, 'and openssl is never called for it');
+	}
+	{
+		my $raw = decode_base64($signed->{'sig_mldsa'});
+		chop $raw;
+		my $rec = { %$signed, sig_mldsa => encode_base64($raw, '') };
+		$sign_ed->($rec);
+		is(&subs::crest_verify_record($rec), 0, 'an undersize ML-DSA-65 signature is refused');
+		is($openssl_calls->(), 0, 'and openssl is never called for it');
+	}
 }
 
 # --- an old pure Ed25519 record (no alg) still verifies ----------------------

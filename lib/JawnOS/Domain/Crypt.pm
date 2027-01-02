@@ -1682,8 +1682,17 @@ sub crest_verify_record {
 		}
 		my $der = eval { decode_base64($record->{'pubkey_mldsa'} || '') };
 		my $msig = eval { decode_base64($record->{'sig_mldsa'} || '') };
-		if (defined $der && length($der) && defined $msig && length($msig)) {
-			$parts{'ml-dsa-65'} = &crest_mldsa_verify($der, $msig, $json);
+		my $md_row = &crypto_profile_row('crest_signature', 'ml-dsa-65');
+		# Bound both ML-DSA-65 halves before any temp-file write or openssl
+		# call: the DER is exactly the registry spki_len bytes carrying the
+		# registry SPKI prefix and the signature exactly the registry sig_len.
+		# Anything else is refused here rather than handed to openssl.
+		if ($md_row && defined $der && defined $msig
+			&& length($der) == ($md_row->{'spki_len'} // 1974)
+			&& length($msig) == ($md_row->{'sig_len'} // 3309)) {
+			my $prefix = pack('H*', $md_row->{'spki_prefix'} // '');
+			$parts{'ml-dsa-65'} = &crest_mldsa_verify($der, $msig, $json)
+				if length($prefix) && substr($der, 0, length $prefix) eq $prefix;
 		}
 		return &crypto_profile_hybrid_ok($row, \%parts) ? 1 : 0;
 	}

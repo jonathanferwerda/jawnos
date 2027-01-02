@@ -224,8 +224,10 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    record): `crest_key_generate` mints a `CK2:` hybrid key blob (Ed25519 seed + ML-DSA-65
    private + SPKI public), `crest_sign_record` sets `alg`/`pubkey_mldsa` and signs `sig`
    (Ed25519) and `sig_mldsa` (ML-DSA-65) over the same canonical JSON (which deletes both
-   signature fields), and `crest_verify_record` requires both halves for a hybrid record and
-   accepts an old record with no `alg` as `ed25519`. The record code is `lib/JawnOS/Domain/Crypt.pm`,
+   signature fields), and `crest_verify_record` requires both halves for a hybrid record (the
+   hybrid branch bounds `pubkey_mldsa` to the 1974-byte ML-DSA-65 SPKI DER with its prefix and
+   `sig_mldsa` to 3309 bytes before any temp-file write or openssl call) and accepts an old
+   record with no `alg` as `ed25519`. The record code is `lib/JawnOS/Domain/Crypt.pm`,
    `lib/JawnOS/Domain/Crest.pm` (`crest_code_build` / vouches) and
    `lib/JawnOS/Domain/Accounting.pm` (`crest_rows_all`, which re-seals the CK2 key blob
    unchanged). **Still to do:** Crest vouches (`crest_vouch_sign` / `crest_vouch_verify`)
