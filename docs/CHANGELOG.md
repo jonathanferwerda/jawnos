@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.72 - fix(j-kernel): j-acpi 17-test pin and width-aware ACPI port checks
+- feat(j-kernel): slice 8 groundwork — ACPI port-I/O glue, EDID, mode-set register and GPU stack models
 - v0.2.71 - docs(engine-a): QA-box live after-number for the DOM-change click on v0.2.67 (job 00000981)
 - v0.2.70 - feat(embedded): jkeyboard slice 2 - keyboard/mouse controls, audit and help - GET/POST /manager/embedded/hid (routes 44801/44802, action_44801/44802) with embedded_hid_state/send/note_frame in Domain/Embedded.pm (Loader-mapped): explicit action allowlist, text/key/mouse bounds, rate limit, 20-row bounded synced embedded.hid_audit setting per chip (typed text only as length), device-WS-only sends (no BLE fallback), board acks stored from manager_ws action_801. - Embedded Keyboard pill: templates/embedded/keyboard.html.ep, public/js/manager/embedded/07_keyboard.js, body pill/section, embedded.js bundle note; embedded help topic updated with panel words, body and steps. - Tests: t/2385-jkeyboard-embedded-ui.t (82 checks); route/JS/help/loader/template/hardening pins pass; docs_gate pass; roadmap doc records slice 2 status. Jawn-Job: 00001388
 - v0.2.69 - feat(dns): house DNS client wiring - resolver publish, Network status, help (job 00001362)

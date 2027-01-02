@@ -283,9 +283,10 @@ pub trait PmPortIo {
 	fn outb(&mut self, port: u16, value: u8);
 }
 
-/// Check a FADT I/O port is inside the 16-bit port space and non-zero.
-fn port_of(port: u32) -> Result<u16, AcpiError> {
-	if port == 0 || port > u16::MAX as u32 {
+/// Check a FADT I/O port is non-zero and a `width`-byte register (2 or 4)
+/// fits inside the 16-bit port space without straddling `0xFFFF`.
+fn port_of(port: u32, width: u32) -> Result<u16, AcpiError> {
+	if port == 0 || port > u16::MAX as u32 || port + width > 0x1_0000 {
 		return Err(AcpiError::BadLength);
 	}
 	Ok(port as u16)
@@ -295,14 +296,14 @@ fn port_of(port: u32) -> Result<u16, AcpiError> {
 /// the FADT advertises a 32-bit timer ([`FADT_FLAG_32BIT_TIMER`]), else the
 /// 24-bit masked value ([`PM_TIMER_MASK`]).
 pub fn read_pm_timer_io(fadt: &Fadt, io: &mut impl PmPortIo) -> Result<u32, AcpiError> {
-	let port = port_of(fadt.pm_timer_block)?;
+	let port = port_of(fadt.pm_timer_block, 4)?;
 	let raw = io.inl(port);
 	Ok(if pm_timer_is_32bit(fadt) { raw } else { raw & PM_TIMER_MASK })
 }
 
 /// Read the PM1a status register through the port I/O seam.
 pub fn read_pm1_status_io(fadt: &Fadt, io: &mut impl PmPortIo) -> Result<u16, AcpiError> {
-	let port = port_of(fadt.pm1a_event_block)?;
+	let port = port_of(fadt.pm1a_event_block, 2)?;
 	Ok(io.inw(port))
 }
 
@@ -311,7 +312,7 @@ pub fn clear_pm1_status_io(fadt: &Fadt, io: &mut impl PmPortIo, bits: u16) -> Re
 	if bits == 0 {
 		return Err(AcpiError::BadLength);
 	}
-	let port = port_of(fadt.pm1a_event_block)?;
+	let port = port_of(fadt.pm1a_event_block, 2)?;
 	io.outw(port, bits);
 	Ok(())
 }
@@ -325,10 +326,10 @@ pub fn enter_sleep_io(
 	types: &SleepTypes,
 	state: SleepState,
 ) -> Result<u16, AcpiError> {
-	let port = port_of(fadt.pm1a_control_block)?;
+	let port = port_of(fadt.pm1a_control_block, 2)?;
 	let control = sleep_control(types, state)?;
 	io.outw(port, control);
-	if fadt.pm1b_control_block != 0 && fadt.pm1b_control_block <= u16::MAX as u32 {
+	if fadt.pm1b_control_block != 0 && fadt.pm1b_control_block + 2 <= 0x1_0000 {
 		io.outw(fadt.pm1b_control_block as u16, control);
 	}
 	Ok(control)
@@ -549,6 +550,8 @@ mod port_io_tests {
 		assert_eq!(io.reads[1], (0x410, 0x0100_0005));
 		fadt.pm_timer_block = 0;
 		assert_eq!(read_pm_timer_io(&fadt, &mut io), Err(AcpiError::BadLength));
+		fadt.pm_timer_block = 0xFFFE;
+		assert_eq!(read_pm_timer_io(&fadt, &mut io), Err(AcpiError::BadLength));
 	}
 
 	#[test]
@@ -572,5 +575,10 @@ mod port_io_tests {
 		let mut wide = fadt_24bit();
 		wide.pm1a_event_block = 0x1_0000;
 		assert_eq!(read_pm1_status_io(&wide, &mut io), Err(AcpiError::BadLength));
+		// A 16-bit register straddling the top of the port space is refused too.
+		let mut edge = fadt_24bit();
+		edge.pm1a_event_block = 0xFFFF;
+		assert_eq!(read_pm1_status_io(&edge, &mut io), Err(AcpiError::BadLength));
+		assert_eq!(clear_pm1_status_io(&edge, &mut io, PM1_PWRBTN_STS), Err(AcpiError::BadLength));
 	}
 }
