@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.90 - j-kernel: host-testable compositor port model and USB HID boot decoder (job 00001338)
 - v0.2.89 - android app: versionCode 1634 for the combined tinyasr offline dictation + VPN VpnService APK, jawnrt engine 0.2.86
 - v0.2.88 - jawnql usability: reconcile gap annotations to landed jobs + client UTF-8 layer (job 00001378)
 - v0.2.87 - downloads: the app release names 0.118.636 (jawnos-app-1634-0.118.636.apk)

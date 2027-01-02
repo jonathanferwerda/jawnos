@@ -9,6 +9,8 @@
 //! buffer is the caller's.
 #![cfg_attr(not(test), no_std)]
 
+pub mod port;
+
 use j_display::{DamageRegion, DisplayError, PixelFormat, Rect, Surface, MAX_DAMAGE_RECTS};
 use j_input::InputEvent;
 

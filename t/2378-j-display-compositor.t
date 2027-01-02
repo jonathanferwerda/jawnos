@@ -123,7 +123,7 @@ SKIP: {
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
 	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p j-compositor 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-compositor passes') or diag($out);
-	like($out, qr/test result: ok\. 6 passed; 0 failed/, 'the j-compositor tests ran');
+	like($out, qr/test result: ok\. 12 passed; 0 failed/, 'the j-compositor tests ran');
 	like($out, qr/draws_desktop_cursor_and_two_windows/, 'two windows and the desktop are drawn');
 	like($out, qr/key_press_damages_only_the_focused_window/, 'a key redraws only the focused window damage');
 	like($out, qr/damage_overflow_falls_back_to_a_full_redraw/, 'damage overflow falls back to a full redraw');

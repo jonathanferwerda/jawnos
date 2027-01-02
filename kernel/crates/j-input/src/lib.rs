@@ -18,6 +18,8 @@
 //!   maintains an 8-button mask.
 #![cfg_attr(not(test), no_std)]
 
+pub mod usb_hid;
+
 /// Events the bounded queue holds.
 pub const MAX_EVENTS: usize = 64;
 /// Capability slots the queue holds (owner + attenuated grants).
