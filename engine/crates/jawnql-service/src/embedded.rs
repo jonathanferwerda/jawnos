@@ -378,6 +378,8 @@ pub struct MemoryHandler {
     jawncode: crate::jawncode::JawncodeIndex,
     jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex,
     retrieval: RetrievalStore,
+    /// Open staged transactions by token (job 00001354).
+    txs: BTreeMap<String, crate::ir_query::StagedTx>,
 }
 
 /// Run one `Opcode::Jawncode` body over a capability index and its native
@@ -676,6 +678,12 @@ impl ServiceHandler for MemoryHandler {
         let plan_bytes = crate::ir_query::decode_ir_plan_bytes(payload)?;
         let json: serde_json::Value = serde_json::from_slice(&plan_bytes)
             .map_err(|e| ServiceError::BadFrame(format!("IR plan is not valid JSON: {e}")))?;
+        // BEGIN tx hook (job 00001354, Curie) - transaction control plans.
+        let tx_key = crate::ir_query::plan_tx(&json);
+        if let Some(control) = crate::ir_query::tx_control_from_json(&json)? {
+            return self.tx_control(control);
+        }
+        // END tx hook (job 00001354, Curie)
         if let Some(plan) = crate::ir_query::write_plan_from_json(&json)? {
             let table = crate::ir_query::write_plan_table(&plan).to_string();
             let current: Vec<(String, Vec<u8>)> = self
@@ -684,8 +692,19 @@ impl ServiceHandler for MemoryHandler {
                 .filter(|((name, _), _)| *name == table)
                 .map(|((_, key), value)| (key.clone(), value.clone()))
                 .collect();
+            // BEGIN tx hook (job 00001354, Curie): a write inside an open
+            // transaction computes against the staged overlay and is staged.
+            let current = match tx_key.as_ref().and_then(|k| self.txs.get(k)) {
+                Some(tx) => tx.overlay(&table, current),
+                None => current,
+            };
             let changes = crate::ir_query::plan_write_changes(&plan, &current)?;
             let affected = changes.len() as u64;
+            if let Some(tx) = tx_key.as_ref().and_then(|k| self.txs.get_mut(k)) {
+                tx.changes.extend(changes);
+                return Ok(crate::ir_query::write_reply_json(affected).into_bytes());
+            }
+            // END tx hook (job 00001354, Curie)
             for change in changes {
                 match change {
                     crate::ir_query::WriteChange::Put { table, key, value } => {
@@ -702,15 +721,75 @@ impl ServiceHandler for MemoryHandler {
             return Ok(crate::ir_query::write_reply_json(affected).into_bytes());
         }
         let rows = &self.rows;
+        // BEGIN tx hook (job 00001354, Curie): a read sees the staged overlay.
+        let tx = tx_key.as_ref().and_then(|k| self.txs.get(k));
+        // END tx hook (job 00001354, Curie)
         crate::ir_query::execute_ir_body(payload, |table| {
             let raw: Vec<(String, Vec<u8>)> = rows
                 .iter()
                 .filter(|((name, _), _)| name == table)
                 .map(|((_, key), value)| (key.clone(), value.clone()))
                 .collect();
+            // BEGIN tx hook (job 00001354, Curie)
+            let raw = match tx {
+                Some(tx) => tx.overlay(table, raw),
+                None => raw,
+            };
+            // END tx hook (job 00001354, Curie)
             crate::ir_query::maybe_cold_rows(table, raw)
         })
     }
+
+}
+
+impl MemoryHandler {
+    // BEGIN tx hook (job 00001354, Curie): begin/commit/rollback of the
+    // staged transaction. One transaction is open per handler at a time.
+    fn tx_control(&mut self, control: crate::ir_query::TxControl) -> Result<Vec<u8>, ServiceError> {
+        match control {
+            crate::ir_query::TxControl::Begin => {
+                let Some(token) = crate::ir_query::mint_tx_token() else {
+                    return Err(ServiceError::Handler(
+                        "SVC_NO_TX_TOKEN: the OS random source is unavailable".to_string(),
+                    ));
+                };
+                self.txs
+                    .insert(token.clone(), crate::ir_query::StagedTx::new(token.clone()));
+                Ok(crate::ir_query::write_tx_reply_json("begin", &token, 0).into_bytes())
+            }
+            crate::ir_query::TxControl::Commit { tx } => {
+                let Some(staged) = self.txs.remove(&tx) else {
+                    return Err(ServiceError::Handler(format!(
+                        "SVC_NO_TX: no open transaction to commit (token {tx})"
+                    )));
+                };
+                let affected = staged.changes.len() as u64;
+                for change in staged.changes {
+                    match change {
+                        crate::ir_query::WriteChange::Put { table, key, value } => {
+                            self.rows.insert((table, key), value);
+                        }
+                        crate::ir_query::WriteChange::Delete { table, key } => {
+                            self.rows.remove(&(table, key));
+                        }
+                    }
+                }
+                if affected > 0 {
+                    self.next_commit += 1;
+                }
+                Ok(crate::ir_query::write_tx_reply_json("commit", &tx, affected).into_bytes())
+            }
+            crate::ir_query::TxControl::Rollback { tx } => {
+                let Some(_staged) = self.txs.remove(&tx) else {
+                    return Err(ServiceError::Handler(format!(
+                        "SVC_NO_TX: no open transaction to roll back (token {tx})"
+                    )));
+                };
+                Ok(crate::ir_query::write_tx_reply_json("rollback", &tx, 0).into_bytes())
+            }
+        }
+    }
+    // END tx hook (job 00001354, Curie)
 }
 
 /// The storage-backed embedded handler: the durable MVCC store behind the
@@ -730,6 +809,8 @@ pub struct DurableHandler {
     /// Whether the in-memory retrieval store was built from the durable
     /// collection since open (lazy: false until the first retrieval use).
     retrieval_loaded: bool,
+    /// Open staged transactions by token (job 00001354).
+    txs: BTreeMap<String, crate::ir_query::StagedTx>,
 }
 
 impl fmt::Debug for DurableHandler {
@@ -762,6 +843,7 @@ impl DurableHandler {
             jawncode_fts: jawnql_fts::jawncode_fts::JawncodeFtsIndex::new(),
             retrieval: RetrievalStore::new(),
             retrieval_loaded: false,
+            txs: BTreeMap::new(),
         };
         handler.load_jawncode_index();
         Ok(handler)
@@ -1645,11 +1727,28 @@ impl ServiceHandler for DurableHandler {
         let plan_bytes = crate::ir_query::decode_ir_plan_bytes(payload)?;
         let json: serde_json::Value = serde_json::from_slice(&plan_bytes)
             .map_err(|e| ServiceError::BadFrame(format!("IR plan is not valid JSON: {e}")))?;
+        // BEGIN tx hook (job 00001354, Curie) - transaction control plans.
+        let tx_key = crate::ir_query::plan_tx(&json);
+        if let Some(control) = crate::ir_query::tx_control_from_json(&json)? {
+            return self.tx_control(control);
+        }
+        // END tx hook (job 00001354, Curie)
         if let Some(plan) = crate::ir_query::write_plan_from_json(&json)? {
             let table = crate::ir_query::write_plan_table(&plan).to_string();
             let current = self.store.scan_table(&table);
+            // BEGIN tx hook (job 00001354, Curie): a write inside an open
+            // transaction computes against the staged overlay and is staged.
+            let current = match tx_key.as_ref().and_then(|k| self.txs.get(k)) {
+                Some(tx) => tx.overlay(&table, current),
+                None => current,
+            };
             let changes = crate::ir_query::plan_write_changes(&plan, &current)?;
             let affected = changes.len() as u64;
+            if let Some(tx) = tx_key.as_ref().and_then(|k| self.txs.get_mut(k)) {
+                tx.changes.extend(changes);
+                return Ok(crate::ir_query::write_reply_json(affected).into_bytes());
+            }
+            // END tx hook (job 00001354, Curie)
             if affected > 0 {
                 let mut txn = self.store.begin(Isolation::Snapshot);
                 for change in changes {
@@ -1667,10 +1766,75 @@ impl ServiceHandler for DurableHandler {
             return Ok(crate::ir_query::write_reply_json(affected).into_bytes());
         }
         let store = &self.store;
+        // BEGIN tx hook (job 00001354, Curie): a read sees the staged overlay.
+        let tx = tx_key.as_ref().and_then(|k| self.txs.get(k));
+        // END tx hook (job 00001354, Curie)
         crate::ir_query::execute_ir_body(payload, |table| {
-            crate::ir_query::maybe_cold_rows(table, store.scan_table(table))
+            // BEGIN tx hook (job 00001354, Curie)
+            let rows = store.scan_table(table);
+            let rows = match tx {
+                Some(tx) => tx.overlay(table, rows),
+                None => rows,
+            };
+            // END tx hook (job 00001354, Curie)
+            crate::ir_query::maybe_cold_rows(table, rows)
         })
     }
+
+}
+
+impl DurableHandler {
+    // BEGIN tx hook (job 00001354, Curie): begin/commit/rollback of the staged
+    // transaction. One transaction is open per handler at a time; a commit
+    // applies every staged change in one durable transaction and a rollback
+    // drops the buffer (nothing was written before the commit).
+    fn tx_control(&mut self, control: crate::ir_query::TxControl) -> Result<Vec<u8>, ServiceError> {
+        match control {
+            crate::ir_query::TxControl::Begin => {
+                let Some(token) = crate::ir_query::mint_tx_token() else {
+                    return Err(ServiceError::Handler(
+                        "SVC_NO_TX_TOKEN: the OS random source is unavailable".to_string(),
+                    ));
+                };
+                self.txs
+                    .insert(token.clone(), crate::ir_query::StagedTx::new(token.clone()));
+                Ok(crate::ir_query::write_tx_reply_json("begin", &token, 0).into_bytes())
+            }
+            crate::ir_query::TxControl::Commit { tx } => {
+                let Some(staged) = self.txs.remove(&tx) else {
+                    return Err(ServiceError::Handler(format!(
+                        "SVC_NO_TX: no open transaction to commit (token {tx})"
+                    )));
+                };
+                let affected = staged.changes.len() as u64;
+                if affected > 0 {
+                    let mut txn = self.store.begin(Isolation::Snapshot);
+                    for change in &staged.changes {
+                        match change {
+                            crate::ir_query::WriteChange::Put { table, key, value } => {
+                                self.store.put(&mut txn, table, key, value.clone());
+                            }
+                            crate::ir_query::WriteChange::Delete { table, key } => {
+                                self.store.delete(&mut txn, table, key);
+                            }
+                        }
+                    }
+                    self.store.commit_txn(txn).map_err(map_durable)?;
+                    self.commits += 1;
+                }
+                Ok(crate::ir_query::write_tx_reply_json("commit", &tx, affected).into_bytes())
+            }
+            crate::ir_query::TxControl::Rollback { tx } => {
+                let Some(_staged) = self.txs.remove(&tx) else {
+                    return Err(ServiceError::Handler(format!(
+                        "SVC_NO_TX: no open transaction to roll back (token {tx})"
+                    )));
+                };
+                Ok(crate::ir_query::write_tx_reply_json("rollback", &tx, 0).into_bytes())
+            }
+        }
+    }
+    // END tx hook (job 00001354, Curie)
 }
 
 #[cfg(test)]
@@ -2562,6 +2726,95 @@ mod tests {
             assert_eq!(json["rows"], serde_json::json!([["pl_test", 3, 49.5]]));
         }
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn ir_query_transactions_stage_commit_rollback_and_are_token_scoped() {
+        // job 00001354: tx_begin mints a random token; staged writes and reads
+        // in the transaction carry it in `_tx`; a plan without the token sees
+        // nothing and cannot commit or roll back the transaction.
+        let encode = |plan: serde_json::Value| {
+            crate::queue::encode_ir_body(&serde_json::to_vec(&plan).unwrap()).unwrap()
+        };
+        let read = encode(serde_json::json!({ "plan": "scan", "table": "people", "columns": [] }));
+        let begin = encode(serde_json::json!({ "plan": "tx_begin" }));
+        fn call(
+            core: &mut ServiceCore<MemoryHandler>,
+            session: u64,
+            token: &[u8; TOKEN_LEN],
+            body: &[u8],
+        ) -> (Opcode, Vec<u8>) {
+            let reply = core
+                .handle(&Frame::new(Opcode::IrQuery, 9, authenticated_body(session, token, body)))
+                .unwrap();
+            (reply.opcode, reply.payload)
+        }
+        let mut core = ServiceCore::new(MemoryHandler::new(), 91);
+        let (session, token) = hello(&mut core);
+
+        let (op, payload) = call(&mut core, session, &token, &begin);
+        assert_eq!(op, Opcode::Result);
+        let begun: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(begun["tx_state"], "begin");
+        let tx = begun["tx"].as_str().expect("transaction token").to_string();
+        assert!(tx.len() >= 16, "random token: {tx}");
+
+        let staged_insert = encode(serde_json::json!({
+            "plan": "insert", "table": "people", "columns": ["id", "name"],
+            "rows": [[8, "yan"]], "_tx": tx
+        }));
+        let (op, payload) = call(&mut core, session, &token, &staged_insert);
+        assert_eq!(op, Opcode::Result);
+        let written: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(written["rows_affected"], 1);
+
+        // A read carrying the token sees the staged row; a read without it
+        // (another connection) does not.
+        let staged_read = encode(serde_json::json!({
+            "plan": "scan", "table": "people", "columns": [], "_tx": tx
+        }));
+        let (_, payload) = call(&mut core, session, &token, &staged_read);
+        let rows: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(rows["rows"].as_array().unwrap().len(), 1, "staged row visible in the tx");
+        let (_, payload) = call(&mut core, session, &token, &read);
+        let rows: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(rows["rows"], serde_json::json!([]), "staged row hidden outside the tx");
+
+        // A forged token cannot commit the transaction.
+        let forged = encode(serde_json::json!({ "plan": "tx_commit", "tx": "not-the-token" }));
+        let (op, payload) = call(&mut core, session, &token, &forged);
+        assert_eq!(op, Opcode::Error);
+        assert!(String::from_utf8_lossy(&payload).contains("SVC_NO_TX"));
+
+        // The token holder rolls back: nothing was written.
+        let rollback = encode(serde_json::json!({ "plan": "tx_rollback", "tx": tx }));
+        let (op, payload) = call(&mut core, session, &token, &rollback);
+        assert_eq!(op, Opcode::Result);
+        let rolled: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(rolled["tx_state"], "rollback");
+        let (_, payload) = call(&mut core, session, &token, &read);
+        let rows: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(rows["rows"], serde_json::json!([]), "rollback left no row");
+
+        // Begin again, stage, commit: the row becomes visible without a token.
+        let (_, payload) = call(&mut core, session, &token, &begin);
+        let begun: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        let tx = begun["tx"].as_str().unwrap().to_string();
+        let staged_insert = encode(serde_json::json!({
+            "plan": "insert", "table": "people", "columns": ["id", "name"],
+            "rows": [[8, "yan"]], "_tx": tx
+        }));
+        let (op, _) = call(&mut core, session, &token, &staged_insert);
+        assert_eq!(op, Opcode::Result);
+        let commit = encode(serde_json::json!({ "plan": "tx_commit", "tx": tx }));
+        let (op, payload) = call(&mut core, session, &token, &commit);
+        assert_eq!(op, Opcode::Result);
+        let committed: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(committed["tx_state"], "commit");
+        assert_eq!(committed["rows_affected"], 1);
+        let (_, payload) = call(&mut core, session, &token, &read);
+        let rows: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(rows["rows"].as_array().unwrap().len(), 1, "committed row visible");
     }
 
     #[test]

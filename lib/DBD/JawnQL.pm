@@ -1141,15 +1141,72 @@ sub run_ir {
     croak 'DBD::JawnQL::Backend: run_ir needs a plan hashref' unless ref $plan eq 'HASH';
     require JSON::PP;
     my $json = JSON::PP->new->canonical(1);
-    my $payload = $self->{dbh}->func($json->encode($plan), 'jawnql_ir_query');
+    my %wire = %$plan;
+    $wire{'_tx'} = $self->{tx} if defined $self->{tx};
+    my $payload = $self->{dbh}->func($json->encode(\%wire), 'jawnql_ir_query');
     my $out = eval { $json->decode($payload) };
     croak 'DBD::JawnQL::Backend: the jawnqld IR reply is not a JSON object'
         unless ref $out eq 'HASH';
     return $out;
 }
 
+# --- transactions (job 00001354) -------------------------------------------
+# JawnOS::DB->tx over the real daemon: tx_begin opens a staged transaction on
+# the handler and returns a random token (SVC-exactly: the daemon mints it),
+# every plan sent while the transaction is open carries it in `_tx` so a
+# transaction is bound to the backend that opened it, tx_commit applies every
+# staged change in one durable transaction and tx_rollback drops the buffer.
+# An uncommitted transaction is rolled back on disconnect.
+
+sub tx {
+    my ($self, $callback) = @_;
+    croak 'DBD::JawnQL::Backend: tx needs a coderef' unless ref $callback eq 'CODE';
+    $self->begin_work;
+    my $out = eval { my $result = $callback->(); $self->commit; $result };
+    if (my $error = $@) {
+        eval { $self->rollback };
+        die $error;
+    }
+    return $out;
+}
+
+sub begin_work {
+    my ($self) = @_;
+    croak 'DBD::JawnQL::Backend: a transaction is already open' if defined $self->{tx};
+    my $reply = $self->run_ir({ plan => 'tx_begin' });
+    my $token = $reply->{'tx'};
+    croak 'DBD::JawnQL::Backend: the daemon did not return a transaction token'
+        unless defined $token && !ref $token && length $token;
+    $self->{tx} = "$token";
+    return 1;
+}
+
+sub commit {
+    my ($self) = @_;
+    my $token = $self->{tx};
+    croak 'DBD::JawnQL::Backend: commit without an open transaction' unless defined $token;
+    $self->{tx} = undef;
+    return $self->run_ir({ plan => 'tx_commit', tx => $token });
+}
+
+sub rollback {
+    my ($self) = @_;
+    my $token = $self->{tx};
+    croak 'DBD::JawnQL::Backend: rollback without an open transaction' unless defined $token;
+    $self->{tx} = undef;
+    my $reply = eval { $self->run_ir({ plan => 'tx_rollback', tx => $token }) };
+    return $reply;
+}
+
+sub in_tx { return defined $_[0]{tx} ? 1 : 0 }
+
 sub DESTROY {
     my ($self) = @_;
+    if (defined $self->{tx}) {
+        my $token = $self->{tx};
+        $self->{tx} = undef;
+        eval { $self->run_ir({ plan => 'tx_rollback', tx => $token }) };
+    }
     my $dbh = eval { $self->{dbh} };
     eval { $dbh->disconnect } if $dbh;
     return;

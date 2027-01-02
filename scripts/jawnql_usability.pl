@@ -842,7 +842,6 @@ sub realpath_results {
 	my %GAP = (
 		realpath_daemon_opens_imported_store => '00001355',
 		realpath_jawnos_db_select_builder => '00001352',
-		realpath_jawnos_db_tx             => '00001354',
 		realpath_minion_enqueue           => '00001312',
 	);
 	my $mk = sub {

@@ -415,7 +415,7 @@ pub enum WritePlan {
 }
 
 /// One row mutation computed from a write plan.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum WriteChange {
     /// Insert or replace one row key.
     Put {
@@ -847,6 +847,137 @@ pub fn write_reply_json(rows_affected: u64) -> String {
         "rows": [],
         "rows_affected": rows_affected,
         "last_insert_id": 0
+    })
+    .to_string()
+}
+
+// --- transactions (job 00001354) --------------------------------------------
+
+/// Transaction control plan: `JawnOS::DB->tx` over the real daemon sends
+/// `{"plan":"tx_begin"}`, `{"plan":"tx_commit","tx":"<token>"}` and
+/// `{"plan":"tx_rollback","tx":"<token>"}` as ordinary IR plans through
+/// `DBD::JawnQL::Backend`. The handler mints the random token at begin and
+/// every plan inside the transaction carries it in `_tx`, so another
+/// connection cannot reach the staged transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TxControl {
+    /// Open a staged transaction and return its random token.
+    Begin,
+    /// Apply every staged change in one durable transaction.
+    Commit { tx: String },
+    /// Drop the staged changes (nothing was written before the commit).
+    Rollback { tx: String },
+}
+
+fn tx_token(node: &serde_json::Map<String, Json>, what: &str) -> Result<String, ServiceError> {
+    match node.get("tx").and_then(Json::as_str) {
+        Some(token) if !token.is_empty() && token.len() <= 128 => Ok(token.to_string()),
+        _ => Err(bad(format!("IR {what} needs a string 'tx' token"))),
+    }
+}
+
+/// Parse a transaction control plan; `Ok(None)` for an ordinary plan.
+pub fn tx_control_from_json(json: &Json) -> Result<Option<TxControl>, ServiceError> {
+    let Some(node) = json.as_object() else {
+        return Ok(None);
+    };
+    let kind = node
+        .get("plan")
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    Ok(match kind.as_str() {
+        "tx_begin" => Some(TxControl::Begin),
+        "tx_commit" => Some(TxControl::Commit { tx: tx_token(node, "tx_commit")? }),
+        "tx_rollback" => Some(TxControl::Rollback { tx: tx_token(node, "tx_rollback")? }),
+        _ => None,
+    })
+}
+
+/// The open transaction a plan belongs to (`"_tx"`): set by
+/// `DBD::JawnQL::Backend::run_ir` on every plan while its transaction is open.
+pub fn plan_tx(json: &Json) -> Option<String> {
+    json.get("_tx")
+        .and_then(Json::as_str)
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+}
+
+/// Mint a random 128-bit transaction token (hex) for `tx_begin` from the OS
+/// CSPRNG. Returns `None` when the CSPRNG is unavailable: the handler refuses
+/// the begin rather than issuing a predictable token.
+pub fn mint_tx_token() -> Option<String> {
+    let mut bytes = [0u8; 16];
+    jawnql_crypto::fill_random(&mut bytes).ok()?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// One open transaction staged on the handler: `tx_begin` opens it with a
+/// random token, write plans append their computed changes, reads see the
+/// staged overlay, `tx_commit` applies every change in one durable
+/// transaction and `tx_rollback` drops the buffer (nothing was written before
+/// the commit).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StagedTx {
+    /// Random transaction token minted at begin and handed to the client.
+    pub id: String,
+    /// Staged row mutations in statement order.
+    pub changes: Vec<WriteChange>,
+}
+
+impl StagedTx {
+    /// Open an empty transaction with this token.
+    pub fn new(id: String) -> Self {
+        Self { id, changes: Vec::new() }
+    }
+
+    /// The rows of one collection a read inside the transaction sees: the
+    /// stored rows with this transaction's staged puts/deletes applied in
+    /// statement order.
+    pub fn overlay(&self, table: &str, rows: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
+        if !self.changes.iter().any(|change| change.table() == table) {
+            return rows;
+        }
+        let mut out = rows;
+        for change in &self.changes {
+            match change {
+                WriteChange::Put { table: target, key, value } if target == table => {
+                    match out.iter_mut().find(|(k, _)| k == key) {
+                        Some(slot) => slot.1 = value.clone(),
+                        None => out.push((key.clone(), value.clone())),
+                    }
+                }
+                WriteChange::Delete { table: target, key } if target == table => {
+                    out.retain(|(k, _)| k != key);
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+impl WriteChange {
+    /// Collection the change touches.
+    pub fn table(&self) -> &str {
+        match self {
+            WriteChange::Put { table, .. } | WriteChange::Delete { table, .. } => {
+                table.as_str()
+            }
+        }
+    }
+}
+
+/// Reply body for a transaction control plan. `state` is `begin`, `commit` or
+/// `rollback`; `rows_affected` counts the changes a commit applied.
+pub fn write_tx_reply_json(state: &str, tx: &str, rows_affected: u64) -> String {
+    json!({
+        "columns": [],
+        "rows": [],
+        "rows_affected": rows_affected,
+        "last_insert_id": 0,
+        "tx": tx,
+        "tx_state": state
     })
     .to_string()
 }

@@ -274,7 +274,7 @@ sub tx {
 	}
 	my $backend = $self->{backend};
 	if (ref $backend && $backend->can('tx')) {
-		return $backend->tx($callback);
+		return $backend->tx(sub { return $callback->($self) });
 	}
 	if (ref $backend
 		&& $backend->can('begin_work') && $backend->can('commit') && $backend->can('rollback')) {
