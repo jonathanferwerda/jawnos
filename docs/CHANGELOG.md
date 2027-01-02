@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.16 - jawnql import-bundle writes the jawnql-txn DurableTxnStore so jawnqld opens and serves the imported store (job 00001355)
 - v0.2.15 - android app: prefer the fuller engine copy (A8.2 content symbols), refresh the stale runtime copy, report the selected library (job 00001358)
 - v0.2.14 - vpn: Linux TUN daemon crate, status file and House VPN card (job 00001318, partial)
 - v0.2.13 - jawnql usability slice 4: maintenance matrix (job 00001359, child of 00001312)

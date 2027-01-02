@@ -1,25 +1,37 @@
 //! `jawnql import-bundle` — import a `jawnql-import-sqlite/1` migration bundle
-//! into the encrypted [`jawnql_storage`] store and verify every table's rows on
-//! read-back (jawnql slice 10 part 2, job 00000710; docs/jawnql.md).
+//! into the encrypted durable transaction store ([`jawnql_txn`]) and verify
+//! every table's rows on read-back (jawnql slice 10 part 2, job 00000710;
+//! job 00001355; docs/jawnql.md).
 //!
 //! The Perl importer (`scripts/jawnql_import_sqlite.pl`) writes the bundle:
 //! `manifest.json` (schema hash, per-table row count and SHA-256 row hash,
 //! columns), `data/<table>.jsonl` (one canonical typed row per line) and
 //! `schema.sql`/`objects.json`. This module turns each typed cell into the
-//! [`jawnql_types::Value`] model, encodes each row with the compact row codec
-//! ([`jawnql_storage::row::encode_row`]) and writes it into the encrypted page
-//! store:
+//! [`jawnql_types::Value`] model and writes every row into the **same store
+//! format `jawnqld` opens** — a `jawnql_txn` [`DurableTxnStore`] recovered into
+//! its MVCC collections:
 //!
+//! * **Collections, not a page format of our own.** A table import
+//!   names one collection (the SQL table name); each row is one `(collection,
+//!   key)` transaction write whose value is the row's JSON object (`{"column":
+//!   value}`), the shape the service IR scan serves. A rowid table's key is
+//!   its integer rowid; a WITHOUT ROWID table's key is `row-<digest>` of
+//!   the canonical row line. Rows are packed into transaction pages up to the
+//!   durable page payload (`IMPORT_PAGE_SIZE`, 32 KiB), so importing a house
+//!   copy is one commit per packed page, not one fsync per row.
+//! * **Typed values.** INTEGER and REAL are JSON numbers, TEXT a JSON string,
+//!   NULL null; a BLOB cell is `{"$bytes":"<hex>"}` and a non-finite REAL is
+//!   `{"$real":"inf"|"-inf"|"nan"}` so read-back restores every typed cell
+//!   exactly (a plain JSON string is always TEXT). The service IR row layer has
+//!   no bytes or non-finite-number cell, so a BLOB is served to `jawnqld`
+//!   clients as that tagged JSON text (`{"$bytes":"00ff"}`).
 //! * **Catalog page.** Page 2 is a `Catalog` page holding `jawnql-import-store/1`
 //!   JSON: the bundle schema hash and, per table, its row count, row hash,
-//!   columns, rowid flag and the ordered `BtreeLeaf` page numbers that hold its
-//!   rows.
-//! * **Table pages.** A table's pages concatenate into one byte stream of
-//!   records; a record (`u8 flags`, optional `i64 LE rowid`, `u32 LE row body
-//!   length`, compact row bytes) may span page boundaries, so a large
-//!   `LONGTEXT`/`BLOB` row is never split wrongly or rejected by the page cap.
-//! * **Verification.** After import the store is reopened and every table's
-//!   rows are decoded from its pages, reconstructed into the canonical typed row
+//!   columns and rowid flag. `DurableTxnStore::recover` skips non-`BtreeLeaf`
+//!   pages, so the catalog never looks like a transaction cell.
+//! * **Verification.** After import the store is reopened through
+//!   `DurableTxnStore` (the same recovery `jawnqld` runs), every table's rows
+//!   are read from its collection, reconstructed into the canonical typed row
 //!   line and hashed; the row count, row hash and rowid flag must equal both the
 //!   catalog and the bundle manifest. `--verify-only` runs the same read-back
 //!   without importing. A mismatch is named by table and field and exits 1.
@@ -36,9 +48,11 @@ use std::path::{Path, PathBuf};
 
 use jawnql_page::{
     decode_payload, encode_payload, PageType, PayloadHeader, PAYLOAD_FLAG_LEAF,
+    PAYLOAD_HEADER_LEN,
 };
-use jawnql_storage::row::{decode_row, encode_row};
 use jawnql_storage::{max_payload_size, Store, StoreOptions};
+use jawnql_txn::durable::{DurableOptions, DurableTxnStore};
+use jawnql_txn::Isolation;
 use jawnql_types::{Row, Value};
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
@@ -52,6 +66,21 @@ pub const BUNDLE_SCHEMA: &str = "jawnql-import-sqlite/1";
 pub const IMPORT_SCHEMA: &str = "jawnql-import-store/1";
 /// Page number of the catalog (superblocks occupy pages 0 and 1).
 pub const CATALOG_PAGE: u64 = 2;
+/// Page size of a store `import-bundle` creates: the same 32 KiB durable page
+/// `StateFs` uses, so one transaction page holds one large house row. The page
+/// size lives in the superblock, so `jawnqld` opens the file with its own
+/// options.
+pub const IMPORT_PAGE_SIZE: usize = 32 * 1024;
+/// JSON key carrying a BLOB cell's hex bytes in an imported row object; a plain
+/// JSON string is always TEXT.
+const BLOB_TAG: &str = "$bytes";
+/// JSON key carrying a non-finite REAL (`inf`, `-inf`, `nan`), which a JSON
+/// number cannot express.
+const REAL_TAG: &str = "$real";
+/// A transaction cell's fixed header (magic, version, write count) and one
+/// write's length prefixes (collection, key, value) and delete tag.
+const TXN_CELL_HEADER: usize = 9;
+const TXN_WRITE_OVERHEAD: usize = 13;
 
 fn page_chunk_cap(page_size: usize) -> usize {
     let payload = max_payload_size(page_size);
@@ -172,7 +201,6 @@ struct StoredTable {
     row_hash: String,
     rowid: bool,
     columns: Vec<ColumnSpec>,
-    pages: Vec<u64>,
 }
 
 /// What import/verify reports.
@@ -533,6 +561,124 @@ fn cell_json(cell: &Cell) -> Json {
     Json::Object(obj)
 }
 
+/// One typed cell as the JSON value an imported row object carries: INTEGER
+/// and REAL are JSON numbers, TEXT a string, NULL null; a BLOB is
+/// `{"$bytes":"<hex>"}` and a non-finite REAL `{"$real":"inf"}` so read-back
+/// restores the typed cell exactly.
+fn cell_value_json(cell: &Cell) -> Json {
+    match cell {
+        Cell::Null => Json::Null,
+        Cell::Integer(i) => Json::Number((*i).into()),
+        Cell::Real(f) => match serde_json::Number::from_f64(*f) {
+            Some(n) => Json::Number(n),
+            None => json!({ REAL_TAG: format_f64_17g(*f) }),
+        },
+        Cell::Text(s) => Json::String(s.clone()),
+        Cell::Blob(b) => json!({ BLOB_TAG: encode_hex(b) }),
+    }
+}
+
+fn cell_from_value_json(column: &str, v: &Json) -> Result<Cell, String> {
+    match v {
+        Json::Null => Ok(Cell::Null),
+        Json::Bool(_) => Err(format!(
+            "column '{column}' holds a JSON bool, which no imported cell produces"
+        )),
+        Json::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(Cell::Integer(i))
+            } else if let Some(f) = n.as_f64() {
+                Ok(Cell::Real(f))
+            } else {
+                Err(format!(
+                    "column '{column}' holds a JSON number that is neither an integer nor a float"
+                ))
+            }
+        }
+        Json::String(s) => Ok(Cell::Text(s.clone())),
+        Json::Object(map) => {
+            if map.len() == 1 {
+                if let Some(hex) = map.get(BLOB_TAG).and_then(Json::as_str) {
+                    return Ok(Cell::Blob(
+                        decode_hex(hex).map_err(|e| format!("column '{column}': {e}"))?,
+                    ));
+                }
+                if let Some(text) = map.get(REAL_TAG).and_then(Json::as_str) {
+                    let value = match text {
+                        "inf" => f64::INFINITY,
+                        "-inf" => f64::NEG_INFINITY,
+                        "nan" => f64::NAN,
+                        other => other
+                            .parse::<f64>()
+                            .map_err(|_| format!("column '{column}': bad real tag '{other}'"))?,
+                    };
+                    return Ok(Cell::Real(value));
+                }
+            }
+            Err(format!("column '{column}' holds a JSON object that is not a typed tag"))
+        }
+        Json::Array(_) => Err(format!(
+            "column '{column}' holds a JSON array, which no imported cell produces"
+        )),
+    }
+}
+
+/// The row's stored value: a flat JSON object of column name to typed value,
+/// the shape the service IR scan serves.
+fn row_value_json(columns: &[ColumnSpec], cells: &BTreeMap<String, Cell>) -> Result<Vec<u8>, String> {
+    let mut obj = serde_json::Map::new();
+    for col in columns {
+        let cell = cells
+            .get(&col.name)
+            .ok_or_else(|| format!("row is missing column '{}'", col.name))?;
+        obj.insert(col.name.clone(), cell_value_json(cell));
+    }
+    serde_json::to_vec(&Json::Object(obj)).map_err(|e| format!("row JSON encode: {e}"))
+}
+
+fn cells_from_row_json(columns: &[ColumnSpec], value: &Json) -> Result<BTreeMap<String, Cell>, String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "stored row value is not a JSON object".to_string())?;
+    if obj.len() != columns.len() {
+        return Err(format!(
+            "stored row has {} columns, expected {}",
+            obj.len(),
+            columns.len()
+        ));
+    }
+    let mut cells = BTreeMap::new();
+    for col in columns {
+        let v = obj
+            .get(&col.name)
+            .ok_or_else(|| format!("stored row is missing column '{}'", col.name))?;
+        cells.insert(col.name.clone(), cell_from_value_json(&col.name, v)?);
+    }
+    Ok(cells)
+}
+
+/// The collection row key for one imported row: a rowid table key is the
+/// rowid itself; a WITHOUT ROWID table key is `row-<digest>` of its canonical
+/// row line (its primary key makes that unique).
+fn imported_row_key(rowid: Option<i64>, canonical: &str) -> String {
+    match rowid {
+        Some(rid) => rid.to_string(),
+        None => {
+            let mut h = Sha256::new();
+            h.update(canonical.as_bytes());
+            let digest = format!("{:x}", h.finalize());
+            format!("row-{}", &digest[..32])
+        }
+    }
+}
+
+/// Bytes one row write costs inside a transaction cell: its collection name,
+/// key and value plus the encoding overheads, so a batch packs up to the
+/// durable page payload before committing.
+fn txn_write_cost(collection: &str, key: &str, value_len: usize) -> usize {
+    TXN_WRITE_OVERHEAD + collection.len() + key.len() + value_len
+}
+
 /// The canonical typed row line: sorted keys, `rowid` (when present) then
 /// `values`, each cell `{t, v}`; matches JSON::PP canonical encode of the Perl
 /// importer so the row hash is the same on both sides.
@@ -557,158 +703,6 @@ pub fn canonical_row_line(
     }
     doc.insert("values".to_string(), Json::Object(values));
     serde_json::to_string(&Json::Object(doc)).map_err(|e| format!("cannot encode row: {e}"))
-}
-
-fn encode_record(rowid: Option<i64>, row: &Row) -> Vec<u8> {
-    let body = encode_row(row);
-    let mut out = Vec::with_capacity(1 + 8 + 4 + body.len());
-    match rowid {
-        Some(rid) => {
-            out.push(1);
-            out.extend_from_slice(&rid.to_le_bytes());
-        }
-        None => out.push(0),
-    }
-    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    out.extend_from_slice(&body);
-    out
-}
-
-struct TableWriter<'a> {
-    store: &'a mut Store,
-    page_size: usize,
-    cap: usize,
-    buf: Vec<u8>,
-    pages: Vec<u64>,
-}
-
-impl<'a> TableWriter<'a> {
-    fn new(store: &'a mut Store, page_size: usize, cap: usize) -> Self {
-        TableWriter { store, page_size, cap, buf: Vec::new(), pages: Vec::new() }
-    }
-
-    fn push(&mut self, mut bytes: &[u8]) -> Result<(), String> {
-        while !bytes.is_empty() {
-            let room = self.cap.saturating_sub(self.buf.len());
-            if room == 0 {
-                self.flush()?;
-                continue;
-            }
-            let take = room.min(bytes.len());
-            self.buf.extend_from_slice(&bytes[..take]);
-            bytes = &bytes[take..];
-            if self.buf.len() == self.cap {
-                self.flush()?;
-            }
-        }
-        Ok(())
-    }
-
-    fn flush(&mut self) -> Result<(), String> {
-        if self.buf.is_empty() {
-            return Ok(());
-        }
-        let payload = encode_page(self.page_size, PageType::BtreeLeaf, &self.buf)?;
-        let page = self
-            .store
-            .put_page(PageType::BtreeLeaf, &payload)
-            .map_err(|e| format!("{}: {}", e.code, e.message))?;
-        self.pages.push(page);
-        self.buf.clear();
-        Ok(())
-    }
-
-    fn finish(mut self) -> Result<Vec<u64>, String> {
-        self.flush()?;
-        Ok(self.pages)
-    }
-}
-
-struct PageStream<'a> {
-    store: &'a Store,
-    pages: &'a [u64],
-    next: usize,
-    buf: Vec<u8>,
-    pos: usize,
-}
-
-impl<'a> PageStream<'a> {
-    fn new(store: &'a Store, pages: &'a [u64]) -> Self {
-        PageStream { store, pages, next: 0, buf: Vec::new(), pos: 0 }
-    }
-
-    fn ensure(&mut self, need: usize) -> Result<bool, String> {
-        while self.buf.len() - self.pos < need {
-            let mut loaded = false;
-            while self.next < self.pages.len() {
-                let page = self.pages[self.next];
-                self.next += 1;
-                let payload = self
-                    .store
-                    .read_page(page)
-                    .map_err(|e| format!("page {page}: {}", e.code))?;
-                let chunk = decode_page_chunk(&payload)?;
-                if chunk.is_empty() {
-                    continue;
-                }
-                if self.pos > 0 {
-                    self.buf.drain(..self.pos);
-                    self.pos = 0;
-                }
-                self.buf.extend_from_slice(&chunk);
-                loaded = true;
-                break;
-            }
-            if !loaded {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    fn next_record(&mut self) -> Result<Option<(Option<i64>, Row)>, String> {
-        if self.pos == self.buf.len() && !self.ensure(1)? {
-            if self.pos == self.buf.len() {
-                return Ok(None);
-            }
-        }
-        if self.buf.len() - self.pos < 1 {
-            return Ok(None);
-        }
-        let flags = self.buf[self.pos];
-        self.pos += 1;
-        if flags > 1 {
-            return Err(format!("unknown record flags {flags}"));
-        }
-        let rowid = if flags == 1 {
-            if !self.ensure(8)? {
-                return Err("truncated record rowid".to_string());
-            }
-            let raw: [u8; 8] = self.buf[self.pos..self.pos + 8]
-                .try_into()
-                .expect("8 bytes");
-            self.pos += 8;
-            Some(i64::from_le_bytes(raw))
-        } else {
-            None
-        };
-        if !self.ensure(4)? {
-            return Err("truncated record length".to_string());
-        }
-        let len = u32::from_le_bytes(
-            self.buf[self.pos..self.pos + 4]
-                .try_into()
-                .expect("4 bytes"),
-        ) as usize;
-        self.pos += 4;
-        if !self.ensure(len)? {
-            return Err("truncated record body".to_string());
-        }
-        let body = self.buf[self.pos..self.pos + len].to_vec();
-        self.pos += len;
-        let row = decode_row(&body).map_err(|e| format!("{}: {}", e.code, e.message))?;
-        Ok(Some((rowid, row)))
-    }
 }
 
 fn write_pages(
@@ -852,16 +846,6 @@ fn catalog_column_json(columns: &[ColumnSpec]) -> Json {
 }
 
 fn parse_stored_table(name: &str, v: &Json) -> Result<StoredTable, String> {
-    let pages = v
-        .get("pages")
-        .and_then(|x| x.as_array())
-        .ok_or_else(|| format!("stored table {name} has no pages"))?
-        .iter()
-        .map(|p| {
-            p.as_u64()
-                .ok_or_else(|| format!("stored table {name} has a non-integer page number"))
-        })
-        .collect::<Result<Vec<u64>, String>>()?;
     Ok(StoredTable {
         row_count: v
             .get("row_count")
@@ -877,18 +861,17 @@ fn parse_stored_table(name: &str, v: &Json) -> Result<StoredTable, String> {
             v.get("columns")
                 .ok_or_else(|| format!("stored table {name} has no columns"))?,
         )?,
-        pages,
     })
 }
 
 fn verify_store_with_manifest(
-    store: &Store,
+    store: &DurableTxnStore,
     manifest: &Manifest,
     bundle_label: &str,
     db_label: &str,
 ) -> Result<Report, String> {
     let mut mismatches = Vec::new();
-    let catalog = read_catalog(store)?;
+    let catalog = read_catalog(store.storage())?;
     let cat_schema = catalog
         .get("schema")
         .and_then(|x| x.as_str())
@@ -935,36 +918,46 @@ fn verify_store_with_manifest(
         if table.columns != spec.columns {
             mismatches.push(format!("table {name}: catalog columns differ from manifest"));
         }
-        let mut stream = PageStream::new(store, &table.pages);
         let mut row_hasher = Sha256::new();
         let mut count: u64 = 0;
         let mut read_error = None;
-        loop {
-            match stream.next_record() {
-                Ok(None) => break,
-                Ok(Some((rowid, row))) => {
-                    let cells = match cells_from_row(&table.columns, &row) {
-                        Ok(cells) => cells,
-                        Err(e) => {
-                            read_error = Some(format!("table {name}: {e}"));
-                            break;
-                        }
-                    };
-                    let canonical = match canonical_row_line(&table.columns, rowid, &cells) {
-                        Ok(line) => line,
-                        Err(e) => {
-                            read_error = Some(format!("table {name}: {e}"));
-                            break;
-                        }
-                    };
-                    table_sha(&mut row_hasher, &canonical);
-                    count += 1;
+        for (key, bytes) in store.scan_table(name) {
+            let value: Json = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    read_error = Some(format!("table {name}: row {key} is not JSON: {e}"));
+                    break;
                 }
+            };
+            let cells = match cells_from_row_json(&table.columns, &value) {
+                Ok(cells) => cells,
+                Err(e) => {
+                    read_error = Some(format!("table {name}: row {key}: {e}"));
+                    break;
+                }
+            };
+            let rowid = if spec.rowid {
+                match key.parse::<i64>() {
+                    Ok(rid) => Some(rid),
+                    Err(_) => {
+                        read_error = Some(format!(
+                            "table {name}: row key '{key}' is not an integer rowid"
+                        ));
+                        break;
+                    }
+                }
+            } else {
+                None
+            };
+            let canonical = match canonical_row_line(&table.columns, rowid, &cells) {
+                Ok(line) => line,
                 Err(e) => {
                     read_error = Some(format!("table {name}: {e}"));
                     break;
                 }
-            }
+            };
+            table_sha(&mut row_hasher, &canonical);
+            count += 1;
         }
         if let Some(err) = read_error {
             mismatches.push(err);
@@ -1022,8 +1015,13 @@ pub fn import_bundle(
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
     }
-    let mut store = Store::create(store_path, house_key, 0, StoreOptions::default())
-        .map_err(|e| format!("{}: {}", e.code, e.message))?;
+    let mut store = Store::create(
+        store_path,
+        house_key,
+        0,
+        StoreOptions { page_size: IMPORT_PAGE_SIZE, ..StoreOptions::default() },
+    )
+    .map_err(|e| format!("{}: {}", e.code, e.message))?;
     let page_size = store.options().page_size;
     let placeholder = encode_page(page_size, PageType::Catalog, b"{}")?;
     let catalog_page = store
@@ -1037,33 +1035,81 @@ pub fn import_bundle(
     store
         .commit()
         .map_err(|e| format!("catalog placeholder commit: {}", e.code))?;
+    drop(store);
 
-    let cap = page_chunk_cap(page_size);
-    if cap < 64 {
-        return Err(format!("store page chunk cap too small ({cap} bytes)"));
+    // Rows go into the durable transaction store `jawnqld` opens: one
+    // collection per table, one (collection, key) write per row, packed up to
+    // the transaction page payload before each commit. The `Catalog` page at
+    // page 2 is not a `BtreeLeaf` page, so recovery skips it.
+    let mut rows = DurableTxnStore::open_or_create(
+        store_path,
+        house_key,
+        DurableOptions { page_size: IMPORT_PAGE_SIZE, ..DurableOptions::default() },
+    )
+    .map_err(|e| format!("open {} for rows: {}: {e}", store_path.display(), e.code()))?;
+    let limit = max_payload_size(page_size);
+    let page_base = PAYLOAD_HEADER_LEN + 2 + TXN_CELL_HEADER;
+    if page_base >= limit {
+        return Err(format!("store page payload too small ({limit} bytes)"));
     }
     let mut tables_json = serde_json::Map::new();
     let mut total_rows: u64 = 0;
     for (name, spec) in &manifest.tables {
-        let mut writer = TableWriter::new(&mut store, page_size, cap);
+        let mut batch = Some(rows.begin(Isolation::Snapshot));
+        let mut used = 0usize;
+        let mut packed = 0usize;
         let (count, row_hex, file_hex) = read_bundle_rows(bundle_dir, spec, |rowid, row| {
-            let record = encode_record(rowid, &row);
-            writer.push(&record)
+            let cells = cells_from_row(&spec.columns, &row)
+                .map_err(|e| format!("table {name}: {e}"))?;
+            let canonical = canonical_row_line(&spec.columns, rowid, &cells)
+                .map_err(|e| format!("table {name}: {e}"))?;
+            let key = imported_row_key(rowid, &canonical);
+            let value = row_value_json(&spec.columns, &cells)
+                .map_err(|e| format!("table {name}: row {key}: {e}"))?;
+            let cost = txn_write_cost(name, &key, value.len());
+            if page_base + cost > limit {
+                return Err(format!(
+                    "table {name}: row {key} needs {cost} bytes, a transaction page holds {} (row spill is not implemented)",
+                    limit - page_base
+                ));
+            }
+            if packed > 0 && page_base + used + cost > limit {
+                rows.commit_txn(batch.take().expect("packed batch"))
+                    .map_err(|e| format!("table {name}: commit: {}: {e}", e.code()))?;
+                batch = Some(rows.begin(Isolation::Snapshot));
+                used = 0;
+                packed = 0;
+            }
+            rows.put(batch.as_mut().expect("packed batch"), name, &key, value);
+            used += cost;
+            packed += 1;
+            Ok(())
         })?;
-        let pages = writer.finish()?;
-        store
-            .commit()
-            .map_err(|e| format!("table {name}: commit: {}", e.code))?;
+        if packed > 0 {
+            rows.commit_txn(batch.take().expect("packed batch"))
+                .map_err(|e| format!("table {name}: commit: {}: {e}", e.code()))?;
+        }
         let mut t = serde_json::Map::new();
         t.insert("row_count".to_string(), json!(count));
         t.insert("row_hash".to_string(), json!(row_hex));
         t.insert("file_sha256".to_string(), json!(file_hex));
         t.insert("rowid".to_string(), json!(if spec.rowid { 1 } else { 0 }));
         t.insert("columns".to_string(), catalog_column_json(&spec.columns));
-        t.insert("pages".to_string(), json!(pages));
         tables_json.insert(name.clone(), Json::Object(t));
         total_rows += count;
     }
+    rows.checkpoint()
+        .map_err(|e| format!("checkpoint: {}: {e}", e.code()))?;
+    drop(rows);
+
+    let mut store = Store::open(store_path, house_key).map_err(|e| {
+        format!(
+            "reopen {} for the catalog: {}: {}",
+            store_path.display(),
+            e.code,
+            e.message
+        )
+    })?;
     let catalog = json!({
         "schema": IMPORT_SCHEMA,
         "bundle_schema": manifest.schema,
@@ -1089,10 +1135,16 @@ pub fn import_bundle(
         .map_err(|e| format!("catalog commit: {}", e.code))?;
     drop(store);
 
-    let store = Store::open(store_path, house_key)
-        .map_err(|e| format!("reopen {}: {}: {}", store_path.display(), e.code, e.message))?;
+    // Verify through the same recovery `jawnqld` runs, so a stored row that
+    // does not come back (or a store the daemon cannot open) fails here.
+    let rows = DurableTxnStore::open_or_create(
+        store_path,
+        house_key,
+        DurableOptions { page_size: IMPORT_PAGE_SIZE, ..DurableOptions::default() },
+    )
+    .map_err(|e| format!("reopen {}: {}: {e}", store_path.display(), e.code()))?;
     let mut report = verify_store_with_manifest(
-        &store,
+        &rows,
         &manifest,
         &bundle_dir.display().to_string(),
         &store_path.display().to_string(),
@@ -1108,8 +1160,15 @@ pub fn verify_store(
     house_key: &[u8; 32],
 ) -> Result<Report, String> {
     let manifest = parse_manifest(bundle_dir)?;
-    let store = Store::open(store_path, house_key)
-        .map_err(|e| format!("open {}: {}: {}", store_path.display(), e.code, e.message))?;
+    if !store_path.exists() {
+        return Err(format!("open {}: no such store", store_path.display()));
+    }
+    let store = DurableTxnStore::open_or_create(
+        store_path,
+        house_key,
+        DurableOptions { page_size: IMPORT_PAGE_SIZE, ..DurableOptions::default() },
+    )
+    .map_err(|e| format!("open {}: {}: {e}", store_path.display(), e.code()))?;
     verify_store_with_manifest(
         &store,
         &manifest,
@@ -1208,4 +1267,90 @@ pub fn row_to_cells(columns: &[ColumnSpec], row: &Row) -> Result<BTreeMap<String
 
 pub fn stored_catalog_for_test(store: &Store) -> Result<Json, String> {
     read_catalog(store)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cols(names: &[&str]) -> Vec<ColumnSpec> {
+        names
+            .iter()
+            .map(|name| ColumnSpec {
+                name: name.to_string(),
+                declared_type: String::new(),
+                notnull: 0,
+                pk: 0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn row_json_restores_every_typed_cell() {
+        let columns = cols(&["a", "b", "c", "d", "e", "f", "g"]);
+        let mut cells = BTreeMap::new();
+        cells.insert("a".to_string(), Cell::Integer(i64::MIN));
+        cells.insert("b".to_string(), Cell::Real(0.1));
+        cells.insert(
+            "c".to_string(),
+            Cell::Text("text {\"$bytes\":\"00\"}".to_string()),
+        );
+        cells.insert("d".to_string(), Cell::Blob(vec![0x00, 0xff]));
+        cells.insert("e".to_string(), Cell::Null);
+        cells.insert("f".to_string(), Cell::Real(f64::INFINITY));
+        cells.insert("g".to_string(), Cell::Real(f64::NAN));
+        let bytes = row_value_json(&columns, &cells).unwrap();
+        let value: Json = serde_json::from_slice(&bytes).unwrap();
+        // INTEGER and REAL are JSON numbers, TEXT a plain string, NULL null; the
+        // tags carry the two cells JSON cannot express.
+        assert_eq!(value["a"], json!(i64::MIN));
+        assert_eq!(value["b"], json!(0.1));
+        assert_eq!(value["c"], json!("text {\"$bytes\":\"00\"}"));
+        assert_eq!(value["d"], json!({"$bytes": "00ff"}));
+        assert_eq!(value["e"], Json::Null);
+        assert_eq!(value["f"], json!({"$real": "inf"}));
+        assert_eq!(value["g"], json!({"$real": "nan"}));
+        let back = cells_from_row_json(&columns, &value).unwrap();
+        assert_eq!(back["a"], Cell::Integer(i64::MIN));
+        assert_eq!(back["b"], Cell::Real(0.1));
+        assert_eq!(back["c"], cells["c"]);
+        assert_eq!(back["d"], Cell::Blob(vec![0x00, 0xff]));
+        assert_eq!(back["e"], Cell::Null);
+        assert!(matches!(back["f"], Cell::Real(f) if f.is_infinite() && f > 0.0));
+        assert!(matches!(back["g"], Cell::Real(f) if f.is_nan()));
+    }
+
+    #[test]
+    fn row_json_refuses_shapes_no_imported_cell_produces() {
+        let columns = cols(&["a"]);
+        for bad in [
+            json!(true),
+            json!([1, 2]),
+            json!({"other": 1}),
+            json!({"$bytes": "zz"}),
+            json!({"$real": "nan", "extra": 1}),
+        ] {
+            let got = cells_from_row_json(&columns, &json!({"a": bad}));
+            assert!(got.is_err(), "expected refusal for {bad}");
+        }
+        assert!(cells_from_row_json(&columns, &json!({"a": "text"})).is_ok());
+        assert!(
+            cells_from_row_json(&columns, &json!({"b": "text"})).is_err(),
+            "a missing column is refused"
+        );
+        assert!(
+            cells_from_row_json(&columns, &json!({"a": "text", "b": 1})).is_err(),
+            "an extra column is refused"
+        );
+    }
+
+    #[test]
+    fn imported_row_keys_are_rowids_or_a_canonical_digest() {
+        assert_eq!(imported_row_key(Some(42), "whatever"), "42");
+        assert_eq!(imported_row_key(Some(-1), "whatever"), "-1");
+        let key = imported_row_key(None, "{\"values\":{}}");
+        assert!(key.starts_with("row-"), "{key}");
+        assert_eq!(key.len(), 4 + 32);
+        assert_ne!(key, imported_row_key(None, "{\"values\":{\"k\":1}}"));
+    }
 }

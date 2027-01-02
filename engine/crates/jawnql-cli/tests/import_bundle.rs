@@ -232,8 +232,9 @@ fn import_round_trips_verifies_and_is_idempotent_by_verify_only() {
     assert_eq!(report["mismatches"].as_array().unwrap().len(), 0);
     assert!(db.exists(), "store file created");
 
-    // The stored rows themselves decode through the compact row codec and the
-    // encrypted page store (checked by the read-back verification already).
+    // The row store itself is the durable transaction store `jawnqld` opens:
+    // one collection per table, one (collection, key) write per row. The
+    // catalog lives on `Catalog` pages that transaction recovery skips.
     let store = Store::open(&db, &[0x11u8; 32]).expect("open store");
     let catalog: serde_json::Value =
         jawnql_cli::import::stored_catalog_for_test(&store).expect("catalog");
@@ -241,7 +242,8 @@ fn import_round_trips_verifies_and_is_idempotent_by_verify_only() {
     assert_eq!(catalog["bundle_schema"], "jawnql-import-sqlite/1");
     assert_eq!(catalog["tables"]["items"]["row_count"], 2);
     assert_eq!(catalog["tables"]["kv"]["rowid"], 0);
-    assert!(catalog["tables"]["large"]["pages"].as_array().unwrap().len() >= 3);
+    assert_eq!(catalog["tables"]["large"]["row_count"], 1);
+    assert!(catalog["tables"]["large"].get("pages").is_none());
     drop(store);
 
     let verify = run_import(&[
@@ -401,6 +403,63 @@ fn bad_bundle_and_missing_flags_fail_cleanly() {
     assert_eq!(bad.code, 1);
     assert!(bad.stderr.contains("unsupported bundle schema"), "stderr: {}", bad.stderr);
     assert!(!db.exists(), "no store left behind on a bad bundle");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn imported_store_opens_as_the_jawnqld_txn_store_and_serves_rows() {
+    use jawnql_service::embedded::DurableHandler;
+    use jawnql_service::ir_query::execute_ir_json;
+
+    let dir = temp_dir("serve");
+    let bundle = dir.join("bundle");
+    let db = dir.join("house.jawnql");
+    write_bundle(&bundle);
+    let key = key_hex();
+
+    let outcome = run_import(&[
+        "--bundle".to_string(),
+        bundle.display().to_string(),
+        "--db".to_string(),
+        db.display().to_string(),
+        "--key-hex".to_string(),
+        key,
+        "--json".to_string(),
+    ]);
+    assert_eq!(outcome.code, 0, "stderr: {}", outcome.stderr);
+
+    // Opening through DurableHandler is what `jawnqld --db ...` does: the
+    // store must recover as a transaction store, not fail with TXN_CORRUPT.
+    let handler = DurableHandler::open_default(&db, &[0x11u8; 32])
+        .expect("jawnqld's durable handler opens the imported store");
+
+    let plan = serde_json::json!({
+        "plan": "scan",
+        "table": "items",
+        "columns": ["id", "name", "qty", "blob", "opt"],
+    });
+    let plan_bytes = serde_json::to_vec(&plan).unwrap();
+    let mut scan = |table: &str| handler.ir_rows(table);
+    let reply = execute_ir_json(&plan_bytes, &mut scan).expect("IR scan over imported rows");
+    let parsed: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    let rows = parsed["rows"].as_array().expect("rows array");
+    assert_eq!(rows.len(), 2, "two imported rows served: {reply}");
+    assert_eq!(rows[0][0], serde_json::json!(1), "id: {reply}");
+    assert_eq!(rows[0][1], serde_json::json!("caf\u{e9} \u{2615}\nline2\t\"q\"\\/"), "name: {reply}");
+    assert_eq!(rows[0][2], serde_json::json!(-7), "qty: {reply}");
+    assert_eq!(rows[1][0], serde_json::json!(2), "id: {reply}");
+    assert_eq!(rows[1][2], serde_json::json!(0), "qty: {reply}");
+    assert!(rows[0][4].is_null(), "null cell stays null: {reply}");
+
+    // A WITHOUT ROWID table is keyed by `row-<digest>` and serves its cells.
+    let plan = serde_json::json!({"plan": "scan", "table": "kv", "columns": ["k", "v"]});
+    let plan_bytes = serde_json::to_vec(&plan).unwrap();
+    let reply = execute_ir_json(&plan_bytes, &mut scan).expect("IR scan over kv");
+    let parsed: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    let rows = parsed["rows"].as_array().expect("rows array");
+    assert_eq!(rows.len(), 1, "one kv row served: {reply}");
+    assert_eq!(rows[0][0], serde_json::json!("a"), "k: {reply}");
 
     let _ = fs::remove_dir_all(&dir);
 }
