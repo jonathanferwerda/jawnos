@@ -189,7 +189,11 @@ What the VPN adds (built 2027-01-01, job 00001317, `kernel/crates/j-vpn-l3`, `t/
   41820; the `j-drivers`/`j-grant` driver service keeps the net device grant while the VPN TUN endpoint
   capability lives on `j-vpn-l3`.
 - **Tests:** host tests in `j-vpn-l3`, `j-route` and `j-socket`; the `J: selftest vpn_l3 ok` QEMU
-  selftest; `t/2377-j-kernel-vpn-l3.t`.
+  selftest; `t/2377-j-kernel-vpn-l3.t`. The kernel workspace is mapped in `scripts/engine_tests.pl`
+  (a change under `kernel/crates/<crate>` runs that crate's cargo tests offline from
+  `kernel/Cargo.toml`), and `t/2383-j-kernel-test-parity.t` pins that every kernel crate with host
+  tests — `j-vpn`, `j-dns`, `j-vpn-l3` included — has a `t/` wrapper running
+  `cargo test --offline -p <crate>`.
 - **Build and stage on pull:** `scripts/build_engine.pl --kernel-vpn` builds the `j-boot` EFI image
   (`perl/kernel/jawn-kernel.efi`) and the landed VPN crates (`j-vpn`, `j-dns`, `j-vpn-l3`) as host
   rlibs under `perl/vpn/`, each with a `.update` sidecar; `scripts/restage_engines.pl` runs it on

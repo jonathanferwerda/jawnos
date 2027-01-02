@@ -15,10 +15,11 @@
 #   perl scripts/engine_tests.pl --nice 10          lower the cargo child (0 off)
 #   perl scripts/engine_tests.pl --strict           exit 2 instead of skipping
 #
-# A change outside engine/ selects nothing, so a Perl, JS or firmware wave
-# runs no cargo test at all: "no engine test needs to run for this change".
-# An engine change maps to the package that owns the file and to the narrowest
-# test unit inside it:
+# A change outside engine/ and kernel/ selects nothing, so a Perl, JS or
+# firmware wave runs no cargo test at all: "no engine test needs to run for
+# this change". An engine change (engine/ or the J kernel workspace
+# kernel/, whose members are kernel/crates/*) maps to the package that owns
+# the file and to the narrowest test unit inside it:
 #
 #   crates/jawn-web/tests/a5_five_slices.rs      -> -p jawn-web --test a5_five_slices
 #   crates/jawn-web-leaf/src/audio.rs            -> -p jawn-web-leaf --lib audio
@@ -154,6 +155,29 @@ for my $member (@members) {
 	add_package($name, $dir) if length $name;
 }
 
+# The J kernel workspace (kernel/Cargo.toml): its members are a glob
+# (crates/*), each crate its own package with its own manifest under
+# kernel/crates/<name>. The VPN engine crates (j-vpn, j-dns, j-vpn-l3) and
+# the kernel mechanisms are addressed the same way as the engine crates.
+my $kernel_manifest = "$root/kernel/Cargo.toml";
+my $kernel_toml = read_text($kernel_manifest);
+my $kernel_root = 0;
+if ($kernel_toml =~ /^\[workspace\]/m) {
+	$kernel_root = 1;
+	my @patterns;
+	if ($kernel_toml =~ /members\s*=\s*\[(.*?)\]/ms) {
+		@patterns = ($1 =~ /"([^"]+)"/g);
+	}
+	for my $pattern (@patterns) {
+		for my $member_manifest (sort glob("$root/kernel/$pattern/Cargo.toml")) {
+			my ($dir) = $member_manifest =~ m{^\Q$root\E/(.*)/Cargo\.toml$};
+			next unless defined $dir;
+			my $name = package_name_of(read_text($member_manifest));
+			add_package($name, $dir) if length $name;
+		}
+	}
+}
+
 # Path dependencies: any `foo = { ... path = "..." ... }` line in a manifest,
 # resolved relative to that package's directory.
 for my $pkg (values %pkgs) {
@@ -220,13 +244,13 @@ else {
 my %seen_path;
 @changed = grep { length && !$seen_path{$_}++ } @changed;
 
-# Files no cargo test observes: the engine's C sources, lockfiles and docs
-# under engine/ still trigger the crate that carries them, everything else is
-# ignored.
+# Files no cargo test observes: the engine's and kernel workspace's C and
+# asm sources, lockfiles and docs under engine/ or kernel/ still trigger the
+# crate that carries them, everything else is ignored.
 sub engine_ignored {
 	my $path = shift;
-	return 1 unless $path =~ m{^engine/};
-	return 1 if $path =~ m{^engine/target/};
+	return 1 unless $path =~ m{^(?:engine|kernel)/};
+	return 1 if $path =~ m{^(?:engine|kernel)/target/};
 	return 1 if $path =~ /\.(?:md|txt)$/;
 	return 0;
 }
@@ -699,6 +723,23 @@ if ($all) {
 }
 else {
 	for my $path (@changed) {
+		# services/ (the net-service asm j-core embeds via include_str!) is
+		# observed by j-core and everything that links it.
+		if ($path =~ m{^services/}) {
+			my $core = $by_dir{'kernel/crates/j-core'};
+			if (defined $core) {
+				$whole{$core} = 1;
+				$note->($core, $path);
+				for my $dep (dependents($core)) {
+					$whole{$dep} = 1;
+					$note->($dep, "$path (depends on $core)");
+				}
+			}
+			else {
+				push @ignored, $path;
+			}
+			next;
+		}
 		if (engine_ignored($path)) {
 			push @ignored, $path;
 			next;
@@ -710,9 +751,21 @@ else {
 			}
 			next;
 		}
+		if ($kernel_root && $path =~ m{^kernel/Cargo\.(?:toml|lock)$}) {
+			for my $name (sort keys %pkgs) {
+				next unless $pkgs{$name}{dir} =~ m{^kernel/};
+				$whole{$name} = 1;
+				$note->($name, $path);
+			}
+			next;
+		}
 		my ($pkg_name, $pkg_dir);
 		if ($path =~ m{^engine/crates/([^/]+)/}) {
 			$pkg_dir = "engine/crates/$1";
+			$pkg_name = $by_dir{$pkg_dir};
+		}
+		elsif ($path =~ m{^kernel/crates/([^/]+)/}) {
+			$pkg_dir = "kernel/crates/$1";
 			$pkg_name = $by_dir{$pkg_dir};
 		}
 		elsif ($path =~ m{^engine/(?:src|tests|examples|benches)/} || $path eq 'engine/Cargo.toml') {
@@ -804,22 +857,25 @@ my @units;
 for my $name (sort keys %pkgs) {
 	my @f = @{ $filters{$name} || [] };
 	my @t = @{ $targets{$name} || [] };
-	my $all_whole = $whole{$name} || 0;
+	my $whole = $whole{$name} || 0;
+	# Each package builds from its own workspace manifest: engine/Cargo.toml
+	# for the engine crates, kernel/Cargo.toml for the J kernel and VPN crates.
+	my $pkg_manifest = $pkgs{$name}{dir} =~ m{^kernel/} ? $kernel_manifest : $manifest;
 	# One unfiltered run is cheaper than many filtered ones, but each filtered
 	# run is only a test-binary start once the crate is warm, and a whole-crate
 	# run also pulls in every integration test. Six or more units in one crate
 	# collapse into one whole-crate run.
-	$all_whole = 1 if $all_whole || @f + @t >= 6;
-	next unless $all_whole || @f || @t;
-	if ($all_whole) {
-		push @units, { package => $name, args => [], why => $why{$name} || [], unit => 'whole crate' };
+	$whole = 1 if $whole || @f + @t >= 6;
+	next unless $whole || @f || @t;
+	if ($whole) {
+		push @units, { package => $name, manifest => $pkg_manifest, args => [], why => $why{$name} || [], unit => 'whole crate' };
 		next;
 	}
 	for my $target (@t) {
-		push @units, { package => $name, args => ['--test', $target], why => $why{$name} || [], unit => "--test $target" };
+		push @units, { package => $name, manifest => $pkg_manifest, args => ['--test', $target], why => $why{$name} || [], unit => "--test $target" };
 	}
 	for my $module (@f) {
-		push @units, { package => $name, args => ['--lib', $module], why => $why{$name} || [], unit => "--lib $module" };
+		push @units, { package => $name, manifest => $pkg_manifest, args => ['--lib', $module], why => $why{$name} || [], unit => "--lib $module" };
 	}
 }
 
@@ -838,21 +894,30 @@ sub find_cargo {
 
 my $cargo = find_cargo();
 
-sub shared_target_dir {
+sub shared_target_dir_for {
+	my ($workspace) = @_;
 	my $base = $ENV{'JAWNOS_CARGO_TARGET_CACHE'};
 	if (!defined $base || !length $base) {
 		my $cache = $ENV{'XDG_CACHE_HOME'};
 		$cache = (($ENV{'HOME'} || '/tmp') . '/.cache') unless defined $cache && length $cache;
 		$base = "$cache/jawnos-cargo";
 	}
-	my $dir = "$base/engine";
+	my $dir = "$base/$workspace";
 	my $ok = eval { make_path($dir); -d $dir && -w $dir };
 	return $ok ? $dir : tempdir(CLEANUP => 1);
 }
 
+sub shared_target_dir {
+	return shared_target_dir_for('engine');
+}
+
+sub shared_kernel_target_dir {
+	return shared_target_dir_for('kernel');
+}
+
 sub cargo_cmd {
 	my $unit = shift;
-	return ($cargo, 'test', '--offline', '--manifest-path', $manifest, '-p', $unit->{package}, @{ $unit->{args} });
+	return ($cargo, 'test', '--offline', '--manifest-path', $unit->{manifest} || $manifest, '-p', $unit->{package}, @{ $unit->{args} });
 }
 
 my $nice_prefix = sub {
@@ -923,14 +988,19 @@ if (!$run) {
 
 # --- run ---------------------------------------------------------------------
 
-local $ENV{'CARGO_TARGET_DIR'} = $ENV{'CARGO_TARGET_DIR'} && length $ENV{'CARGO_TARGET_DIR'}
-	? $ENV{'CARGO_TARGET_DIR'} : shared_target_dir();
 local $ENV{'CARGO_BUILD_JOBS'} = $cargo_jobs;
 local $ENV{'RUST_TEST_THREADS'} = $cargo_jobs if !defined $ENV{'RUST_TEST_THREADS'};
+my $caller_target = $ENV{'CARGO_TARGET_DIR'};
 
 my $failed = 0;
 for my $i (0 .. $#units) {
 	my $unit = $units[$i];
+	# The engine and the J kernel workspace each keep their own shared cargo
+	# target cache so the two workspaces do not serialize on one lock.
+	local $ENV{'CARGO_TARGET_DIR'} = ( defined $caller_target && length $caller_target )
+		? $caller_target
+		: ( ( $unit->{manifest} // $manifest ) eq $kernel_manifest
+			? shared_kernel_target_dir() : shared_target_dir() );
 	my @cmd = ($nice_prefix->(), @{ $commands[$i] });
 	my $start = time;
 	print "engine: $unit->{package} $unit->{unit} ...\n";
@@ -962,12 +1032,16 @@ Usage: perl scripts/engine_tests.pl [options] [path...]
   --nice N         lower the cargo child by N (default 10, 0 disables)
   --strict         exit 2 when a path is not mapped to a package
 
-A change outside engine/ selects nothing. Inside engine/, a changed test file
-runs that integration test (--test NAME), a changed src module runs that
-module's unit tests (--lib module::path), and a manifest, library root, binary,
-example, helper or deleted file runs the whole crate; reverse path dependencies
-run whole too. Three or more units in one crate collapse into one whole-crate
-run. The audio engine is jawn-audio (engine/src, engine/tests) with jawn-synth
-and jawn-drums; the video engine is jawn-video.
+A change outside engine/ and kernel/ selects nothing. Inside engine/ or the
+J kernel workspace (kernel/, members kernel/crates/*: j-vpn, j-dns, j-vpn-l3,
+j-core and the kernel crates), a changed test file runs that integration test
+(--test NAME), a changed src module runs that module's unit tests
+(--lib module::path), and a manifest, library root, binary, example, helper or
+deleted file runs the whole crate; reverse path dependencies run whole too.
+Three or more units in one crate collapse into one whole-crate run. The audio
+engine is jawn-audio (engine/src, engine/tests) with jawn-synth and jawn-drums;
+the video engine is jawn-video; a kernel workspace manifest change runs every
+kernel crate, and a services/ change (the net-service asm j-core embeds) runs
+j-core and its dependents.
 USAGE
 }

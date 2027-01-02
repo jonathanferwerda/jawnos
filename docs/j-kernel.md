@@ -239,6 +239,15 @@ four-core/nested-KVM work (SMP, later virtio and display tests).
 deploy), so a device that pulls a kernel or VPN change restages instead of keeping the old artifact
 (docs/AGENTS-restart.md, docs/runtime-parts.md).
 
+**Test map.** `scripts/engine_tests.pl` addresses the kernel workspace (`kernel/Cargo.toml`,
+members `kernel/crates/*`) as its own set of packages: a change under `kernel/crates/<crate>/`
+runs `cargo test --offline --manifest-path kernel/Cargo.toml -p <crate>` (narrowed to a test target
+or `--lib module` like the engine crates), a `kernel/Cargo.toml` or `Cargo.lock` change runs every
+kernel crate, and a `services/` change runs `j-core` and its dependents. `t/2383-j-kernel-test-parity.t`
+pins that every kernel crate with host cargo tests (`j-vpn`, `j-dns`, `j-vpn-l3`, the IPC and device
+crates) has a `t/` wrapper that runs `cargo test --offline -p <crate>`; `j-core` is `no_std` with its
+own panic handler, so its unit tests are the QEMU selftests pinned by `t/2345` and `t/2377`.
+
 ## 8. Build slices
 
 The sections below are parsed by `scripts/roadmap_slices.pl` into child jobs. Slices 0 and 1 are

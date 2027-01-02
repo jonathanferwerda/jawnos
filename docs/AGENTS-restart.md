@@ -164,6 +164,20 @@ artifact) beside it, the same manifest shape as the web host; `VERSION` is stamp
   a no-op when the source did not move, so a machine that never runs an engine pays nothing. The
   grep helper is optional; without it (or without cargo) `jawnos_grep` uses the exact Perl
   scanner.
+- **Test map.** `scripts/engine_tests.pl` is the cargo counterpart of
+  `scripts/tests_for.pl`: a staged, range or working-tree change under `engine/` **or** the J kernel
+  workspace `kernel/` maps to the owning crate and its narrowest unit (a changed integration test,
+  a `--lib module` filter, or the whole crate), runs offline (`cargo test --offline`) with `-j` capped,
+  and a manifest change runs the workspace's crates whole. The engine crates build from
+  `engine/Cargo.toml` and the J kernel / VPN crates (`j-vpn`, `j-dns`, `j-vpn-l3`, `j-core`, the
+  kernel mechanisms) from `kernel/Cargo.toml`, each with its own shared target cache; a `services/`
+  change (the net-service asm `j-core` embeds) maps to `j-core` and its dependents. Every kernel
+  crate with host cargo tests has a `t/` wrapper that runs `cargo test --offline -p <crate>`
+  (`t/2372` j-vpn, `t/2373` j-dns, `t/2377` j-vpn-l3, `t/2380` j-media-router/j-media, `t/2378`
+  j-compositor, `t/2345` …); `j-core` is `no_std` with its own panic handler, so its unit tests are
+  the QEMU selftests pinned by `t/2345`/`t/2377`. `t/2383-j-kernel-test-parity.t` pins that map and
+  the wrappers.
+
 - **A pull is not instant.** The watcher also restages the stylesheet/script sidecars and the
   minified core bundle (`compress_assets.pl`, `prebuild_bundle.pl`) before its restart, and leaves
   `~/.president/git-updating` while it does. The desktop's version check honours that marker for
