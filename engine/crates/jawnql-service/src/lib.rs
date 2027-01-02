@@ -511,12 +511,32 @@ pub struct HandlerStatus {
     pub wakeups: u64,
 }
 
+/// One row a handler wrote: the table, the row key and the new value bytes
+/// (`None` is a delete). The durable handler records them from `commit`, an
+/// `ir_query` write plan and a transaction commit; [`ServiceHandler::take_row_changes`]
+/// drains them so the peer wrapper can put each write in the change feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowChange {
+    /// Row table.
+    pub table: String,
+    /// Row key inside the table.
+    pub key: String,
+    /// Row value bytes; `None` for a delete.
+    pub value: Option<Vec<u8>>,
+}
+
 /// The embedded-mode boundary between protocol and storage.
 pub trait ServiceHandler {
     /// Run a read/query payload; bytes are opaque to the service core.
     fn query(&mut self, payload: &[u8]) -> Result<Vec<u8>, ServiceError>;
     /// Commit a write payload; returns the assigned commit id.
     fn commit(&mut self, payload: &[u8]) -> Result<u64, ServiceError>;
+    /// Rows written by the last `commit`/`ir_query` call, drained here.
+    /// Handlers that do not track row writes return none (the peer wrapper
+    /// then falls back to decoding a whole-row commit payload itself).
+    fn take_row_changes(&mut self) -> Vec<RowChange> {
+        Vec::new()
+    }
     /// Handler-side counters for Status.
     fn handler_status(&self) -> HandlerStatus;
     /// Adopt a new page-cache capacity in bytes. Handlers with a bounded page

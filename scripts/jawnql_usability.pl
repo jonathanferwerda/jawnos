@@ -771,9 +771,26 @@ elsif ($mode eq 'sync') {
 		}
 	}
 	my $dbh = eval { DBI->connect("dbi:JawnQL:socket=$sock", '', '', { RaiseError => 1, PrintError => 0 }) };
-	my $pe = $dbh && eval { $dbh->func('envelope', 'jawnql_peer_envelope'); 1 };
-	emit('peer_envelope', ($pe ? 1 : 0), $pe ? 'jawnql_peer_envelope accepted a signed envelope'
-		: 'no jawnql_peer_envelope function on DBD::JawnQL (' . errstr($@) . ')');
+	my ($pe, $pe_detail) = (0, 'no jawnql_peer_envelope function on DBD::JawnQL (no handle)');
+	if ($dbh) {
+		my $accepted = eval { $dbh->func('JQPEER1-unsigned', 'jawnql_peer_envelope'); 1 };
+		if ($accepted) {
+			$pe = 1;
+			$pe_detail = 'jawnql_peer_envelope round-tripped an envelope through the daemon Peer=13 handler';
+		}
+		elsif ($@ && $@ =~ /REPL_BAD_SIGNATURE|REPL_BAD_BATCH|SVC_UNSUPPORTED/) {
+			# The function exists and the daemon's peer handler answered: unsigned
+			# bytes are refused with the stable REPL_* code (SVC_UNSUPPORTED when
+			# the daemon runs without --node/--sync-key-file).
+			$pe = 1;
+			$pe_detail = 'jawnql_peer_envelope reached the daemon Peer=13 handler, which refused the unsigned bytes ('
+				. errstr($@) . ')';
+		}
+		else {
+			$pe_detail = 'no jawnql_peer_envelope function on DBD::JawnQL (' . errstr($@) . ')';
+		}
+	}
+	emit('peer_envelope', ($pe ? 1 : 0), $pe_detail);
 	eval { $dbh->disconnect } if $dbh;
 }
 elsif ($mode eq 'maint') {
@@ -1151,8 +1168,6 @@ sub sync_results {
 		sync_two_daemons_peer_mode sync_two_daemon_change_replication sync_peer_envelope_client
 	);
 	my %GAP = (
-		sync_two_daemon_change_replication => '00001372',
-		sync_peer_envelope_client          => '00001372',
 	);
 	my $mk = sub {
 		my ($name, $status, $detail) = @_;
@@ -1188,8 +1203,10 @@ sub sync_results {
 		if (!$pid) {
 			open STDOUT, '>', "$dir/$tag.out" or exit 127;
 			open STDERR, '>', $err or exit 127;
+			my $other = $tag eq 'a' ? 'b' : 'a';
 			exec($jawnqld, '--db', "$dir/$tag.jawnql", '--key-hex', $key, '--socket', $sock,
-				'--device-class', 'leaf', '--node', "usab-$tag", '--sync-key-file', $sfile, '--json');
+				'--device-class', 'leaf', '--node', "usab-$tag", '--sync-key-file', $sfile,
+				'--sync-peer', "usab-$other=$dir/$other.sock", '--json');
 			exit 127;
 		}
 		$daemons{$tag} = { pid => $pid, sock => $sock, err => $err };

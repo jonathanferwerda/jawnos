@@ -68,6 +68,7 @@ use constant {
     OP_BACKUP  => 9,
     OP_RESTORE => 10,
     OP_IRQUERY => 12,
+    OP_PEER    => 13,
     OP_JAWNCODE => 15,
     OP_RETRIEVAL => 16,
 };
@@ -992,6 +993,25 @@ sub jawnql_restore {
     my $body = DBD::JawnQL::_path_body($src) . DBD::JawnQL::_path_body($dest);
     my $payload = eval {
         DBD::JawnQL::_authenticated_request_on($priv, DBD::JawnQL::OP_RESTORE(), $body);
+    };
+    die _svc_text_on($self, $@) . "\n" if $@;
+    return $payload;
+}
+
+# Opaque signed peer envelope (Opcode::Peer = 13): the raw JQPEER1 request
+# bytes travel to the daemon's peer handler and its signed reply envelope comes
+# back byte for byte. The SyncKey stays inside jawnqld; the house sends an
+# envelope to a peer's /manager/jawnql/peer_envelope route and the far daemon
+# answers through this frame. A daemon started without --node/--sync-key-file
+# refuses the frame with SVC_UNSUPPORTED, and unsigned or malformed bytes come
+# back as SVC_HANDLER_ERROR: REPL_BAD_SIGNATURE / REPL_BAD_BATCH.
+sub jawnql_peer_envelope {
+    my ($self, $envelope) = @_;
+    my $priv = _priv_of($self);
+    my $raw = defined $envelope ? "$envelope" : '';
+    die "jawnql_peer_envelope needs an envelope\n" unless length $raw;
+    my $payload = eval {
+        DBD::JawnQL::_authenticated_request_on($priv, DBD::JawnQL::OP_PEER(), $raw);
     };
     die _svc_text_on($self, $@) . "\n" if $@;
     return $payload;

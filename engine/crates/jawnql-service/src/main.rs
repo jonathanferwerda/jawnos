@@ -23,6 +23,7 @@ usage:
           [--power mains|charging|battery:<percent>] [--state-file PATH]
           [--auth-token-file PATH]
           [--shun-file PATH] [--node NAME --sync-key-file PATH]
+          [--sync-peer NAME=SOCKET]...
           [--json]
   jawnqld --version | --help
   jawnqld status|health|doctor|verify|backup|restore ...   (see --help)
@@ -50,6 +51,7 @@ struct Args {
     shun_file: Option<PathBuf>,
     node: Option<String>,
     sync_key_file: Option<PathBuf>,
+    sync_peers: Vec<String>,
     json: bool,
     help: bool,
     version: bool,
@@ -86,6 +88,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         shun_file: None,
         node: None,
         sync_key_file: None,
+        sync_peers: Vec::new(),
         json: false,
         help: false,
         version: false,
@@ -127,6 +130,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 "shun-file" => out.shun_file = Some(PathBuf::from(value_for(name)?)),
                 "node" => out.node = Some(value_for(name)?),
                 "sync-key-file" => out.sync_key_file = Some(PathBuf::from(value_for(name)?)),
+                "sync-peer" => out.sync_peers.push(value_for(name)?),
                 other => return Err(format!("unknown option --{other}")),
             }
         } else {
@@ -172,15 +176,34 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
     let policy = cache.policy();
     handler.set_cache_limit_bytes(policy.cache_bytes);
     #[cfg(feature = "peer")]
-    let handler = {
-        use jawnql_service::peer::{load_sync_key, PeerHandler};
+    let (handler, sync_driver) = {
+        use jawnql_service::peer::{load_sync_key, PeerHandler, PeerSyncDriver, PeerSyncTarget};
         match (&parsed.node, &parsed.sync_key_file) {
             (Some(node), Some(path)) => {
                 let sync_key = load_sync_key(path)
                     .map_err(|e| (2u8, format!("jawnqld: {e}\n")))?;
-                PeerHandler::new(handler, node, sync_key)
+                let mut targets = Vec::new();
+                for text in &parsed.sync_peers {
+                    targets.push(
+                        PeerSyncTarget::parse(text).map_err(|e| (2u8, format!("jawnqld: {e}\n")))?,
+                    );
+                }
+                let driver = if targets.is_empty() {
+                    None
+                } else {
+                    Some(PeerSyncDriver::new(node, socket.clone(), sync_key.clone(), targets))
+                };
+                (PeerHandler::new(handler, node, sync_key), driver)
             }
-            (None, None) => PeerHandler::plain(handler),
+            (None, None) => {
+                if !parsed.sync_peers.is_empty() {
+                    return Err((
+                        2u8,
+                        "jawnqld: --sync-peer needs --node and --sync-key-file\n".to_string(),
+                    ));
+                }
+                (PeerHandler::plain(handler), None)
+            }
             _ => {
                 return Err((
                     2u8,
@@ -196,8 +219,27 @@ fn run(args: &[String]) -> Result<String, (u8, String)> {
             "jawnqld: --node/--sync-key-file need a build with the peer feature\n".to_string(),
         ));
     }
+    #[cfg(not(feature = "peer"))]
+    if !parsed.sync_peers.is_empty() {
+        return Err((
+            2u8,
+            "jawnqld: --sync-peer needs a build with the peer feature\n".to_string(),
+        ));
+    }
     let server = transport::LocalServer::bind(&socket)
         .map_err(|e| (1u8, format!("jawnqld: bind {}: {}: {}\n", socket.display(), e.code(), e)))?;
+
+    // The peer sync driver: one background tick per peer every 120 ms, pushing
+    // this daemon's change feed delta over the signed Peer=13 rail. A peer that
+    // is down keeps its cursor and is retried on the next tick; the loop ends
+    // when the process does.
+    #[cfg(feature = "peer")]
+    if let Some(mut driver) = sync_driver {
+        std::thread::spawn(move || loop {
+            let _ = driver.tick_with(jawnql_service::peer::send_peer_envelope);
+            std::thread::sleep(std::time::Duration::from_millis(120));
+        });
+    }
 
     // The phone foreground-service seam: write the state file an Android
     // wrapper reads for its notification (decision 8); the same policy drives
@@ -320,6 +362,8 @@ mod tests {
             "hub".to_string(),
             "--sync-key-file".to_string(),
             "/tmp/jawnql-sync.key".to_string(),
+            "--sync-peer".to_string(),
+            "usab-b=/tmp/b.sock".to_string(),
             "--json".to_string(),
         ];
         let parsed = parse_args(&args).unwrap();
@@ -338,6 +382,7 @@ mod tests {
             parsed.sync_key_file,
             Some(std::path::PathBuf::from("/tmp/jawnql-sync.key"))
         );
+        assert_eq!(parsed.sync_peers, vec!["usab-b=/tmp/b.sock".to_string()]);
         let help = parse_args(&["--help".to_string()]).unwrap();
         assert!(help.help);
         assert_eq!(parse_power("mains").unwrap(), PowerState::Mains);

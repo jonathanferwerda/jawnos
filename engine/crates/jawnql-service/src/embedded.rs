@@ -811,6 +811,8 @@ pub struct DurableHandler {
     retrieval_loaded: bool,
     /// Open staged transactions by token (job 00001354).
     txs: BTreeMap<String, crate::ir_query::StagedTx>,
+    /// Rows written since the last `take_row_changes`, for the peer change feed.
+    row_changes: Vec<crate::RowChange>,
 }
 
 impl fmt::Debug for DurableHandler {
@@ -844,6 +846,7 @@ impl DurableHandler {
             retrieval: RetrievalStore::new(),
             retrieval_loaded: false,
             txs: BTreeMap::new(),
+            row_changes: Vec::new(),
         };
         handler.load_jawncode_index();
         Ok(handler)
@@ -1620,7 +1623,12 @@ impl ServiceHandler for DurableHandler {
             // so the transaction stays one page however many rows exist.
             self.apply_retrieval_commit(&key, value.as_deref())?;
         }
+        self.row_changes.push(crate::RowChange { table, key, value });
         Ok(id)
+    }
+
+    fn take_row_changes(&mut self) -> Vec<crate::RowChange> {
+        std::mem::take(&mut self.row_changes)
     }
 
     fn handler_status(&self) -> HandlerStatus {
@@ -1754,10 +1762,20 @@ impl ServiceHandler for DurableHandler {
                 for change in changes {
                     match change {
                         crate::ir_query::WriteChange::Put { table, key, value } => {
-                            self.store.put(&mut txn, &table, &key, value);
+                            self.store.put(&mut txn, &table, &key, value.clone());
+                            self.row_changes.push(crate::RowChange {
+                                table,
+                                key,
+                                value: Some(value),
+                            });
                         }
                         crate::ir_query::WriteChange::Delete { table, key } => {
                             self.store.delete(&mut txn, &table, &key);
+                            self.row_changes.push(crate::RowChange {
+                                table,
+                                key,
+                                value: None,
+                            });
                         }
                     }
                 }
@@ -1813,9 +1831,19 @@ impl DurableHandler {
                         match change {
                             crate::ir_query::WriteChange::Put { table, key, value } => {
                                 self.store.put(&mut txn, table, key, value.clone());
+                                self.row_changes.push(crate::RowChange {
+                                    table: table.clone(),
+                                    key: key.clone(),
+                                    value: Some(value.clone()),
+                                });
                             }
                             crate::ir_query::WriteChange::Delete { table, key } => {
                                 self.store.delete(&mut txn, table, key);
+                                self.row_changes.push(crate::RowChange {
+                                    table: table.clone(),
+                                    key: key.clone(),
+                                    value: None,
+                                });
                             }
                         }
                     }

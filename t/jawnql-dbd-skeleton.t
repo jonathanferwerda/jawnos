@@ -95,6 +95,15 @@ if ($pid == 0) {
         elsif ($opcode == 10) {   # Restore
             $send->(6, $id, 'restore-ok');
         }
+        elsif ($opcode == 13) {   # Peer: [24-byte auth][raw JQPEER1 envelope]
+            my $body = substr($payload, 24);
+            if ($body =~ /^JQPEER1/) {
+                $send->(6, $id, $body);
+            }
+            else {
+                $send->(7, $id, "SVC_HANDLER_ERROR\0REPL_BAD_SIGNATURE: envelope is not signed");
+            }
+        }
         elsif ($opcode == 12) {   # IrQuery: [u16 version][u32 len][plan]
             my $body = substr($payload, 24);
             my ($ver, $len) = unpack('v V', substr($body, 0, 6));
@@ -257,6 +266,16 @@ like($ir, qr/"seen_len":11/, 'IrQuery envelope carries the plan length')
 my $ir_ok = eval { $dbh->func('boom', 'jawnql_ir_query'); 1 };
 ok(!$ir_ok && $@ =~ /SVC_UNSUPPORTED/,
     'the service IR refusal surfaces as SVC_UNSUPPORTED, not faked rows')
+    or diag($@);
+
+# Opcode::Peer (13): the raw JQPEER1 envelope goes out and its reply comes back
+# byte for byte; a refusal from the daemon's peer handler surfaces as REPL_*.
+my $peer_reply = $dbh->func('JQPEER1-signed-bytes', 'jawnql_peer_envelope');
+is($peer_reply, 'JQPEER1-signed-bytes', 'jawnql_peer_envelope round-trips the raw envelope bytes')
+    or diag($peer_reply // 'undef');
+my $peer_bad = eval { $dbh->func('unsigned-bytes', 'jawnql_peer_envelope'); 1 };
+ok(!$peer_bad && $@ =~ /REPL_BAD_SIGNATURE/,
+    'a peer refusal surfaces the REPL_* code from the service')
     or diag($@);
 
 # Opcode::Jawncode wire bodies (jawncode_wire.rs field order) --------------

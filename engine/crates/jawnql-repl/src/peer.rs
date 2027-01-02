@@ -574,6 +574,16 @@ impl PeerSyncHandler {
         &mut self.feed
     }
 
+    /// Verify and decode one inbound peer request payload without applying it.
+    /// The service's `PeerHandler` reads the records of an applied Push this
+    /// way so it can materialise the rows into the local store beside the feed
+    /// append. A bad signature or a truncated frame is refused exactly as in
+    /// [`PeerSyncHandler::handle_request`] (`REPL_BAD_SIGNATURE` /
+    /// `REPL_BAD_BATCH`).
+    pub fn open_request(&self, payload: &[u8]) -> Result<PeerEnvelope, ReplError> {
+        PeerEnvelope::decode(payload, &self.key)
+    }
+
     /// Process one inbound peer request payload (the raw body of an opcode
     /// `Peer=13` frame) and return the signed reply payload (a PushAck or
     /// PullResponse). A bad signature or truncated frame fails before any

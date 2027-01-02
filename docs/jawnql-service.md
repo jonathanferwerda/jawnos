@@ -17,7 +17,7 @@ jawnqld --db PATH --key-file PATH [--socket PATH]
         [--device-class server|member|leaf]
         [--power mains|charging|battery:<percent>]
         [--state-file PATH] [--shun-file PATH] [--auth-token-file PATH]
-        [--node NAME --sync-key-file PATH] [--json]
+        [--node NAME --sync-key-file PATH] [--sync-peer NAME=SOCKET]... [--json]
 jawnqld --version | --help
 ```
 
@@ -55,6 +55,12 @@ jawnqld --version | --help
   key file holds 32 raw bytes, 64 hex characters, or a secret text hashed
   with SHA-256 as the `SyncKey`. Without `--node` the `Peer` opcode stays
   `SVC_UNSUPPORTED`.
+- `--sync-peer NAME=SOCKET` — start the peer sync driver thread for that peer
+  (repeatable for several peers). Every 120 ms the driver pulls this daemon's
+  change feed through its own `Peer` opcode, pushes the changes to the peer's
+  socket with the SyncKey-signed `JQPEER1` envelope and advances its per-peer
+  cursor on the `PushAck`, so two daemons started with each other's
+  `--sync-peer` replicate committed rows both ways (job 00001372).
 - `--json` — readiness line as JSON on stderr.
 
 At start the daemon takes the exclusive `<db>.lock`, opens the encrypted
@@ -205,7 +211,20 @@ These bodies are after the auth prefix.
   (`PeerSyncHandler::new(node, key, BatchCodec::fast())`). A `ReplError` maps
   to `SVC_HANDLER_ERROR` with its stable `REPL_*` code in the message
   (`REPL_BAD_SIGNATURE`, `REPL_BAD_BATCH`, ...). A plain wrapper (no `--node`)
-  keeps `SVC_UNSUPPORTED`. The existing house signed peer connection
+  keeps `SVC_UNSUPPORTED`. **Two-daemon row replication (job 00001372):** the
+  durable handler keeps each row it writes (a `Commit` `Put`/`Delete`, an
+  `ir_query` write plan, a transaction commit) in a `take_row_changes` buffer;
+  `PeerHandler` drains it into the `PeerSyncHandler` change feed as a
+  `ChangeRecord` with uuid `jq1:<hex table>:<hex key>`, next revision, HLC and
+  the row value or a tombstone (internal `minion_*`, `jawncode_*`,
+  `retrieval_*` and `_meta` tables are skipped), and an inbound `Push`
+  materialises its rows into the local store beside the feed append
+  (`PeerSyncHandler::open_request` verifies/decodes an envelope without
+  applying it; the handler applies the push records). `PeerSyncDriver` keeps a
+  per-peer cursor, pulls its own feed over the `Peer` opcode, sends the signed
+  push to the peer's socket and advances on the ack; `jawnqld --sync-peer
+  NAME=SOCKET` spawns its 120 ms thread. `DBD::JawnQL` gains `OP_PEER` (13) and
+  `jawnql_peer_envelope($envelope)` for the Perl house seam. The existing house signed peer connection
   (signatorial / `remote_machine`, port 8022) is the cross-machine TLS edge;
   the Perl sync/peer process proxies frames to each peer's local `jawnqld`
   socket. No frame chunking in v1 (16 MiB payload cap; repl caps batches and
