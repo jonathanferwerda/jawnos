@@ -446,6 +446,22 @@ pub enum JoinType {
 
 /// A logical plan node. Column indexes in expressions and keys refer to
 /// the node's input row layout (joins concatenate left then right).
+/// An executable window function (job 00001286): partition and order key
+/// expressions over the input row layout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowFunction {
+    pub kind: WindowKind,
+    pub partition_by: Vec<Expr>,
+    pub order_by: Vec<(Expr, bool)>,
+}
+
+/// The window functions the executor implements (job 00001286).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowKind {
+    RowNumber,
+    CountStar,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Plan {
     /// Read a named table.
@@ -538,6 +554,14 @@ pub enum Plan {
         group_by: Vec<Expr>,
         /// Aggregate outputs after the group expressions.
         aggregates: Vec<AggArg>,
+    },
+    /// Window function evaluation (job 00001286): input rows in their input
+    /// order with one appended column per window function.
+    Window {
+        /// Input plan.
+        input: Box<Plan>,
+        /// Window functions, in output column order.
+        windows: Vec<WindowFunction>,
     },
     /// Stable sort; keys are (column, descending).
     Sort {
@@ -852,6 +876,13 @@ fn plan_uses_outer(plan: &Plan) -> bool {
                 || aggregates
                     .iter()
                     .any(|agg| agg.arg.as_ref().map(expr_uses_outer).unwrap_or(false))
+        }
+        Plan::Window { input, windows } => {
+            plan_uses_outer(input)
+                || windows.iter().any(|spec| {
+                    spec.partition_by.iter().any(expr_uses_outer)
+                        || spec.order_by.iter().any(|(expr, _)| expr_uses_outer(expr))
+                })
         }
         Plan::Sort { input, .. } => plan_uses_outer(input),
         Plan::Limit { input, .. } => plan_uses_outer(input),
@@ -3461,6 +3492,100 @@ fn execute_inner(
                 out.push(row);
             }
             Ok((out, group_by.len() + aggregates.len()))
+        }
+        Plan::Window { input, windows } => {
+            let (rows, width) = execute_inner(input, tables, bindings, outer)?;
+            let mut columns: Vec<Vec<Value>> = Vec::with_capacity(windows.len());
+            for spec in windows {
+                let mut part_keys: Vec<Vec<Value>> = Vec::with_capacity(rows.len());
+                let mut order_keys: Vec<Vec<Value>> = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    let mut pk = Vec::with_capacity(spec.partition_by.len());
+                    for expr in &spec.partition_by {
+                        pk.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                    }
+                    let mut ok = Vec::with_capacity(spec.order_by.len());
+                    for (expr, _) in &spec.order_by {
+                        ok.push(eval_expr_ctx(expr, row, tables, bindings, outer)?);
+                    }
+                    part_keys.push(pk);
+                    order_keys.push(ok);
+                }
+                // Group row indexes by partition key (SQLite grouping
+                // equality: numeric-unifying keys, NULLs in one partition).
+                let mut groups: Vec<Vec<usize>> = Vec::new();
+                let mut index: std::collections::HashMap<Vec<String>, usize> =
+                    std::collections::HashMap::new();
+                for (idx, pk) in part_keys.iter().enumerate() {
+                    let encoded: Vec<String> = pk.iter().map(join_key).collect();
+                    if let Some(&pos) = index.get(&encoded) {
+                        groups[pos].push(idx);
+                    } else {
+                        index.insert(encoded, groups.len());
+                        groups.push(vec![idx]);
+                    }
+                }
+                let mut values = vec![Value::Null; rows.len()];
+                for mut members in groups {
+                    // Order the partition by its ORDER BY keys (stable: input
+                    // order breaks ties), like SQLite's window ordering.
+                    members.sort_by(|&a, &b| {
+                        for (ki, (_, desc)) in spec.order_by.iter().enumerate() {
+                            let ordering = cmp_values(&order_keys[a][ki], &order_keys[b][ki]);
+                            let ordering = if *desc { ordering.reverse() } else { ordering };
+                            if ordering != Ordering::Equal {
+                                return ordering;
+                            }
+                        }
+                        Ordering::Equal
+                    });
+                    match spec.kind {
+                        WindowKind::RowNumber => {
+                            for (pos, &idx) in members.iter().enumerate() {
+                                values[idx] = Value::Int(pos as i64 + 1);
+                            }
+                        }
+                        WindowKind::CountStar => {
+                            if spec.order_by.is_empty() {
+                                let count = Value::Int(members.len() as i64);
+                                for &idx in &members {
+                                    values[idx] = count.clone();
+                                }
+                            } else {
+                                // Default SQLite frame RANGE UNBOUNDED PRECEDING
+                                // TO CURRENT ROW: peers share the running count.
+                                let mut start = 0usize;
+                                while start < members.len() {
+                                    let mut end = start + 1;
+                                    while end < members.len()
+                                        && spec.order_by.iter().enumerate().all(|(ki, _)| {
+                                            cmp_values(
+                                                &order_keys[members[start]][ki],
+                                                &order_keys[members[end]][ki],
+                                            ) == Ordering::Equal
+                                        })
+                                    {
+                                        end += 1;
+                                    }
+                                    let count = Value::Int(end as i64);
+                                    for &idx in &members[start..end] {
+                                        values[idx] = count.clone();
+                                    }
+                                    start = end;
+                                }
+                            }
+                        }
+                    }
+                }
+                columns.push(values);
+            }
+            let mut out = rows;
+            for col in columns {
+                for (row, value) in out.iter_mut().zip(col) {
+                    row.push(value);
+                }
+            }
+            Ok((out, width + windows.len()))
         }
         Plan::Sort { input, keys } => {
             let (mut rows, width) = match materialize_borrowed(input, tables, bindings, outer)? {

@@ -1800,12 +1800,41 @@ impl Parser {
 						}
 					}
 					self.expect_punct(')')?;
-					return Ok(Expr::Function(FunctionCall { name: word, distinct, args }));
+					let window = if self.eat_kw("OVER") {
+						Some(self.parse_window_spec()?)
+					} else {
+						None
+					};
+					return Ok(Expr::Function(FunctionCall { name: word, distinct, args, window }));
 				}
 				Ok(self.finish_column(word))
 			}
 			other => Err(self.error(format!("expected expression, found {}", other.describe()))),
 		}
+	}
+
+	fn parse_window_spec(&mut self) -> Result<WindowSpec, ParseError> {
+		self.expect_punct('(')?;
+		let mut partition_by = Vec::new();
+		let mut order_by = Vec::new();
+		if self.eat_kw("PARTITION") {
+			self.expect_kw("BY")?;
+			loop {
+				partition_by.push(self.parse_expr()?);
+				if !self.eat_punct(',') {
+					break;
+				}
+			}
+		}
+		if self.eat_kw("ORDER") {
+			self.expect_kw("BY")?;
+			order_by = self.parse_order_by_list()?;
+		}
+		if self.at_kw("ROWS") || self.at_kw("RANGE") || self.at_kw("GROUPS") {
+			return Err(self.unsupported("window frame clause (ROWS/RANGE/GROUPS)"));
+		}
+		self.expect_punct(')')?;
+		Ok(WindowSpec { partition_by, order_by })
 	}
 
 	fn finish_column(&mut self, first: String) -> Expr {

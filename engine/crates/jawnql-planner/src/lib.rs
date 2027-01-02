@@ -173,6 +173,16 @@ pub enum Expr {
         args: Vec<Expr>,
         distinct: bool,
     },
+    /// Window function over a partitioned, optionally ordered input
+    /// (job 00001286): `row_number()` and `count(*) OVER (...)` are the
+    /// executable subset; other window functions are refused by name.
+    Window {
+        name: String,
+        /// True for `count(*)` (the star argument), false otherwise.
+        star: bool,
+        partition_by: Vec<Expr>,
+        order_by: Vec<OrderKey>,
+    },
 }
 
 /// One sort key in an ORDER BY.

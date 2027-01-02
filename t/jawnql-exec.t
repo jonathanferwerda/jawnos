@@ -171,6 +171,14 @@ like(slurp("$crate/src/store_scan.rs"), qr/pub fn execute_over_storage_with_bind
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/pub fn lower_default_literal\(/, 'column defaults lower to constant values for DEFAULT VALUES');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn lowers_insert_select_and_default_values/, 'the INSERT SELECT/DEFAULT VALUES lowering test is pinned');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_constant_select_expressions_onto_value_rows/, 'the constant SELECT expression lowering test is pinned');
+like(slurp("$crate/../jawnql-sql-parser/src/sql_ast.rs"), qr/pub struct WindowSpec/, 'the OVER window spec is part of the parser AST');
+like(slurp("$crate/../jawnql-sql-parser/src/sql_parser.rs"), qr/fn parse_window_spec/, 'the parser reads OVER (PARTITION BY ... ORDER BY ...)');
+like(slurp("$crate/../jawnql-planner/src/lib.rs"), qr/partition_by: Vec<Expr>/, 'the window function is part of the planner IR');
+like(slurp("$crate/src/lib.rs"), qr/pub struct WindowFunction/, 'the executable window function is part of the executor plan');
+like(slurp("$crate/src/lib.rs"), qr/WindowKind::RowNumber/, 'ROW_NUMBER() OVER is executed by the window plan');
+like(slurp("$crate/src/planner.rs"), qr/fn compile_window_project/, 'a Project with window columns compiles a window plan');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_window_row_number_and_count_over/, 'the window function lowering test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/window_row_number_and_count_over_execute_like_sqlite/, 'the window function execution test is pinned');
 like(slurp("$crate/src/planner.rs"), qr/constant_select_expressions_execute_like_sqlite/, 'the constant SELECT expression execution test is pinned');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/Plan::ValueRows \{ columns, rows: vec!\[exprs\] \}/, 'FROM-less SELECT expressions lower onto Plan::ValueRows');
 like(slurp("$crate/../jawnql-sql-parser/src/sql_ast.rs"), qr/pub returning: Vec<SelectItem>/, 'INSERT/UPDATE/DELETE carry a RETURNING list');

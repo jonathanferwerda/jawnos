@@ -836,6 +836,44 @@ fn lower_expr_ctx(
         }),
         SqlExpr::Function(function) => {
             let lowered_name = function.name.to_ascii_lowercase();
+            if let Some(spec) = &function.window {
+                // Window function call (job 00001286): lower `OVER (PARTITION BY
+                // ... ORDER BY ...)`; ROW_NUMBER() and COUNT(*) are executable,
+                // other window functions are refused by name.
+                let star = function.args.len() == 1
+                    && matches!(function.args[0], jawnql_sql_parser::FunctionArg::Star);
+                let supported = (lowered_name == "row_number" && function.args.is_empty())
+                    || (lowered_name == "count" && star);
+                if !supported {
+                    return Err(unsupported(format!(
+                        "window function {} OVER",
+                        function.name
+                    )));
+                }
+                let mut partition_by = Vec::with_capacity(spec.partition_by.len());
+                for expr in &spec.partition_by {
+                    partition_by.push(lower_expr_ctx(expr, sources, joined)?);
+                }
+                let mut order_by = Vec::with_capacity(spec.order_by.len());
+                for order in &spec.order_by {
+                    if order.nulls.is_some() {
+                        return Err(unsupported("ORDER BY NULLS FIRST/LAST"));
+                    }
+                    order_by.push(OrderKey {
+                        expr: lower_expr_ctx(&order.expr, sources, joined)?,
+                        desc: matches!(
+                            order.direction,
+                            Some(jawnql_sql_parser::SortDirection::Desc)
+                        ),
+                    });
+                }
+                return Ok(Expr::Window {
+                    name: lowered_name,
+                    star,
+                    partition_by,
+                    order_by,
+                });
+            }
             if let Some(kind) = aggregate_kind(&lowered_name) {
                 // SQLite's min()/max() are scalar functions when called with two or
                 // more arguments (max(a, b) picks the larger argument, NULL if any
@@ -1220,11 +1258,13 @@ fn contains_aggregate(expr: &Expr) -> bool {
         Expr::RowInSubquery { exprs, .. } => exprs.iter().any(contains_aggregate),
         Expr::Literal(_) | Expr::Column(_) | Expr::Wildcard | Expr::Search { .. } | Expr::Param(_) | Expr::OuterColumn(_) => false,
         Expr::Exists { .. } | Expr::ScalarSubquery(_) => false,
+        Expr::Window { .. } => false,
     }
 }
 
 fn collect_aggregates(expr: &Expr, out: &mut Vec<Expr>) {
     match expr {
+        Expr::Window { .. } => {}
         Expr::Aggregate { .. } => {
             if !out.contains(expr) {
                 out.push(expr.clone());
@@ -1424,6 +1464,26 @@ fn substitute_aliases(expr: Expr, aliases: &[(String, Expr)]) -> Expr {
                 .map(|arg| substitute_aliases(arg, aliases))
                 .collect(),
             distinct,
+        },
+        Expr::Window {
+            name,
+            star,
+            partition_by,
+            order_by,
+        } => Expr::Window {
+            name,
+            star,
+            partition_by: partition_by
+                .into_iter()
+                .map(|expr| substitute_aliases(expr, aliases))
+                .collect(),
+            order_by: order_by
+                .into_iter()
+                .map(|key| OrderKey {
+                    expr: substitute_aliases(key.expr, aliases),
+                    desc: key.desc,
+                })
+                .collect(),
         },
         Expr::Aggregate { kind, expr } => Expr::Aggregate {
             kind,
@@ -2982,6 +3042,48 @@ mod tests {
             panic!("expected ValueRows for a parameter select");
         };
         assert_eq!(rows[0][0], Expr::Param("?".to_string()));
+    }
+
+    #[test]
+    fn lowers_window_row_number_and_count_over() {
+        // job 00001286: OVER (PARTITION BY ... ORDER BY ...) lowers onto
+        // Expr::Window for ROW_NUMBER() and COUNT(*); other window functions
+        // are refused by name.
+        let statement = parse_statement(
+            "select app, row_number() over (partition by type order by timestamp desc) as rn from appointments",
+        )
+        .unwrap();
+        let Plan::Project { columns, .. } = lower_statement(&statement).unwrap() else {
+            panic!("expected Project");
+        };
+        let Expr::Window { name, star, partition_by, order_by } = &columns[1] else {
+            panic!("expected Window, got {:?}", columns[1]);
+        };
+        assert_eq!(name, "row_number");
+        assert!(!star);
+        assert_eq!(partition_by.len(), 1);
+        assert_eq!(order_by.len(), 1);
+        assert!(order_by[0].desc);
+
+        let statement =
+            parse_statement("select app, count(*) over (partition by type) as c from appointments")
+                .unwrap();
+        let Plan::Project { columns, .. } = lower_statement(&statement).unwrap() else {
+            panic!("expected Project");
+        };
+        assert!(matches!(
+            &columns[1],
+            Expr::Window { name, star: true, .. } if name == "count"
+        ));
+
+        let statement = parse_statement("select rank() over (order by timestamp) from appointments")
+            .unwrap();
+        match lower_statement(&statement) {
+            Err(LowerError::Unsupported(message)) => {
+                assert!(message.contains("window function rank OVER"), "{message}")
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
     }
 
     #[test]

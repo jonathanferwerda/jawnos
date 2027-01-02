@@ -384,6 +384,17 @@ pub struct FunctionCall {
 	pub name: String,
 	pub distinct: bool,
 	pub args: Vec<FunctionArg>,
+	/// `OVER (PARTITION BY ... ORDER BY ...)` window specification
+	/// (job 00001286); `None` for an ordinary scalar/aggregate call.
+	pub window: Option<WindowSpec>,
+}
+
+/// The `OVER (...)` clause of a window function call: partitioning and
+/// ordering (job 00001286). Frame clauses are refused by the parser.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowSpec {
+	pub partition_by: Vec<Expr>,
+	pub order_by: Vec<OrderBy>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

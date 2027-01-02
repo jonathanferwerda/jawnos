@@ -117,6 +117,90 @@ struct Scope<'a> {
     computed: &'a [(PlanExpr, usize)],
 }
 
+/// Compile a Project that contains window function columns (job 00001286):
+/// the input becomes a `Plan::Window` that appends one hidden column per
+/// window function, the Project expressions reference those columns, and the
+/// window expressions are recorded as computed bindings so an ORDER BY alias
+/// resolves to the window output column.
+fn compile_window_project(
+    input: &PlanNode,
+    columns: &[PlanExpr],
+    ctx: &CompileCtx,
+) -> Result<CompiledNode, ExecError> {
+    let inner = compile_node(input, ctx)?;
+    let inner_columns = inner.columns.clone();
+    let inner_computed = inner.computed.clone();
+    let mut windows: Vec<crate::WindowFunction> = Vec::new();
+    let mut rewritten: Vec<PlanExpr> = Vec::with_capacity(columns.len());
+    let mut layout = inner_columns.clone();
+    for col in columns {
+        if let PlanExpr::Window {
+            name,
+            star,
+            partition_by,
+            order_by,
+        } = col
+        {
+            let kind = match (name.to_ascii_lowercase().as_str(), *star) {
+                ("row_number", false) => crate::WindowKind::RowNumber,
+                ("count", true) => crate::WindowKind::CountStar,
+                _ => {
+                    return Err(ExecError::UnsupportedPlan(format!(
+                        "window function {name} OVER"
+                    )))
+                }
+            };
+            let scope = Scope {
+                columns: &inner_columns,
+                computed: &inner_computed,
+            };
+            let part = partition_by
+                .iter()
+                .map(|expr| compile_expr_in(expr, &scope, ctx))
+                .collect::<Result<Vec<_>, _>>()?;
+            let order = order_by
+                .iter()
+                .map(|key| Ok((compile_expr_in(&key.expr, &scope, ctx)?, key.desc)))
+                .collect::<Result<Vec<_>, ExecError>>()?;
+            windows.push(crate::WindowFunction {
+                kind,
+                partition_by: part,
+                order_by: order,
+            });
+            let hidden = format!("\0window{}", windows.len() - 1);
+            layout.push(Some(hidden.clone()));
+            rewritten.push(PlanExpr::Column(hidden));
+        } else {
+            rewritten.push(col.clone());
+        }
+    }
+    let window_node = CompiledNode {
+        plan: Plan::Window {
+            input: Box::new(inner.plan),
+            windows,
+        },
+        columns: layout,
+        computed: inner_computed,
+        qualified: false,
+    };
+    let (exprs, names) = compile_project_columns(&rewritten, &window_node, ctx)?;
+    let computed: Vec<(PlanExpr, usize)> = columns
+        .iter()
+        .enumerate()
+        .filter(|(_, col)| matches!(col, PlanExpr::Window { .. }))
+        .map(|(idx, col)| (col.clone(), idx))
+        .collect();
+    Ok(CompiledNode {
+        plan: Plan::Project {
+            input: Box::new(window_node.plan),
+            exprs,
+        },
+        columns: names,
+        computed,
+        qualified: false,
+    })
+}
+
 /// Compile a Project's result expressions and output column names, expanding a
 /// `*` placeholder in place to the declared columns of the input layout
 /// (SQLite expands `*` at its position in the SELECT list). Hidden layout
@@ -182,6 +266,11 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
                 computed: inner.computed,
                 qualified: inner.qualified,
             })
+        }
+        PlanNode::Project { input, columns }
+            if columns.iter().any(|expr| matches!(expr, PlanExpr::Window { .. })) =>
+        {
+            compile_window_project(input, columns, ctx)
         }
         PlanNode::Project { input, columns } => {
             if let PlanNode::Aggregate {
@@ -1108,6 +1197,7 @@ fn expr_uses_fts_aux(expr: &PlanExpr) -> bool {
         PlanExpr::Binary { left, right, .. } => {
             expr_uses_fts_aux(left) || expr_uses_fts_aux(right)
         }
+        PlanExpr::Window { .. } => false,
         PlanExpr::Unary { expr, .. }
         | PlanExpr::Aggregate { expr, .. }
         | PlanExpr::Cast { expr, .. }
@@ -1164,6 +1254,10 @@ fn expr_uses_rowid(expr: &PlanExpr) -> bool {
             otherwise,
         } => expr_uses_rowid(when) || expr_uses_rowid(then) || expr_uses_rowid(otherwise),
         PlanExpr::Cast { expr, .. } => expr_uses_rowid(expr),
+        PlanExpr::Window { partition_by, order_by, .. } => {
+            partition_by.iter().any(expr_uses_rowid)
+                || order_by.iter().any(|key| expr_uses_rowid(&key.expr))
+        }
         PlanExpr::Function { args, .. } => args.iter().any(expr_uses_rowid),
         PlanExpr::PathExtract { doc, .. } => expr_uses_rowid(doc),
         PlanExpr::InSubquery { expr, plan, .. } => {
@@ -1878,6 +1972,9 @@ fn compile_expr_in(expr: &PlanExpr, scope: &Scope<'_>, ctx: &CompileCtx) -> Resu
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Expr::Func(name.clone(), args))
         }
+        PlanExpr::Window { name, .. } => Err(ExecError::UnsupportedPlan(format!(
+            "window function {name} OVER outside a window projection"
+        ))),
         PlanExpr::Aggregate { kind, .. } => Err(ExecError::UnsupportedPlan(format!(
             "aggregate {} outside an Aggregate plan node",
             agg_kind_name(*kind)
@@ -2072,6 +2169,7 @@ fn contains_plan_aggregate(expr: &PlanExpr) -> bool {
         }
         PlanExpr::Cast { expr, .. } => contains_plan_aggregate(expr),
         PlanExpr::Collate { expr, .. } => contains_plan_aggregate(expr),
+        PlanExpr::Window { .. } => false,
         PlanExpr::Function { args, .. } => args.iter().any(contains_plan_aggregate),
         PlanExpr::Literal(_) | PlanExpr::Column(_) | PlanExpr::Wildcard | PlanExpr::Search { .. } | PlanExpr::Param(_) | PlanExpr::OuterColumn(_) => false,
         PlanExpr::Exists { plan } | PlanExpr::ScalarSubquery(plan) => plan_contains_aggregate(plan),
@@ -3246,6 +3344,107 @@ mod tests {
     fn plan_sql(sql: &str) -> Result<PlanNode, String> {
         let statement = jawnql_sql_parser::parse_statement(sql).map_err(|error| format!("{error:?}"))?;
         jawnql_planner::lowering::lower_statement(&statement).map_err(|error| format!("{error:?}"))
+    }
+
+    #[test]
+    fn window_row_number_and_count_over_execute_like_sqlite() {
+        // job 00001286: ROW_NUMBER() and COUNT(*) OVER (PARTITION BY ...,
+        // ORDER BY ...) execute with SQLite semantics.
+        let mut catalog = catalog();
+        catalog
+            .create_table(PlanTableDef {
+                name: "events".to_string(),
+                columns: vec![
+                    PlanColumnDef {
+                        name: "app".to_string(),
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "type".to_string(),
+                        ty: "TEXT".to_string(),
+                        nullable: true,
+                    },
+                    PlanColumnDef {
+                        name: "ts".to_string(),
+                        ty: "INTEGER".to_string(),
+                        nullable: true,
+                    },
+                ],
+            })
+            .unwrap();
+        let events = || {
+            Table::new(
+                "events",
+                &["app", "type", "ts"],
+                vec![
+                    vec![t("a"), t("x"), Value::Int(3)],
+                    vec![t("b"), t("x"), Value::Int(1)],
+                    vec![t("c"), t("y"), Value::Int(2)],
+                    vec![t("d"), t("x"), Value::Int(2)],
+                ],
+            )
+            .unwrap()
+        };
+        // Input row order is kept; partitions order by ts desc.
+        let rows = run_sql(
+            "select app, row_number() over (partition by type order by ts desc) as rn from events",
+            &catalog,
+            &[events()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("a"), Value::Int(1)],
+                vec![t("b"), Value::Int(3)],
+                vec![t("c"), Value::Int(1)],
+                vec![t("d"), Value::Int(2)],
+            ]
+        );
+        // COUNT(*) OVER (PARTITION BY type) counts the partition.
+        let rows = run_sql(
+            "select app, count(*) over (partition by type) as c from events",
+            &catalog,
+            &[events()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("a"), Value::Int(3)],
+                vec![t("b"), Value::Int(3)],
+                vec![t("c"), Value::Int(1)],
+                vec![t("d"), Value::Int(3)],
+            ]
+        );
+        // ORDER BY the window alias (computed binding) and LIMIT.
+        let rows = run_sql(
+            "select app, row_number() over (partition by type order by ts desc) as rn from events order by rn, app limit 2",
+            &catalog,
+            &[events()],
+        );
+        assert_eq!(
+            rows,
+            vec![vec![t("a"), Value::Int(1)], vec![t("c"), Value::Int(1)]]
+        );
+        // COUNT(*) OVER with ORDER BY is SQLite's default RANGE frame: peers
+        // share the running count.
+        let rows = run_sql(
+            "select app, count(*) over (partition by type order by ts) as c from events",
+            &catalog,
+            &[events()],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                vec![t("a"), Value::Int(3)],
+                vec![t("b"), Value::Int(1)],
+                vec![t("c"), Value::Int(1)],
+                vec![t("d"), Value::Int(2)],
+            ]
+        );
+        // Other window functions are refused by name at lowering.
+        let err = plan_sql("select rank() over (order by ts) from events").unwrap_err();
+        assert!(err.contains("window function rank OVER"), "{err}");
     }
 
     fn run_sql(sql: &str, catalog: &Catalog, tables: &[Table]) -> Vec<Vec<Value>> {

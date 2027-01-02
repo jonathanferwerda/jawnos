@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.131 - jawnql: ROW_NUMBER() and COUNT(*) OVER (PARTITION BY ... ORDER BY ...) (job 00001286)
 - v0.2.130 - media inspection for the Coding agent and MCP (jawnos_media, media verb)
 - v0.2.129 - docs(transcription-roadmap): record the tinyasr house rollout (owner directive)
 - v0.2.128 - automatic build from dece14fb9f
