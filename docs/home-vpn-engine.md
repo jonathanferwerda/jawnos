@@ -279,3 +279,53 @@ Umbrella **00001313** (task `vpn-engine`, team `vpn`, leader Overlord), children
   `/manager/network`.
 - **00001320** — this design note and the docs that follow it.
 - DNS packages are listed in `docs/house-dns.md`.
+
+## 10. Android VpnService native client (job 00001384, parent 00001361)
+
+The Android client that replaces `libtailscale.aar` shares the `j-vpn` core
+with the Linux daemon: `engine/crates/jawn-vpn-android` builds
+`libjawn_vpn_android.so` (rlib + cdylib). Java establishes the tunnel with
+`VpnService.Builder.establish()` and detaches the parcel fd to native; the
+client wraps every IP packet read from the TUN fd in a `j-vpn` data packet
+(60-byte header, AEAD tag, 64-counter replay window, per-peer capability
+grants and exit-node default route) through the same
+`jawnos_vpnd::proto::PeerSession` seam the Linux daemon uses
+(`engine/crates/jawnos-vpnd`), and sends it to the peer over **direct UDP**
+first. The Tunnel relay channel stays `"unavailable"` exactly as in
+`jawnos-vpnd` until job 00001315 lands.
+
+No cipher lives in the client: the AEAD and hybrid handshake sit behind
+`j-vpn`'s `CryptoSuite`, injected as a `VpnCryptoVtable` (alg id + seal/open
+function pointers over the header AAD + opaque user pointer) through
+`jawn_vpn_android_set_crypto`; `jawn_vpn_android_start` refuses until a suite
+is injected.
+
+- **C ABI (resolved by the JNI shim):** `jawn_vpn_android_config_reset`,
+  `_config_listen`, `_config_peer(hex_id, "ip:port", epoch, allow_exit) -> index`,
+  `_config_prefix(index, "a.b.c.d/len")`, `_set_crypto(vtable)`,
+  `_start(tun_fd) -> 1/0`, `_stop() -> 1`, `_status() -> JSON` (thread-local
+  buffer). The status record uses the daemon's field names (`running`,
+  `remote` `"udp"`, `relay` `"unavailable"`, `proto` `"jvpn"`, `crypto_alg`,
+  `local_addr`, `peers`, `packets_in/out`, `bytes_in/out`, `refused`,
+  `replay_refused`, `grant_refused`).
+- **Android wiring:** `android/app/src/main/cpp/JawnVpnAndroidJni.cpp` is
+  compiled into `libjawnaudio.so` (CMakeLists.txt) and dlopen()s
+  `libjawn_vpn_android.so` through the runtime-first loader
+  (`JawnEngineLib.h`), exporting `Java_com_jawnos_app_JawnVpnNative_*`;
+  `android/app/src/main/java/com/jawnos/app/JawnVpnNative.java` is the facade
+  (`configReset/Listen/Peer/Prefix`, `setCrypto`, `start(fd)`, `stop`,
+  `status`, `error`). `scripts/build_engine.pl --android` cross-builds and
+  stages `libjawn_vpn_android.so` beside `libjawn_web_android.so` in the
+  `jniLibs` arm64-v8a directory. `libtailscale.aar` stays packaged until the
+  parity gate in `docs/tailnet-parity.md` decides when Tailscale is retired.
+- **Host tests (no device):** `engine/crates/jawn-vpn-android/tests/android_vpn_client.rs`
+  drives the client over a `UnixDatagram` TUN-fd seam and a loopback UDP peer:
+  TUN -> sealed datagram -> peer open -> reply -> TUN, replay refused without
+  touching the TUN, an ungranted destination refused and an exit node taking
+  the default route, the status record, the polling client thread, and the C
+  ABI start/status/stop with an injected crypto vtable. Verify:
+  `cargo test --offline -p jawn-vpn-android`.
+- **Remainder:** wire the house `CryptoSuite` vtable (AEAD + hybrid handshake,
+  job 00001315 / crypto-profile) and replace `JawnTailnetService` on the app
+  side once the parity gate passes; the Tunnel relay channel is job 00001315.
+  This slice is the device-free-testable first child (00001384) of 00001361.

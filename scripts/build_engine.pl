@@ -443,6 +443,25 @@ if ($android) {
 	stage_file( $web_library, $web_staged, 0644 );
 	print "built: $web_staged\n";
 
+	# The Android VpnService native VPN client (job 00001384): j-vpn sessions
+	# over the VpnService TUN fd with direct UDP; the app's JNI shim
+	# (JawnVpnAndroidJni.cpp) dlopen()s libjawn_vpn_android.so beside the web host.
+	my @vpn_cmd = (
+		$cargo, 'build', '--manifest-path', $manifest, '--lib', '--target',
+		'aarch64-linux-android', '-p', 'jawn-vpn-android', '-j', '4'
+	);
+	push @vpn_cmd, '--release' unless $debug;
+	print "+ @vpn_cmd\n";
+	die "cargo build (Android VPN client) failed\n" unless system(@vpn_cmd) == 0;
+
+	my $vpn_library = File::Spec->catfile(
+		$target, 'aarch64-linux-android', $profile, 'libjawn_vpn_android.so'
+	);
+	die "cargo reported success but $vpn_library is missing\n" unless -f $vpn_library;
+	my $vpn_staged = File::Spec->catfile( $abi_dir, 'libjawn_vpn_android.so' );
+	stage_file( $vpn_library, $vpn_staged, 0644 );
+	print "built: $vpn_staged\n";
+
 	# The content-process guest binary (A8.2): the app spawns it from its
 	# native library directory as `libjawn_web_host.so` so a page runs in a
 	# separate content process and its frames bind back into the SurfaceView.

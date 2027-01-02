@@ -1,0 +1,19 @@
+[package]
+name = "jawn-vpn-android"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Android VpnService native VPN client: j-vpn sessions over a TUN fd with direct UDP (A8/Android client, job 00001384)"
+
+[lib]
+name = "jawn_vpn_android"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+# The kernel-side framing crate is no_std and allocation-free; the Android
+# client speaks exactly that protocol (60-byte data header, 64-counter replay
+# window, peer grants) through the same PeerSession seam as the Linux daemon.
+j-vpn = { path = "../../../kernel/crates/j-vpn" }
+jawnos-vpnd = { path = "../jawnos-vpnd" }
+libc = "0.2"

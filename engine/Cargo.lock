@@ -1519,6 +1519,15 @@ name = "jawn-video-core"
 version = "0.1.0"
 
 [[package]]
+name = "jawn-vpn-android"
+version = "0.1.0"
+dependencies = [
+ "j-vpn",
+ "jawnos-vpnd",
+ "libc",
+]
+
+[[package]]
 name = "jawn-web"
 version = "0.1.0"
 dependencies = [
