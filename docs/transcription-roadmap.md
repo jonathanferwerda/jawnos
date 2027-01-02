@@ -230,6 +230,32 @@ the builder, the app wiring, the template and the client-service rule;
 language/pack helpers in `android/scripts/t/sensors.t`. `docs/voice-inputs.md` records
 the flow and the fallback chain.
 
+### 2027-01-02 — tinyasr installed and applied across the House (owner directive)
+
+The owner asked for tinyasr to be installed and applied on every House device.
+`scripts/tinyasr_build.pl --install --languages en,zh,fr,es,de,pt,hi,ar,bn,ru,ja,pa,id,ko,it,tr`
+(tinyasr-run v10 + 12 packs + silero-vad/tinylid/tinypar, 15 files, ~470 MB) ran on dev,
+laptop (vivotop), hub and table; hub has no Rust, so dev's x86_64 `tinyasr-run` was
+copied there and `install_models` ran through `JAWNOS_TINYASR_BUILD_LIB`. Smoke tests on
+all four: 16 house languages resolve to installed packs, `en`/`es`/`zh` clips transcribe
+and `tinylid --detect` names `en` (p 0.93). The multi-language install exposed a real bug
+fixed in v0.2.118: `packs.json` was written without a UTF-8 layer, so the resolved code
+no-Bokmål carried a Latin-1 byte and the runtime's `decode_json` lost the whole language
+map (`state_json` now encodes with `->utf8`; `t/2379` pins the wire format; the four
+machines' `packs.json` were re-encoded).
+
+Applied through each machine's own `/manager/setting_setter` (ticket login plus
+`X-Requested-With`): on dev, laptop and hub `transcription_assistant`, `_keyboard`,
+`_guide`, `_watch`, `_teletype` and `_ivr` are `local:tinyasr` with `_fallback` =
+`local:whisper.cpp` (the cloud fallback on the shared row was replaced so whisper stays
+the local last resort), and `music/subtitles_model` is `tinyasr` on each machine's own
+row. Not applied yet: table (tinyasr installed, but its house is padlocked - the
+`security` padlock row and `__president/pl_time` gate answer 423 locked, so the roles
+wait for an owner unlock) and the phone and goujawn (unreachable: no answer on
+45545/45546/3000/5555/8022 from dev, laptop, hub or table; the phone additionally needs
+the 1634 APK, a Dictation-card pack download and `android:tinyasr` on its mobile rows;
+goujawn has been offline for ~2 days).
+
 Decision unchanged for now: whisper stays the engine and no role offers tinyasr as a
 server default; the phone's opt-in `android:tinyasr` row is the app's own choice. The
 candidate's follow-up slices are jobs 00001328 (engine seam `local:tinyasr`, installer,
