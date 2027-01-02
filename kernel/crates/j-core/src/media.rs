@@ -108,6 +108,14 @@ impl Inner {
 	}
 }
 
+// Safety invariant for the `&'static mut Inner` returned by `state()`: the
+// media mechanism is only ever touched by (a) the int 0x80 syscall gate on
+// the single BSP hart, where the media syscalls (17-24) never yield and run
+// with preemption masked for the duration, so no two media syscalls overlap a
+// live `&mut Inner`, and (b) the boot-time `boot_if_present` proof, which
+// runs before any user service or scheduler thread exists. Never call
+// `state()` from an interrupt handler or another hart; if a second hart or a
+// preemptible caller ever touches media state, replace this with a lock.
 struct Global(UnsafeCell<Inner>);
 unsafe impl Sync for Global {}
 
@@ -218,6 +226,9 @@ pub fn sys_buffer(pid: usize, length: u64, format: u64, caps: u64) -> i64 {
 		Some(s) => s,
 		None => return E_NOT_FOUND,
 	};
+	// The base is a descriptor tag in this metadata-only model, never
+	// dereferenced: it must be mapped through an IOMMU (j_media::dac::IommuMap)
+	// before it can become a real DMA address.
 	let base = 0x1000_0000u64 + (pid as u64) * 0x10_0000 + (slot as u64) * 0x1000;
 	let spec = BufferSpec {
 		base,
@@ -243,11 +254,15 @@ pub fn sys_route(pid: usize, edge: u64, handle: u64, caps: u64) -> i64 {
 	if caps as u32 & CAP_MEDIA == 0 {
 		return E_NO_CAPABILITY;
 	}
-	if handle > u32::MAX as u64 || edge > 1_000_000 {
+	let edge_index = match usize::try_from(edge) {
+		Ok(index) => index,
+		Err(_) => return E_OUT_OF_RANGE,
+	};
+	if handle > u32::MAX as u64 {
 		return E_OUT_OF_RANGE;
 	}
 	let inner = state();
-	let e = match inner.router.edge(edge as usize) {
+	let e = match inner.router.edge(edge_index) {
 		Some(e) => *e,
 		None => return E_NOT_FOUND,
 	};
@@ -268,7 +283,7 @@ pub fn sys_route(pid: usize, edge: u64, handle: u64, caps: u64) -> i64 {
 		None => return E_NOT_FOUND,
 	};
 	let _ = record.format;
-	match inner.router.route(edge as usize, from.token(), record.token, handle as u32) {
+	match inner.router.route(edge_index, from.token(), record.token, handle as u32) {
 		Ok(_delivery) => 0,
 		Err(e) => router_errno(e),
 	}

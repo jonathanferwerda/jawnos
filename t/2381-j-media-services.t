@@ -87,6 +87,8 @@ like($media, qr/J: media dac rate=48000/, 'the interrupt-driven DAC marker is pr
 like($media, qr/J: media capture rate=48000/, 'the capture ring marker is printed');
 like($media, qr/J: media iommu mapped=1 translate=ok/, 'the DMA-BUF IOMMU marker is printed');
 like($media, qr/J: media engine pipelines=/, 'the engine pipeline marker is printed');
+like($media, qr/Safety invariant for the `&'static mut Inner`/, 'the state() single-hart safety invariant is documented');
+like($media, qr/descriptor tag in this metadata-only model/, 'the buffer base is documented as a descriptor tag, not a DMA address');
 
 sub find_tool {
 	my ($name, @extra) = @_;
