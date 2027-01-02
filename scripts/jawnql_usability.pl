@@ -324,6 +324,7 @@ my @PROBES = (
 
 my %CATEGORIES = map { $_ => 1 } @PROBES;
 $CATEGORIES{realpath} = 1;
+$CATEGORIES{maintenance} = 1;
 
 # --- the deterministic fixture database -------------------------------------
 
@@ -730,6 +731,18 @@ elsif ($mode eq 'minion') {
 	my $fin = eval { $b->finish_job($jid, 0, 'ok') };
 	emit('minion_enqueue', ($fin ? 1 : 0), 'job=' . $jid . ($fin ? ' enqueued, dequeued and finished' : ' finish failed: ' . errstr($@)));
 }
+elsif ($mode eq 'maint') {
+	my ($src, $dest) = @ARGV[2, 3];
+	my $dbh = eval { DBI->connect("dbi:JawnQL:socket=$sock", '', '', { RaiseError => 1, PrintError => 0 }) };
+	if (!$dbh) { emit('dbd_backup_restore', 0, 'connect: ' . errstr($@)); exit 0 }
+	my $ok = eval {
+		$dbh->func($src, 'jawnql_backup');
+		$dbh->func($src, $dest, 'jawnql_restore');
+		1;
+	};
+	emit('dbd_backup_restore', ($ok ? 1 : 0), $ok ? 'jawnql_backup then jawnql_restore funcs answered' : errstr($@));
+	eval { $dbh->disconnect };
+}
 CLIENT
 
 sub start_real_daemon {
@@ -913,6 +926,165 @@ sub realpath_results {
 	return @results;
 }
 
+# --- maintenance matrix pass ------------------------------------------------
+#
+# Backup/restore/doctor/check/compact/rekey on the jawnql store and service
+# paths (job 00001359): the store CLI (store check/compact/backup/restore/rekey,
+# doctor, verify), the daemon socket ops (jawnqld health, jawnql backup/restore
+# --socket), the DBD::JawnQL backup/restore funcs, plus the sync/replication and
+# backup-retention probes.
+sub maintenance_results {
+	my ($fixture_db) = @_;
+	my @names = qw(
+		maint_store_check maint_store_compact maint_store_backup maint_store_restore
+		maint_store_rekey maint_verify maint_doctor maint_service_health maint_service_backup
+		maint_service_restore maint_dbd_backup_restore maint_sync_peer maint_backup_retention
+	);
+	my %GAP = (
+		maint_sync_peer        => '00001364',
+		maint_backup_retention => '00001363',
+	);
+	my $mk = sub {
+		my ($name, $status, $detail) = @_;
+		my %r = (category => 'maintenance', name => $name,
+			sql => 'jawnql maintenance path (store CLI + daemon + DBD::JawnQL)',
+			status => $status, detail => $detail, maintenance => 1);
+		$r{gap} = $GAP{$name} if $GAP{$name} && $status ne 'pass';
+		return \%r;
+	};
+	my $jawnql = resolve_engine_bin();
+	my $jawnqld = find_tool('jawnqld', qw(JAWNQLD_BIN JAWNQLD));
+	unless (defined $jawnql && -x $jawnql && defined $jawnqld && -x $jawnqld) {
+		return map { $mk->($_, 'unavailable', 'no jawnql/jawnqld binary on this host') } @names;
+	}
+	my $dir = tempdir('jawnql-usability-maint-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $key = join('', map { sprintf('%02x', int(rand(256))) } 1 .. 32);
+	my $key2 = join('', map { sprintf('%02x', int(rand(256))) } 1 .. 32);
+	my $bundle = "$dir/bundle";
+	my $store = "$dir/maint.jawnql";
+	my ($io, $ie, $ic) = run_capture(60, $^X, "$ROOT/scripts/jawnql_import_sqlite.pl",
+		'--source', $fixture_db, '--dest', $bundle, '--json');
+	my ($bo, $be, $bc) = run_capture(180, $jawnql, 'import-bundle', '--bundle', $bundle,
+		'--db', $store, '--key-hex', $key, '--json');
+	if ($ic != 0 || $bc != 0) {
+		return map { $mk->($_, 'gap', 'store import failed') } @names;
+	}
+	my $short = sub { my ($t) = @_; $t //= ''; $t =~ s/\s+/ /g; $t =~ s/^\s+|\s+$//g; return substr($t, 0, 180); };
+	my $run = sub {
+		my ($timeout, @cmd) = @_;
+		my ($o, $e, $c) = run_capture($timeout, @cmd);
+		return ($c, $short->($o), $short->($e));
+	};
+	my @results;
+	my ($c1, $o1, $e1) = $run->(60, $jawnql, 'store', 'check', '--db', $store, '--key-hex', $key, '--json');
+	push @results, $mk->('maint_store_check', $c1 == 0 ? 'pass' : 'gap', $c1 == 0 ? "store check: $o1" : "store check failed: $e1");
+	my ($c2, $o2, $e2) = $run->(60, $jawnql, 'store', 'compact', '--db', $store, '--key-hex', $key, '--json');
+	push @results, $mk->('maint_store_compact', $c2 == 0 ? 'pass' : 'gap', $c2 == 0 ? "store compact: $o2" : "store compact failed: $e2");
+	my $backup = "$dir/store-backup.jawnql";
+	my ($c3, $o3, $e3) = $run->(60, $jawnql, 'store', 'backup', '--db', $store, '--dest', $backup, '--key-hex', $key, '--json');
+	push @results, $mk->('maint_store_backup', ($c3 == 0 && -f $backup) ? 'pass' : 'gap', $c3 == 0 ? "store backup: $o3" : "store backup failed: $e3");
+	my $restored = "$dir/restored.jawnql";
+	my ($c4, $o4, $e4) = $run->(60, $jawnql, 'store', 'restore', '--src', $backup, '--db', $restored, '--key-hex', $key, '--json');
+	push @results, $mk->('maint_store_restore', ($c4 == 0 && -f $restored) ? 'pass' : 'gap', $c4 == 0 ? "store restore: $o4" : "store restore failed: $e4");
+	my ($c5, $o5, $e5) = $run->(60, $jawnql, 'store', 'rekey', '--db', $restored, '--epoch', '2', '--new-key-hex', $key2, '--key-hex', $key, '--json');
+	my $rekey_ok = $c5 == 0;
+	if ($rekey_ok) {
+		my ($dc, $do, $de) = $run->(60, $jawnql, 'doctor', '--db', $restored, '--key-hex', $key2, '--json');
+		$rekey_ok = $dc == 0;
+		$o5 = "$o5 ; doctor after rekey: $do";
+	}
+	push @results, $mk->('maint_store_rekey', $rekey_ok ? 'pass' : 'gap', $rekey_ok ? "store rekey: $o5" : "store rekey failed: $e5");
+	my ($c6, $o6, $e6) = $run->(60, $jawnql, 'verify', '--db', $restored, '--key-hex', $key2, '--json');
+	push @results, $mk->('maint_verify', $c6 == 0 ? 'pass' : 'gap', $c6 == 0 ? "verify: $o6" : "verify failed: $e6");
+	my ($c7, $o7, $e7) = $run->(60, $jawnql, 'doctor', '--db', $store, '--key-hex', $key, '--json');
+	push @results, $mk->('maint_doctor', $c7 == 0 ? 'pass' : 'gap', $c7 == 0 ? "doctor: $o7" : "doctor failed: $e7");
+	my $fresh = "$dir/fresh.jawnql";
+	my ($fpid, $fsock, $ferrtext) = start_real_daemon($jawnqld, $dir, 'fresh', $fresh, $key);
+	if (!$fpid) {
+		push @results, map { $mk->($_, 'gap', 'daemon start failed: ' . substr($ferrtext, 0, 160)) } qw(
+			maint_service_health maint_service_backup maint_service_restore maint_dbd_backup_restore);
+	} else {
+		my ($c8, $o8, $e8) = $run->(20, $jawnqld, 'health', '--socket', $fsock, '--json');
+		push @results, $mk->('maint_service_health', $c8 == 0 ? 'pass' : 'gap', $c8 == 0 ? "health: $o8" : "health failed: $e8");
+		my $sbak = "$dir/service-backup.enc";
+		my ($c9, $o9, $e9) = $run->(30, $jawnql, 'backup', '--socket', $fsock, '--dest', $sbak, '--json');
+		push @results, $mk->('maint_service_backup', ($c9 == 0 && -f $sbak) ? 'pass' : 'gap', $c9 == 0 ? "service backup: $o9" : "service backup failed: $e9");
+		my $srest = "$dir/service-restored.enc";
+		my ($c10, $o10, $e10) = $run->(30, $jawnql, 'restore', '--socket', $fsock, '--src', $sbak, '--dest', $srest, '--json');
+		push @results, $mk->('maint_service_restore', ($c10 == 0 && -f $srest) ? 'pass' : 'gap', $c10 == 0 ? "service restore: $o10" : "service restore failed: $e10");
+		my $client = "$dir/maint-client.pl";
+		open my $cfh, '>', $client;
+		print {$cfh} $REAL_CLIENT;
+		close $cfh;
+		my $dbak = "$dir/dbd-backup.enc";
+		my $drest = "$dir/dbd-restored.enc";
+		my ($co, $ce, $cc) = run_capture(15, $^X, "-I$ROOT/lib", $client, 'maint', $fsock, $dbak, $drest);
+		my @lines;
+		for my $line (split /\n/, $co // '') {
+			my $d = eval { $json->decode($line) };
+			push @lines, $d if ref $d eq 'HASH' && defined $d->{step};
+		}
+		if (@lines) {
+			my $s = $lines[0];
+			my $ok = $s->{ok} && -f $dbak;
+			push @results, $mk->('maint_dbd_backup_restore', $ok ? 'pass' : 'gap', $s->{detail}
+				. ($ok || !$s->{ok} ? '' : ' (backup file missing)'));
+		} else {
+			my $why = ($ce // '') . ' ' . ($co // '');
+			$why =~ s/\s+/ /g;
+			push @results, $mk->('maint_dbd_backup_restore', 'gap', 'client produced no step line: ' . substr($why, 0, 140)
+				. ($cc == -1 ? ' (timed out)' : ''));
+		}
+		stop_real_daemon($fpid);
+	}
+	# sync/replication: the daemon's --node/--sync-key-file peer surface.
+	my $sdir = "$dir/sync";
+	mkdir $sdir;
+	my $sfile = "$sdir/sync.key";
+	open my $sfh, '>', $sfile;
+	print {$sfh} pack('H*', $key);
+	close $sfh;
+	my $sdb = "$sdir/sync.jawnql";
+	my $ssock = "$sdir/sync.sock";
+	my $serr = "$sdir/sync.err";
+	my $spid = fork();
+	if (defined $spid && !$spid) {
+		open STDOUT, '>', "$sdir/sync.out" or exit 127;
+		open STDERR, '>', $serr or exit 127;
+		exec($jawnqld, '--db', $sdb, '--key-hex', $key, '--socket', $ssock,
+			'--device-class', 'leaf', '--node', 'usab-node', '--sync-key-file', $sfile, '--json');
+		exit 127;
+	}
+	my $sready = 0;
+	if (defined $spid) {
+		my $deadline = Time::HiRes::time() + 4;
+		while (Time::HiRes::time() < $deadline) {
+			if (-S $ssock) { $sready = 1; last }
+			my $alive = waitpid($spid, 1);
+			last if $alive == $spid || $alive == -1;
+			Time::HiRes::sleep(0.05);
+		}
+	}
+	if ($sready) {
+		push @results, $mk->('maint_sync_peer', 'pass', 'jawnqld --node/--sync-key-file started and bound its socket');
+		stop_real_daemon($spid);
+	} else {
+		my $stext = '';
+		if (open my $rf, '<', $serr) { local $/; $stext = <$rf> // ''; close $rf }
+		stop_real_daemon($spid) if defined $spid;
+		$stext =~ s/\s+/ /g;
+		push @results, $mk->('maint_sync_peer', 'gap', 'peer sync daemon did not start: ' . substr($stext, 0, 180));
+	}
+	# retention: does the backup CLI expose a keep/retain/rotate option?
+	my ($hr, $ho, $he) = $run->(15, $jawnql, 'store', 'backup', '--keep', '2', '--db', $store, '--key-hex', $key, '--json');
+	if ($hr == 0) {
+		push @results, $mk->('maint_backup_retention', 'pass', 'store backup accepts a --keep retention option');
+	} else {
+		push @results, $mk->('maint_backup_retention', 'gap', 'no backup retention option: --keep refused: ' . substr($he, 0, 140));
+	}
+	return @results;
+}
+
 # --- run the matrix ----------------------------------------------------------
 
 my $sqlite_db = $fixture_mode eq 'existing'
@@ -1070,6 +1242,19 @@ if (!$opt{only} || $opt{only} eq 'write') {
 # Real JawnOS paths pass (the real daemon + adapter + Minion seams).
 if (!$opt{only} || $opt{only} eq 'realpath') {
 	for my $s (realpath_results($sqlite_db)) {
+		$counts{$s->{status}}++;
+		if ($s->{status} eq 'unavailable' || $s->{status} eq 'pass' || $s->{status} eq 'pass_allowed') {
+			# nothing to account for
+		} elsif (!$s->{gap}) {
+			push @unaccounted, "$s->{name}: $s->{status}" . (defined $s->{detail} ? " ($s->{detail})" : '');
+		}
+		push @results, $s;
+	}
+}
+
+# Maintenance matrix pass (backup/restore/doctor/check/compact/rekey + sync/retention).
+if (!$opt{only} || $opt{only} eq 'maintenance') {
+	for my $s (maintenance_results($sqlite_db)) {
 		$counts{$s->{status}}++;
 		if ($s->{status} eq 'unavailable' || $s->{status} eq 'pass' || $s->{status} eq 'pass_allowed') {
 			# nothing to account for

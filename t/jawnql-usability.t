@@ -36,6 +36,7 @@ like($src, qr/^my \@PROBES = \(/m, 'the probe matrix is declared');
 like($src, qr/--check\b.*fail/m, 'the --check accounting contract is documented');
 like($src, qr/sub store_write_results/, 'the store-path writes pass is pinned (bench --writes dml/group-commit)');
 like($src, qr/sub realpath_results/, 'the real JawnOS paths pass is pinned (jawnqld + DBD::JawnQL + JawnOS::DB + Minion)');
+like($src, qr/sub maintenance_results/, 'the maintenance matrix pass is pinned (store check/compact/backup/restore/rekey + daemon health/backup/restore)');
 like($src, qr/realpath_daemon_opens_imported_store/, 'a real-path probe is pinned');
 like($src, qr/alarm \$timeout/, 'the bench write pass has a bounded timeout guard');
 like($src, qr/gap\s+=>\s+'00001282'/, 'a declared gap job is pinned (LIMIT -1 OFFSET)');
@@ -72,7 +73,7 @@ my %allowed = map { $_ => 1 } qw(
 );
 
 SKIP: {
-	skip 'no jawnql engine binary on this host', 15 unless @engines;
+	skip 'no jawnql engine binary on this host', 19 unless @engines;
 	my $bin = $engines[0];
 	($code, $out, $err) = run_script('--jawnql-bin', $bin, '--json', '--check');
 	is($code, 0, 'full matrix --check exits 0 with the engine') or diag($err);
@@ -108,6 +109,19 @@ SKIP: {
 	} else {
 		pass('real-path probes unavailable (no jawnql/jawnqld binary on this host)');
 		pass('real-path gap accounting skipped (no engine binary)');
+	}
+	my @mt = grep { $_->{maintenance} } @{ $rep->{results} || [] };
+	is(scalar @mt, 13, 'the maintenance matrix pass reported its 13 probes');
+	my @mt_ran = grep { $_->{status} ne 'unavailable' } @mt;
+	my @mt_pass = grep { $_->{status} eq 'pass' } @mt;
+	my @mt_nogap = grep { $_->{status} ne 'pass' && $_->{status} ne 'unavailable' && !defined $_->{gap} } @mt;
+	if (@mt_ran) {
+		cmp_ok(scalar @mt_pass, '>=', 12, 'at least 12 maintenance probes pass (store ops, doctor/verify, daemon backup/restore, DBD funcs, peer start)');
+		is(scalar @mt_nogap, 0, 'every failing maintenance probe names its gap job')
+			or diag(join('; ', map { $_->{name} . ':' . $_->{status} } @mt_nogap));
+	} else {
+		pass('maintenance probes unavailable (no jawnql/jawnqld binary on this host)');
+		pass('maintenance gap accounting skipped (no engine binary)');
 	}
 }
 
