@@ -36,11 +36,18 @@ sub write_text {
 }
 
 my $seq = 0;
+our @diff_scratch;
+# A run cut short (Ctrl-C, a timeout kill) used to leave these empty captures
+# beside the repo root, and two were committed by accident (v0.2.48): the map
+# then saw unmapped paths and t/93's scoped-run check failed. The END block
+# removes them on any exit; .gitignore keeps them out of git if one survives.
+END { unlink grep { defined && length && -e } @diff_scratch }
 sub run_differential {
 	my (@args) = @_;
 	$seq++;
 	my $out = "$root/.jawnql-diff-out.$$.$seq";
 	my $err = "$root/.jawnql-diff-err.$$.$seq";
+	push @diff_scratch, $out, $err;
 	my $cmd = join(' ', map { my $a = $_; $a =~ s/'/'\\''/g; "'$a'" } ($^X, $script, @args));
 	my $rc = system("$cmd > '$out' 2> '$err'") >> 8;
 	my $stdout = slurp($out);

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.76 - test map: a vendored asset is not claimed by a directory claim; drop stray .jawnql-diff-* scratch files
 - v0.2.75 - docs(jkeyboard): record slice 2 review nits in roadmap (job 00001412)
 - fix(embedded): jkeyboard slice 2 review nits - independent rate list, clipped ack error, chip_id shape check
 - v0.2.74 - jawnql: INSERT ... SELECT and DEFAULT VALUES lowering (job 00001295)

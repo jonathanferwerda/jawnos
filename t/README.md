@@ -135,6 +135,16 @@ script (`scripts/build_engine.pl`, `scripts/build_video.pl`,
 `scripts/build_web.pl`): a docs edit never triggers an audio, video or web/UI
 cargo rebuild, while the engine source path itself still selects the test.
 
+A vendored or asset-class file (`@NOT_TESTED_LATE` in `scripts/tests_for.pl` -
+`public/js/jquery-ui.js`, the vendored JS under `public/js/vendor/`, sounds,
+cursor sets, images, firmware data) is claimed only by a test that **names the
+file itself**: an exact path or a wildcard glob in the header, or a body
+mention. A directory claim over the tree it lives in (`public/js/`,
+`public/js/manager/`) is not a claim on the file, so the tests that scan that
+folder are not selected for a vendored library script. A file inside such a tree
+that a header does name directly (the studio pedal art, `t/74`'s logo) still
+selects its claimant. `t/93-test-map.t` pins both halves.
+
 `t/93-test-map.t` fails when a tracked test has no `tests-for:` header or a glob
 matches nothing; that is what keeps the map from rotting as files move.
 `scripts/tests_for.pl --gate` (the landing gate) narrows a registry or preload

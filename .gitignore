@@ -137,3 +137,9 @@ public/js/basemap/
 # --- A-Frame installed by scripts/fetch_aframe.sh (the virtual world). ---
 # --- It bundles its own three.js; not source, and over a megabyte. ---
 public/js/aframe/
+
+# Scratch captures t/jawnql-differential.t writes beside the repo root; a run
+# killed before its unlink left two empty files tracked (v0.2.48, job 00001298)
+# and t/93-test-map.t's bulk subtest then could not select a scoped run.
+/.jawnql-diff-out.*
+/.jawnql-diff-err.*

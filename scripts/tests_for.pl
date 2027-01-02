@@ -273,6 +273,23 @@ sub header_hits_for {
 	return [ sort keys %hit ];
 }
 
+# The claims that name the file itself: an exact path or a wildcard glob. The
+# directory prefix walk in header_hits_for is left out on purpose. A test that
+# claims a directory scans it; that is not a claim on every file a directory
+# holds, and for an @NOT_TESTED_LATE asset it must not be read as one (a
+# vendored script under public/js/ otherwise selected every test that scans
+# public/js/ - t/93 'a claimed app file is matched directly').
+sub header_direct_hits_for {
+	my ($path) = @_;
+	header_index();
+	my %hit;
+	for my $t ( @{ $exact_tests{$path} || [] } ) { $hit{$t} = 1 }
+	for my $w (@wild_globs) {
+		$hit{$w->[1]} = 1 if $path =~ $w->[0];
+	}
+	return [ sort keys %hit ];
+}
+
 # Tests that mention a path in their body (not their header). One git grep per
 # path is cheap and exact; a large change set scans the test bodies once instead
 # of reading every body for every changed path. A repo without git falls back
@@ -754,6 +771,17 @@ for my $path (@changed) {
 		}
 	}
 	my @hit = tests_for_path($path);
+	if (not_tested_late($path) && @hit) {
+		# An asset-class file (@NOT_TESTED_LATE) is claimed only by a test that
+		# names it (an exact path, a wildcard glob or a body mention that could
+		# observe it). A directory claim over the tree it lives in - public/js/,
+		# public/js/manager/ - is not a claim on the file: keeping those selected
+		# every test that scans the folder for a vendored library script
+		# (public/js/jquery-ui.js), which is what t/93 pins.
+		my %direct = map { $_ => 1 }
+			( @{ header_direct_hits_for($path) }, @{ body_hits_for($path) } );
+		@hit = grep { $direct{$_} } @hit;
+	}
 	if (!@hit && not_tested_late($path)) {
 		# Unclaimed asset/data file (see @NOT_TESTED_LATE): a claim above
 		# would have selected its test; without one, nothing observes it.
