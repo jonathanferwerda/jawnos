@@ -416,7 +416,7 @@ sub coding_terminal_read_only {
 # including a survey-shaped terminal command), a cat in read mode, or a
 # read-scope subagent. run and test are checks, not reads: they are not refused,
 # but they do not reset the survey budget either.
-our @CODING_SURVEY_READ_VERBS = qw(list read grep git tests_for locate help sql web_search web_fetch semantic screen webui);
+our @CODING_SURVEY_READ_VERBS = qw(list read media grep git tests_for locate help sql web_search web_fetch semantic screen webui);
 sub coding_action_read_only {
 	my ($action) = @_;
 	return 0 unless ref $action eq 'HASH';
@@ -2888,8 +2888,8 @@ sub coding_task_phase {
 # `cat` is offered in both phases: cat mode read is a look available to a
 # read-only task, while cat write/append is gated to a write task in
 # coding_tool_gate.
-our @CODING_VERB_ORDER = qw(list read cat grep git tests_for test locate help sql web_search web_fetch semantic write patch run terminal screen webui agent bump commit land learn claim job team ask say done);
-our @CODING_READ_VERBS = qw(list read cat grep git tests_for test locate help semantic run claim job team ask say done);
+our @CODING_VERB_ORDER = qw(list read media cat grep git tests_for test locate help sql web_search web_fetch semantic write patch run terminal screen webui agent bump commit land learn claim job team ask say done);
+our @CODING_READ_VERBS = qw(list read media cat grep git tests_for test locate help semantic run claim job team ask say done);
 our @CODING_WRITE_VERBS = qw(write patch agent bump commit land learn);
 
 sub coding_tool_offers {

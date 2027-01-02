@@ -23,6 +23,12 @@ our @coding_tools_generated = (
 		surfaces => [qw(coding watch)],
 	},
 	{
+		name => 'media',
+		desc => 'inspect an image, audio or video file, PDF or office document, archive or other binary file inside the repo (read-only): returns metadata (type, size, dimensions, duration, streams), a Vision description and OCR text for images, sampled-frame Vision description and an audio transcript for video, local transcription for audio, extracted text for PDF/office/HTML/text files, or a hex and strings preview for other binaries. Give the file in "path"; optional "question" for the Vision description, "language" for transcription (default en), "frames" 1..16 sampled for a video (default 9), "describe":false, "ocr":false, "transcribe":false, "max_text" characters (default 20000). Use this instead of read for binary files; read refuses them. Batchable with other independent reads',
+		example => '{"action":"media","path":"public/icons/edit.png"}',
+		surfaces => [qw(coding)],
+	},
+	{
 		name => 'cat',
 		desc => 'read a file like cat (mode read, the default: whole file or optional offset/limit) or write/append a file in a programming language: mode append adds content to the end, mode write replaces it. lang is python, perl, sh or bash (inferred from .py/.pl/.sh/.bash) and adds the language shebang to a new/empty/replaced file and syntax-checks the result with that language (python3 ast.parse, perl -c, sh -n, bash -n); optional test:true runs the observing tests, expect_sha256 refuses a stale change. cat mode read is a look and NEVER counts as write progress, even on a tracked path; cat write/append counts as progress on a tracked path. Generated targets and secret literals are refused',
 		example => '{"action":"cat","path":"scripts/foo.py","mode":"append","content":"print(1)\\n","lang":"python"}',

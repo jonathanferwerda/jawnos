@@ -14,7 +14,10 @@ that into a slow patch instead of a frozen machine. Protect the work, not the ch
   Never retry it unchanged. Read source/JSON/logs by line range or with `sed -n`; read a log by its
   tail. Never pull a raw screenshot, PDF, audio or video into context: downscale first
   (`magick in.png -resize 1024x1024\> -quality 82 /tmp/small.webp` — aim under ~150 KB), then look at the
-  small one. **Write screenshots as WebP, not PNG:** a WebP capture is typically 3–10× smaller than the
+  small one. The MCP `jawnos_media` tool and the Coding agent's `media` verb inspect images, audio,
+  video, PDF/office documents, archives and other binary files directly (metadata, a downscaled WebP or
+  video contact sheet, Vision, OCR, transcription, extracted text) and keep the raw bytes out of context;
+  `jawnos_read`/`read` refuse binary files and point there. **Write screenshots as WebP, not PNG:** a WebP capture is typically 3–10× smaller than the
   same PNG and the image reader accepts it, so it is far less likely to hit the payload limit; prefer
   `.webp` for every `.shots` capture you create. A capture PNG is 0.2–2.7 MB and its base64 is larger
   still; that is what a 413 is made of. For a

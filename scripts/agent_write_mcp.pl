@@ -66,6 +66,13 @@ $CLAIM_PULSE_MODULE = $ENV{'JAWNOS_CLAIM_PULSE_MODULE'} if defined $ENV{'JAWNOS_
 # redirect - without booting the house. Fails closed when it cannot load.
 my $URL_GUARD_MODULE = "$REPO/lib/JawnOS/Domain/UrlPublic.pm";
 $URL_GUARD_MODULE = $ENV{'JAWNOS_URL_GUARD_MODULE'} if defined $ENV{'JAWNOS_URL_GUARD_MODULE'} && length $ENV{'JAWNOS_URL_GUARD_MODULE'};
+# Media inspection (images, audio, video, PDF/office documents, archives and
+# other binary files): pure core Perl Domain/MediaAgent.pm plus optional local
+# tools (ImageMagick, ffmpeg/ffprobe, tesseract); the Vision and speech parts
+# ride the house-side bridge scripts/media_agent.pl, which boots the house in a
+# child process so this server never boots it.
+my $MEDIA_MODULE = "$REPO/lib/JawnOS/Domain/MediaAgent.pm";
+$MEDIA_MODULE = $ENV{'JAWNOS_MEDIA_MODULE'} if defined $ENV{'JAWNOS_MEDIA_MODULE'} && length $ENV{'JAWNOS_MEDIA_MODULE'};
 # The survey budget rules (pure core Perl, Domain/McpSurvey.pm), required
 # directly like PrivacyFilter so the server never boots the house. Missing or
 # broken fails open: a budget problem must not take every tool down.
@@ -992,6 +999,40 @@ sub tool_list {
 					{ required => ['path'] },
 					{ required => ['symbol'] },
 				],
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
+			name => 'jawnos_media',
+			description => 'Inspect an image, audio or video file, PDF or office document, archive or other binary file '
+				. 'inside the repo or a worktree (read-only), returning media metadata and privacy-filtered text: a Vision '
+				. 'description and OCR text for images, a sampled-frame Vision description and audio transcript for video, '
+				. 'local transcription for audio, extracted text for PDF/office/HTML/text, or a hex and strings preview for '
+				. 'other binaries. Images and video contact sheets are also returned as an MCP image content block (small '
+				. 'WebP, metadata stripped). Use this instead of jawnos_read for binary files (jawnos_read refuses them). '
+				. 'Give the file in path; optional describe, ocr and transcribe (booleans; describe and transcribe need the '
+				. 'local house model and are skipped with a note when it is unavailable), frames (1..16 video frames sampled '
+				. 'into the contact sheet, default 9), question for the Vision description, language for transcription '
+				. '(default en), max_text characters, max_bytes for base64, base64 to include the raw bytes as base64 when '
+				. 'under max_bytes, audio_block to also return an MCP audio content block for an audio file up to 4 MB, and '
+				. 'scope.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					path => { type => 'string' },
+					describe => { type => 'boolean', description => 'Ask the house Vision role for a description (default true; needs the local house model)' },
+					ocr => { type => 'boolean', description => 'Run local tesseract OCR on an image or video contact sheet (default true)' },
+					transcribe => { type => 'boolean', description => 'Transcribe audio with the local speech engines (default true; needs the local house speech model)' },
+					frames => { type => 'integer', description => 'Frames sampled into the video contact sheet, 1..16 (default 9)' },
+					question => { type => 'string', description => 'Question for the Vision description' },
+					language => { type => 'string', description => 'Language code for transcription (default en)' },
+					max_text => { type => 'integer', description => 'Extracted text cap in characters (default 20000)' },
+					max_bytes => { type => 'integer', description => 'Base64 content cap in bytes (default 1000000)' },
+					base64 => { type => 'boolean', description => 'Include the raw file bytes as base64 in the text result when under max_bytes' },
+					audio_block => { type => 'boolean', description => 'For an audio file up to 4 MB, also return an MCP audio content block' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
+				},
+				required => ['path'],
 				additionalProperties => JSON::PP::false(),
 			},
 		},
@@ -2150,7 +2191,7 @@ sub read_symbol_body {
 	my $raw = <$fh>;
 	close $fh;
 	$raw = '' unless defined $raw;
-	return (tool_result(privacy_filter_text("$rel is a binary file", $scope), 1), undef) if index($raw, "\0") >= 0;
+	return (tool_result(privacy_filter_text("$rel is a binary file; use jawnos_media with {\"path\":\"$rel\"} to inspect images, audio, video, documents and other binary files", $scope), 1), undef) if index($raw, "\0") >= 0;
 	my $text = decode_text($raw);
 	my @lines = split /\n/, $text, -1;
 	my $total = scalar @lines;
@@ -2170,6 +2211,174 @@ sub read_symbol_body {
 	$body = join("\n", map { ($start + $_) . "\t" . $shown[$_] } 0 .. $#shown);
 	$body = clip_text($body, $cap, 'truncated; use limit/max_bytes or a narrower read');
 	return (tool_result($body, 0), undef);
+}
+
+sub media_agent_load {
+	return undef if defined &subs::media_agent_inspect;
+	my $ok = eval { require $MEDIA_MODULE; 1 };
+	return undef if $ok && defined &subs::media_agent_inspect;
+	my $err = $@ || "cannot load $MEDIA_MODULE";
+	$err =~ s/\s+/ /g;
+	return 'media support is unavailable: ' . substr($err, 0, 300);
+}
+
+# Run the house-side media bridge (scripts/media_agent.pl) in a child process:
+# write one JSON request, let the child boot the house (Vision role or speech
+# engines) and read the JSON result it writes. Never dies.
+sub media_bridge_call {
+	my ($req, $timeout) = @_;
+	my $script = $ENV{'JAWNOS_MEDIA_BRIDGE'};
+	$script = "$Bin/media_agent.pl" unless defined $script && length $script;
+	return { ok => 0, error => 'the media bridge script is missing' } unless -f $script;
+	my $timeout_s = defined $timeout && $timeout > 0 ? int($timeout) : 90;
+	my $tmp = File::Temp->newdir(CLEANUP => 1);
+	my $dir = "$tmp";
+	my $reqf = "$dir/request.json";
+	my $resf = "$dir/result.json";
+	my $bytes = eval { Encode::encode('UTF-8', $JSON_CHARS->encode($req)) };
+	return { ok => 0, error => 'could not encode the media request' } unless defined $bytes;
+	open(my $rfh, '>:raw', $reqf) or return { ok => 0, error => "cannot write media request: $!" };
+	print {$rfh} $bytes;
+	close $rfh;
+	my @cmd = cwd_cmd($REPO, '/bin/sh', '-c',
+		'JAWNOS_AGENT="$1"; export JAWNOS_AGENT; shift; exec "$@"',
+		'sh', mcp_agent_label(), $^X, $script, '--request', $reqf, '--result', $resf);
+	my ($in, $out, $err);
+	my $pid = eval { IPC::Open3::open3($in, $out, $err, @cmd) };
+	return { ok => 0, error => 'cannot start the media bridge' } unless $pid;
+	eval { close $in; };
+	my $sel = IO::Select->new($out, $err);
+	my ($so, $se) = ('', '');
+	my $deadline = time() + $timeout_s;
+	while ($sel->count && time() < $deadline) {
+		for my $fh ($sel->can_read(1)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			$so .= $chunk if length($so) < 2000;
+			$se .= $chunk if length($se) < 2000;
+		}
+	}
+	if ($sel->count) {
+		kill 'TERM', $pid;
+		select(undef, undef, undef, 0.1);
+		kill 'KILL', $pid;
+		waitpid($pid, 0);
+		eval { close $out; close $err; };
+		return { ok => 0, error => "the media bridge timed out after ${timeout_s}s" };
+	}
+	waitpid($pid, 0);
+	eval { close $out; close $err; };
+	my $raw = '';
+	if (open(my $ifh, '<:raw', $resf)) { local $/; $raw = <$ifh> // ''; close $ifh; }
+	return { ok => 0, error => 'the media bridge wrote no result' } unless length $raw;
+	my $data = eval { $JSON->decode($raw) };
+	return { ok => 0, error => 'the media bridge returned invalid JSON' } unless ref $data eq 'HASH';
+	return $data;
+}
+
+sub call_media_tool {
+	my ($args) = @_;
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(path describe ocr transcribe frames question language max_text max_bytes base64 audio_block scope));
+	return _bad_arg($e) if defined $e;
+	my $path = $args->{path};
+	return _bad_arg('path must be a non-empty string') unless is_str($path) && length $path;
+	$path = privacy_restore_text($path, $scope);
+	for my $b (qw(describe ocr transcribe base64 audio_block)) {
+		if (exists $args->{$b} && !is_bool($args->{$b})) {
+			return _bad_arg("$b must be a boolean");
+		}
+	}
+	my ($frames, $fe) = _int_arg($args->{frames}, 'frames', 1, 16);
+	return _bad_arg($fe) if defined $fe;
+	my ($maxt, $te) = _int_arg($args->{max_text}, 'max_text', 200, 200000);
+	return _bad_arg($te) if defined $te;
+	my ($maxb, $be) = _int_arg($args->{max_bytes}, 'max_bytes', 1000, 8000000);
+	return _bad_arg($be) if defined $be;
+	my $question = $args->{question};
+	if (defined $question && (!is_str($question) || length($question) > 1000)) {
+		return _bad_arg('question must be a string of at most 1000 characters');
+	}
+	my $language = $args->{language};
+	if (defined $language && (!is_str($language) || $language !~ /^[a-z]{2,3}$/)) {
+		return _bad_arg('language must be a two or three letter language code such as en');
+	}
+	my ($abs, $root, $rel) = resolve_read_path($path);
+	return (tool_result(privacy_filter_text($abs || 'cannot read that path', $scope), 1), undef)
+		unless defined $abs && length $abs;
+	return (tool_result(privacy_filter_text("no such file: $rel", $scope), 1), undef) unless -f $abs;
+	my $load_err = media_agent_load();
+	return (tool_result(privacy_filter_text($load_err, $scope), 1), undef) if defined $load_err;
+	my $want_describe = exists $args->{describe} ? ($args->{describe} ? 1 : 0) : 1;
+	my $want_ocr = exists $args->{ocr} ? ($args->{ocr} ? 1 : 0) : 1;
+	my $want_trans = exists $args->{transcribe} ? ($args->{transcribe} ? 1 : 0) : 1;
+	my %iopt = (
+		describe => 0, transcribe => 0,
+		ocr => ($want_ocr ? 1 : 0),
+		frames => (defined $frames ? $frames : 9),
+		base64 => ((exists $args->{base64} && $args->{base64}) ? 1 : 0),
+	);
+	$iopt{'question'} = $question if defined $question && length $question;
+	$iopt{'language'} = $language if defined $language && length $language;
+	$iopt{'max_text'} = $maxt if defined $maxt;
+	$iopt{'max_bytes'} = $maxb if defined $maxb;
+	my $res = &subs::media_agent_inspect($abs, \%iopt);
+	return (tool_result(privacy_filter_text('media inspection failed: ' . ($res->{'error'} // 'unknown error'), $scope), 1), undef)
+		unless ref $res eq 'HASH' && $res->{'ok'};
+	$res->{'notes'} = [ grep { !/^(?:Vision description skipped|transcription skipped)/ } @{ $res->{'notes'} || [] } ];
+	my $kind = $res->{'kind'} // '';
+	if ($want_describe && ($kind eq 'image' || $kind eq 'video')) {
+		my %req = (
+			op => ($kind eq 'image' ? 'vision' : 'video_vision'),
+			path => $abs,
+			question => (defined $question ? $question : ''),
+		);
+		$req{'frames'} = (defined $frames ? $frames : 9) if $kind eq 'video';
+		my $br = media_bridge_call(\%req, 90);
+		if (ref $br eq 'HASH' && $br->{'ok'} && length($br->{'text'} // '')) {
+			push @{ $res->{'sections'} }, { name => 'Vision', text => $br->{'text'} };
+		}
+		else {
+			my $why = ref $br eq 'HASH' ? ($br->{'error'} // 'no answer') : 'no answer';
+			$why =~ s/\s+/ /g;
+			push @{ $res->{'notes'} }, 'Vision description unavailable: ' . substr($why, 0, 300);
+		}
+	}
+	if ($want_trans && ($kind eq 'audio' || $kind eq 'video')) {
+		my %req = ( op => 'transcribe', path => $abs );
+		$req{'language'} = $language if defined $language && length $language;
+		my $br = media_bridge_call(\%req, 180);
+		if (ref $br eq 'HASH' && $br->{'ok'} && length($br->{'text'} // '')) {
+			push @{ $res->{'sections'} }, { name => 'Transcript (' . ($br->{'engine'} || 'local') . ')', text => $br->{'text'} };
+			$res->{'transcript'} = $br->{'text'};
+			for my $n (@{ $br->{'notes'} || [] }) { push @{ $res->{'notes'} }, $n if defined $n && length $n; }
+		}
+		else {
+			my $why = ref $br eq 'HASH' ? ($br->{'error'} // 'no speech recognised') : 'transcription failed';
+			$why =~ s/\s+/ /g;
+			push @{ $res->{'notes'} }, 'transcription unavailable: ' . substr($why, 0, 300);
+		}
+	}
+	my $text = &subs::media_agent_render($res);
+	if (defined $res->{'base64'} && length $res->{'base64'}) {
+		$text .= "\n\nBase64 (" . ($res->{'base64_mime'} // 'application/octet-stream') . "):\n" . $res->{'base64'};
+	}
+	$text = privacy_filter_text($text, $scope);
+	my @content = ({ type => 'text', text => $text });
+	my $img = $res->{'image'};
+	if (ref $img eq 'HASH' && $img->{'ok'} && length($img->{'data'} // '')) {
+		push @content, { type => 'image', data => $img->{'data'}, mimeType => ($img->{'mime'} || 'image/webp') };
+	}
+	if ($args->{audio_block} && $kind eq 'audio' && ($res->{'bytes'} || 0) <= 4_000_000) {
+		my $raw = '';
+		if (open(my $afh, '<:raw', $abs)) { local $/; $raw = <$afh> // ''; close $afh; }
+		if (length $raw) {
+			eval { require MIME::Base64; 1 };
+			my $enc = eval { MIME::Base64::encode_base64($raw, '') } // '';
+			push @content, { type => 'audio', data => $enc, mimeType => ($res->{'mime'} || 'application/octet-stream') } if length $enc;
+		}
+	}
+	return ({ content => \@content, isError => JSON::PP::false() }, undef);
 }
 
 sub call_read_tool {
@@ -2242,7 +2451,7 @@ sub call_read_tool {
 	my $raw = <$fh>;
 	close $fh;
 	$raw = '' unless defined $raw;
-	return (tool_result(privacy_filter_text("$rel is a binary file", $scope), 1), undef) if index($raw, "\0") >= 0;
+	return (tool_result(privacy_filter_text("$rel is a binary file; use jawnos_media with {\"path\":\"$rel\"} to inspect images, audio, video, documents and other binary files", $scope), 1), undef) if index($raw, "\0") >= 0;
 	my $text = decode_text($raw);
 	my @lines = split /\n/, $text, -1;
 	my $total = scalar @lines;
@@ -3859,7 +4068,7 @@ sub call_focus_tool {
 	my $raw = <$fh>;
 	close $fh;
 	$raw = '' unless defined $raw;
-	return (tool_result(privacy_filter_text("$rel is a binary file", $scope), 1), undef) if index($raw, "\0") >= 0;
+	return (tool_result(privacy_filter_text("$rel is a binary file; use jawnos_media with {\"path\":\"$rel\"} to inspect images, audio, video, documents and other binary files", $scope), 1), undef) if index($raw, "\0") >= 0;
 	my $text = decode_text($raw);
 	my @lines = split /\n/, $text, -1;
 	my $total = scalar @lines;
@@ -4145,6 +4354,14 @@ sub spawn_action_call {
 		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_read', \%a, undef);
 	}
+	if ($verb eq 'media') {
+		my %a;
+		for my $k (qw(path describe ocr transcribe frames question language max_text max_bytes base64 audio_block)) {
+			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
+		}
+		spawn_restore_action_paths(\%a, $privacy_scope);
+		return ('jawnos_media', \%a, undef);
+	}
 	if ($verb eq 'grep') {
 		my %a;
 		for my $k (qw(pattern path include max_matches case_sensitive)) {
@@ -4261,7 +4478,7 @@ sub spawn_batch_tool_ok {
 	return 0 if $tool eq 'spawn_agent';
 	return 1 if $tool eq 'jawnos_read' || $tool eq 'jawnos_grep' || $tool eq 'jawnos_where'
 		|| $tool eq 'jawnos_semantic' || $tool eq 'jawnos_focus'
-		|| $tool eq 'jawnos_help' || $tool eq 'jawnos_fetch'
+		|| $tool eq 'jawnos_help' || $tool eq 'jawnos_fetch' || $tool eq 'jawnos_media'
 		|| $tool eq 'jawnos_time' || $tool eq 'jawnos_claims';
 	if ($tool eq 'jawnos_tests') {
 		return 0 if ref $item eq 'HASH' && $item->{'run'}
@@ -8300,6 +8517,7 @@ sub call_tool_direct {
 	return call_survey_tool($args) if $name eq 'jawnos_survey';
 	return call_time_tool($args) if $name eq 'jawnos_time';
 	return call_read_tool($args) if $name eq 'jawnos_read';
+	return call_media_tool($args) if $name eq 'jawnos_media';
 	return call_grep_tool($args) if $name eq 'jawnos_grep';
 	return call_where_tool($args) if $name eq 'jawnos_where';
 	return call_semantic_tool($args) if $name eq 'jawnos_semantic';

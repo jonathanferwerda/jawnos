@@ -124,6 +124,23 @@ Tools:
   line before the next declaration (or the end of the file) ends it; `symbol`
   without `path` resolves a single `where.pl <symbol> --terse` file:line and
   errors if several files match.
+- `jawnos_media` — arguments `path` (required), optional `describe`, `ocr`,
+  `transcribe` (booleans), `frames` (1..16, default 9), `question`, `language`
+  (default `en`), `max_text`, `max_bytes`, `base64`, `audio_block`, `scope`.
+  Inspects an image, audio or video file, PDF or office document, archive or
+  other binary file inside the repo or a worktree (read-only) without pulling
+  raw bytes into context: metadata (type, size, dimensions, duration, streams,
+  sha256), a Vision description and local tesseract OCR for images, a sampled
+  frame contact sheet described by Vision plus an audio transcript for video,
+  local transcription for audio, extracted text for PDF/office/HTML/text/archives,
+  or a hex and strings preview for other binaries. All text goes through the
+  privacy filter. Images and video contact sheets also come back as an MCP
+  `image` content block (small WebP, metadata stripped); `audio_block` adds an
+  MCP `audio` content block for an audio file up to 4 MB, and `base64` includes
+  the raw bytes in the text when under `max_bytes`. Vision and transcription run
+  through the house-side bridge `scripts/media_agent.pl` (boots the house in a
+  child process; skipped with a note when unavailable). `jawnos_read`, symbolic
+  reads and `jawnos_focus` refuse a binary file and point here.
 - `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path` or `paths`
   (one or more files, folders, checkout roots or the checkout's repo name; without either,
   the calling checkout is searched — `git_top(getcwd())`, so a server started in a worktree
@@ -481,7 +498,7 @@ themselves, so they no longer sit waiting for a manual assignment. A leader
   observation are filtered before the prompt reaches the model bridge. Runs a
   subagent loop in the calling worker thread with `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`,
-  `jawnos_tests`, `jawnos_claims`, `jawnos_time`, `jawnos_fetch` and `jawnos_run` (shipping
+  `jawnos_tests`, `jawnos_claims`, `jawnos_time`, `jawnos_fetch`, `jawnos_media` and `jawnos_run` (shipping
   and restarting commands refused), plus `jawnos_write`, `jawnos_patch` and `jawnos_cat`
   inside `paths` when `scope` is `write`. Tools run in process, so the subagent
   inherits the thread's privacy scope and placeholder vault, and the same tokens
@@ -644,7 +661,7 @@ Every read/run answer ends with the line `Survey: N turns and M min left before
 a write is required (a changed write to a tracked or new file resets it; scratch writes
 do not).`; at the soft limit (default 12 turns or 10 min) it becomes `Survey low:
 … write with what you have now (or say what is still missing)`. At the hard limit
-(default 30 turns or 25 min) read-only and run tools (`jawnos_read`, `jawnos_grep`,
+(default 30 turns or 25 min) read-only and run tools (`jawnos_read`, `jawnos_media`, `jawnos_grep`,
 `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`, `jawnos_fetch`,
 `jawnos_tests`, `jawnos_run`, `jawnos_claims`, a `jawnos_cat` in `mode: "read"`, and a `spawn_agent` of either scope)
 are refused with `refused: survey budget spent (N turns and M min without a
@@ -873,6 +890,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_patch": true,
               "jawnos_cat": true,
               "jawnos_read": true,
+              "jawnos_media": true,
               "jawnos_grep": true,
               "jawnos_where": true,
               "jawnos_semantic": true,
@@ -913,6 +931,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_patch": { "default": "allow" },
         "mcp:jawnos-write:jawnos_cat": { "default": "allow" },
         "mcp:jawnos-write:jawnos_read": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_media": { "default": "allow" },
         "mcp:jawnos-write:jawnos_grep": { "default": "allow" },
         "mcp:jawnos-write:jawnos_where": { "default": "allow" },
         "mcp:jawnos-write:jawnos_semantic": { "default": "allow" },

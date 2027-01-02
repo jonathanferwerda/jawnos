@@ -72,8 +72,11 @@ embedding endpoint, so a local Ollama embedding call is untouched.
 - **Coding web tools:** `web_search` and `web_fetch` refuse a query or URL that
   the privacy filter would hide, before any external request is made.
 - **Agent read tools:** `scripts/agent_write_mcp.pl` exposes `jawnos_read`,
-  `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_tests`, `jawnos_time` and
-  `jawnos_run`; all output is filtered. `jawnos_tests` lists or runs scoped tests and `jawnos_run` is the filtered
+  `jawnos_media`, `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_tests`, `jawnos_time` and
+  `jawnos_run`; all output is filtered. `jawnos_media` inspects images, audio, video, documents,
+  archives and other binary files: its metadata, OCR, Vision description, transcript and extracted
+  document text all go through the privacy filter, and images come back as a downscaled WebP with
+  metadata stripped (the house-side Vision and speech bridge output is filtered again on return). `jawnos_tests` lists or runs scoped tests and `jawnos_run` is the filtered
   shell for ad-hoc audits/commands. Claim-board and persistent job-board output (`jawnos_claim`, `jawnos_claims`, `jawnos_jobs`) and
   the unread claim message text appended to a tool result are filtered in the
   recipient's scope; the Coding agent appends the same note to its observation and the wire

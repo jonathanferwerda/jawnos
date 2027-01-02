@@ -186,6 +186,11 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   reached without moving the conversation. The choice is per conversation
   and deliberate; the run record names the level and the command (a secret is masked), and the
   prompt still sends the agent to the repo's repair scripts and app routes before raw `sqlite3`.
+  The read-only `media` verb inspects any image, audio or video file, PDF/office document, archive or other
+  binary file inside the repo in every access level: metadata, a Vision description and local OCR for images,
+  a sampled-frame contact sheet described by Vision and an audio transcript for video, local transcription for
+  audio, extracted text for documents and a hex/strings preview for other binaries. It never pulls raw bytes
+  into the prompt and refuses an escaping path like `read`; `read` refuses a binary file and points at `media`.
   The tool list is gated by the task's phase as well: a read-only ask offers the investigation and check
   verbs only, a write task adds the write/ship set, and an unoffered verb gets one hard refusal that
   names the allowed verbs; the same verb twice ends the run with `stop_reason: refused twice: <verb>`
@@ -232,6 +237,7 @@ the same change.
 | Coding agent | Outside agent (`AGENTS.md`) |
 |---|---|
 | `list`, `read` (range or symbol) | `read`/`glob`, `perl scripts/where.pl --body` |
+| `media` (image, audio, video, document, archive and binary inspection: metadata, Vision, OCR, transcription, extracted text) | `jawnos_media` MCP tool, or `magick`/`ffprobe`/`pdftotext` through the shell |
 | `grep` | `grep` |
 | `git` (diff/show/blame/log) | `git` through the shell |
 | `tests_for`, `test` | `perl scripts/tests_for.pl`, `perl scripts/run_tests.pl` |
@@ -256,7 +262,9 @@ the same change.
 Not shared on purpose: web fetch/search, image and video generation, scheduling
 and the person's Search app. Those belong to the harness, Pen and the Guide; the
 Coding agent is a code surface, and widening it there would widen the blast
-radius of the one agent that writes and ships code.
+radius of the one agent that writes and ships code. Read-only media inspection
+(`media` / `jawnos_media`) is shared: both surfaces inspect images, audio,
+video, documents and other binary files without generating or changing them.
 
 **Default host and the shared rail.** A coding conversation runs on the machine it
 names, and a new one defaults to the house's nightly coding box

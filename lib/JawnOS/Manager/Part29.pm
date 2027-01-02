@@ -4429,6 +4429,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
 		return 'no such file' unless -f $abs;
+		my $sniff = eval { &subs::media_agent_sniff($abs) };
+		if (ref $sniff eq 'HASH' && ($sniff->{'mime'} // '') ne 'image/svg+xml'
+			&& ($sniff->{'kind'} // '') =~ /^(?:image|audio|video|pdf|document|archive|binary)$/) {
+			my $relm = coding_rel($action->{'path'});
+			return "refused: $relm is a binary file (" . ($sniff->{'mime'} // $sniff->{'kind'}) . "); use the media verb: {\"action\":\"media\",\"path\":\"$relm\"} to inspect images, audio, video, documents and other binary files";
+		}
 		my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
 		$text =~ s/\x00//g;
 		# A symbol lives in a range, not in a whole part: let the agent ask for
@@ -6154,6 +6160,34 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$out = &subs::coding_text_chars($out);
 		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 		return $out =~ /\S/ ? $out : '(no output)';
+	}
+	if ($a eq 'media') {
+		my $given = (defined $action->{'path'} && !ref $action->{'path'}) ? "$action->{'path'}" : '';
+		return 'refused: media needs a file path inside the repo' unless length $given;
+		my $abs = coding_path($given);
+		return 'refused: that path is outside the repo or not allowed' unless $abs;
+		return 'no such file' unless -f $abs;
+		my %opt;
+		for my $k (qw(question language)) {
+			next unless defined $action->{$k} && !ref $action->{$k} && length "$action->{$k}";
+			$opt{$k} = "$action->{$k}";
+		}
+		for my $k (qw(frames max_text max_seconds)) {
+			next unless defined $action->{$k} && !ref $action->{$k} && "$action->{$k}" =~ /^\d+$/;
+			$opt{$k} = $action->{$k} + 0;
+		}
+		for my $k (qw(describe ocr transcribe)) {
+			next unless exists $action->{$k};
+			$opt{$k} = $action->{$k} ? 1 : 0;
+		}
+		my $res = &subs::media_agent_inspect($abs, \%opt);
+		return 'media inspection failed: ' . ($res->{'error'} // 'unknown error')
+			unless ref $res eq 'HASH' && $res->{'ok'};
+		my $rel = coding_rel($given);
+		my $text = "media: $rel\n" . &subs::media_agent_render($res);
+		$text = &subs::coding_text_chars($text);
+		if (length $text > 8000) { $text = substr($text, 0, 8000) . "\n... [trimmed]"; }
+		return $text;
 	}
 	if ($a eq 'screen') {
 		my $access = (ref $opt eq 'HASH' && ($opt->{'access'} // '') =~ /^(?:off|guard)$/) ? $opt->{'access'} : 'sandbox';
