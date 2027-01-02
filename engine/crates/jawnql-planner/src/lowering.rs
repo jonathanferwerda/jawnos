@@ -188,6 +188,7 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
                     name: view.name.clone(),
                     temporary: view.temporary,
                     columns: view.columns.clone(),
+                    output_names: view_output_names(&view.select),
                     plan,
                 })
                 .map_err(|error| unsupported(format!("catalog: {error}")))
@@ -1762,6 +1763,27 @@ fn lower_values_order_expr(
         return Ok(Expr::Column(columns[position as usize - 1].clone()));
     }
     lower_clause_expr(expr, aliases, &[], false)
+}
+
+/// Output column names of a view's SELECT list the way SQLite exposes them:
+/// an explicit alias, else the bare column name of a plain column reference.
+/// A wildcard (or anything else unnamed) returns an empty list so the
+/// compiled query layout names the view's columns instead (job 00001334).
+fn view_output_names(select: &SqlSelect) -> Vec<Option<String>> {
+    let mut names = Vec::with_capacity(select.columns.len());
+    for item in &select.columns {
+        match item {
+            SqlSelectItem::Wildcard | SqlSelectItem::TableWildcard(_) => return Vec::new(),
+            SqlSelectItem::Expr { expr, alias } => names.push(match alias {
+                Some(alias) => Some(alias.clone()),
+                None => match expr {
+                    SqlExpr::Column { name, .. } => Some(name.clone()),
+                    _ => None,
+                },
+            }),
+        }
+    }
+    names
 }
 
 fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {

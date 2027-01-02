@@ -353,6 +353,11 @@ pub struct ViewDef {
     pub name: String,
     pub temporary: bool,
     pub columns: Vec<String>,
+    /// Output column names derived from the view's SELECT list (an explicit
+    /// alias, or the plain column name); empty when the SELECT has a wildcard
+    /// so the compiled query layout names the view's columns instead
+    /// (job 00001334).
+    pub output_names: Vec<Option<String>>,
     pub plan: Plan,
 }
 

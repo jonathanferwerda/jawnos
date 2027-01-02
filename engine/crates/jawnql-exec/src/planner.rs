@@ -558,7 +558,18 @@ fn compile_scan(
         nested.views.push(table.to_string());
         let compiled = compile_node(&view.plan, &nested)?;
         let layout = if view.columns.is_empty() {
-            compiled.columns
+            let mut layout = compiled.columns;
+            // A view column keeps the name its SELECT list gave it: an
+            // explicit alias (or plain column name) wins over the compiled
+            // layout, which only names bare column expressions (job 00001334).
+            if view.output_names.len() == layout.len() {
+                for (name, alias) in layout.iter_mut().zip(view.output_names.iter()) {
+                    if alias.is_some() {
+                        *name = alias.clone();
+                    }
+                }
+            }
+            layout
         } else {
             if view.columns.len() != compiled.columns.len() {
                 return Err(ExecError::UnsupportedPlan(format!(
@@ -3442,6 +3453,34 @@ mod tests {
         assert_eq!(
             compile_plan(&recursive, &catalog).unwrap_err().code(),
             "EXEC_UNSUPPORTED_PLAN"
+        );
+    }
+
+    #[test]
+    fn view_output_aliases_name_the_view_columns() {
+        let mut catalog = catalog();
+        ddl(
+            &mut catalog,
+            "create view age_counts as select city, count(*) as n from users group by city",
+        );
+        assert_eq!(
+            run_sql("select city, n from age_counts order by city", &catalog, &[users()]),
+            vec![
+                vec![t("lyon"), Value::Int(2)],
+                vec![t("oslo"), Value::Int(2)]
+            ]
+        );
+        // An explicit view column list still overrides the SELECT aliases.
+        ddl(
+            &mut catalog,
+            "create view age_totals(c, total) as select city, count(*) as n from users group by city",
+        );
+        assert_eq!(
+            run_sql("select c, total from age_totals order by c", &catalog, &[users()]),
+            vec![
+                vec![t("lyon"), Value::Int(2)],
+                vec![t("oslo"), Value::Int(2)]
+            ]
         );
     }
 

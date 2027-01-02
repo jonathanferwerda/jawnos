@@ -94,6 +94,7 @@ like(slurp("$crate/src/planner.rs"), qr/fn compile_project_columns\(/, 'project 
 like(slurp("$crate/src/planner.rs"), qr/mixed_wildcard_result_columns_expand_in_place/, 'mixed wildcard result columns are pinned');
 like(slurp("$crate/src/planner.rs"), qr/cte_lowers_and_executes_with_column_aliases/, 'the CTE execution test is pinned');
 like(slurp("$crate/src/planner.rs"), qr/views_lower_execute_and_refuse_recursion/, 'the view execution test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/view_output_aliases_name_the_view_columns/, 'view output-column aliases are pinned (job 00001334)');
 like(slurp("$crate/src/planner.rs"), qr/sqlite_master_shim_lists_tables_indexes_and_views/, 'the sqlite_master test is pinned');
 like(slurp("$crate/src/planner.rs"), qr/pragma_table_info_and_table_list_shims/, 'the pragma shim test is pinned');
 like(slurp("$crate/src/planner.rs"), qr/rowid_pseudo_column_executes_and_without_rowid_refuses/, 'the rowid test is pinned');

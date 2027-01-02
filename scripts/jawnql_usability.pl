@@ -207,8 +207,7 @@ my @PROBES = (
 	  sql => q{WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 5) SELECT count(*) AS n FROM cnt},
 	  gap => '00001288' },
 	{ cat => 'view', name => 'view_select',
-	  sql => q{SELECT app, n FROM usability_counts ORDER BY app},
-	  gap => '00001334' },
+	  sql => q{SELECT app, n FROM usability_counts ORDER BY app} },
 
 	# window functions
 	{ cat => 'window', name => 'window_row_number',
