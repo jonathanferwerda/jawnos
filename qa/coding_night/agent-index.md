@@ -85,25 +85,32 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-79 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+99 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - agent_conversation (11): uuid, kind, name, title, preview, host, turns, created_at, updated_at, server_time, ost
 - agent_run (17): uuid, id, kind, name, host, state, task, model, started, updated, finished, final, error, version, state_json, server_time, ost
 - agent_step (10): uuid, run_id, seq, action_json, observation, reasoning, subagent_json, created_at, server_time, ost
 - agent_tools (30): uuid, created_at, updated_at, server_time, ost, name, words, desc, kind, status, scope, device, app, spec, files, test_path, test_status, test_log, base_version, base_commit, spec_hash, requested_by, requested_turn, model, reviewed_by, reviewed_at, merged_at, merged_device, merged_version, note
 - agent_turn (11): uuid, conversation_uuid, kind, name, role, content, run_id, warranty, created_at, server_time, ost
 - ai_balance_reading (5): uuid, data, timestamp, server_time, ost
+- ai_budget (6): uuid, machine, day, tokens, ost, server_time
+- ai_house (7): uuid, machine, has_model, eval_ready, seen, ost, server_time
+- ai_jobs (7): uuid, job, owner, at, state, ost, server_time
+- ai_spend (18): uuid, machine, provider, model, role, app, run, minute, hour, tokens_in, tokens_out, tokens_cached, tokens_cache_write, calls, metered, ms, ost, server_time
+- ai_spend_daily (14): uuid, machine, day, provider, model, role, app, tokens_in, tokens_out, tokens_cached, calls, unmetered, ost, server_time
 - appointment_log (13): uuid, appointment_uuid, app, timestamp, server_time, ost, device, source, kind, summary, before, after, undo_of
 - appointments (59): app, timestamp, data, type, account, amount, unit, duration, status, notes, start_notes, end_notes, vendor, tax, quantity, total, item, server_time, file, device, project, pos, club, warranty, source, formulas, position, toggle, uuid, ticket_uuid, browser_tab_id, seen, model, option, movement, aux, aux_description, state, has_tax, has_totes, ost, balance, measures, manufacturer, encryption_standard, options, source_uuid, currency, stop_seen, stop_timestamp, duties, next_duty, subtype, app_uuid, autostop, taxes, tax_exemption, refund_of, refund_direction
 - appointments_daily (7): day, app, type, count, total_ms, first_ts, last_ts
 - appointments_timeofday (6): app, kind, avg_start_min, count, first_ts, last_ts
+- backfills (2): name, server_time
 - backups (12): timestamp, server_time, signatorial, destination, size, reason, warranty, uuid, recipient, recipient, ost, enc_file
 - cache (10): timestamp, server_time, app, context, warranty, subcontext, device, uuid, ost, data
 - clothesline_hangs (16): uuid, timestamp, day_start, profile, pause, current_wave, wave_count, source, head, hash, browser_tab_id, device_id, hostname, server_time, ost, warranty
 - clothesline_opens (13): uuid, app, timestamp, rank, wave, lead, in_head, browser_tab_id, device_id, hostname, server_time, ost, warranty
-- continent (14): latitude, longitude, accuracy, timestamp, operator, operator_door, server_time, uuid, type, scope, app, warranty, ost, signatorial
+- code_index_calls (9): uuid, machine, minute, query, matches, model, context, ost, server_time
+- continent (16): latitude, longitude, accuracy, timestamp, operator, operator_door, server_time, uuid, type, scope, app, warranty, ost, signatorial, speed, altitude
 - credentials (13): uuid, app, origin, kind, label, hints, payload, has_user, has_password, device, timestamp, server_time, ost
 - crypto_address (12): uuid, server_time, ost, app, asset, network, address, derivation, addr_index, path, invoice_uuid, issued_at
-- device_requests (11): uuid, name, pubkey, agent, code, status, device_uuid, remote_address, timestamp, server_time, ost
+- device_requests (14): uuid, name, pubkey, agent, code, status, device_uuid, remote_address, timestamp, server_time, ost, kind, app_pubkey, app_kind
 - devices (17): protocol, timestamp, hostname, port, uname, address, mac, name, ws, server_time, president, manager_password, uuid, domain, room, ost, chip_ids
 - evaluation_history (15): uuid, app, kind, timestamp, server_time, ost, device, model, depth, run, tokens_in, tokens_out, body, body_hash, schema_version
 - face_profile (10): uuid, person_uuid, embedding, dim, model, source, created, timestamp, server_time, ost
@@ -114,27 +121,35 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - house_key_shares (11): uuid, set_id, share_index, holder_person, holder_device, alg, wrapped, status, created, server_time, ost
 - jawncode_index (15): name, uuid, kind, surfaces, app, grp, words, desc, slots, source_hash, spec_hash, updated, indexed_at, server_time, ost
 - jawncode_index_meta (8): uuid, schema_version, watermark, built_at, count, build_ms, server_time, ost
+- journal (14): uuid, entry_uuid, timestamp, account_code, debit, credit, currency, memo, source_uuid, source_kind, app, account, server_time, ost
+- ledger_accounts (10): uuid, code, name, type, normal, app, parent, active, server_time, ost
 - magazine (14): uuid, timestamp, server_time, category, content, text_colour, background_colour, manager_file, status, title, warranty, image, teaser, ost
 - mailbox (38): uuid, timestamp, server_time, body, app, manager_file, status, project, club, team, community, contact, account, person, institution, government, corporation, place, vendor, event, ost, phone, email, subject, attachments, from_email, file, sender, email_server, conversation_uuid, cc, bcc, seen, starred, thread, message_id, in_reply_to, thread_refs
+- mcp_calls (10): uuid, machine, minute, tool, ok, out_bytes, ms, context, ost, server_time
+- migrations (10): uuid, device_signatorial, device_name, donor_signatorial, state, note, started, updated, server_time, ost
 - model (25): app, name, price, characteristics, timestamp, server_time, uuid, files, cost, description, discount, markup, ost, manufacturer, def, quantity, unit, save_app, file, delay_start, delay_stop, def_month, def_day, def_hour, def_wday
 - neighbour_link (9): uuid, initiator, connections, server_time, initiated, status, ost, credential, name
 - notes (9): uuid, timestamp, server_time, app, device, text, ost, category, status
 - notifications (12): timestamp, message, title, tag, id, image, uuid, server_time, ost, role, app, conversation
+- number_blocks (9): uuid, series, device, from_number, to_number, used, timestamp, server_time, ost
+- numbering (7): uuid, series, next_number, block_size, timestamp, server_time, ost
 - office_asset (9): uuid, document_uuid, file, mime, size, sha256, timestamp, server_time, ost
 - office_document (18): uuid, kind, title, status, visibility, owner, person, source, source_uuid, appointment_uuid, version, model, created, modified, timestamp, server_time, device, ost
 - office_revision (9): uuid, document_uuid, version, summary, model, export_path, timestamp, server_time, ost
 - option (25): app, name, price, characteristics, timestamp, server_time, uuid, files, cost, description, discount, markup, ost, manufacturer, def, quantity, unit, save_app, file, delay_start, delay_stop, def_month, def_day, def_hour, def_wday
 - option_category (27): supplier, app, name, multi, timestamp, server_time, uuid, characteristics, price, category, cost, description, discount, markup, ost, manufacturer, def, quantity, unit, save_app, file, delay_start, delay_stop, def_month, def_day, def_hour, def_wday
-- paired_devices (15): uuid, name, pubkey, bio_pubkey, privilege, status, timestamp, server_time, ost, last_seen, agent, kind, person_uuid, share_pubkey, share_pubkey_kem
+- paired_devices (17): uuid, name, pubkey, bio_pubkey, privilege, status, timestamp, server_time, ost, last_seen, agent, kind, app_kind, app_pubkey, person_uuid, share_pubkey, share_pubkey_kem
 - parts (18): uuid, category, manufacturer, mpn, description, photo, parameters, interfaces, footprint, cost, provenance, source, revision, source_date, data, server_time, device, ost
 - pen_messages (16): uuid, timestamp, server_time, body, app, manager_file, status, contact, person, ost, subject, attachments, conversation_uuid, cc, seen, starred
 - people (14): uuid, name, privilege, status, created, ost, server_time, app, roles, pin_hash, pin_salt, pin_set_at, till_token_hash, till_token_at
 - persona (15): uuid, version, status, name, self_description, temperament, axes, examples, charter, agenda, created, created_by, promoted_by, server_time, ost
 - power_bucket (40): uuid, device, device_name, kind, version, tier, bucket_start, bucket_end, samples, battery_start, battery_end, battery_min, battery_max, battery_avg, span_hours, drop_pct, discharge_hours, charge_hours, ac_hours, screen_on_hours, webui_on_hours, discharge_screen_on, discharge_screen_off, discharge_webui_on, discharge_webui_off, drop_screen_on, drop_screen_off, drop_webui_on, drop_webui_off, cpu_avg, cpu_max, mem_avg, plan_seconds, source_seconds, latency_ms, latency_max, latency_n, latency_kinds, server_time, ost
 - power_sample (32): uuid, device, device_name, kind, version, at, source, pct, status, temp_c, voltage, current_ma, power_w, cpu_pct, cpu_scope, mem_pct, cores, screen_on, webui_visible, battery_saver, thermal_status, power_source, power_plan, plan_limit, plan_boost, governor, epp, firmware_profile, cpu_temp_c, fan_rpm, server_time, ost
-- remote_machines (45): uuid, ip, mac, timestamp, server_time, connected, status, log, port, buttons, manager, data, signatorial, cookie, connection, nic, deletions, ws_port, fqdn, ws_auth, manager_file, additions, edits, device, ost, hostname, tunnel, mirrors, network, tailnet_ip, pseudonyms, dock_port, archive_dir, archive, backup_quota, version, sync_cursor, pubkey, privilege, grant_scope, grant_expires, crest_uuid, crest_cosig, pubkey_kind, pubkey_ml_dsa
+- remote_machines (46): uuid, ip, mac, timestamp, server_time, connected, status, log, port, buttons, manager, data, signatorial, cookie, connection, nic, deletions, ws_port, fqdn, ws_auth, manager_file, additions, edits, device, ost, hostname, tunnel, mirrors, network, tailnet_ip, pseudonyms, dock_port, archive_dir, archive, backup_quota, version, sync_cursor, pubkey, privilege, grant_scope, grant_expires, crest_uuid, crest_cosig, pubkey_kind, pubkey_ml_dsa, ollama_models
 - roles (7): uuid, name, department, permissions, builtin, server_time, ost
 - routers (11): uuid, ip, mac, nic, name, model, manager, last_seen, timestamp, server_time, ost
+- scan_house (9): uuid, machine, device, hostname, printer, scan_ready, seen, ost, server_time
+- scan_jobs (10): uuid, job, owner, printer, scan_id, at, state, target, ost, server_time
 - security (7): level, credential, server_time, timestamp, database, uuid, ost
 - settings (12): setting, value, timestamp, id, app, server_time, device, browser_tab_id, uuid, ost, subsetting, seed
 - stage_code_source (11): uuid, id, source, brand, kind, model, url, note, updated, server_time, ost
@@ -146,6 +161,8 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - stage_scene (11): uuid, name, kind, room, mode, payload, position, version, updated, server_time, ost
 - stage_show (8): uuid, name, payload, position, version, updated, server_time, ost
 - staged_appointments (17): uuid, staged_time, source, app, type, timestamp, title, notes, data, device, status, server_time, ost, duration, kind, target_uuid, changes
+- staged_fixes (14): uuid, server_time, ost, source, signature, sample, tally, status, model, summary, files, steps, note, last_seen
+- staged_records (12): uuid, server_time, ost, kind, app, signature, sample, proposed, status, model, note, last_seen
 - store_floorplan (6): uuid, name, image, seats, server_time, ost
 - store_order (14): uuid, device, label, customer_uuid, customer_app, customer_name, tax_exemption, items, seat, status, archived_at, created, server_time, ost
 - store_shift (18): uuid, device, associate, associate_uuid, opened_at, closed_at, float, expected, counted, over_short, cash_sales, refunds, status, notes, closed_by, closed_by_uuid, server_time, ost
@@ -158,12 +175,15 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - tunnels (19): server_time, ost, device, timestamp, ip, in_port, out_port, name, warranty, priority, status, process_id, signatorial, direction, uuid, batch_uuid, domain, host, failures
 - usage_sessions (13): uuid, device, kind, key_name, started_at, ended_at, idle_ms, source, hostname, title, url, server_time, ost
 - voice_profile (11): uuid, person_uuid, embedding, dim, model, mic, source, created, timestamp, server_time, ost
-- warehouse (19): timestamp, server_time, item, model, options, uuid, ost, device, quantity, unit, data, serial_number, batch_uuid, app_uuid, place, type, project, account, warranty
+- warehouse (33): timestamp, server_time, item, model, options, uuid, ost, device, quantity, unit, data, serial_number, batch_uuid, app_uuid, place, type, project, account, warranty, kind, app, movement, vendor, manufacturer, currency, amount, tax, aux, total, duration, notes, state, source_uuid
 - websites (9): url, content, illegal_content, app, internal_url, server_time, warranty, uuid, ost
 - websocket_messages (13): timestamp, server_time, message, destination, origin, status, app, environment, sent_count, uuid, tally, ost, patience
 - websockets (27): timestamp, server_time, message, app, uuid, connection_id, browser_tab_id, browser_tab, hostname, connected, user_agent, local_address, remote_address, type, windows, room, db, music_data, jp_data, random_string, warranty, href, pathname, cookie, ost, ticket_uuid, revision
 - webui_latency (12): uuid, device, device_name, device_id, browser_tab_id, kind, app, ms, at, version, server_time, ost
 - webui_presence (10): uuid, device, device_id, browser_tab_id, hostname, app, started_at, ended_at, server_time, ost
+- where_audit (6): uuid, machine, at, report, ost, server_time
+- where_calls (9): uuid, machine, minute, name, hit, hits, context, ost, server_time
+- where_feedback (11): uuid, call_uuid, machine, minute, name, verdict, found, note, selected, ost, server_time
 - window_events (13): uuid, window_id, browser_tab_id, device_id, app, event, timestamp, server_time, hostname, user_agent, room, warranty, ost
 
 ## routes

@@ -4031,7 +4031,7 @@
             "name",
             "tbl_name"
          ],
-         "row_count" : 108,
+         "row_count" : 134,
          "rows" : [
             [
                [
@@ -4256,6 +4256,26 @@
             [
                [
                   "text",
+                  "idx1_journal_source"
+               ],
+               [
+                  "text",
+                  "journal"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx1_ledger_accounts"
+               ],
+               [
+                  "text",
+                  "ledger_accounts"
+               ]
+            ],
+            [
+               [
+                  "text",
                   "idx1_mailbox"
                ],
                [
@@ -4266,11 +4286,31 @@
             [
                [
                   "text",
+                  "idx1_migrations"
+               ],
+               [
+                  "text",
+                  "migrations"
+               ]
+            ],
+            [
+               [
+                  "text",
                   "idx1_notes"
                ],
                [
                   "text",
                   "notes"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx1_number_blocks"
+               ],
+               [
+                  "text",
+                  "number_blocks"
                ]
             ],
             [
@@ -4451,6 +4491,26 @@
                [
                   "text",
                   "staged_appointments"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx1_staged_fixes"
+               ],
+               [
+                  "text",
+                  "staged_fixes"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx1_staged_records"
+               ],
+               [
+                  "text",
+                  "staged_records"
                ]
             ],
             [
@@ -4666,6 +4726,16 @@
             [
                [
                   "text",
+                  "idx2_journal_account"
+               ],
+               [
+                  "text",
+                  "journal"
+               ]
+            ],
+            [
+               [
+                  "text",
                   "idx2_mailbox"
                ],
                [
@@ -4681,6 +4751,16 @@
                [
                   "text",
                   "notes"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx2_number_blocks"
+               ],
+               [
+                  "text",
+                  "number_blocks"
                ]
             ],
             [
@@ -4796,6 +4876,26 @@
             [
                [
                   "text",
+                  "idx2_staged_fixes"
+               ],
+               [
+                  "text",
+                  "staged_fixes"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx2_staged_records"
+               ],
+               [
+                  "text",
+                  "staged_records"
+               ]
+            ],
+            [
+               [
+                  "text",
                   "idx2_store_order"
                ],
                [
@@ -4891,6 +4991,16 @@
                [
                   "text",
                   "guide_turn"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx3_journal_entry"
+               ],
+               [
+                  "text",
+                  "journal"
                ]
             ],
             [
@@ -5112,9 +5222,159 @@
                   "text",
                   "appointments"
                ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_ai_budget"
+               ],
+               [
+                  "text",
+                  "ai_budget"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_ai_spend_app"
+               ],
+               [
+                  "text",
+                  "ai_spend"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_ai_spend_daily"
+               ],
+               [
+                  "text",
+                  "ai_spend_daily"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_ai_spend_daily_day"
+               ],
+               [
+                  "text",
+                  "ai_spend_daily"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_ai_spend_minute"
+               ],
+               [
+                  "text",
+                  "ai_spend"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_ai_spend_provider"
+               ],
+               [
+                  "text",
+                  "ai_spend"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_ai_spend_role"
+               ],
+               [
+                  "text",
+                  "ai_spend"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_ai_spend_run"
+               ],
+               [
+                  "text",
+                  "ai_spend"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_code_index_calls_minute"
+               ],
+               [
+                  "text",
+                  "code_index_calls"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_mcp_calls_minute"
+               ],
+               [
+                  "text",
+                  "mcp_calls"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_scan_house_machine"
+               ],
+               [
+                  "text",
+                  "scan_house"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_scan_jobs_job"
+               ],
+               [
+                  "text",
+                  "scan_jobs"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_where_calls_minute"
+               ],
+               [
+                  "text",
+                  "where_calls"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_where_feedback_minute"
+               ],
+               [
+                  "text",
+                  "where_feedback"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "idx_where_feedback_name"
+               ],
+               [
+                  "text",
+                  "where_feedback"
+               ]
             ]
          ],
-         "sha256" : "10c813d3fbc4427e0f28ed61bd31b81f2da141606f2472f2b772c9071f24fe17"
+         "sha256" : "66da16038d762990276cd0d819e157d1be72fe5e273d3d74da3fe6162893c3da"
       },
       "schema_objects" : {
          "columns" : [
@@ -5130,7 +5390,7 @@
                ],
                [
                   "integer",
-                  "186"
+                  "227"
                ]
             ],
             [
@@ -5140,7 +5400,7 @@
                ],
                [
                   "integer",
-                  "96"
+                  "116"
                ]
             ],
             [
@@ -5154,7 +5414,7 @@
                ]
             ]
          ],
-         "sha256" : "28210a4467012021c972dfe77fb542f96c87cf3ac24351ac05af39daf245953f"
+         "sha256" : "fdc1a06c2443f71c95e9ec1167566e0a679f9b5bf530cf7cf212b0ce0d5c71fb"
       },
       "schema_partial_indexes" : {
          "columns" : [
@@ -5175,7 +5435,7 @@
          "columns" : [
             "name"
          ],
-         "row_count" : 96,
+         "row_count" : 116,
          "rows" : [
             [
                [
@@ -5211,6 +5471,36 @@
                [
                   "text",
                   "ai_balance_reading"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "ai_budget"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "ai_house"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "ai_jobs"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "ai_spend"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "ai_spend_daily"
                ]
             ],
             [
@@ -5270,6 +5560,12 @@
             [
                [
                   "text",
+                  "backfills"
+               ]
+            ],
+            [
+               [
+                  "text",
                   "backups"
                ]
             ],
@@ -5289,6 +5585,12 @@
                [
                   "text",
                   "clothesline_opens"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "code_index_calls"
                ]
             ],
             [
@@ -5414,6 +5716,18 @@
             [
                [
                   "text",
+                  "journal"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "ledger_accounts"
+               ]
+            ],
+            [
+               [
+                  "text",
                   "magazine"
                ]
             ],
@@ -5421,6 +5735,18 @@
                [
                   "text",
                   "mailbox"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "mcp_calls"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "migrations"
                ]
             ],
             [
@@ -5475,6 +5801,18 @@
                [
                   "text",
                   "notifications"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "number_blocks"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "numbering"
                ]
             ],
             [
@@ -5570,6 +5908,18 @@
             [
                [
                   "text",
+                  "scan_house"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "scan_jobs"
+               ]
+            ],
+            [
+               [
+                  "text",
                   "security"
                ]
             ],
@@ -5637,6 +5987,18 @@
                [
                   "text",
                   "staged_appointments"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "staged_fixes"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "staged_records"
                ]
             ],
             [
@@ -5750,11 +6112,29 @@
             [
                [
                   "text",
+                  "where_audit"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "where_calls"
+               ]
+            ],
+            [
+               [
+                  "text",
+                  "where_feedback"
+               ]
+            ],
+            [
+               [
+                  "text",
                   "window_events"
                ]
             ]
          ],
-         "sha256" : "657416f6edc534ed73efbc2de6bf85d24f494e3ba46f0333a5808de7a5deae2d"
+         "sha256" : "18774b697a716272419fc6928b6978e087e9fcccfa52a51c04d28cc6a10a92ac"
       },
       "schema_triggers" : {
          "columns" : [
@@ -5792,7 +6172,7 @@
          "sha256" : "de428c30d476d01b660777313d7834999ca7150f9fc770c6b7ac6ed34d6ad202"
       }
    },
-   "schema_sha256" : "cd7302fe6ec31ef56352b88dbf5c350f64174e2d67500c2f21ccfb6f5aa8ec08",
-   "schema_statements_ok" : 195,
+   "schema_sha256" : "f99880a4e5a7819d1f35c7d03bc3d59ae9ab0a07212089c3721d6569ef9af3ae",
+   "schema_statements_ok" : 241,
    "sqlite_version" : "3.46.1"
 }

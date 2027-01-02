@@ -59,7 +59,7 @@ accuracy VARCHAR(5),
 timestamp VARCHAR(25),
 operator VARCHAR(255),
 operator_door LONGTEXT,
-server_time VARCHAR(500), uuid VARCHAR(255) unique, type VARCHAR(25), scope VARCHAR(25), app VARCHAR(500), warranty VARCHAR(25), ost VARCHAR(25), signatorial VARCHAR(500));
+server_time VARCHAR(500), uuid VARCHAR(255) unique, type VARCHAR(25), scope VARCHAR(25), app VARCHAR(500), warranty VARCHAR(25), ost VARCHAR(25), signatorial VARCHAR(500), speed VARCHAR(25), altitude VARCHAR(25));
 CREATE TABLE "devices" (
 protocol VARCHAR(25),
 timestamp VARCHAR(50),
@@ -160,7 +160,7 @@ CREATE TABLE "remote_machines" (
 			connected VARCHAR(25),
 			status VARCHAR(25),
 			log LONGTEXT
-		, port VARCHAR(19), buttons VARCHAR(500), manager VARCHAR(255), data LONGTEXT, signatorial VARCHAR(500), cookie LONGTEXT(500), connection VARCHAR(10), nic VARCHAR(25), deletions LONGTEXT, ws_port VARCHAR(10), fqdn VARCHAR(255), ws_auth VARCHAR(500), manager_file VARCHAR(255), additions LONGTEXT, edits LONGTEXT, device VARCHAR(20), ost VARCHAR(25), hostname VARCHAR(255), tunnel VARCHAR(25), mirrors LONGTEXT, network LONGTEXT, tailnet_ip VARCHAR(25), pseudonyms LONGTEXT, dock_port VARCHAR(15), archive_dir LONGTEXT, archive LONGTEXT, backup_quota VARCHAR(10), version VARCHAR(25), sync_cursor VARCHAR(50), pubkey LONGTEXT, privilege VARCHAR(25), grant_scope VARCHAR(25), grant_expires VARCHAR(25), crest_uuid VARCHAR(255), crest_cosig LONGTEXT, pubkey_kind VARCHAR(40), pubkey_ml_dsa LONGTEXT);
+		, port VARCHAR(19), buttons VARCHAR(500), manager VARCHAR(255), data LONGTEXT, signatorial VARCHAR(500), cookie LONGTEXT(500), connection VARCHAR(10), nic VARCHAR(25), deletions LONGTEXT, ws_port VARCHAR(10), fqdn VARCHAR(255), ws_auth VARCHAR(500), manager_file VARCHAR(255), additions LONGTEXT, edits LONGTEXT, device VARCHAR(20), ost VARCHAR(25), hostname VARCHAR(255), tunnel VARCHAR(25), mirrors LONGTEXT, network LONGTEXT, tailnet_ip VARCHAR(25), pseudonyms LONGTEXT, dock_port VARCHAR(15), archive_dir LONGTEXT, archive LONGTEXT, backup_quota VARCHAR(10), version VARCHAR(25), sync_cursor VARCHAR(50), pubkey LONGTEXT, privilege VARCHAR(25), grant_scope VARCHAR(25), grant_expires VARCHAR(25), crest_uuid VARCHAR(255), crest_cosig LONGTEXT, pubkey_kind VARCHAR(40), pubkey_ml_dsa LONGTEXT, ollama_models LONGTEXT);
 CREATE TABLE IF NOT EXISTS routers (
 	uuid VARCHAR(255) unique,
 	ip VARCHAR(64),
@@ -187,6 +187,8 @@ CREATE TABLE IF NOT EXISTS paired_devices (
 	last_seen VARCHAR(25),
 	agent VARCHAR(500),
 	kind VARCHAR(25),
+	app_kind VARCHAR(16),
+	app_pubkey LONGTEXT,
 	person_uuid VARCHAR(255),
 	share_pubkey VARCHAR(255),
 	share_pubkey_kem TEXT
@@ -256,7 +258,10 @@ CREATE TABLE IF NOT EXISTS device_requests (
 	remote_address VARCHAR(255),
 	timestamp VARCHAR(25),
 	server_time VARCHAR(25),
-	ost VARCHAR(25)
+	ost VARCHAR(25),
+	kind VARCHAR(16),
+	app_pubkey LONGTEXT,
+	app_kind VARCHAR(16)
 );
 CREATE TABLE IF NOT EXISTS house_key_shares (
 	uuid VARCHAR(255) unique,
@@ -418,7 +423,7 @@ CREATE TABLE warehouse (
 			serial_number VARCHAR(1000),
 			batch_uuid VARCHAR(255),
 			app_uuid VARCHAR(255)
-		, place VARCHAR(500), type VARCHAR(25), project VARCHAR(255), account VARCHAR(255), warranty VARCHAR(25));
+		, place VARCHAR(500), type VARCHAR(25), project VARCHAR(255), account VARCHAR(255), warranty VARCHAR(25), kind VARCHAR(25), app VARCHAR(255), movement VARCHAR(25), vendor VARCHAR(255), manufacturer VARCHAR(255), currency VARCHAR(25), amount VARCHAR(25), tax VARCHAR(25), aux VARCHAR(25), total VARCHAR(25), duration VARCHAR(25), notes LONGTEXT, state VARCHAR(25), source_uuid VARCHAR(255));
 -- Peer sync merges a row by its uuid; warehouse grows to tens of thousands
 -- of rows, so without this index every merged row scans the whole table.
 CREATE INDEX idx7_warehouse on warehouse (uuid);
@@ -1513,3 +1518,270 @@ ost VARCHAR(25)
 );
 CREATE INDEX IF NOT EXISTS idx1_parts_category ON parts (category);
 CREATE INDEX IF NOT EXISTS idx2_parts_mpn ON parts (mpn);
+
+-- The runtime-created house tables (Migrations.pm, Run.pm, Scan.pm) are
+-- declared here too, so a fresh database built from schema.sql alone has them
+-- and the house SQL corpus runs natively (job 00001298). The migrations stay
+-- idempotent: every create here is IF NOT EXISTS and every column an existing
+-- install gains through an alter is inline.
+CREATE TABLE IF NOT EXISTS ledger_accounts (
+	uuid VARCHAR(255) unique,
+	code VARCHAR(20) unique,
+	name VARCHAR(255),
+	type VARCHAR(25),
+	normal VARCHAR(10),
+	app VARCHAR(500),
+	parent VARCHAR(20),
+	active VARCHAR(10),
+	server_time VARCHAR(30),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_ledger_accounts on ledger_accounts (app);
+CREATE TABLE IF NOT EXISTS journal (
+	uuid VARCHAR(90) unique,
+	entry_uuid VARCHAR(90),
+	timestamp VARCHAR(25),
+	account_code VARCHAR(20),
+	debit VARCHAR(30),
+	credit VARCHAR(30),
+	currency VARCHAR(20),
+	memo VARCHAR(500),
+	source_uuid VARCHAR(60),
+	source_kind VARCHAR(25),
+	app VARCHAR(500),
+	account VARCHAR(500),
+	server_time VARCHAR(30),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_journal_source on journal (source_uuid);
+CREATE INDEX IF NOT EXISTS idx2_journal_account on journal (account_code);
+CREATE INDEX IF NOT EXISTS idx3_journal_entry on journal (entry_uuid);
+CREATE TABLE IF NOT EXISTS staged_records (
+	uuid VARCHAR(255) unique,
+	server_time VARCHAR(255),
+	ost VARCHAR(25),
+	kind VARCHAR(25),
+	app VARCHAR(500),
+	signature VARCHAR(500),
+	sample LONGTEXT,
+	proposed LONGTEXT,
+	status VARCHAR(25),
+	model VARCHAR(255),
+	note LONGTEXT,
+	last_seen VARCHAR(255)
+);
+CREATE INDEX IF NOT EXISTS idx1_staged_records on staged_records (signature);
+CREATE INDEX IF NOT EXISTS idx2_staged_records on staged_records (status);
+CREATE TABLE IF NOT EXISTS migrations (
+	uuid VARCHAR(255) PRIMARY KEY,
+	device_signatorial VARCHAR(500),
+	device_name VARCHAR(255),
+	donor_signatorial VARCHAR(500),
+	state VARCHAR(25),
+	note LONGTEXT,
+	started VARCHAR(25),
+	updated VARCHAR(25),
+	server_time VARCHAR(25),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_migrations on migrations (state, updated);
+CREATE TABLE IF NOT EXISTS staged_fixes (
+	uuid VARCHAR(255) unique,
+	server_time VARCHAR(255),
+	ost VARCHAR(25),
+	source VARCHAR(25),
+	signature VARCHAR(500),
+	sample LONGTEXT,
+	tally INT,
+	status VARCHAR(25),
+	model VARCHAR(255),
+	summary LONGTEXT,
+	files LONGTEXT,
+	steps LONGTEXT,
+	note LONGTEXT,
+	last_seen VARCHAR(255)
+);
+CREATE INDEX IF NOT EXISTS idx1_staged_fixes on staged_fixes (signature);
+CREATE INDEX IF NOT EXISTS idx2_staged_fixes on staged_fixes (status);
+CREATE TABLE IF NOT EXISTS ai_house (
+	uuid VARCHAR(255),
+	machine VARCHAR(255) unique,
+	has_model INT,
+	eval_ready INT,
+	seen VARCHAR(25),
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE TABLE IF NOT EXISTS ai_jobs (
+	uuid VARCHAR(255),
+	job VARCHAR(255) unique,
+	owner VARCHAR(255),
+	at VARCHAR(25),
+	state VARCHAR(25),
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE TABLE IF NOT EXISTS ai_budget (
+	uuid VARCHAR(255),
+	machine VARCHAR(255),
+	day VARCHAR(25),
+	tokens INT,
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_budget on ai_budget (machine, day);
+CREATE TABLE IF NOT EXISTS ai_spend (
+	uuid VARCHAR(255),
+	machine VARCHAR(255),
+	provider VARCHAR(100),
+	model VARCHAR(100),
+	role VARCHAR(100),
+	app VARCHAR(100),
+	run VARCHAR(100),
+	minute VARCHAR(25),
+	hour VARCHAR(25),
+	tokens_in INT,
+	tokens_out INT,
+	tokens_cached INT,
+	tokens_cache_write INT,
+	calls INT,
+	metered INT,
+	ms INT,
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_minute on ai_spend (minute);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_provider on ai_spend (provider, minute);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_app on ai_spend (app, minute);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_role on ai_spend (role, minute);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_run on ai_spend (run);
+CREATE TABLE IF NOT EXISTS ai_spend_daily (
+	uuid VARCHAR(255),
+	machine VARCHAR(255),
+	day VARCHAR(25),
+	provider VARCHAR(100),
+	model VARCHAR(100),
+	role VARCHAR(100),
+	app VARCHAR(100),
+	tokens_in INT,
+	tokens_out INT,
+	tokens_cached INT,
+	calls INT,
+	unmetered INT,
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_spend_daily on ai_spend_daily (machine, day, provider, model, role, app);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_daily_day on ai_spend_daily (day);
+CREATE TABLE IF NOT EXISTS where_calls (
+	uuid VARCHAR(255),
+	machine VARCHAR(255),
+	minute VARCHAR(25),
+	name VARCHAR(200),
+	hit INT,
+	hits INT,
+	context VARCHAR(2000),
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE INDEX IF NOT EXISTS idx_where_calls_minute on where_calls (minute);
+CREATE TABLE IF NOT EXISTS where_feedback (
+	uuid VARCHAR(255),
+	call_uuid VARCHAR(255),
+	machine VARCHAR(255),
+	minute VARCHAR(25),
+	name VARCHAR(200),
+	verdict VARCHAR(16),
+	found VARCHAR(500),
+	note VARCHAR(500),
+	selected VARCHAR(500),
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE INDEX IF NOT EXISTS idx_where_feedback_minute on where_feedback (minute);
+CREATE INDEX IF NOT EXISTS idx_where_feedback_name on where_feedback (name, minute);
+CREATE TABLE IF NOT EXISTS code_index_calls (
+	uuid VARCHAR(255),
+	machine VARCHAR(255),
+	minute VARCHAR(25),
+	query VARCHAR(400),
+	matches INT,
+	model VARCHAR(100),
+	context VARCHAR(2000),
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE INDEX IF NOT EXISTS idx_code_index_calls_minute on code_index_calls (minute);
+CREATE TABLE IF NOT EXISTS mcp_calls (
+	uuid VARCHAR(255),
+	machine VARCHAR(255),
+	minute VARCHAR(25),
+	tool VARCHAR(64),
+	ok INT,
+	out_bytes INT,
+	ms INT,
+	context VARCHAR(2000),
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_calls_minute on mcp_calls (minute);
+CREATE TABLE IF NOT EXISTS where_audit (
+	uuid VARCHAR(255) unique,
+	machine VARCHAR(255) unique,
+	at VARCHAR(25),
+	report LONGTEXT,
+	ost VARCHAR(25),
+	server_time VARCHAR(255)
+);
+CREATE TABLE IF NOT EXISTS numbering (
+	uuid VARCHAR(255) unique,
+	series VARCHAR(50) unique,
+	next_number INTEGER,
+	block_size INTEGER,
+	timestamp VARCHAR(25),
+	server_time VARCHAR(500),
+	ost VARCHAR(25)
+);
+CREATE TABLE IF NOT EXISTS number_blocks (
+	uuid VARCHAR(255) unique,
+	series VARCHAR(50),
+	device VARCHAR(255),
+	from_number INTEGER,
+	to_number INTEGER,
+	used INTEGER,
+	timestamp VARCHAR(25),
+	server_time VARCHAR(500),
+	ost VARCHAR(25)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx1_number_blocks on number_blocks (series, device, from_number);
+CREATE INDEX IF NOT EXISTS idx2_number_blocks on number_blocks (series, device, used);
+-- run_backfills records each one-time backfill by name; server_time only, no ost.
+CREATE TABLE IF NOT EXISTS backfills (
+	name VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE TABLE IF NOT EXISTS scan_house (
+	uuid VARCHAR(255),
+	machine VARCHAR(255) unique,
+	device VARCHAR(25),
+	hostname VARCHAR(255),
+	printer VARCHAR(255),
+	scan_ready INT,
+	seen VARCHAR(25),
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scan_house_machine on scan_house (machine);
+CREATE TABLE IF NOT EXISTS scan_jobs (
+	uuid VARCHAR(255),
+	job VARCHAR(255) unique,
+	owner VARCHAR(255),
+	printer VARCHAR(255),
+	scan_id VARCHAR(64),
+	at VARCHAR(25),
+	state VARCHAR(25),
+	target VARCHAR(25),
+	ost VARCHAR(255),
+	server_time VARCHAR(255)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scan_jobs_job on scan_jobs (job);

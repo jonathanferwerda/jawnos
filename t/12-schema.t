@@ -58,7 +58,8 @@ for my $table (qw(
 # it. The two pieces of local sync bookkeeping are the old exception;
 # appointments_daily and appointments_timeofday are derived from appointments and
 # are deliberately not synced, so they also have neither column (a table with
-# server_time would join the rail).
+# server_time would join the rail). backfills (Run.pm run_backfills) records each
+# one-time backfill by name and carries server_time only.
 my @missing;
 for my $row (@$tables) {
 	my $table = $row->[0];
@@ -69,7 +70,7 @@ for my $row (@$tables) {
 	my %column = map { $_->[1] => 1 } @$columns;
 	push @missing, $table unless $column{ost} && $column{server_time};
 }
-is_deeply(\@missing, [ 'appointments_daily', 'appointments_timeofday', 'sync_cursors', 'sync_jobs' ],
+is_deeply(\@missing, [ 'appointments_daily', 'appointments_timeofday', 'backfills', 'sync_cursors', 'sync_jobs' ],
 	'only the sync bookkeeping and the derived rollups lack ost/server_time')
 	or diag('tables without both columns: ' . join(', ', @missing));
 

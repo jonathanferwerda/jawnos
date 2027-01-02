@@ -1,10 +1,11 @@
-# tests-for: scripts/jawnql_sql_corpus.pl t/fixtures/jawnql-sql-corpus.json
+# tests-for: scripts/jawnql_sql_corpus.pl t/fixtures/jawnql-sql-corpus.json database/schema.sql
 # covers:    the jawnql SQL corpus extractor: literals and heredocs become
 #            statements, the db_insert/db_update/db_delete helper shapes become
 #            typed table/column rows, non-SQL and regex strings are skipped,
 #            dialect features are detected and assigned to their owner slice,
 #            --write/--check pin the fixture and --unsupported/--strict report
-#            constructs outside the slice-3/4 SQL target.
+#            constructs outside the slice-3/4 SQL target; database/schema.sql
+#            declares the runtime house tables and columns the corpus SQL names.
 
 use strict;
 use warnings;
@@ -16,6 +17,7 @@ use Test::More;
 use File::Temp qw(tempdir);
 use File::Path qw(make_path);
 use JSON::PP ();
+use DBI;
 
 my $root = "$FindBin::Bin/..";
 my $script = "$root/scripts/jawnql_sql_corpus.pl";
@@ -291,6 +293,46 @@ like($err, qr/drift: 1 added/, 'and names the added count');
 	ok(($live->{'summary'}{'statements'} // 0) >= 1000, 'with the house statements');
 	for my $f (qw(select ddl insert json1 fts_match pragma)) {
 		ok((grep { $_ eq $f } @{ $live->{'features'} || [] }), "the live corpus keeps feature $f");
+	}
+}
+
+# --- database/schema.sql declares the runtime house tables the corpus SQL names
+# (job 00001298). The runtime creates in Migrations.pm / Run.pm / Scan.pm and the
+# alter columns in Manager/Part30.pm used to be missing from the tracked schema,
+# so a fresh schema.sql-only import hit EXEC_UNKNOWN_TABLE on house SQL. The index
+# stores (chunk/chunk_fts/meta/report) live in their own database files, and the
+# test-local names (t, base, base_fts, plain_fts, seeded, dbstat) stay out.
+{
+	my $schema = slurp("$root/database/schema.sql");
+	ok(length $schema, 'database/schema.sql is readable');
+	my @statements = grep { /\S/ } split /;[ \t]*\n/, $schema;
+	my $dbh = DBI->connect('dbi:SQLite:dbname=:memory:', '', '',
+		{ RaiseError => 1, PrintError => 0 });
+	$dbh->do($_) for @statements;
+	my %object = map { lc($_->[0]) => $_->[1] }
+		@{ $dbh->selectall_arrayref(
+			"SELECT name, type FROM sqlite_master WHERE type IN ('table','view')") };
+	for my $tbl (qw(
+		ledger_accounts journal staged_records staged_fixes migrations
+		ai_house ai_jobs ai_budget ai_spend ai_spend_daily
+		where_calls where_feedback code_index_calls mcp_calls where_audit
+		numbering number_blocks backfills scan_house scan_jobs
+		steps_daily steps_in_session steps_per_session
+	)) {
+		ok($object{$tbl}, "schema.sql declares $tbl");
+	}
+	my %want_column = (
+		warehouse => [qw(kind app movement vendor manufacturer currency amount tax aux total duration notes state source_uuid)],
+		continent => [qw(signatorial speed altitude)],
+		remote_machines => [qw(ollama_models)],
+		paired_devices => [qw(kind app_kind app_pubkey)],
+		device_requests => [qw(kind app_kind app_pubkey)],
+	);
+	for my $tbl (sort keys %want_column) {
+		my %col = map { $_->[1] => 1 } @{ $dbh->selectall_arrayref("PRAGMA table_info(\"$tbl\")") };
+		my @missing = grep { !$col{$_} } @{ $want_column{$tbl} };
+		is_deeply(\@missing, [], "schema.sql $tbl has the runtime-added columns")
+			or diag("missing: " . join(', ', @missing));
 	}
 }
 

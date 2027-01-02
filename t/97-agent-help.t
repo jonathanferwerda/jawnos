@@ -58,7 +58,9 @@ require "$root/scripts/agent_help.pl";
 	# so the ceiling and count carry those too.
 	# The Sound patchbay zone control (job 00000807) added its zone-sink help
 	# and test name under Configure, so the ceiling carries 200 more characters.
-	cmp_ok(length $text, '<', 16_200, 'the default brief stays small');
+	# The runtime house tables declared in schema.sql (job 00001298) add six
+	# configure-related tables to the brief, so the ceiling carries those rows.
+	cmp_ok(length $text, '<', 16_800, 'the default brief stays small');
 	# The count moves when a route lands. A branch made before that landing can
 	# show this red while the trunk is green; rebase on origin/working first.
 	like($text, qr/^routes \(181\)$/m, 'it counts every route');
@@ -142,8 +144,9 @@ is(agent_help::brief('definitely-not-an-app'), undef, 'an unknown name has no br
 	# conversation/run tables, the coding-project registry adds its own, and the
 	# app/topic rows grew past 19 KiB, so the budget carries those too. This is a
 	# guard against a dump, not a target: raise it a kilobyte when the generated
-	# index is genuinely this size.
-	cmp_ok(length $generated, '<=', 20 * 1024, 'the index fits the nightly context budget');
+	# index is genuinely this size. The runtime house tables (job 00001298) add
+	# their rows to the tables section, so the budget moves to 24 KiB.
+	cmp_ok(length $generated, '<=', 24 * 1024, 'the index fits the nightly context budget');
 	unlike($generated, qr{/home/}, 'and carries no absolute home path');
 	like($generated, qr/^- appointments \(\d+\): app, timestamp/m,
 		'the tables section carries the schema, not just the names');

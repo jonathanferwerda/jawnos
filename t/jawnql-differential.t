@@ -63,7 +63,7 @@ is($rc, 0, '--json succeeds');
 my $g = eval { JSON::PP->new->utf8->decode($out) };
 is(ref $g, 'HASH', 'the computed golden is a JSON object') or diag("$@");
 
-is($g->{'schema_statements_ok'}, 195, 'the real schema loads all 195 statements (six FTS triggers removed; the parts table adds three)');
+is($g->{'schema_statements_ok'}, 241, 'the real schema loads all 241 statements (six FTS triggers removed; the parts table adds three; the runtime house tables and indexes add 46)');
 is(scalar(keys %{ $g->{'schema_probes'} }), 12, 'all 12 schema probes ran');
 is(scalar(keys %{ $g->{'dialect'}{'cases'} }), 67, 'all 67 dialect cases ran');
 is(scalar(keys %{ $g->{'dialect'}{'errors'} }), 5, 'all 5 error-parity cases failed as expected');
