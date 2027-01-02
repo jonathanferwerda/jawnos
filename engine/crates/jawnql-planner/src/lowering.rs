@@ -1278,27 +1278,35 @@ fn lower_constant_select(
         return Err(unsupported("ORDER BY on a SELECT without FROM"));
     }
     let mut columns = Vec::with_capacity(select.columns.len());
-    let mut row = Vec::with_capacity(select.columns.len());
+    let mut exprs = Vec::with_capacity(select.columns.len());
+    let mut all_literal = true;
     for (idx, item) in select.columns.iter().enumerate() {
         let SqlSelectItem::Expr { expr, alias } = item else {
             return Err(unsupported("wildcard in a SELECT without FROM"));
         };
         let lowered = lower_expr_ctx(expr, &[], false)?;
-        let value = match lowered {
-            Expr::Literal(value) => value,
-            _ => {
-                return Err(unsupported(
-                    "non-literal expression in a SELECT without FROM",
-                ))
-            }
-        };
+        if !matches!(lowered, Expr::Literal(_)) {
+            all_literal = false;
+        }
         columns.push(alias.clone().unwrap_or_else(|| format!("column{}", idx + 1)));
-        row.push(value);
+        exprs.push(lowered);
     }
     let output_names: Vec<Option<String>> = columns.iter().cloned().map(Some).collect();
-    let mut plan = Plan::Values {
-        columns,
-        rows: vec![row],
+    // A FROM-less SELECT whose items are plain literals stays Plan::Values;
+    // any other constant expression (date(), strftime(), json_set(), 2 + 3,
+    // a bound parameter, ...) lowers onto Plan::ValueRows so the executor's
+    // scalar evaluator runs it once per row, like SQLite (job 00001284).
+    let mut plan = if all_literal {
+        let row = exprs
+            .into_iter()
+            .map(|expr| match expr {
+                Expr::Literal(value) => value,
+                _ => unreachable!("all_literal checked every item"),
+            })
+            .collect();
+        Plan::Values { columns, rows: vec![row] }
+    } else {
+        Plan::ValueRows { columns, rows: vec![exprs] }
     };
     if select.limit.is_some() {
         let limit = literal_limit(select.limit.as_ref().unwrap())?;
@@ -2889,6 +2897,47 @@ mod tests {
         );
         assert_eq!(lower_default_literal("-3"), Some(Value::Int(-3)));
         assert_eq!(lower_default_literal("1 + 2"), None);
+    }
+
+    #[test]
+    fn lowers_constant_select_expressions_onto_value_rows() {
+        // job 00001284: a FROM-less SELECT of constant expressions lowers to
+        // Plan::ValueRows; plain literals stay Plan::Values.
+        let statement = parse_statement(
+            "select date(cast(1754617143453 as integer) / 1000, 'unixepoch') as d",
+        )
+        .unwrap();
+        let plan = lower_statement(&statement).unwrap();
+        let Plan::ValueRows { columns, rows } = plan else {
+            panic!("expected ValueRows, got {plan:?}");
+        };
+        assert_eq!(columns, vec!["d".to_string()]);
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(
+            &rows[0][0],
+            Expr::Function { name, .. } if name == "date"
+        ));
+
+        let statement = parse_statement("select 2 + 3 as five, 'a' as txt").unwrap();
+        let Plan::ValueRows { columns, rows } = lower_statement(&statement).unwrap() else {
+            panic!("expected ValueRows");
+        };
+        assert_eq!(columns, vec!["five".to_string(), "txt".to_string()]);
+        assert!(matches!(rows[0][0], Expr::Binary { .. }));
+        assert_eq!(rows[0][1], Expr::Literal(Value::Text("a".to_string())));
+
+        let statement = parse_statement("select 1 as one, 'a' as txt").unwrap();
+        assert!(matches!(
+            lower_statement(&statement).unwrap(),
+            Plan::Values { .. }
+        ));
+
+        // A bound parameter is a constant expression too (SQLite allows select ?).
+        let statement = parse_statement("select ? as p").unwrap();
+        let Plan::ValueRows { rows, .. } = lower_statement(&statement).unwrap() else {
+            panic!("expected ValueRows for a parameter select");
+        };
+        assert_eq!(rows[0][0], Expr::Param("?".to_string()));
     }
 
     #[test]

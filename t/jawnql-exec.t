@@ -170,6 +170,9 @@ like(slurp("$crate/src/store_write.rs"), qr/fn insert_select_and_default_values_
 like(slurp("$crate/src/store_scan.rs"), qr/pub fn execute_over_storage_with_bindings\(/, 'storage execution accepts parameter bindings');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/pub fn lower_default_literal\(/, 'column defaults lower to constant values for DEFAULT VALUES');
 like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/fn lowers_insert_select_and_default_values/, 'the INSERT SELECT/DEFAULT VALUES lowering test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/lowers_constant_select_expressions_onto_value_rows/, 'the constant SELECT expression lowering test is pinned');
+like(slurp("$crate/src/planner.rs"), qr/constant_select_expressions_execute_like_sqlite/, 'the constant SELECT expression execution test is pinned');
+like(slurp("$crate/../jawnql-planner/src/lowering.rs"), qr/Plan::ValueRows \{ columns, rows: vec!\[exprs\] \}/, 'FROM-less SELECT expressions lower onto Plan::ValueRows');
 like(slurp("$crate/../jawnql-sql-parser/src/sql_ast.rs"), qr/pub returning: Vec<SelectItem>/, 'INSERT/UPDATE/DELETE carry a RETURNING list');
 like($lib, qr/streaming_group_keys_unify_numeric_and_null_keys/, 'the streaming hash-bucket group equality test is pinned');
 like($lib, qr/fn case_folded_compare\(/, 'the lower()/upper() scan predicate fast arm is pinned');

@@ -4611,4 +4611,48 @@ mod tests {
         assert!(compile_plan(&column_ref, &catalog()).is_err());
         assert!(plan_sql("values ()").is_err());
     }
+
+    #[test]
+    fn constant_select_expressions_execute_like_sqlite() {
+        // job 00001284: a FROM-less SELECT with scalar expressions lowers to
+        // Plan::ValueRows and runs through the scalar evaluator once, as SQLite.
+        let plan = plan_sql(
+            "select date(0, 'unixepoch') as d, strftime('%Y-%m', 0, 'unixepoch') as m",
+        )
+        .unwrap();
+        assert!(matches!(plan, PlanNode::ValueRows { .. }));
+        let compiled = compile_plan(&plan, &catalog()).unwrap();
+        assert_eq!(
+            compiled.columns,
+            vec![Some("d".to_string()), Some("m".to_string())]
+        );
+        assert_eq!(
+            execute(&compiled.plan, &[]).unwrap(),
+            vec![vec![t("1970-01-01"), t("1970-01")]]
+        );
+        // JSON1 constant expressions: json_set then json_extract.
+        let rows = run(
+            "select json_extract(json_set('{\"a\":1,\"b\":2}', '$.b', 3), '$.b')",
+            &[],
+        );
+        assert_eq!(rows, vec![vec![Value::Int(3)]]);
+        let rows = run("select json_valid(json_set('{\"a\":1}', '$.c', null)) as ok", &[]);
+        assert_eq!(rows, vec![vec![Value::Int(1)]]);
+        // Arithmetic and a text function over literals.
+        let rows = run("select 2 + 3 as five, upper('ab') as u, null as n", &[]);
+        assert_eq!(
+            rows,
+            vec![vec![Value::Int(5), t("AB"), Value::Null]]
+        );
+        // A bound parameter in a FROM-less SELECT.
+        let statement =
+            jawnql_sql_parser::parse_statement("select strftime('%Y', ?, 'unixepoch')").unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let compiled = compile_plan(&plan, &catalog()).unwrap();
+        let rows = crate::execute_with_params(&compiled.plan, &[], &[Value::Int(0)]).unwrap();
+        assert_eq!(rows, vec![vec![t("1970")]]);
+        // A plain literal FROM-less SELECT stays Plan::Values.
+        let plan = plan_sql("select 1 as one, 'a' as txt").unwrap();
+        assert!(matches!(plan, PlanNode::Values { .. }));
+    }
 }
