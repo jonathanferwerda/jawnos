@@ -37,6 +37,7 @@ like($src, qr/--check\b.*fail/m, 'the --check accounting contract is documented'
 like($src, qr/sub store_write_results/, 'the store-path writes pass is pinned (bench --writes dml/group-commit)');
 like($src, qr/sub realpath_results/, 'the real JawnOS paths pass is pinned (jawnqld + DBD::JawnQL + JawnOS::DB + Minion)');
 like($src, qr/sub maintenance_results/, 'the maintenance matrix pass is pinned (store check/compact/backup/restore/rekey + daemon health/backup/restore)');
+like($src, qr/name => 'standalone_values',\s*\n\s*sql => q\{VALUES \(1, 'a'\), \(2, 'b'\)\} \},/, 'the standalone VALUES probe is declared with no gap job (job 00001417)');
 like($src, qr/store-\$n\.jawnql/, 'the backup retention probe runs snapshot files with --keep and checks pruning (job 00001363)');
 like($src, qr/maint_backup_retention/, 'the backup retention probe is pinned');
 like($src, qr/sub sync_results/, 'the sync/replication pass is pinned (two peer-mode daemons, change replication, peer envelope client)');
@@ -51,7 +52,7 @@ unlike($src, qr/gap\s+=>\s+'00001295'/, 'landed job 00001295 (INSERT ... SELECT/
 unlike($src, qr/realpath_daemon_opens_imported_store\s*=>\s*'00001355'/, 'landed realpath import-serve gap 00001355 is not a stale annotation');
 unlike($src, qr/realpath_jawnos_db_select_builder\s*=>\s*'00001352'/, 'landed select-builder gap 00001352 is not a stale annotation');
 unlike($src, qr/realpath_minion_enqueue\s*=>\s*'00001312'/, 'the passing Minion real-path probe carries no stale gap annotation');
-like($src, qr/gap\s+=>\s+'00001417'/, 'the standalone VALUES ROW_EXPORT_PENDING probe points at the adapter columns job 00001417');
+unlike($src, qr/gap\s+=>\s+'00001417'/, 'the resolved standalone VALUES ROW_EXPORT_PENDING gap 00001417 is not a stale annotation');
 like($src, qr/my \$REAL_CLIENT = <<'CLIENT';\nuse strict;\nuse warnings;\nuse utf8;\nbinmode\(STDOUT, ':encoding\(UTF-8\)'\);/, 'the embedded real-path client has a UTF-8 output layer');
 like($src, qr/name => 'pragma_integrity_check',/, 'the read-side PRAGMA integrity_check probe is declared (job 00001339)');
 like($src, qr/name => 'pragma_foreign_keys',/, 'the read-side PRAGMA foreign_keys probe is declared (job 00001339)');

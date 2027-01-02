@@ -541,6 +541,24 @@ sub select_list_columns {
 	my $flat = _strip_sql_comments($sql);
 	$flat =~ s/\s+/ /g;
 	$flat =~ s/^\s+|\s+$//g;
+	# A standalone `VALUES (1, 'a'), (2, 'b')` has no select list; SQLite names
+	# its output columns column1..N, counting the terms in the first top-level
+	# parenthesised row (job 00001417).
+	my $values = _top_level_word_pos($flat, ['VALUES']);
+	if (defined $values) {
+		my $at = _skip_ws($flat, $values + 6);
+		return undef unless substr($flat, $at, 1) eq '(';
+		my $close = _match_paren($flat, $at);
+		return undef unless defined $close;
+		my $row = substr($flat, $at + 1, $close - $at - 2);
+		my @terms = _split_top_level($row, ',');
+		return undef unless @terms;
+		for my $term (@terms) {
+			$term =~ s/^\s+|\s+$//g;
+			return undef if $term eq '';
+		}
+		return [ map { 'column' . ($_ + 1) } 0 .. $#terms ];
+	}
 	my $sel = _top_level_word_pos($flat, ['SELECT']);
 	return undef unless defined $sel && uc(substr($flat, $sel, 6)) eq 'SELECT';
 	my $tail = substr($flat, $sel + 6);

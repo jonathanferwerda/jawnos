@@ -375,6 +375,22 @@ is($j11->{results}[0]{pending_code}, 'ENGINE_UNAVAILABLE', 'missing binary names
 	my $distinct = $adapter_ask->('SELECT DISTINCT note FROM dualread_probe ORDER BY note');
 	is_deeply($distinct->{columns}, ['note'], 'DISTINCT keeps the projected column name');
 
+	# 12c. standalone VALUES (job 00001417): SQLite names the output columns
+	#      column1..N, counting the terms in the first row.
+	my $values = $adapter_ask->("VALUES (1, 'a'), (2, 'b')");
+	ok(!$values->{pending}, 'a standalone VALUES is not ROW_EXPORT_PENDING');
+	is_deeply($values->{columns}, [ 'column1', 'column2' ],
+		'a standalone VALUES exports column1..N like SQLite');
+	is_deeply($values->{rows},
+		[ [ ['integer', 1], ['text', 'a'] ], [ ['integer', 2], ['text', 'b'] ] ],
+		'a standalone VALUES returns both typed rows');
+	my $wide = $adapter_ask->('VALUES (1, 2, 3)');
+	is_deeply($wide->{columns}, [ 'column1', 'column2', 'column3' ],
+		'a three-term VALUES row exports three column names');
+	my $quoted = $adapter_ask->("VALUES ('a, b', 2)");
+	is_deeply($quoted->{columns}, [ 'column1', 'column2' ],
+		'a comma inside a VALUES string literal does not add a column');
+
 	my $unknown = $adapter_ask->('SELECT * FROM no_such_table');
 	ok($unknown->{pending}, 'an unresolvable * stays a pending blocker');
 }

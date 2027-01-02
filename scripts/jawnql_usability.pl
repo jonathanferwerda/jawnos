@@ -259,10 +259,7 @@ my @PROBES = (
 	{ cat => 'from', name => 'indexed_by',
 	  sql => q{SELECT app FROM appointments INDEXED BY appointments_app WHERE app = 'music' ORDER BY uuid} },
 	{ cat => 'values', name => 'standalone_values',
-	  sql => q{VALUES (1, 'a'), (2, 'b')},
-	  # engine lowering/exec landed (00001294); the read adapter cannot derive
-	  # the column1..N labels for a statement starting with VALUES yet (00001417).
-	  gap => '00001417' },
+	  sql => q{VALUES (1, 'a'), (2, 'b')} },
 	{ cat => 'const', name => 'select_without_from_literals',
 	  sql => q{SELECT 1 AS one, 'a' AS txt, 2 + 3 AS five},
 	  gap => '00001284' },
