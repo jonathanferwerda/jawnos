@@ -42,8 +42,9 @@ like($real, qr/fn scene_rebuild_breakdown_names_the_hot_phase_after_a_display_to
 like($real, qr/page\.scene_build_breakdown\(\)/, 'using the page breakdown');
 like($real, qr/page\.style_cache_miss_us\(\)/, 'and the cascade time');
 
-like($layout, qr/pub styles: Vec<\(u64, u8, ComputedStyle\)>/, 'the cached child carries its subtree style snapshot (job 00001357)');
-like($layout, qr/fn subtree_styles_match\(/, 'the reuse guard proves the subtree styles are unchanged');
+like($layout, qr/pub styles: Option<u128>/, 'the cached child carries a compact subtree style digest (job 00001393)');
+like($layout, qr/fn subtree_style_digest/, 'the reuse guard compares the subtree style digest');
+like($layout, qr/struct StyleDigest \{/, 'through a two-lane 128-bit digest');
 like($layout, qr/fn sheet_has_pseudo_rules\(/, 'pseudo styles join the guard only when the sheet has pseudo rules');
 like($page, qr/fn in_flow_dirty_nodes\(&self, page: &Page\)/, 'the incremental in-flow dirty set is still computed there');
 unlike($page, qr/let mut attributes: Vec<usize>/, 'attribute mutations no longer dirty every descendant (job 00001357)');

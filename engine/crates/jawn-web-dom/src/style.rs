@@ -15,7 +15,7 @@ use jawn_web_text::bidi::{Direction, UnicodeBidi};
 use crate::css::{parse_declarations, Declaration, PseudoElement, StyleSheet};
 use jawn_web_text::html::Element;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Display {
     Block,
     Inline,
@@ -30,7 +30,7 @@ pub enum Display {
     Contents,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FlexDirection {
     Row,
     RowReverse,
@@ -38,14 +38,14 @@ pub enum FlexDirection {
     ColumnReverse,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FlexWrap {
     NoWrap,
     Wrap,
     WrapReverse,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum JustifyContent {
     FlexStart,
     FlexEnd,
@@ -55,7 +55,7 @@ pub enum JustifyContent {
     SpaceEvenly,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AlignItems {
     Stretch,
     FlexStart,
@@ -65,7 +65,7 @@ pub enum AlignItems {
 
 /// Horizontal alignment of a grid item inside its cell (`justify-items`/
 /// `justify-self`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum JustifyItems {
     Start,
     End,
@@ -73,7 +73,7 @@ pub enum JustifyItems {
     Stretch,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextTransform {
     #[default]
     None,
@@ -82,7 +82,7 @@ pub enum TextTransform {
     Capitalize,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum VerticalAlign {
     #[default]
     Baseline,
@@ -95,7 +95,7 @@ pub enum VerticalAlign {
     Percent(i32),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WhiteSpace {
     #[default]
     Normal,
@@ -109,7 +109,7 @@ pub enum WhiteSpace {
 }
 
 /// `visibility`: the box keeps its layout space but is not painted.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Visibility {
     #[default]
     Visible,
@@ -118,7 +118,7 @@ pub enum Visibility {
 
 /// How words may break inside a line: `normal`, `overflow-wrap: break-word`
 /// (break an overlong word) or `word-break: break-all`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WordBreak {
     #[default]
     Normal,
@@ -127,7 +127,7 @@ pub enum WordBreak {
 }
 
 /// The `line-height` property: `normal`, a unitless multiplier or a length.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LineHeight {
     #[default]
     Normal,
@@ -138,7 +138,7 @@ pub enum LineHeight {
 }
 
 /// The `list-style-type` marker drawn before a list item.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ListStyle {
     #[default]
     Disc,
@@ -146,7 +146,7 @@ pub enum ListStyle {
     None,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextDecorationStyle {
     #[default]
     Solid,
@@ -155,7 +155,7 @@ pub enum TextDecorationStyle {
     Dashed,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TextDecoration {
     pub underline: bool,
     pub line_through: bool,
@@ -164,14 +164,14 @@ pub struct TextDecoration {
     pub color: Option<Color>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BoxSizing {
     #[default]
     ContentBox,
     BorderBox,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Position {
     #[default]
     Static,
@@ -181,7 +181,7 @@ pub enum Position {
     Sticky,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Overflow {
     #[default]
     Visible,
@@ -196,14 +196,14 @@ pub enum Overflow {
 }
 
 /// How clipped inline text that overflows its line is represented.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextOverflow {
     #[default]
     Clip,
     Ellipsis,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BorderStyle {
     #[default]
     Solid,
@@ -212,7 +212,7 @@ pub enum BorderStyle {
     None,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FloatSide {
     #[default]
     None,
@@ -220,7 +220,7 @@ pub enum FloatSide {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Clear {
     #[default]
     None,
@@ -231,7 +231,7 @@ pub enum Clear {
 
 /// One side of a `grid-column`/`grid-row` placement: an explicit grid line
 /// (1-based; negative counts from the end), an explicit `span N`, or `auto`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GridLine {
     #[default]
     Auto,
@@ -240,7 +240,7 @@ pub enum GridLine {
 }
 
 /// A grid item's placement from `grid-column`/`grid-row` and their longhands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct GridItemPlacement {
     pub column_start: GridLine,
     pub column_end: GridLine,
@@ -248,7 +248,7 @@ pub struct GridItemPlacement {
     pub row_end: GridLine,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Edges {
     pub top: i32,
     pub right: i32,
@@ -258,7 +258,7 @@ pub struct Edges {
 
 /// A linear length: pixels, a percentage of the containing block, and `em`/
 /// `rem` contributions stored in hundredths of the font size.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct LinearLength {
     pub px: i32,
     pub percent: i32,
@@ -269,7 +269,7 @@ pub struct LinearLength {
 /// A CSS length as declared: pixels, a percentage of the containing block's
 /// content width, a `calc()` combination, `min()`/`max()`/`clamp()` over linear
 /// arguments, or an `em`/`rem` length (hundredths of the font size).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Length {
     Px(i32),
     Percent(i32),
@@ -284,7 +284,7 @@ pub enum Length {
 
 /// A parsed `grid-template-areas` map: cell area-name hashes (0 = empty) in
 /// row-major order, bounded to `MAX_GRID_TRACKS` rows and columns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GridAreas {
     cells: [u32; MAX_GRID_TRACKS * MAX_GRID_TRACKS],
     rows: u8,
@@ -354,7 +354,7 @@ impl GridAreas {
 /// One track of a `grid-template-*` list: a fixed length, a percentage of the
 /// grid's content box, a flexible share (`fr`, stored in hundredths) or an
 /// automatic track sized from its items.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GridTrack {
     Auto,
     Px(i32),
@@ -374,7 +374,7 @@ impl Default for GridTrack {
 pub const MAX_GRID_TRACKS: usize = 8;
 
 /// A parsed `grid-template-columns` / `grid-template-rows` list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GridTemplate {
     tracks: [GridTrack; MAX_GRID_TRACKS],
     count: usize,
@@ -578,19 +578,19 @@ fn apply_grid_placement(style: &mut ComputedStyle, value: &str, column: bool) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FontFamily {
     Mono,
     Proportional,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FontStyle {
     Normal,
     Italic,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GridAutoFlow {
     Row,
     Column,
@@ -598,7 +598,7 @@ pub enum GridAutoFlow {
     DenseColumn,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TextShadow {
     pub dx: i32,
     pub dy: i32,
@@ -606,7 +606,7 @@ pub struct TextShadow {
     pub color: Color,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BoxShadow {
     pub dx: i32,
     pub dy: i32,
@@ -615,13 +615,13 @@ pub struct BoxShadow {
     pub color: Color,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GradientStop {
     pub offset: i32,
     pub color: Color,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LinearGradient {
     pub horizontal: bool,
     pub stops: [Option<GradientStop>; 4],
@@ -636,6 +636,16 @@ const MAX_CONTENT: usize = 256;
 pub struct ContentString {
     len: u8,
     bytes: [u8; MAX_CONTENT],
+}
+
+/// Hash only the used bytes; the fixed 256-byte buffer is nearly always empty
+/// and the incremental style digest hashes every reused node's style (job
+/// 00001393). Equal strings have equal `len` and bytes, so they hash equal.
+impl std::hash::Hash for ContentString {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.len.hash(state);
+        self.bytes[..self.len as usize].hash(state);
+    }
 }
 
 impl Default for ContentString {
@@ -679,6 +689,16 @@ struct CustomProperty {
     value: [u8; MAX_CUSTOM_VALUE],
 }
 
+/// Hash only the used name/value bytes (job 00001393).
+impl std::hash::Hash for CustomProperty {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name_len.hash(state);
+        self.name[..self.name_len as usize].hash(state);
+        self.value_len.hash(state);
+        self.value[..self.value_len as usize].hash(state);
+    }
+}
+
 impl CustomProperty {
     const EMPTY: CustomProperty = CustomProperty {
         name_len: 0,
@@ -704,6 +724,19 @@ pub struct CustomProperties {
     /// Round-robin victim for an overflowed store, so adding two new local
     /// properties never overwrites the one added just before it.
     next_victim: u8,
+}
+
+/// Hash only the occupied slots: the 64-slot fixed array is almost always
+/// empty and hashing every slot would dominate the incremental style digest
+/// (job 00001393). Equal values hash equal because their entries match.
+impl std::hash::Hash for CustomProperties {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for slot in &self.entries {
+            if let Some(entry) = slot {
+                entry.hash(state);
+            }
+        }
+    }
 }
 
 impl CustomProperties {
@@ -891,7 +924,7 @@ fn find_matching_paren(text: &str) -> Option<usize> {
     None
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BackgroundSize {
     #[default]
     Auto,
@@ -904,7 +937,7 @@ pub enum BackgroundSize {
 }
 
 /// `object-fit` for replaced elements (images, canvases, video).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ObjectFit {
     #[default]
     Fill,
@@ -915,7 +948,7 @@ pub enum ObjectFit {
 }
 
 /// `background-clip`: which box the background colour fills.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BackgroundClip {
     #[default]
     BorderBox,
@@ -924,7 +957,7 @@ pub enum BackgroundClip {
 }
 
 /// `tab-size`: spaces count or fixed pixel width for a tab stop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TabSize {
     Spaces(i32),
     Pixels(i32),
@@ -937,7 +970,7 @@ impl Default for TabSize {
 }
 
 /// `hyphens`: `manual` keeps soft-hyphen break points, `none` ignores them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Hyphens {
     #[default]
     Manual,
@@ -954,6 +987,14 @@ pub const MAX_ANIMATION_NAME: usize = 40;
 pub struct AnimationName {
     bytes: [u8; MAX_ANIMATION_NAME],
     len: u8,
+}
+
+/// Hash only the used bytes (job 00001393).
+impl std::hash::Hash for AnimationName {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.len.hash(state);
+        self.bytes[..self.len as usize].hash(state);
+    }
 }
 
 impl AnimationName {
@@ -997,7 +1038,7 @@ impl Default for AnimationName {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TimingFunction {
     #[default]
     Ease,
@@ -1011,7 +1052,7 @@ pub enum TimingFunction {
     Steps(i32, bool),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AnimationDirection {
     #[default]
     Normal,
@@ -1020,7 +1061,7 @@ pub enum AnimationDirection {
     AlternateReverse,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AnimationFill {
     #[default]
     None,
@@ -1029,7 +1070,7 @@ pub enum AnimationFill {
     Both,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AnimationPlayState {
     #[default]
     Running,
@@ -1039,7 +1080,7 @@ pub enum AnimationPlayState {
 /// One CSS animation (`animation` shorthand or its longhands). Durations are
 /// milliseconds; the iteration count and cubic-bezier coordinates are
 /// thousandths so the style stays `Copy + Eq`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AnimationSpec {
     pub name: AnimationName,
     pub duration_ms: i32,
@@ -1074,7 +1115,7 @@ pub const MAX_CSS_TRANSITIONS: usize = 8;
 /// The properties the engine can interpolate for a CSS transition. Unsupported
 /// names parse as `Other` so a shorthand's slot count stays honest; they snap
 /// like a zero-duration transition.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TransitionProperty {
     #[default]
     All,
@@ -1089,7 +1130,7 @@ pub enum TransitionProperty {
 
 /// One CSS transition (`transition` shorthand or its longhands). Times are
 /// milliseconds; `duration_ms == 0` means the property changes immediately.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TransitionSpec {
     pub property: TransitionProperty,
     pub duration_ms: i32,
@@ -1112,7 +1153,7 @@ impl Default for TransitionSpec {
 /// point so `ComputedStyle` stays `Copy + Eq`: translations in thousandths
 /// of a pixel, scales in thousandths (1000 = 1), rotations in thousandths
 /// of a degree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TransformOp {
     Translate { x: i32, y: i32 },
     Scale { x: i32, y: i32 },
@@ -1124,7 +1165,7 @@ pub enum TransformOp {
 pub const MAX_TRANSFORM_OPS: usize = 4;
 
 /// A parsed `transform` list, applied left to right around `transform-origin`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TransformList {
     ops: [TransformOp; MAX_TRANSFORM_OPS],
     count: u8,
@@ -1180,7 +1221,7 @@ impl Default for TransformList {
 }
 
 /// The resolved style for one element.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ComputedStyle {
     pub display: Display,
     pub color: Color,

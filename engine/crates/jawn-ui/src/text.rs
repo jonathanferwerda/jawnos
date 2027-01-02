@@ -37,7 +37,7 @@ impl Default for FontFamily {
 }
 
 /// Horizontal placement of each shaped line inside its bounds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextAlign {
     Left,
     Center,

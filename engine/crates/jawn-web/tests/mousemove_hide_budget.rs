@@ -1490,3 +1490,218 @@ fn ancestor_class_change_restyles_descendants_and_matches_a_full_rebuild() {
         cache.rebuild_count()
     );
 }
+
+/// Job 00001393: a pure text change (non-empty to non-empty character data)
+/// does not bump the style revision, so the computed-style cache stays warm and
+/// the incremental in-flow path reuses every clean child.
+#[test]
+fn text_only_change_keeps_the_computed_style_cache_and_reuses_clean_children() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&hidden_in_flow_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        1_000_000_000_000,
+    )
+    .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    assert_eq!(cache.rebuild_count(), 1);
+    let (_, misses_before) = page.style_cache_stats();
+    assert!(misses_before > 0, "the first frame resolves styles");
+
+    let row = page.dom.get_element_by_id("row-5").expect("row-5");
+    let text = page.dom.children(row)[0];
+    page.dom
+        .set_text_content(text, "fresh row text here")
+        .expect("text update");
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    assert!(prepared.is_some(), "the text change changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "a text-only change reuses every clean child"
+    );
+    let (_, misses_after) = page.style_cache_stats();
+    assert_eq!(
+        misses_after, misses_before,
+        "a text-only change adds no CSS cascade misses: the style cache stays warm"
+    );
+    let fresh_words = cache
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .filter(|(_, node)| {
+            matches!(&node.paint, jawn_ui::Paint::Text { text, .. } if text == "fresh")
+        })
+        .count();
+    assert_eq!(fresh_words, 1, "the new text is painted in the retained scene");
+    eprintln!(
+        "job 00001393 text-only change: rebuilds={} misses_before={} misses_after={}",
+        cache.rebuild_count(),
+        misses_before,
+        misses_after
+    );
+}
+
+/// Job 00001393: an inert `data-*` attribute write the stylesheet never names
+/// cannot change any computed style, so the style cache keeps every entry; a
+/// class write (named by the sheet) still clears the cache and re-cascades.
+#[test]
+fn inert_data_attribute_write_keeps_the_style_cache_until_a_style_write() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&class_toggled_in_flow_menu_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        1_000_000_000_000,
+    )
+    .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    assert_eq!(cache.rebuild_count(), 1);
+    let (_, misses_before) = page.style_cache_stats();
+
+    let row = page.dom.get_element_by_id("row-2").expect("row-2");
+    page.dom
+        .set_attribute(row, "data-state", "ready")
+        .expect("inert attribute write");
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    assert!(prepared.is_some(), "the attribute write still makes a frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "an inert data-* write reuses clean children"
+    );
+    let (_, misses_inert) = page.style_cache_stats();
+    assert_eq!(
+        misses_inert, misses_before,
+        "an inert data-* attribute write keeps every cached computed style (job 00001393)"
+    );
+
+    let body = page.dom.elements_by_tag_name("body")[0];
+    page.dom
+        .set_attribute(body, "class", "menu-open")
+        .expect("class write");
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    assert!(prepared.is_some(), "the class write changed the frame");
+    let (_, misses_class) = page.style_cache_stats();
+    assert!(
+        misses_class > misses_inert,
+        "a class write clears the style cache and re-cascades ({misses_inert} -> {misses_class})"
+    );
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "the class write still reuses rows whose style did not change"
+    );
+    eprintln!(
+        "job 00001393 inert data write: misses_inert={} misses_class={} rebuilds={}",
+        misses_inert,
+        misses_class,
+        cache.rebuild_count()
+    );
+}
+
+/// Job 00001393: a class toggle that starts a CSS transition must keep
+/// repainting through the animation tick: the style-cache digest includes the
+/// sampled transition override, and the tick bumps the style generation, so the
+/// retained scene follows the eased value and matches a full rebuild.
+#[test]
+fn class_toggle_starting_a_transition_repaints_midway_and_matches_a_full_rebuild() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(
+        "<html><head><style>body{margin:0} div{display:block;height:20px} \
+         #box{position:relative;top:0px;transition:top 100ms linear} \
+         #box.moved{top:20px}</style></head><body><div id=\"box\">boxtxt</div></body></html>",
+    );
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    let base = 1_000_000_000_000u64;
+    page.set_clock_fixed_ms(Some(base));
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        base,
+    )
+    .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    assert_eq!(cache.rebuild_count(), 1);
+    let box_y = |cache: &mut SceneCache, page: &mut Page| -> i32 {
+        cache
+            .scene(page, WIDTH, HEIGHT)
+            .nodes()
+            .find_map(|(_, node)| match &node.paint {
+                jawn_ui::Paint::Text { text, .. } if text.contains("boxtxt") => Some(node.bounds.y),
+                _ => None,
+            })
+            .expect("the box text is painted")
+    };
+    let start_y = box_y(&mut cache, &mut page);
+
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "document.getElementById('box').classList.add('moved'); 'ok'",
+    );
+    page.set_clock_fixed_ms(Some(base));
+    let _ = page.pump_async_at(&mut *runtime, 1024, base);
+    assert!(
+        cache.prepare_frame(&mut page, WIDTH, HEIGHT).is_some(),
+        "the class-triggered transition start changed the frame"
+    );
+    page.set_clock_fixed_ms(Some(base + 50));
+    let _ = page.pump_async_at(&mut *runtime, 1024, base + 50);
+    assert!(
+        cache.prepare_frame(&mut page, WIDTH, HEIGHT).is_some(),
+        "the midway transition tick changed the frame"
+    );
+    let mid_y = box_y(&mut cache, &mut page);
+    assert!(
+        mid_y == start_y + 10,
+        "halfway through a 100ms top transition the box moved halfway (start={start_y}, mid={mid_y})"
+    );
+    page.set_clock_fixed_ms(Some(base + 200));
+    let _ = page.pump_async_at(&mut *runtime, 1024, base + 200);
+    assert!(
+        cache.prepare_frame(&mut page, WIDTH, HEIGHT).is_some(),
+        "the finished transition changed the frame"
+    );
+    let end_y = box_y(&mut cache, &mut page);
+    assert_eq!(
+        end_y,
+        start_y + 20,
+        "the transition finishes at top:20px"
+    );
+
+    let incremental_nodes: Vec<jawn_ui::Node> = cache
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    let mut fresh = SceneCache::new();
+    let mut fresh_frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    fresh.paint_frame(&mut page, WIDTH, HEIGHT, &mut fresh_frame);
+    let full_nodes: Vec<jawn_ui::Node> = fresh
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    assert_eq!(
+        incremental_nodes, full_nodes,
+        "the transitioned incremental scene matches a full rebuild node for node"
+    );
+    eprintln!(
+        "job 00001393 class-triggered transition: start_y={start_y} mid_y={mid_y} end_y={end_y} rebuilds={}",
+        cache.rebuild_count()
+    );
+}

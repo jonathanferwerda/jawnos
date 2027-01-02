@@ -113,12 +113,13 @@ pub struct CachedChildLayout {
     /// reused child restores them for the SceneCache layer patches (job
     /// 00001038).
     pub positioned: Vec<(u64, i32, (i32, i32, i32, Option<i32>), u64, Vec<Node>)>,
-    /// Computed style of every element and pseudo-element in this child's
-    /// subtree when it was cached, sorted by `(dom_node, slot)` (`0` element,
-    /// `1` `::before`, `2` `::after`). A reuse must prove every one of them is
-    /// unchanged, so an ancestor attribute or class change can no longer dirty
-    /// the whole subtree (job 00001357).
-    pub styles: Vec<(u64, u8, ComputedStyle)>,
+    /// 128-bit digest of the computed styles (element and `::before`/`::after`)
+    /// of this child and its whole subtree when it was cached (job 00001357,
+    /// compact digest per job 00001393). A reuse recomputes the digest and
+    /// reuses only on an exact match, so an ancestor attribute or class change
+    /// still relayouts any subtree whose style changed while the cache keeps no
+    /// `ComputedStyle` copies per descendant.
+    pub styles: Option<u128>,
 }
 
 /// In-flow incremental relayout context carried through one layout pass.
@@ -1768,6 +1769,11 @@ pub struct StyleCache {
     /// Resolved `::before` / `::after` styles keyed by `(dom_node, slot)`
     /// (`1` before, `2` after; job 00001357).
     pub pseudo: HashMap<(u64, u8), ComputedStyle>,
+    /// DOM revision and pending-mutation count at the last prepare, so an
+    /// inert attribute write can advance the key without clearing the entries
+    /// (job 00001393).
+    pub revision: Option<u64>,
+    pub mutation_mark: usize,
     /// Lookups served from the map (diagnostics/tests).
     pub hits: u64,
     /// Lookups that had to run the CSS cascade (diagnostics/tests).
@@ -1784,6 +1790,88 @@ impl StyleCache {
             self.styles.clear();
             self.pseudo.clear();
         }
+        self.revision = None;
+        self.mutation_mark = 0;
+    }
+
+    /// Advance to `key`, keeping the cached entries when `keep` is true (the
+    /// mutations that moved the DOM style revision cannot change any computed
+    /// style); otherwise clear them like [`Self::prepare`] (job 00001393).
+    pub fn prepare_scoped(
+        &mut self,
+        key: (u64, u64, i32, i32),
+        keep: bool,
+        revision: u64,
+        mutation_mark: usize,
+    ) {
+        if self.key != Some(key) && !keep {
+            self.styles.clear();
+            self.pseudo.clear();
+        }
+        self.key = Some(key);
+        self.revision = Some(revision);
+        self.mutation_mark = mutation_mark;
+    }
+}
+
+/// Tiny FNV-1a 64-bit hasher: the derived `Hash` writes for `ComputedStyle`
+/// run many times faster through it than through SipHash in debug builds (job
+/// 00001393). Not a security hash - only for same-process style comparison.
+struct FastHasher(u64);
+
+impl FastHasher {
+    fn new(basis: u64) -> FastHasher {
+        FastHasher(basis)
+    }
+}
+
+impl std::hash::Hasher for FastHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.0;
+        for byte in bytes {
+            hash ^= *byte as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = hash;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// Two-lane 128-bit digest of a subtree's computed styles for the incremental
+/// in-flow reuse guard (job 00001393). Each lane is an independent FNV-1a
+/// basis, so a false match needs two independent 64-bit collisions.
+struct StyleDigest {
+    lo: FastHasher,
+    hi: FastHasher,
+}
+
+impl Default for StyleDigest {
+    fn default() -> Self {
+        StyleDigest {
+            lo: FastHasher::new(0xcbf2_9ce4_8422_2325),
+            hi: FastHasher::new(0x8422_2325_cbf2_9ce4),
+        }
+    }
+}
+
+impl StyleDigest {
+    fn node(&mut self, dom_node: u64, slot: u8, style: &ComputedStyle) {
+        use std::hash::Hash;
+        dom_node.hash(&mut self.lo);
+        slot.hash(&mut self.lo);
+        style.hash(&mut self.lo);
+        dom_node.hash(&mut self.hi);
+        0xa5u8.hash(&mut self.hi);
+        slot.hash(&mut self.hi);
+        style.hash(&mut self.hi);
+    }
+
+    fn finish(self) -> u128 {
+        use std::hash::Hasher;
+        ((self.lo.finish() as u128) << 64) | self.hi.finish() as u128
     }
 }
 
@@ -2724,92 +2812,49 @@ impl<'a> Layout<'a> {
         style
     }
 
-    /// The computed styles (element and `::before`/`::after`) of every node in
-    /// `element`'s subtree, sorted by `(dom_node, slot)`, recorded when an
-    /// incremental child is cached (job 00001357).
-    fn cached_subtree_styles(
+    /// A 128-bit digest of the computed styles (element and `::before`/`::after`)
+    /// of `element` and its whole subtree (job 00001357, compact digest from job
+    /// 00001393). One ancestor-path buffer is reused for the whole walk.
+    fn subtree_style_digest<'e>(
         &self,
-        element: &Element,
-        ancestors: &[&Element],
+        element: &'e Element,
+        ancestors: &[&'e Element],
         style: &ComputedStyle,
-    ) -> Vec<(u64, u8, ComputedStyle)> {
-        let mut styles = Vec::new();
-        self.collect_subtree_styles(element, ancestors, style, &mut styles);
-        styles.sort_by_key(|(dom_node, slot, _)| (*dom_node, *slot));
-        styles
+    ) -> u128 {
+        let pseudo_rules = self
+            .incremental
+            .as_ref()
+            .is_some_and(|ctx| ctx.pseudo_rules);
+        let mut path: Vec<&'e Element> = Vec::with_capacity(ancestors.len() + 8);
+        path.extend_from_slice(ancestors);
+        let mut digest = StyleDigest::default();
+        self.hash_subtree_styles(element, &mut path, style, pseudo_rules, &mut digest);
+        digest.finish()
     }
 
-    fn collect_subtree_styles(
+    fn hash_subtree_styles<'e>(
         &self,
-        element: &Element,
-        ancestors: &[&Element],
+        element: &'e Element,
+        path: &mut Vec<&'e Element>,
         style: &ComputedStyle,
-        out: &mut Vec<(u64, u8, ComputedStyle)>,
+        pseudo_rules: bool,
+        digest: &mut StyleDigest,
     ) {
-        out.push((element.dom_node, 0, *style));
-        if self.incremental.as_ref().is_some_and(|ctx| ctx.pseudo_rules) {
-            out.push((
-                element.dom_node,
-                1,
-                self.pseudo_style_for(element, ancestors, style, PseudoElement::Before),
-            ));
-            out.push((
-                element.dom_node,
-                2,
-                self.pseudo_style_for(element, ancestors, style, PseudoElement::After),
-            ));
+        digest.node(element.dom_node, 0, style);
+        if pseudo_rules {
+            let before = self.pseudo_style_for(element, path, style, PseudoElement::Before);
+            digest.node(element.dom_node, 1, &before);
+            let after = self.pseudo_style_for(element, path, style, PseudoElement::After);
+            digest.node(element.dom_node, 2, &after);
         }
-        let mut next = ancestors.to_vec();
-        next.push(element);
+        path.push(element);
         for child in &element.children {
             if let HtmlNode::Element(child) = child {
-                let child_style = self.style_for(child, &next, style);
-                self.collect_subtree_styles(child, &next, &child_style, out);
+                let child_style = self.style_for(child, path, style);
+                self.hash_subtree_styles(child, path, &child_style, pseudo_rules, digest);
             }
         }
-    }
-
-    /// True when every element and pseudo-element in `element`'s subtree still
-    /// computes the style recorded in `expected`. An unchanged style tree proves
-    /// a cached child layout can be reused even after an ancestor attribute or
-    /// class change (job 00001357).
-    fn subtree_styles_match(
-        &self,
-        element: &Element,
-        ancestors: &[&Element],
-        style: &ComputedStyle,
-        expected: &[(u64, u8, ComputedStyle)],
-    ) -> bool {
-        let matches_slot = |slot: u8, current: &ComputedStyle| {
-            expected
-                .binary_search_by_key(&(element.dom_node, slot), |(dn, s, _)| (*dn, *s))
-                .ok()
-                .is_some_and(|index| expected[index].2 == *current)
-        };
-        if !matches_slot(0, style) {
-            return false;
-        }
-        if self.incremental.as_ref().is_some_and(|ctx| ctx.pseudo_rules) {
-            let before = self.pseudo_style_for(element, ancestors, style, PseudoElement::Before);
-            if !matches_slot(1, &before) {
-                return false;
-            }
-            let after = self.pseudo_style_for(element, ancestors, style, PseudoElement::After);
-            if !matches_slot(2, &after) {
-                return false;
-            }
-        }
-        let mut next = ancestors.to_vec();
-        next.push(element);
-        for child in &element.children {
-            if let HtmlNode::Element(child) = child {
-                let child_style = self.style_for(child, &next, style);
-                if !self.subtree_styles_match(child, &next, &child_style, expected) {
-                    return false;
-                }
-            }
-        }
-        true
+        path.pop();
     }
 
     fn finish_inline(
@@ -3113,7 +3158,9 @@ impl<'a> Layout<'a> {
                                 .as_ref()
                                 .and_then(|ctx| ctx.cache.entries.get(&element.dom_node))
                                 .is_some_and(|cached| {
-                                    self.subtree_styles_match(element, ancestors, &style, &cached.styles)
+                                    cached.styles.is_some_and(|styles| {
+                                        self.subtree_style_digest(element, ancestors, &style) == styles
+                                    })
                                 });
                         if clean {
                             let reused = if let Some(ctx) = self.incremental.as_mut() {
@@ -3311,9 +3358,9 @@ impl<'a> Layout<'a> {
                             && self.canvas_slots_len() == slots_before
                             && self.floats.borrow().is_empty();
                         let styles = if storable {
-                            self.cached_subtree_styles(element, ancestors, &style)
+                            Some(self.subtree_style_digest(element, ancestors, &style))
                         } else {
-                            Vec::new()
+                            None
                         };
                         if let Some(ctx) = self.incremental.as_mut() {
                             if storable {

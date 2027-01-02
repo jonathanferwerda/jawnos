@@ -134,6 +134,9 @@ pub struct Page {
     /// The CSS source and house-sheet flag the stylesheet was last parsed
     /// from, so an element style/attribute write reuses the parsed sheet.
     style_source: String,
+    /// Lowercased `style_source`, so an inert attribute write can be checked
+    /// against every attribute selector the sheet names (job 00001393).
+    style_source_lower: String,
     style_house: bool,
     /// Bumped whenever `refresh_styles` actually parses the stylesheet.
     style_generation: Arc<std::sync::atomic::AtomicU64>,
@@ -325,6 +328,7 @@ impl Default for Page {
             native_jquery: false,
             style_snapshot: Arc::new(Mutex::new(StyleSheet::default())),
             style_source: String::new(),
+            style_source_lower: String::new(),
             style_house: false,
             style_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             base_style_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -400,6 +404,7 @@ impl Page {
             jquery_policy: JQueryPolicy::house(),
             native_jquery: false,
             style_snapshot,
+            style_source_lower: css.to_ascii_lowercase(),
             style_source: css,
             style_house: false,
             style_generation: Arc::new(std::sync::atomic::AtomicU64::new(1)),
@@ -1188,6 +1193,7 @@ impl Page {
             *snapshot = sheet;
         }
         self.style_source = css;
+        self.style_source_lower = self.style_source.to_ascii_lowercase();
         self.style_house = self.house_stylesheet;
         self.style_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.base_style_generation
@@ -1237,6 +1243,10 @@ impl Page {
 
     /// Reset the computed-style cache when the style revision, stylesheet
     /// generation or viewport changed; text-only DOM updates keep its entries.
+    /// A style-revision bump caused only by inert attribute writes (`data-*` /
+    /// `aria-*` attributes the author sheet never names and the engine's own
+    /// style code never reads) also keeps the entries: no computed style can
+    /// have changed (job 00001393).
     fn prepare_style_cache(&self, width: i32, height: i32) {
         let key = (
             self.dom.style_revision(),
@@ -1244,9 +1254,44 @@ impl Page {
             width.max(1),
             height.max(1),
         );
+        let records = self.dom.pending_mutations();
+        let revision = self.dom.revision();
         if let Ok(mut cache) = self.style_cache.lock() {
-            cache.prepare(key);
+            let same_key = cache.key == Some(key);
+            let keep = same_key
+                || match (cache.key, cache.revision) {
+                    (Some(old), Some(old_revision)) => {
+                        let same_base = old.1 == key.1 && old.2 == key.2 && old.3 == key.3;
+                        let start = cache.mutation_mark.min(records.len());
+                        let new_records = records.len() - start;
+                        same_base
+                            && new_records > 0
+                            && revision.saturating_sub(old_revision) == new_records as u64
+                            && records[start..]
+                                .iter()
+                                .all(|record| self.inert_style_attribute(record))
+                    }
+                    _ => false,
+                };
+            cache.prepare_scoped(key, keep, revision, records.len());
         }
+    }
+
+    /// True when `record` is an attribute write that cannot change any computed
+    /// style: a `data-*` / `aria-*` attribute (outside the engine's own
+    /// `data-jawn*` hooks) whose name never appears in the author stylesheet
+    /// text (job 00001393).
+    fn inert_style_attribute(&self, record: &crate::dom::MutationRecord) -> bool {
+        if record.kind != crate::dom::MutationKind::Attributes {
+            return false;
+        }
+        let Some(name) = record.attribute_name.as_deref() else {
+            return false;
+        };
+        let lower = name.to_ascii_lowercase();
+        (lower.starts_with("data-") || lower.starts_with("aria-"))
+            && !lower.starts_with("data-jawn")
+            && !self.style_source_lower.contains(&lower)
     }
 
     /// Computed-style cache `(hits, misses)` (diagnostics/tests).

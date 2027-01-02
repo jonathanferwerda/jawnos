@@ -12,14 +12,14 @@
 //! scripts plug in behind the text seam.
 
 /// The paragraph's base direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
     Ltr,
     Rtl,
 }
 
 /// CSS `unicode-bidi` values for one block or text run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UnicodeBidi {
     Normal,
     Embed,

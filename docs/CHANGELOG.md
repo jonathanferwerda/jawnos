@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.62 - jawn-web: compact SceneCache style digest, preallocated ancestor path, scoped style-cache clear
 - v0.2.61 - downloads: the app release names 0.118.632 (jawnos-app-1630-0.118.632.apk)
 - v0.2.60 - automatic build from 02e622f8d8
 - v0.2.59 - crest record verify: 60 s result cache, public-route rate limit, chosen-tag log and S7 review fixes

@@ -7,7 +7,7 @@
 use crate::geometry::Rect;
 
 /// A straight-alpha RGBA colour.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Color {
     pub r: u8,
     pub g: u8,
