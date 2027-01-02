@@ -498,6 +498,17 @@ Manager::app->routes->post('/music/subtitle' => sub ($c) {
 	# Minion job; the client polls model_status while it arrives.
 	if ($action eq 'model' || $action eq 'model_install' || $action eq 'model_status') {
 		my $model = $c->param('model') // '';
+		# tinyasr is a CPU engine with its own language packs, not a whisper
+		# ggml file: choosing it succeeds only where it is installed.
+		if ($model eq 'tinyasr') {
+			my $installed = eval { &subs::tinyasr_available() } ? 1 : 0;
+			unless ($installed) {
+				$c->render(json => { ok => 0, error => 'tinyasr is not installed on this machine; run scripts/jawnos_deps.pl --extras-only --install --only=tinyasr' });
+				return;
+			}
+			$c->render(json => { ok => 1, model => 'tinyasr', installed => 1, state => 'ready' });
+			return;
+		}
 		my $spec = &subs::whisper_model_spec($model);
 		unless ($spec) {
 			$c->render(json => { ok => 0, error => 'that whisper model is not known' });

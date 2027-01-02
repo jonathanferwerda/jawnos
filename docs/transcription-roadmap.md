@@ -163,6 +163,21 @@ The local engine seam, installer and language map are wired; whisper remains the
 - Plat role picker offers `local:tinyasr · this machine · free` on transcription rows when installed; `perl/help/topics_functions.pl` describes it; `t/2379-tinyasr-engine.t` covers the tree, language map, fallback, runner argv, template and builder version rule.
 - No warm server yet (one-shot file mode: ~0.3 s load + decode); silent streaming partials are 00001327, subtitles 00001326, Android JNI 00001325.
 
+### 2027-01-01 — tinyasr subtitles (job 00001326)
+
+The subtitle Quality picker offers `Tinyasr on CPU` beside the whisper models
+(`templates/apps/video/markup.html.ep`; `perl/Music/08_music_routes.pl` accepts it only where
+tinyasr is installed and explains how to install it otherwise). `Subtitle.pm` gained
+`music_subtitle_words` / `music_subtitle_vtt_text` (word timestamps to sentence-broken, monotonic
+WebVTT cues, `-->` neutralised, annotation-only cues dropped) and `music_subtitle_tinyasr`
+(ffmpeg to 16 kHz WAV, tinylid `--detect` for Auto among installed packs, the explicit language
+pack, the show glossary as `--context`, bounded ffmpeg/detect/transcribe with TERM→KILL, decode
+progress lines, stock-silence drop), dispatched from `music_subtitle_whisper` when
+`subtitles_model=tinyasr`; a missing pack or a failed run falls back to whisper, and
+`scripts/subtitle_generate.pl` counts tinyasr as an installed engine. `scripts/tinyasr_run.c`
+gained `--detect --lid --candidates` and `--progress`; `t/2380-tinyasr-subtitles.t` covers the
+builder, picker, route, stub-runner end-to-end, Auto detection and the fallbacks.
+
 Decision unchanged for now: whisper stays the engine and no role offers tinyasr. The candidate's follow-up slices are jobs 00001328 (engine seam `local:tinyasr`, installer, language map), 00001326 (subtitles), 00001327 (streaming partials) and 00001325 (Android JNI). Before any role offers it, re-run the corpus on the laptop (Vulkan + quiet) so the runtime comparison is not skewed by this box's load.
 
 ## Where it stands
@@ -188,8 +203,9 @@ Decision unchanged for now: whisper stays the engine and no role offers tinyasr.
   against whisper-small 3.7%), and the other fifteen languages stay on whisper by design.
   tinyasr was measured on 2027-01-01 (Status): the open candidate, faster and smaller, with
   better command/noisy/8 kHz WER but worse clean English than base.en-q5_1 on this box. Its
-  engine seam landed as opt-in `local:tinyasr` (job 00001328); whisper stays the default and
-  last resort, and subtitles/streaming/Android slices 00001326/00001327/00001325 are open.
+  engine seam landed as opt-in `local:tinyasr` (job 00001328) and subtitles use it when chosen
+  as the Quality option (job 00001326); whisper stays the default and last resort, and
+  streaming/Android slices 00001327/00001325 are open.
 - **OEM is a live-microphone service only.** It can never take a file: the watch, deck and IVR
   roles must name a file engine.
 - **8 kHz live stream; 16 kHz file only when WiFi carries it.** The MTU was measured on

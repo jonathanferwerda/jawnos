@@ -1089,6 +1089,17 @@ sub tinyasr_para_file {
 	return '';
 }
 
+sub tinyasr_lid_file {
+	my $dir = &tinyasr_models_dir();
+	my $state = &tinyasr_state();
+	my $name = ref $state->{'helpers'} eq 'HASH' ? ($state->{'helpers'}{'lid'} || '') : '';
+	$name = 'tinylid.bin' unless length $name;
+	foreach my $file ($dir . '/' . $name, $dir . '/tinylid.bin') {
+		return $file if defined $file && -s $file;
+	}
+	return '';
+}
+
 # The installed pack for a house language ('' when that language has no pack
 # on disk). A packs.json resolution wins; a tree staged by hand falls back to
 # the project's default pack file for the language.

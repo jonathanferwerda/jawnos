@@ -479,18 +479,308 @@ our $music_subtitle_options = sub ($folder, $opts = undef) {
 # callback is handed the newest one, so a long episode has moving progress
 # instead of one long silence. A named model that is not installed falls back to
 # base, then tiny, so an unconfigured machine behaves as it always did.
+# --- tinyasr: the optional CPU engine for a video's subtitles ---------------
+# tinyasr's file mode returns one word object per word with start and end
+# times (seconds) and a join flag for punctuation and paragraph breaks. This
+# turns those words into a WebVTT sidecar, the same file (header, cues,
+# timestamps) the whisper branch writes, so the player, the media route and a
+# peer read it unchanged. A language pack that is not installed, or a decode
+# that fails, leaves the caller free to fall back to whisper.cpp.
+
+sub music_subtitle_words($pieces) {
+	# tinyasr-run's pieces array (an array of word arrays) flattened to word
+	# hashes with numeric start/end seconds and the join flag. A paragraph
+	# break word (text of only whitespace, usually "\n") is kept with blank => 1
+	# so the cue builder can start a new cue there.
+	my $words = [];
+	foreach my $piece (@{ ref $pieces eq 'ARRAY' ? $pieces : [] }) {
+		next unless ref $piece eq 'ARRAY';
+		foreach my $word (@$piece) {
+			next unless ref $word eq 'HASH';
+			my $text = defined $word->{'text'} && !ref $word->{'text'} ? $word->{'text'} : '';
+			next unless length $text;
+			my $start = (defined $word->{'start'} && $word->{'start'} =~ /^-?\d+(?:\.\d+)?$/)
+				? $word->{'start'} + 0 : 0;
+			my $end = (defined $word->{'end'} && $word->{'end'} =~ /^-?\d+(?:\.\d+)?$/)
+				? $word->{'end'} + 0 : $start;
+			$start = 0 if $start < 0;
+			$start = 86_400 if $start > 86_400;
+			$end = $start if $end < $start;
+			$end = 86_400 if $end > 86_400;
+			push @$words, {
+				text  => $text,
+				start => $start,
+				end   => $end,
+				join  => ($word->{'join'} ? 1 : 0),
+				blank => ($text =~ /^\s+$/ ? 1 : 0),
+			};
+		}
+	}
+	return $words;
+}
+
+sub music_subtitle_vtt_text($words, $max_chars = 84, $max_seconds = 6.0) {
+	# Words to a stripped WebVTT sidecar. Cues break at a sentence end, a
+	# paragraph marker, a long silence (1.5 s), 84 characters or 6 seconds, so
+	# lines read like the cleaner's sentence-split whisper output. Returns ''
+	# when there is no speech to show.
+	$max_chars = 84 unless defined $max_chars && $max_chars =~ /^\d+$/ && $max_chars >= 20;
+	$max_seconds = 6.0 unless defined $max_seconds && $max_seconds =~ /^\d+(?:\.\d+)?$/ && $max_seconds > 0;
+	$words = [] unless ref $words eq 'ARRAY';
+	my (@cues, @cur);
+	my ($cur_text, $last_end, $prev_end) = ('', undef, 0);
+	my $flush = sub {
+		return unless @cur;
+		my $text = $cur_text;
+		$text =~ s/\s+/ /g;
+		$text =~ s/^\s+|\s+$//g;
+		$text =~ s/-->/-- >/g;
+		my $start = $cur[0]->{'start'} + 0;
+		my $end = $cur[-1]->{'end'} + 0;
+		@cur = ();
+		$cur_text = '';
+		return unless length $text;
+		return if &music_subtitle_annotation($text);
+		$start = 0 if $start < 0;
+		$start = $prev_end if $start < $prev_end;
+		$end = $start + 0.3 if $end <= $start;
+		$prev_end = $end;
+		push @cues, { start => $start, end => $end, text => $text };
+	};
+	foreach my $word (@$words) {
+		next unless ref $word eq 'HASH';
+		my $text = $word->{'text'} // '';
+		my $start = $word->{'start'} + 0;
+		my $end = $word->{'end'} + 0;
+		if ($word->{'blank'}) {
+			$flush->();
+			$last_end = $end if !defined $last_end || $end > $last_end;
+			next;
+		}
+		my $gap = (defined $last_end && ($start - $last_end) > 1.5) ? 1 : 0;
+		$flush->() if $gap && @cur;
+		my $candidate = length $cur_text
+			? ($word->{'join'} ? $cur_text . $text : $cur_text . ' ' . $text)
+			: $text;
+		if (@cur && (length($candidate) > $max_chars
+			|| ($end - $cur[0]->{'start'}) > $max_seconds)) {
+			$flush->();
+			$candidate = $text;
+		}
+		push @cur, $word;
+		$cur_text = $candidate;
+		$last_end = $end if !defined $last_end || $end > $last_end;
+		if ($text =~ /[.!?\x{2026}]["'\x{201D}\x{2019}\)\]]*\z/) {
+			$flush->();
+		}
+	}
+	$flush->();
+	return '' unless @cues;
+	my $vtt = "WEBVTT\n\n";
+	my $i = 0;
+	foreach my $cue (@cues) {
+		$i++;
+		$vtt .= $i . "\n"
+			. &music_subtitle_vtt_stamp($cue->{'start'}) . ' --> '
+			. &music_subtitle_vtt_stamp($cue->{'end'}) . "\n"
+			. $cue->{'text'} . "\n\n";
+	}
+	return $vtt;
+}
+
+sub music_subtitle_tinyasr($file, $out, $progress = undef, $opts = undef, $settings = undef) {
+	return (0, 'no file') unless defined $file && length $file && -f $file;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $folder = (defined $opts->{'folder'} && !ref $opts->{'folder'} && length $opts->{'folder'})
+		? $opts->{'folder'} : dirname($file);
+	$settings = $music_subtitle_options->($folder, $opts) unless ref $settings eq 'HASH';
+	my $bin = &tinyasr_run_bin();
+	return (0, 'tinyasr is not installed on this machine') unless length $bin;
+	my $vad = &tinyasr_vad_file();
+	return (0, 'tinyasr is not installed on this machine') unless length $vad;
+	my $side = ($out && length $out) ? $out : &music_subtitle_sidecar($file);
+	return (0, 'no sidecar path') unless length $side;
+	my $language = $settings->{'language'} // 'auto';
+	my $auto = ($language eq 'auto') ? 1 : 0;
+	my @candidates;
+	my $code = '';
+	if ($auto) {
+		foreach my $house (qw(en es fr de it pt ja ko zh)) {
+			my $pack = &tinyasr_model_file($house);
+			next unless length $pack;
+			push @candidates, &tinyasr_lang_code($house);
+		}
+		return (0, 'tinyasr has no language pack installed') unless @candidates;
+		if (scalar @candidates == 1) {
+			$code = $candidates[0];
+			$auto = 0;
+		}
+		elsif (!length &tinyasr_lid_file()) {
+			return (0, 'tinyasr has no language model (tinylid) for Auto');
+		}
+	}
+	else {
+		$code = &tinyasr_lang_code($language);
+		my $pack = &tinyasr_model_file($language);
+		return (0, "tinyasr has no language pack installed for $language")
+			unless length $pack && -s $pack;
+	}
+	require File::Temp;
+	my ($tfh, $wavfile) = eval {
+		File::Temp::tempfile('jawnos-subtitle-XXXXXX', SUFFIX => '.wav', TMPDIR => 1, UNLINK => 0);
+	};
+	return (0, 'could not make a temporary audio file') unless defined $wavfile && length $wavfile;
+	close($tfh) if $tfh;
+	my $cleanup = sub { unlink $wavfile if defined $wavfile && -e $wavfile; };
+	my ($ff_status) = &_run_bounded(
+		['ffmpeg', '-nostdin', '-y', '-loglevel', 'error', '-i', $file,
+			'-map', '0:a:0', '-vn', '-f', 'wav', '-ar', '16000', '-ac', '1',
+			'-acodec', 'pcm_s16le', $wavfile], undef, 120);
+	unless ($ff_status == 0 && -s $wavfile) {
+		$cleanup->();
+		return (0, $ff_status == -1 ? 'ffmpeg took too long to decode the audio'
+			: 'the audio track could not be decoded');
+	}
+	if ($auto) {
+		my $lid = &tinyasr_lid_file();
+		my @dargs = ($bin, '--detect', '--lid', $lid, '--vad', $vad,
+			'--candidates', join(',', @candidates), '--file', $wavfile);
+		my ($dstatus, $djson) = &_run_bounded(\@dargs, undef, 120);
+		my $ddoc = eval { JSON::PP->new->decode($djson) };
+		if ($dstatus != 0 || ref $ddoc ne 'HASH' || ($ddoc->{'ok'} // 0) != 1
+			|| !defined $ddoc->{'lang'} || !length $ddoc->{'lang'}) {
+			$cleanup->();
+			return (0, 'tinyasr could not detect the spoken language');
+		}
+		my $detected = $ddoc->{'lang'};
+		my $safe = $detected =~ /^[A-Za-z][A-Za-z0-9_-]{0,31}$/ ? 1 : 0;
+		unless ($safe && length &tinyasr_model_file($detected)) {
+			$cleanup->();
+			return (0, 'tinyasr detected a language with no installed pack');
+		}
+		$code = $detected;
+		$auto = 0;
+	}
+	my $pack = &tinyasr_model_file($code);
+	if (!length $pack || !-s $pack) {
+		my $en = &tinyasr_model_file('en');
+		if (length $en && -s $en) {
+			$pack = $en;
+			$code = 'en';
+		}
+		else {
+			$cleanup->();
+			return (0, "tinyasr has no language pack installed for $code");
+		}
+	}
+	my $para = &tinyasr_para_file();
+	my $threads = $settings->{'threads'};
+	$threads = 2 unless defined $threads && $threads =~ /^\d+$/ && $threads >= 1 && $threads <= 64;
+	my @argv = ($bin, '--model', $pack, '--vad', $vad, '--lang', $code,
+		'--threads', $threads, '--progress');
+	push @argv, '--para', $para if length $para;
+	push @argv, '--context', $settings->{'prompt'} if defined $settings->{'prompt'} && length $settings->{'prompt'};
+	push @argv, '--file', $wavfile;
+	my ($in, $stdout);
+	my $errh = gensym;
+	my $pid = eval { open3($in, $stdout, $errh, @argv) };
+	unless ($pid) {
+		$cleanup->();
+		return (0, 'could not start tinyasr');
+	}
+	close($in);
+	my $select = IO::Select->new($stdout, $errh);
+	my $out_fd = fileno($stdout);
+	my $timeout = $ENV{'JAWNOS_TINYASR_SUBTITLE_TIMEOUT'};
+	$timeout = 1800 unless defined $timeout && $timeout =~ /^\d+$/ && $timeout >= 30 && $timeout <= 14400;
+	my $deadline = Time::HiRes::time() + $timeout;
+	my ($json, $buf, $last_pct) = ('', '', -1);
+	my $timed_out = 0;
+	while ($select->count) {
+		my $left = $deadline - Time::HiRes::time();
+		if ($left <= 0) {
+			$timed_out = 1;
+			last;
+		}
+		my @ready = $select->can_read($left > 5 ? 5 : $left);
+		next unless @ready;
+		for my $fh (@ready) {
+			my $chunk = '';
+			my $n = sysread($fh, $chunk, 8192);
+			if (defined $n && $n == 0) { $select->remove($fh); next; }
+			next unless defined $n && $n > 0;
+			if (fileno($fh) == $out_fd) { $json .= $chunk; next; }
+			$buf .= $chunk;
+			while ($buf =~ s/\A([^\n]*)\n//) {
+				my $line = $1;
+				if ($line =~ /tinyasr progress = (\d+)%/) {
+					my $pct = $1 + 0;
+					$pct = 100 if $pct > 100;
+					next if $pct <= $last_pct;
+					$last_pct = $pct;
+					$progress->($pct) if ref $progress eq 'CODE';
+				}
+			}
+			$buf = substr($buf, -4096) if length($buf) > 8192;
+		}
+	}
+	if ($timed_out) {
+		eval { close($stdout) };
+		eval { close($errh) };
+		&_reap_bounded($pid);
+		$cleanup->();
+		return (0, 'tinyasr took too long to transcribe the audio');
+	}
+	waitpid($pid, 0);
+	my $status = $? >> 8;
+	$cleanup->();
+	return (0, 'tinyasr could not transcribe the audio') unless $status == 0 && length $json;
+	$progress->(100) if ref $progress eq 'CODE' && $last_pct < 100;
+	my $doc = eval { JSON::PP->new->decode($json) };
+	return (0, 'tinyasr wrote an unreadable result')
+		unless ref $doc eq 'HASH' && ref $doc->{'pieces'} eq 'ARRAY';
+	my $words = &music_subtitle_words($doc->{'pieces'});
+	my $vtt = &music_subtitle_vtt_text($words);
+	return (0, 'tinyasr heard no speech in the file') unless length $vtt;
+	my $tmpbase = $file . '.subtitle' . &random_string_creator(8);
+	my $tmpvtt = $tmpbase . '.vtt';
+	my $fh;
+	unless (open($fh, '>', $tmpvtt)) {
+		return (0, 'the subtitle file could not be written');
+	}
+	binmode($fh);
+	print {$fh} $vtt;
+	close($fh);
+	unless (rename($tmpvtt, $side)) {
+		unlink $tmpvtt if -e $tmpvtt;
+		return (0, 'the subtitle file could not be saved');
+	}
+	return (1, '');
+}
+
 sub music_subtitle_whisper($file, $out, $progress = undef, $opts = undef) {
 	return (0, 'no file') unless defined $file && length $file && -f $file;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $folder = (defined $opts->{'folder'} && !ref $opts->{'folder'} && length $opts->{'folder'})
 		? $opts->{'folder'} : dirname($file);
 	my $settings = $music_subtitle_options->($folder, $opts);
+	my $tiny_note = '';
+	if (($settings->{'model'} // '') eq 'tinyasr') {
+		my ($t_ok, $t_err) = &music_subtitle_tinyasr($file, $out, $progress, $opts, $settings);
+		return (1, '') if $t_ok;
+		$tiny_note = defined $t_err ? $t_err : '';
+	}
 	my $bin = &music_subtitle_cli_bin();
-	return (0, 'no whisper.cpp here can write WebVTT; run scripts/jawnos_deps.pl --extras-only --install or build whisper.cpp') unless length $bin;
+	unless (length $bin) {
+		return (0, $tiny_note && length $tiny_note ? $tiny_note
+			: 'no whisper.cpp here can write WebVTT; run scripts/jawnos_deps.pl --extras-only --install or build whisper.cpp');
+	}
 	my $model = &whisper_model_file($settings->{'model'});
 	$model = &whisper_model_file('base') unless length $model && -e $model;
 	$model = &whisper_model_file('tiny') unless length $model && -e $model;
-	return (0, 'whisper.cpp has no model installed') unless length $model && -e $model;
+	unless (length $model && -e $model) {
+		return (0, $tiny_note && length $tiny_note ? $tiny_note : 'whisper.cpp has no model installed');
+	}
 	my $side = ($out && length $out) ? $out : &music_subtitle_sidecar($file);
 	return (0, 'no sidecar path') unless length $side;
 	my $tmpbase = $file . '.subtitle' . &random_string_creator(8);

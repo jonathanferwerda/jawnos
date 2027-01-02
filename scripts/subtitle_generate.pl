@@ -57,7 +57,7 @@ my @queue = (length $opt{'file'}) ? ( $opt{'file'} ) : &subs::music_subtitle_epi
 my $total = scalar @queue;
 my ($present, $extracted, $generated) = (0, 0, 0);
 my @failed;
-my $whisper = &subs::whisper_available() ? 1 : 0;
+my $whisper = (&subs::whisper_available() || &subs::tinyasr_available()) ? 1 : 0;
 
 # A request made while the run is in flight is a small file the worker writes.
 # Read it before each episode: a file still waiting is moved to the front, and a
@@ -105,7 +105,7 @@ while (1) {
 		else { push @failed, { file => $file, error => 'the subtitle stream could not be extracted' }; }
 	}
 	elsif (!$whisper) {
-		push @failed, { file => $file, error => 'whisper.cpp is not installed on this machine' };
+		push @failed, { file => $file, error => 'no speech recogniser is installed on this machine (install whisper.cpp or tinyasr)' };
 	}
 	else {
 		my $at = $done;

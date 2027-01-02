@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <time.h>
 #include "tinyasr.h"
+#include "tinylid.h"
 
 static const size_t MAX_AUDIO_BYTES = 256u * 1024u * 1024u;
 
@@ -204,6 +205,54 @@ static int read_audio(const char *path, Audio *out, char *err, size_t errlen) {
     return ok;
 }
 
+static int read_bytes(const char *path, unsigned char **out, size_t *len) {
+    if (!path || !*path) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > 512L * 1024L * 1024L) { fclose(f); return 0; }
+    unsigned char *buf = (unsigned char *)malloc((size_t)sz);
+    if (!buf) { fclose(f); return 0; }
+    if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) { free(buf); fclose(f); return 0; }
+    fclose(f);
+    *out = buf;
+    *len = (size_t)sz;
+    return 1;
+}
+
+static int run_detect(const Audio *a, const char *lid_path, const char *vad_path,
+                      const char *candidates) {
+    unsigned char *lid_bytes = NULL, *vad_bytes = NULL;
+    size_t lid_len = 0, vad_len = 0;
+    if (!lid_path || !read_bytes(lid_path, &lid_bytes, &lid_len)) {
+        fprintf(stderr, "cannot read the tinylid model: %s\n",
+                lid_path ? lid_path : "(none given)");
+        return 1;
+    }
+    TinylidModel *lid = tinylid_load(lid_bytes, lid_len);
+    free(lid_bytes);
+    if (!lid) {
+        fprintf(stderr, "tinylid_load failed\n");
+        return 1;
+    }
+    if (vad_path && read_bytes(vad_path, &vad_bytes, &vad_len)) {
+        tinylid_set_vad(lid, vad_bytes, vad_len);
+    }
+    free(vad_bytes);
+    char lang[32] = {0};
+    float p = 0.0f;
+    int rc = tinylid_detect(lid, a->pcm, a->n, candidates, lang, sizeof lang, &p);
+    tinylid_free(lid);
+    if (rc != 1 || !lang[0]) {
+        printf("{\"ok\":0,\"error\":\"no speech to detect a language\"}\n");
+        return 1;
+    }
+    printf("{\"ok\":1,\"lang\":\"%s\",\"p\":%.4f}\n", lang, p);
+    return 0;
+}
+
 static int parse_uint(const char *s, unsigned long min, unsigned long max,
                       uint32_t *out) {
     if (!s || !*s) return 0;
@@ -220,9 +269,9 @@ int main(int argc, char **argv) {
         return 0;
     }
     const char *model = NULL, *vad = NULL, *para = NULL, *lang = NULL;
-    const char *context = NULL, *file = NULL;
+    const char *context = NULL, *file = NULL, *lid = NULL, *candidates = NULL;
     uint32_t threads = 1, beam = 0;
-    int use_stdin = 0;
+    int use_stdin = 0, detect = 0, progress = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--model") && i + 1 < argc) model = argv[++i];
@@ -243,21 +292,23 @@ int main(int argc, char **argv) {
             }
         }
         else if (!strcmp(a, "--file") && i + 1 < argc) file = argv[++i];
+        else if (!strcmp(a, "--lid") && i + 1 < argc) lid = argv[++i];
+        else if (!strcmp(a, "--candidates") && i + 1 < argc) candidates = argv[++i];
+        else if (!strcmp(a, "--detect")) detect = 1;
+        else if (!strcmp(a, "--progress")) progress = 1;
         else if (!strcmp(a, "--stdin")) use_stdin = 1;
         else if (!strcmp(a, "--help")) {
             fprintf(stderr, "usage: tinyasr-run --version\n"
                     "       tinyasr-run --model PACK --vad VAD [--para TPAR] --lang CODE\n"
-                    "                   [--threads N] [--beam N] [--context TEXT]\n"
-                    "                   (--file CLIP.wav | --stdin)\n");
+                    "                   [--threads N] [--beam N] [--context TEXT] [--progress]\n"
+                    "                   (--file CLIP.wav | --stdin)\n"
+                    "       tinyasr-run --detect --lid TINYLID.bin [--vad VAD]\n"
+                    "                   [--candidates en,fr] (--file CLIP.wav | --stdin)\n");
             return 0;
         } else {
             fprintf(stderr, "unknown argument: %s\n", a);
             return 2;
         }
-    }
-    if (!model || !vad || !lang) {
-        fprintf(stderr, "tinyasr-run needs --model, --vad and --lang\n");
-        return 2;
     }
     if (use_stdin && file) {
         fprintf(stderr, "give --file or --stdin, not both\n");
@@ -265,6 +316,25 @@ int main(int argc, char **argv) {
     }
     if (!use_stdin && !file) {
         fprintf(stderr, "tinyasr-run needs --file or --stdin\n");
+        return 2;
+    }
+    if (detect) {
+        if (!lid) {
+            fprintf(stderr, "tinyasr-run --detect needs --lid\n");
+            return 2;
+        }
+        Audio d = {0};
+        char derr[512] = {0};
+        if (!read_audio(use_stdin ? "-" : file, &d, derr, sizeof derr)) {
+            fprintf(stderr, "%s\n", derr);
+            return 4;
+        }
+        int rc = run_detect(&d, lid, vad, candidates);
+        free(d.pcm);
+        return rc;
+    }
+    if (!model || !vad || !lang) {
+        fprintf(stderr, "tinyasr-run needs --model, --vad and --lang\n");
         return 2;
     }
     char err[512] = {0};
@@ -297,6 +367,7 @@ int main(int argc, char **argv) {
     printf("{\"ok\":1,\"version\":%u,\"audio_s\":%.3f,\"pieces\":[",
            tinyasr_version(), (double)a.n / 16000.0);
     int pieces = 0;
+    int last_pct = -1;
     const char *j;
     const size_t chunk = 1600;
     for (size_t off = 0; off < a.n; off += chunk) {
@@ -306,11 +377,27 @@ int main(int argc, char **argv) {
             if (pieces++) fputc(',', stdout);
             fputs(j, stdout);
         }
+        if (progress) {
+            float pf = tinyasr_file_progress(f);
+            if (pf >= 0.0f) {
+                int pct = (int)(pf * 100.0f + 0.5f);
+                if (pct > 100) pct = 100;
+                if (pct > last_pct) {
+                    last_pct = pct;
+                    fprintf(stderr, "tinyasr progress = %d%%\n", pct);
+                    fflush(stderr);
+                }
+            }
+        }
     }
     tinyasr_file_finish(f);
     while ((j = tinyasr_file_next(f))) {
         if (pieces++) fputc(',', stdout);
         fputs(j, stdout);
+    }
+    if (progress && last_pct < 100) {
+        fprintf(stderr, "tinyasr progress = 100%%\n");
+        fflush(stderr);
     }
     printf("],\"wall_s\":%.4f}\n", now_s() - t0);
     tinyasr_file_free(f);

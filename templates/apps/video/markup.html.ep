@@ -128,6 +128,7 @@
 						<option value="small.en-q5_1"<% if ($subtitle_model eq 'small.en-q5_1') { %> selected<% } %>><%= &subs::ui('Balanced English') %></option>
 						<option value="medium.en-q5_1"<% if ($subtitle_model eq 'medium.en-q5_1') { %> selected<% } %>><%= &subs::ui('Accurate English') %></option>
 						<option value="small"<% if ($subtitle_model eq 'small') { %> selected<% } %>><%= &subs::ui('Multilingual') %></option>
+						<option value="tinyasr"<% if ($subtitle_model eq 'tinyasr') { %> selected<% } %>><%= &subs::ui('Tinyasr on CPU') %></option>
 					</select>
 					<span class="media_visualization_label" hint="Subtitle language"><%= &subs::ui('Language') %></span>
 					<select id="<%= $miss %>_subtitle_language" class="music_subtitle_language hover" hint="Subtitle language" aria-label="<%= &subs::ui('Subtitle language') %>">
