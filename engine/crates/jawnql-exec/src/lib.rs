@@ -1972,7 +1972,9 @@ fn cast_column_compare(
     };
     let actual = row.get(*idx).ok_or(ExecError::ColumnOutOfRange(*idx))?;
     if actual.is_null() {
-        return Ok(Some(false));
+        // A comparison with NULL is SQL NULL; fall back to the general
+        // evaluator so a NOT above it stays NULL (three-valued logic).
+        return Ok(None);
     }
     let casted = cast_value(actual, type_name.as_str()).map_err(ExecError::Function)?;
     match fast_compare(&casted, op, literal, None, None) {
@@ -2021,8 +2023,9 @@ fn like_prefix_matches(text: &str, prefix: &[u8], case_insensitive: bool) -> boo
 }
 
 /// Evaluate a scan predicate directly over a borrowed row. Column-vs-literal
-/// comparisons and their AND chains avoid the general expression evaluator;
-/// every other shape falls back to it unchanged.
+/// comparisons and their AND/OR/NOT chains avoid the general expression
+/// evaluator; every other shape falls back to it unchanged. WHERE truthiness
+/// keeps only rows whose three-valued result is TRUE.
 fn eval_scan_predicate(
     predicate: &Expr,
     row: &[Value],
@@ -2031,22 +2034,48 @@ fn eval_scan_predicate(
     bindings: &Bindings,
     outer: Option<&[Value]>,
 ) -> Result<bool, ExecError> {
+    Ok(eval_scan_predicate_3v(predicate, row, table, tables, bindings, outer)? == Some(true))
+}
+
+/// Three-valued scan predicate: `Some(true)` is TRUE, `Some(false)` FALSE and
+/// `None` SQL NULL. The AND/OR/NOT arms follow SQLite's three-valued logic so
+/// a NOT over a NULL comparison stays NULL instead of turning true.
+fn eval_scan_predicate_3v(
+    predicate: &Expr,
+    row: &[Value],
+    table: &Table,
+    tables: &[Table],
+    bindings: &Bindings,
+    outer: Option<&[Value]>,
+) -> Result<Option<bool>, ExecError> {
     match predicate {
         Expr::Binary(left, BinOp::And, right) => {
-            if !eval_scan_predicate(left, row, table, tables, bindings, outer)? {
-                return Ok(false);
+            let left = eval_scan_predicate_3v(left, row, table, tables, bindings, outer)?;
+            if left == Some(false) {
+                return Ok(Some(false));
             }
-            eval_scan_predicate(right, row, table, tables, bindings, outer)
+            let right = eval_scan_predicate_3v(right, row, table, tables, bindings, outer)?;
+            Ok(match (left, right) {
+                (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            })
         }
         Expr::Binary(left, BinOp::Or, right) => {
-            // WHERE truthiness: a row passes when either side is TRUE (NULL
-            // and FALSE both reject), so short-circuit the OR the same way
-            // the AND arm does above.
-            if eval_scan_predicate(left, row, table, tables, bindings, outer)? {
-                return Ok(true);
+            let left = eval_scan_predicate_3v(left, row, table, tables, bindings, outer)?;
+            if left == Some(true) {
+                return Ok(Some(true));
             }
-            eval_scan_predicate(right, row, table, tables, bindings, outer)
+            let right = eval_scan_predicate_3v(right, row, table, tables, bindings, outer)?;
+            Ok(match (left, right) {
+                (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) => Some(false),
+                _ => None,
+            })
         }
+        Expr::Not(inner) => Ok(
+            eval_scan_predicate_3v(inner, row, table, tables, bindings, outer)?.map(|flag| !flag),
+        ),
         Expr::Binary(left, op, right) => {
             // LIKE/GLOB column-vs-literal: reject on the literal prefix
             // (the bytes before the first wildcard) without invoking the
@@ -2065,7 +2094,7 @@ fn eval_scan_predicate(
                         if !prefix.is_empty()
                             && !like_prefix_matches(text, &prefix, *op == BinOp::Like)
                         {
-                            return Ok(false);
+                            return Ok(Some(false));
                         }
                     }
                 }
@@ -2084,12 +2113,17 @@ fn eval_scan_predicate(
             // lower(col)/upper(col) against a literal: ASCII-folded byte
             // compare with no per-row String allocation (job 00001278).
             if let Some(result) = case_folded_compare(left, op, right, row)? {
-                return Ok(result);
+                return Ok(Some(result));
             }
             // CAST(col AS type) against a literal: cast the borrowed cell and
             // compare directly instead of walking the general evaluator
             // (job 00001278).
             if let Some(result) = cast_column_compare(left, op, right, row)? {
+                return Ok(Some(result));
+            }
+            // length(col) against a literal: SQLite's length of the borrowed
+            // cell, without cloning the value text (job 00001281).
+            if let Some(result) = length_column_compare(left, op, right, row)? {
                 return Ok(result);
             }
             let resolved = match (left.as_ref(), right.as_ref()) {
@@ -2109,19 +2143,90 @@ fn eval_scan_predicate(
                     (actual, reversed, value, affinity_at(*idx))
                 }
                 _ => {
-                    return Ok(eval_expr_scan(predicate, row, table, tables, bindings, outer)?.truthy()
-                        == Some(true));
+                    return Ok(eval_expr_scan(predicate, row, table, tables, bindings, outer)?
+                        .truthy());
                 }
             };
             let (actual, op, value, affinity) = resolved;
+            if matches!(
+                op,
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+            ) && (actual.is_null() || value.is_null())
+            {
+                // A comparison with NULL is SQL NULL, not FALSE: a NOT above
+                // it must stay NULL.
+                return Ok(None);
+            }
             match fast_compare(actual, op, value, affinity, None) {
-                Some(result) => Ok(result),
-                None => Ok(eval_expr_scan(predicate, row, table, tables, bindings, outer)?.truthy()
-                    == Some(true)),
+                Some(result) => Ok(Some(result)),
+                None => Ok(eval_expr_scan(predicate, row, table, tables, bindings, outer)?
+                    .truthy()),
             }
         }
-        _ => Ok(eval_expr_scan(predicate, row, table, tables, bindings, outer)?.truthy() == Some(true)),
+        _ => Ok(eval_expr_scan(predicate, row, table, tables, bindings, outer)?.truthy()),
     }
+}
+
+/// SQLite's `length(value)` for a borrowed cell (characters for TEXT, bytes
+/// for BLOB, the text length for numbers, NULL for NULL).
+fn sqlite_length(value: &Value) -> Option<i64> {
+    match value {
+        Value::Null => None,
+        Value::Blob(bytes) => Some(bytes.len() as i64),
+        Value::Text(text) => Some(text.chars().count() as i64),
+        Value::RawText(bytes) => {
+            Some(bytes.iter().filter(|b| (**b & 0xC0) != 0x80).count() as i64)
+        }
+        other => Some(other.to_text().chars().count() as i64),
+    }
+}
+
+/// `length(column) <op> literal`: compare SQLite's length of the borrowed cell
+/// against the literal without cloning the value text (job 00001281). The
+/// outer `None` means another expression shape (fall back); `Some(None)` is a
+/// SQL NULL comparison and `Some(Some(flag))` the boolean result.
+fn length_column_compare(
+    left: &Expr,
+    op: &BinOp,
+    right: &Expr,
+    row: &[Value],
+) -> Result<Option<Option<bool>>, ExecError> {
+    let op = *op;
+    let flipped = match op {
+        BinOp::Lt => BinOp::Gt,
+        BinOp::Le => BinOp::Ge,
+        BinOp::Gt => BinOp::Lt,
+        BinOp::Ge => BinOp::Le,
+        other => other,
+    };
+    let (func, literal, op) = match (left, right) {
+        (func @ Expr::Func(_, _), Expr::Literal(value)) => (func, value, op),
+        (Expr::Literal(value), func @ Expr::Func(_, _)) => (func, value, flipped),
+        _ => return Ok(None),
+    };
+    if !matches!(
+        op,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+    ) {
+        return Ok(None);
+    }
+    let Expr::Func(name, args) = func else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !name.eq_ignore_ascii_case("length") {
+        return Ok(None);
+    }
+    let Expr::Column(idx) = &args[0] else {
+        return Ok(None);
+    };
+    if matches!(literal, Value::Null) {
+        return Ok(Some(None));
+    }
+    let actual = row.get(*idx).ok_or(ExecError::ColumnOutOfRange(*idx))?;
+    let Some(length) = sqlite_length(actual) else {
+        return Ok(Some(None));
+    };
+    Ok(Some(fast_compare(&Value::Int(length), op, literal, None, None)))
 }
 
 /// Materialize a scan/filter/project chain while borrowing the table rows, so
@@ -3214,6 +3319,53 @@ fn execute_inner(
                     },
                 )?;
                 return Ok((out, group_by.len() + aggregates.len()));
+            }
+            // DISTINCT (an AggregateRows with no aggregate arguments) over a
+            // projection of a scan/filter: stream the unique projected rows
+            // straight from the borrowed rows instead of materialising every
+            // projected input row first (job 00001281).
+            if aggregates.is_empty() {
+                if let Plan::Project { input: src, exprs } = input.as_ref() {
+                    if let Some((name, predicate)) = scan_filter(src) {
+                        let table = find_table(tables, name)?;
+                        let candidates = seek_subset(
+                            table,
+                            predicate,
+                            // The groups are key-sorted afterwards, so the
+                            // candidate order does not matter: range bounds may
+                            // drive the scan.
+                            false,
+                            outer,
+                            tables,
+                            bindings,
+                        )?;
+                        let out = streaming_aggregate(
+                            table,
+                            predicate,
+                            candidates.as_deref(),
+                            tables,
+                            bindings,
+                            outer,
+                            false,
+                            &[],
+                            &[],
+                            |row, key| {
+                                for expr in exprs {
+                                    key.push(eval_expr_scan(
+                                        expr, row, table, tables, bindings, outer,
+                                    )?);
+                                }
+                                Ok(())
+                            },
+                            |_row, _i| {
+                                Err(ExecError::UnsupportedPlan(
+                                    "DISTINCT has no aggregate arguments".to_string(),
+                                ))
+                            },
+                        )?;
+                        return Ok((out, exprs.len()));
+                    }
+                }
             }
             let (rows, _) = execute_inner(input, tables, bindings, outer)?;
             let out = aggregate::aggregate_rows_ctx(&rows, group_by, aggregates, tables, bindings, outer)?;
@@ -4673,6 +4825,147 @@ mod tests {
             offset: 1,
         };
         assert_eq!(execute(&second, &tables).unwrap(), vec![vec![t("h5")]]);
+    }
+
+    #[test]
+    fn distinct_over_a_projected_filter_streams_borrowed_rows() {
+        // job 00001281: `select distinct app from apps where app is not null
+        // and app != '' order by app` streams the unique projected rows straight
+        // from the borrowed rows (AggregateRows with no aggregates over
+        // Project(Filter(Scan))) instead of materialising every projected row;
+        // NULL and '' are dropped by the filter, duplicates collapse, output
+        // is key-sorted.
+        let mut tbl = Table::new(
+            "apps",
+            &["app", "n", "body"],
+            vec![
+                vec![t("b"), Value::Int(1), t("x")],
+                vec![t("a"), Value::Int(2), Value::Int(0)],
+                vec![t("b"), Value::Int(3), t("")],
+                vec![Value::Null, Value::Int(4), t("z")],
+                vec![t("a"), Value::Int(5), Value::Null],
+                vec![t(""), Value::Int(6), t("w")],
+            ],
+        )
+        .unwrap();
+        tbl.set_column_affinities(vec![Affinity::Text, Affinity::Integer, Affinity::Text]);
+        let tables = vec![tbl];
+
+        let filtered = Plan::AggregateRows {
+            input: Box::new(Plan::Project {
+                input: Box::new(Plan::Filter {
+                    input: Box::new(Plan::Scan("apps".to_string())),
+                    predicate: Expr::Binary(
+                        Box::new(Expr::Not(Box::new(Expr::IsNull(Box::new(col(0)))))),
+                        BinOp::And,
+                        Box::new(Expr::Binary(
+                            Box::new(col(0)),
+                            BinOp::Ne,
+                            Box::new(Expr::Literal(t(""))),
+                        )),
+                    ),
+                }),
+                exprs: vec![col(0)],
+            }),
+            group_by: vec![col(0)],
+            aggregates: vec![],
+        };
+        let sorted = Plan::Sort {
+            input: Box::new(filtered),
+            keys: vec![(0, false)],
+        };
+        assert_eq!(
+            execute(&sorted, &tables).unwrap(),
+            vec![vec![t("a")], vec![t("b")]]
+        );
+
+        // DISTINCT over the raw projection keeps NULL as one distinct value,
+        // first in SQLite's key order.
+        let all = Plan::AggregateRows {
+            input: Box::new(Plan::Project {
+                input: Box::new(Plan::Scan("apps".to_string())),
+                exprs: vec![col(0)],
+            }),
+            group_by: vec![col(0)],
+            aggregates: vec![],
+        };
+        assert_eq!(
+            execute(&all, &tables).unwrap(),
+            vec![
+                vec![Value::Null],
+                vec![t("")],
+                vec![t("a")],
+                vec![t("b")],
+            ]
+        );
+    }
+
+    #[test]
+    fn length_predicate_and_not_use_three_valued_logic_without_cloning() {
+        // job 00001281: `length(body) > 0` compares the borrowed cell's SQLite
+        // length without cloning the text, and a NOT over a NULL comparison
+        // stays NULL (not TRUE), as SQLite's three-valued logic requires.
+        let tbl = Table::new(
+            "notes",
+            &["id", "body"],
+            vec![
+                vec![Value::Int(1), t("abc")],
+                vec![Value::Int(2), t("")],
+                vec![Value::Int(3), Value::Null],
+                vec![Value::Int(4), Value::Blob(vec![1, 2, 3, 4])],
+            ],
+        )
+        .unwrap();
+        let tables = vec![tbl];
+
+        let length_gt_zero = Plan::Filter {
+            input: Box::new(Plan::Scan("notes".to_string())),
+            predicate: Expr::Binary(
+                Box::new(Expr::Func("length".to_string(), vec![col(1)])),
+                BinOp::Gt,
+                Box::new(Expr::Literal(Value::Int(0))),
+            ),
+        };
+        assert_eq!(
+            execute(&length_gt_zero, &tables).unwrap(),
+            vec![
+                vec![Value::Int(1), t("abc")],
+                vec![Value::Int(4), Value::Blob(vec![1, 2, 3, 4])],
+            ]
+        );
+
+        let not_length = Plan::Filter {
+            input: Box::new(Plan::Scan("notes".to_string())),
+            predicate: Expr::Not(Box::new(Expr::Binary(
+                Box::new(Expr::Func("length".to_string(), vec![col(1)])),
+                BinOp::Gt,
+                Box::new(Expr::Literal(Value::Int(0))),
+            ))),
+        };
+        // Only the empty text: row 3's NULL length is NULL, and NOT NULL is
+        // NULL (not a match).
+        assert_eq!(
+            execute(&not_length, &tables).unwrap(),
+            vec![vec![Value::Int(2), t("")]]
+        );
+
+        // NOT over a NULL column comparison also stays NULL: `not (body = '')`
+        // matches nothing for the NULL body row.
+        let not_eq = Plan::Filter {
+            input: Box::new(Plan::Scan("notes".to_string())),
+            predicate: Expr::Not(Box::new(Expr::Binary(
+                Box::new(col(1)),
+                BinOp::Eq,
+                Box::new(Expr::Literal(t(""))),
+            ))),
+        };
+        assert_eq!(
+            execute(&not_eq, &tables).unwrap(),
+            vec![
+                vec![Value::Int(1), t("abc")],
+                vec![Value::Int(4), Value::Blob(vec![1, 2, 3, 4])],
+            ]
+        );
     }
 
     #[test]

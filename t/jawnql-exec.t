@@ -208,6 +208,10 @@ like(
 like($lib, qr/fn in_list_equalities</, 'IN-list equality predicates seek from the column index');
 like($lib, qr/DistinctCounter::new\(/, 'streaming count_distinct uses the incremental distinct counter');
 like($lib, qr/fn count_distinct_streams_a_hash_set_and_in_list_seeks/, 'count_distinct streaming and IN-list seek are pinned');
+like($lib, qr/fn eval_scan_predicate_3v\(/, 'the scan predicate is three-valued (AND/OR/NOT stay NULL-correct)');
+like($lib, qr/fn length_column_compare\(/, 'the length(col) scan predicate fast arm reads the borrowed cell');
+like($lib, qr/fn distinct_over_a_projected_filter_streams_borrowed_rows/, 'streaming DISTINCT over a projected filter is pinned');
+like($lib, qr/fn length_predicate_and_not_use_three_valued_logic_without_cloning/, 'the length predicate and NOT three-valued test is pinned');
 like(slurp("$crate/src/planner.rs"), qr/fn compile_value_rows/, 'standalone VALUES compile through compile_value_rows');
 like(slurp("$crate/src/planner.rs"), qr/fn standalone_values_rows_lower_and_execute_like_sqlite/, 'the standalone VALUES test is pinned');
 like(slurp("$crate/../jawnql-planner/src/lib.rs"), qr/ValueRows \{/, 'the ValueRows plan node exists');
