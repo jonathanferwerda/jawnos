@@ -1413,15 +1413,53 @@ impl BoxRecorder {
         }
     }
     pub fn record(&self, element: &Element, rect: Rect) {
-        if !self.enabled {
+        self.record_key(element as *const Element as usize, rect);
+    }
+
+    /// Record a box by its element pointer key (for boxes that belong to an
+    /// inline element or an SVG child the layout did not walk as a box).
+    pub fn record_key(&self, key: usize, rect: Rect) {
+        if !self.enabled || key == 0 {
             return;
         }
-        let key = element as *const Element as usize;
         let mut scopes = self.scopes.borrow_mut();
         if let Some(scope) = scopes.last_mut() {
             scope.push((key, rect));
         } else {
             self.boxes.borrow_mut().insert(key, rect);
+        }
+    }
+
+    /// Record a box for an element that can span several lines: the stored
+    /// rectangle is the union of every fragment recorded for that key.
+    pub fn record_union(&self, key: usize, rect: Rect) {
+        if !self.enabled || key == 0 {
+            return;
+        }
+        let merge = |existing: &Rect, rect: Rect| {
+            let x0 = existing.x.min(rect.x);
+            let y0 = existing.y.min(rect.y);
+            let x1 = (existing.x + existing.width).max(rect.x + rect.width);
+            let y1 = (existing.y + existing.height).max(rect.y + rect.height);
+            Rect::new(x0, y0, x1 - x0, y1 - y0)
+        };
+        let mut scopes = self.scopes.borrow_mut();
+        if let Some(scope) = scopes.last_mut() {
+            if let Some(entry) = scope.iter_mut().find(|(k, _)| *k == key) {
+                entry.1 = merge(&entry.1, rect);
+            } else {
+                scope.push((key, rect));
+            }
+        } else {
+            let mut boxes = self.boxes.borrow_mut();
+            match boxes.get(&key).copied() {
+                Some(existing) => {
+                    boxes.insert(key, merge(&existing, rect));
+                }
+                None => {
+                    boxes.insert(key, rect);
+                }
+            }
         }
     }
 
@@ -2866,6 +2904,30 @@ impl<'a> Layout<'a> {
         path.pop();
     }
 
+    /// Record the box of an empty inline element sitting in a whitespace-only
+    /// run: no line box is created for it, so the box sits at the run's start
+    /// (job 00001449).
+    fn record_spacer_only(
+        &self,
+        items: &[InlineItem],
+        spans: &[InlineSpan],
+        x: i32,
+        y: i32,
+        _width: i32,
+        _align: TextAlign,
+    ) {
+        for item in items {
+            if let InlineItem::Spacer(span) = item {
+                if let Some(inline) = spans.get(*span) {
+                    self.recorder.record_union(
+                        inline.key,
+                        Rect::new(x, y, 0, inline.line_height.max(1)),
+                    );
+                }
+            }
+        }
+    }
+
     fn finish_inline(
         &self,
         items: &[InlineItem],
@@ -3084,6 +3146,15 @@ impl<'a> Layout<'a> {
                                     ellipsis,
                                     out,
                                 );
+                            } else {
+                                self.record_spacer_only(
+                                    &inline,
+                                    &spans,
+                                    x,
+                                    y + cursor,
+                                    width,
+                                    parent_style.text_align,
+                                );
                             }
                             inline.clear();
                             prev_margin_bottom = 0;
@@ -3124,6 +3195,15 @@ impl<'a> Layout<'a> {
                                     parent_style.text_indent,
                                     ellipsis,
                                     out,
+                                );
+                            } else {
+                                self.record_spacer_only(
+                                    &inline,
+                                    &spans,
+                                    x,
+                                    y + cursor,
+                                    width,
+                                    parent_style.text_align,
                                 );
                             }
                             inline.clear();
@@ -3476,6 +3556,15 @@ impl<'a> Layout<'a> {
                 parent_style.text_indent,
                 ellipsis,
                 out,
+            );
+        } else if !inline.is_empty() {
+            self.record_spacer_only(
+                &inline,
+                &spans,
+                x,
+                y + cursor,
+                width,
+                parent_style.text_align,
             );
         }
         positioned_nodes.sort_by_key(|(z, _, _, _, _)| *z);
@@ -4067,6 +4156,16 @@ impl<'a> Layout<'a> {
         self.recorder.record_pointer_events(element, style.pointer_events);
         self.recorder
             .record(element, Rect::new(box_x, box_y, border_width, box_height));
+        if element.tag == "svg" {
+            svg_layout::record_svg_subtree_boxes(
+                self,
+                element,
+                &style,
+                ancestors,
+                Rect::new(box_x, box_y, border_width, box_height),
+                &self.recorder,
+            );
+        }
         self.recorder.merge(child_boxes);
         let clip_x = matches!(
             style.overflow_x,
@@ -5324,8 +5423,12 @@ impl<'a> Layout<'a> {
         parent: Option<usize>,
         basis: i32,
     ) {
+        let in_svg = ancestors
+            .iter()
+            .any(|ancestor| ancestor.tag.eq_ignore_ascii_case("svg"));
         if element.tag == "br" {
-            out.push(InlineItem::Break);
+            let key = if in_svg { 0 } else { element as *const Element as usize };
+            out.push(InlineItem::Break(key));
             return;
         }
         let span = spans.len();
@@ -5335,6 +5438,8 @@ impl<'a> Layout<'a> {
             (0, 0)
         };
         spans.push(InlineSpan {
+            key: if in_svg { 0 } else { element as *const Element as usize },
+            line_height: line_height_px(style),
             background: style.background,
             border: style.border,
             border_color: style.border_color,
@@ -5348,6 +5453,7 @@ impl<'a> Layout<'a> {
         });
         let mut next = ancestors.to_vec();
         next.push(element);
+        let before_children = out.len();
         for child in &element.children {
             match child {
                 HtmlNode::Text(text) => out.push(InlineItem::Text(
@@ -5390,6 +5496,16 @@ impl<'a> Layout<'a> {
                 }
             }
         }
+        // An empty inline element still has an inline box of its own (a
+        // zero-width line-height box at the caret); record where it sits.
+        // SVG child elements are boxed by the SVG walk instead.
+        let has_content = element.children.iter().any(|child| match child {
+            HtmlNode::Text(text) => !text.trim().is_empty(),
+            HtmlNode::Element(_) => true,
+        });
+        if !has_content && !in_svg {
+            out.push(InlineItem::Spacer(span));
+        }
     }
 }
 
@@ -5400,6 +5516,7 @@ impl<'a> Layout<'a> {
 fn inline_run_has_content(items: &[InlineItem]) -> bool {
     items.iter().any(|item| match item {
         InlineItem::Text(text, ..) => !text.trim().is_empty(),
+        InlineItem::Spacer(_) => false,
         _ => true,
     })
 }
@@ -5417,7 +5534,9 @@ enum InlineItem {
         bool,
         ContentString,
     ),
-    Break,
+    Break(usize),
+    /// An empty inline element's position on the line (zero-width box).
+    Spacer(usize),
     Atomic(InlineAtomic),
 }
 
@@ -5432,6 +5551,10 @@ struct InlineAtomic {
 }
 
 struct InlineSpan {
+    /// Element pointer key for the inline element's own box (job 00001449).
+    key: usize,
+    /// Line height the empty inline element (or a `br`) boxes with.
+    line_height: i32,
     background: Option<Color>,
     border: Edges,
     border_color: Option<Color>,
@@ -5805,9 +5928,6 @@ impl LineState {
         extents.sort_by_key(|(span, _, _)| span_depth(spans, *span));
         for (span, min_x, max_x) in extents {
             let inline = &spans[span];
-            if !inline.visible {
-                continue;
-            }
             let padding = inline.padding;
             let border = inline.border;
             let (offset_x, offset_y) = span_offset(spans, span);
@@ -5817,6 +5937,10 @@ impl LineState {
             let box_y = y - padding.top - border.top + offset_y;
             let box_height =
                 line_height + padding.top + padding.bottom + border.top + border.bottom;
+            recorder.record_union(inline.key, Rect::new(box_x, box_y, box_width, box_height));
+            if !inline.visible {
+                continue;
+            }
             if let Some(background) = inline.background {
                 if box_width > 0 && box_height > 0 {
                     out.push(Node::fill(
@@ -6618,8 +6742,26 @@ fn layout_inline_flow(
     };
     for item in items {
         match item {
-            InlineItem::Break => {
+            InlineItem::Break(key) => {
+                let line_height = current
+                    .pieces
+                    .iter()
+                    .fold(current.max_scale * (GLYPH_HEIGHT + 1), |height, piece| {
+                        height.max(piece.height).max(piece.line_height)
+                    })
+                    .max(1);
+                let br_x = line_x + current.width;
+                recorder.record_union(*key, Rect::new(br_x, flow.y + cursor, 0, line_height));
                 finished.push(current.take_line());
+            }
+            InlineItem::Spacer(span) => {
+                if let Some(inline) = spans.get(*span) {
+                    let pen_x = line_x + current.width;
+                    recorder.record_union(
+                        inline.key,
+                        Rect::new(pen_x, flow.y + cursor, 0, inline.line_height.max(1)),
+                    );
+                }
             }
             InlineItem::Text(
                 text,
@@ -7099,6 +7241,883 @@ fn emit_broken_word(
         current.push_word(head, color, scale, span, decoration, line_height, visible, font_family);
         if !rest.is_empty() {
             lines.push(current.take_line());
+        }
+    }
+}
+
+/// SVG child geometry for element boxes (job 00001449).
+///
+/// jawn-web lays out an `<svg>` as a replaced box but computes no box for its
+/// child elements (`g`, `path`, `circle`, ...), so their getBoundingClientRect
+/// stayed empty and could not be compared with Qt WebEngine. This walks the
+/// SVG subtree in user units — `viewBox` + `preserveAspectRatio` for the
+/// viewport mapping, `transform` lists on groups and shapes, shape attribute
+/// geometry and `use` references — and records a transformed bounding box for
+/// every rendered child.
+mod svg_layout {
+    use super::{BoxRecorder, Element, HtmlNode, Rect};
+
+    #[derive(Clone, Copy, Debug)]
+    struct Mat {
+        a: f64,
+        b: f64,
+        c: f64,
+        d: f64,
+        e: f64,
+        f: f64,
+    }
+
+    impl Mat {
+        fn identity() -> Mat {
+            Mat { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+        }
+        fn translate(tx: f64, ty: f64) -> Mat {
+            Mat { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: tx, f: ty }
+        }
+        fn scale(sx: f64, sy: f64) -> Mat {
+            Mat { a: sx, b: 0.0, c: 0.0, d: sy, e: 0.0, f: 0.0 }
+        }
+        fn mul(self, other: Mat) -> Mat {
+            Mat {
+                a: self.a * other.a + self.c * other.b,
+                b: self.b * other.a + self.d * other.b,
+                c: self.a * other.c + self.c * other.d,
+                d: self.b * other.c + self.d * other.d,
+                e: self.a * other.e + self.c * other.f + self.e,
+                f: self.b * other.e + self.d * other.f + self.f,
+            }
+        }
+        fn point(self, x: f64, y: f64) -> (f64, f64) {
+            (
+                self.a * x + self.c * y + self.e,
+                self.b * x + self.d * y + self.f,
+            )
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct BBox {
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+    }
+
+    impl BBox {
+        fn new(x: f64, y: f64) -> BBox {
+            BBox { min_x: x, min_y: y, max_x: x, max_y: y }
+        }
+        fn add(&mut self, x: f64, y: f64) {
+            if !x.is_finite() || !y.is_finite() {
+                return;
+            }
+            self.min_x = self.min_x.min(x);
+            self.min_y = self.min_y.min(y);
+            self.max_x = self.max_x.max(x);
+            self.max_y = self.max_y.max(y);
+        }
+        fn union(self, other: BBox) -> BBox {
+            BBox {
+                min_x: self.min_x.min(other.min_x),
+                min_y: self.min_y.min(other.min_y),
+                max_x: self.max_x.max(other.max_x),
+                max_y: self.max_y.max(other.max_y),
+            }
+        }
+        fn map(self, m: Mat) -> BBox {
+            let corners = [
+                (self.min_x, self.min_y),
+                (self.max_x, self.min_y),
+                (self.max_x, self.max_y),
+                (self.min_x, self.max_y),
+            ];
+            let (x0, y0) = m.point(corners[0].0, corners[0].1);
+            let mut out = BBox::new(x0, y0);
+            for (x, y) in corners.iter().skip(1) {
+                let (px, py) = m.point(*x, *y);
+                out.add(px, py);
+            }
+            out
+        }
+    }
+
+    struct Scanner<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+    }
+
+    impl<'a> Scanner<'a> {
+        fn new(text: &'a str) -> Scanner<'a> {
+            Scanner { bytes: text.as_bytes(), pos: 0 }
+        }
+        fn skip_sep(&mut self) {
+            while self.pos < self.bytes.len()
+                && matches!(self.bytes[self.pos], b' ' | b',' | b'\t' | b'\n' | b'\r')
+            {
+                self.pos += 1;
+            }
+        }
+        fn peek_command(&mut self) -> Option<char> {
+            self.skip_sep();
+            if self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_alphabetic() {
+                Some(self.bytes[self.pos] as char)
+            } else {
+                None
+            }
+        }
+        fn command(&mut self) -> Option<char> {
+            let c = self.peek_command()?;
+            self.pos += 1;
+            Some(c)
+        }
+        fn number(&mut self) -> Option<f64> {
+            self.skip_sep();
+            let start = self.pos;
+            let len = self.bytes.len();
+            if self.pos < len && (self.bytes[self.pos] == b'+' || self.bytes[self.pos] == b'-') {
+                self.pos += 1;
+            }
+            let mut digits = false;
+            while self.pos < len
+                && (self.bytes[self.pos].is_ascii_digit() || self.bytes[self.pos] == b'.')
+            {
+                digits = true;
+                self.pos += 1;
+            }
+            if digits && self.pos < len && (self.bytes[self.pos] == b'e' || self.bytes[self.pos] == b'E') {
+                let save = self.pos;
+                self.pos += 1;
+                if self.pos < len && (self.bytes[self.pos] == b'+' || self.bytes[self.pos] == b'-') {
+                    self.pos += 1;
+                }
+                let mut exp = false;
+                while self.pos < len && self.bytes[self.pos].is_ascii_digit() {
+                    exp = true;
+                    self.pos += 1;
+                }
+                if !exp {
+                    self.pos = save;
+                }
+            }
+            if !digits {
+                self.pos = start;
+                return None;
+            }
+            std::str::from_utf8(&self.bytes[start..self.pos])
+                .ok()
+                .and_then(|text| text.parse::<f64>().ok())
+        }
+        fn flag(&mut self) -> Option<bool> {
+            self.skip_sep();
+            if self.pos < self.bytes.len()
+                && (self.bytes[self.pos] == b'0' || self.bytes[self.pos] == b'1')
+            {
+                let value = self.bytes[self.pos] == b'1';
+                self.pos += 1;
+                Some(value)
+            } else {
+                None
+            }
+        }
+        fn list(&mut self) -> Vec<f64> {
+            let mut out = Vec::new();
+            while let Some(n) = self.number() {
+                out.push(n);
+            }
+            out
+        }
+    }
+
+    fn number_list(text: &str) -> Vec<f64> {
+        Scanner::new(text).list()
+    }
+
+    fn parse_transform(text: &str) -> Mat {
+        let mut acc = Mat::identity();
+        let bytes = text.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            while i < bytes.len() && (bytes[i] as char).is_whitespace() {
+                i += 1;
+            }
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphabetic() || bytes[i] == b'-') {
+                i += 1;
+            }
+            let name = &text[start..i];
+            while i < bytes.len() && bytes[i] != b'(' {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let open = i + 1;
+            let mut close = open;
+            while close < bytes.len() && bytes[close] != b')' {
+                close += 1;
+            }
+            let args: Vec<f64> = number_list(&text[open..close.min(bytes.len())]);
+            i = (close + 1).min(bytes.len());
+            let t = match name {
+                "matrix" if args.len() >= 6 => Mat {
+                    a: args[0], b: args[1], c: args[2], d: args[3], e: args[4], f: args[5],
+                },
+                "translate" if !args.is_empty() => {
+                    Mat::translate(args[0], *args.get(1).unwrap_or(&0.0))
+                }
+                "scale" if !args.is_empty() => {
+                    let sx = args[0];
+                    Mat::scale(sx, *args.get(1).unwrap_or(&sx))
+                }
+                "rotate" if !args.is_empty() => {
+                    let angle = args[0].to_radians();
+                    let (sin, cos) = angle.sin_cos();
+                    let rot = Mat { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 };
+                    if args.len() >= 3 {
+                        let (cx, cy) = (args[1], args[2]);
+                        Mat::translate(cx, cy)
+                            .mul(rot)
+                            .mul(Mat::translate(-cx, -cy))
+                    } else {
+                        rot
+                    }
+                }
+                "skewX" if !args.is_empty() => {
+                    Mat { a: 1.0, b: 0.0, c: args[0].to_radians().tan(), d: 1.0, e: 0.0, f: 0.0 }
+                }
+                "skewY" if !args.is_empty() => {
+                    Mat { a: 1.0, b: args[0].to_radians().tan(), c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+                }
+                _ => Mat::identity(),
+            };
+            acc = acc.mul(t);
+        }
+        acc
+    }
+
+    fn attr_num(el: &Element, name: &str, default: f64) -> f64 {
+        el.attr(name)
+            .and_then(|v| Scanner::new(v).number())
+            .unwrap_or(default)
+    }
+
+    fn cubic_axis(p0: f64, p1: f64, p2: f64, p3: f64, add: &mut dyn FnMut(f64)) {
+        add(p0);
+        add(p3);
+        let a = 3.0 * (-p0 + 3.0 * p1 - 3.0 * p2 + p3);
+        let b = 6.0 * (p0 - 2.0 * p1 + p2);
+        let c = 3.0 * (p1 - p0);
+        let mut roots = Vec::new();
+        if a.abs() < 1e-12 {
+            if b.abs() > 1e-12 {
+                roots.push(-c / b);
+            }
+        } else {
+            let disc = b * b - 4.0 * a * c;
+            if disc >= 0.0 {
+                let r = disc.sqrt();
+                roots.push((-b + r) / (2.0 * a));
+                roots.push((-b - r) / (2.0 * a));
+            }
+        }
+        for t in roots {
+            if t > 0.0 && t < 1.0 {
+                let mt = 1.0 - t;
+                let value = mt * mt * mt * p0
+                    + 3.0 * mt * mt * t * p1
+                    + 3.0 * mt * t * t * p2
+                    + t * t * t * p3;
+                add(value);
+            }
+        }
+    }
+
+    fn quad_axis(p0: f64, p1: f64, p2: f64, add: &mut dyn FnMut(f64)) {
+        add(p0);
+        add(p2);
+        let denom = p0 - 2.0 * p1 + p2;
+        if denom.abs() > 1e-12 {
+            let t = (p0 - p1) / denom;
+            if t > 0.0 && t < 1.0 {
+                let mt = 1.0 - t;
+                add(mt * mt * p0 + 2.0 * mt * t * p1 + t * t * p2);
+            }
+        }
+    }
+
+    fn arc_points(
+        p0: (f64, f64),
+        mut rx: f64,
+        mut ry: f64,
+        x_rot: f64,
+        large: bool,
+        sweep: bool,
+        p1: (f64, f64),
+    ) -> Vec<(f64, f64)> {
+        let mut points = vec![p0, p1];
+        rx = rx.abs();
+        ry = ry.abs();
+        if rx <= 0.0 || ry <= 0.0 || (p0.0 - p1.0).abs() < 1e-12 && (p0.1 - p1.1).abs() < 1e-12 {
+            return points;
+        }
+        let phi = x_rot.to_radians();
+        let (sin_phi, cos_phi) = phi.sin_cos();
+        let dx = (p0.0 - p1.0) / 2.0;
+        let dy = (p0.1 - p1.1) / 2.0;
+        let x1 = cos_phi * dx + sin_phi * dy;
+        let y1 = -sin_phi * dx + cos_phi * dy;
+        let lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
+        if lambda > 1.0 {
+            let s = lambda.sqrt();
+            rx *= s;
+            ry *= s;
+        }
+        let num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
+        let den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+        let coef = if den > 0.0 { (num.max(0.0) / den).sqrt() } else { 0.0 }
+            * if large != sweep { 1.0 } else { -1.0 };
+        let cxp = coef * rx * y1 / ry;
+        let cyp = -coef * ry * x1 / rx;
+        let cx = cos_phi * cxp - sin_phi * cyp + (p0.0 + p1.0) / 2.0;
+        let cy = sin_phi * cxp + cos_phi * cyp + (p0.1 + p1.1) / 2.0;
+        let angle = |ux: f64, uy: f64, vx: f64, vy: f64| -> f64 {
+            let dot = ux * vx + uy * vy;
+            let len = (ux * ux + uy * uy).sqrt() * (vx * vx + vy * vy).sqrt();
+            let mut a = if len > 0.0 { (dot / len).clamp(-1.0, 1.0).acos() } else { 0.0 };
+            if ux * vy - uy * vx < 0.0 {
+                a = -a;
+            }
+            a
+        };
+        let theta = angle(1.0, 0.0, (x1 - cxp) / rx, (y1 - cyp) / ry);
+        let mut delta = angle(
+            (x1 - cxp) / rx,
+            (y1 - cyp) / ry,
+            (-x1 - cxp) / rx,
+            (-y1 - cyp) / ry,
+        );
+        if !sweep && delta > 0.0 {
+            delta -= std::f64::consts::TAU;
+        } else if sweep && delta < 0.0 {
+            delta += std::f64::consts::TAU;
+        }
+        let steps = 24;
+        for step in 1..steps {
+            let t = theta + delta * (step as f64 / steps as f64);
+            let (sin_t, cos_t) = t.sin_cos();
+            let x = cx + cos_phi * rx * cos_t - sin_phi * ry * sin_t;
+            let y = cy + sin_phi * rx * cos_t + cos_phi * ry * sin_t;
+            points.push((x, y));
+        }
+        points
+    }
+
+    fn path_bbox(d: &str) -> Option<BBox> {
+        let mut scan = Scanner::new(d);
+        let mut bbox: Option<BBox> = None;
+        fn add(b: &mut Option<BBox>, x: f64, y: f64) {
+            if !x.is_finite() || !y.is_finite() {
+                return;
+            }
+            match b {
+                Some(existing) => existing.add(x, y),
+                None => *b = Some(BBox::new(x, y)),
+            }
+        }
+        let mut cur = (0.0f64, 0.0f64);
+        let mut sub = (0.0f64, 0.0f64);
+        let mut ctrl: Option<(f64, f64)> = None;
+        let mut last = '\0';
+        while let Some(first) = scan.command() {
+            let mut cmd = first;
+            loop {
+                if cmd == 'Z' || cmd == 'z' {
+                    cur = sub;
+                    ctrl = None;
+                    last = 'Z';
+                    break;
+                }
+                scan.skip_sep();
+                if scan.peek_command().is_some() {
+                    break;
+                }
+                let rel = cmd.is_ascii_lowercase();
+                let base = if rel { cur } else { (0.0, 0.0) };
+                let upper = cmd.to_ascii_uppercase();
+                match upper {
+                    'M' => {
+                        let (Some(x), Some(y)) = (scan.number(), scan.number()) else { break };
+                        cur = (base.0 + x, base.1 + y);
+                        sub = cur;
+                        add(&mut bbox, cur.0, cur.1);
+                        ctrl = None;
+                        last = 'M';
+                        cmd = if rel { 'l' } else { 'L' };
+                    }
+                    'L' => {
+                        let (Some(x), Some(y)) = (scan.number(), scan.number()) else { break };
+                        cur = (base.0 + x, base.1 + y);
+                        add(&mut bbox, cur.0, cur.1);
+                        ctrl = None;
+                        last = 'L';
+                    }
+                    'H' => {
+                        let Some(x) = scan.number() else { break };
+                        cur.0 = if rel { cur.0 + x } else { x };
+                        add(&mut bbox, cur.0, cur.1);
+                        ctrl = None;
+                        last = 'H';
+                    }
+                    'V' => {
+                        let Some(y) = scan.number() else { break };
+                        cur.1 = if rel { cur.1 + y } else { y };
+                        add(&mut bbox, cur.0, cur.1);
+                        ctrl = None;
+                        last = 'V';
+                    }
+                    'C' | 'S' => {
+                        let (c1, c2, p) = if upper == 'C' {
+                            let (Some(x1), Some(y1), Some(x2), Some(y2), Some(x), Some(y)) =
+                                (scan.number(), scan.number(), scan.number(), scan.number(), scan.number(), scan.number())
+                            else { break };
+                            ((base.0 + x1, base.1 + y1), (base.0 + x2, base.1 + y2), (base.0 + x, base.1 + y))
+                        } else {
+                            let (Some(x2), Some(y2), Some(x), Some(y)) =
+                                (scan.number(), scan.number(), scan.number(), scan.number())
+                            else { break };
+                            let c1 = if matches!(last, 'C' | 'S') {
+                                match ctrl {
+                                    Some((cx, cy)) => (2.0 * cur.0 - cx, 2.0 * cur.1 - cy),
+                                    None => cur,
+                                }
+                            } else {
+                                cur
+                            };
+                            (c1, (base.0 + x2, base.1 + y2), (base.0 + x, base.1 + y))
+                        };
+                        let mut xs = Vec::new();
+                        cubic_axis(cur.0, c1.0, c2.0, p.0, &mut |v| xs.push(v));
+                        let mut ys = Vec::new();
+                        cubic_axis(cur.1, c1.1, c2.1, p.1, &mut |v| ys.push(v));
+                        for v in xs { add(&mut bbox, v, cur.1); }
+                        for v in ys { add(&mut bbox, cur.0, v); }
+                        add(&mut bbox, p.0, p.1);
+                        cur = p;
+                        ctrl = Some(c2);
+                        last = 'C';
+                    }
+                    'Q' | 'T' => {
+                        let (c1, p) = if upper == 'Q' {
+                            let (Some(x1), Some(y1), Some(x), Some(y)) =
+                                (scan.number(), scan.number(), scan.number(), scan.number())
+                            else { break };
+                            ((base.0 + x1, base.1 + y1), (base.0 + x, base.1 + y))
+                        } else {
+                            let (Some(x), Some(y)) = (scan.number(), scan.number()) else { break };
+                            let c1 = if matches!(last, 'Q' | 'T') {
+                                match ctrl {
+                                    Some((cx, cy)) => (2.0 * cur.0 - cx, 2.0 * cur.1 - cy),
+                                    None => cur,
+                                }
+                            } else {
+                                cur
+                            };
+                            (c1, (base.0 + x, base.1 + y))
+                        };
+                        let mut xs = Vec::new();
+                        quad_axis(cur.0, c1.0, p.0, &mut |v| xs.push(v));
+                        let mut ys = Vec::new();
+                        quad_axis(cur.1, c1.1, p.1, &mut |v| ys.push(v));
+                        for v in xs { add(&mut bbox, v, cur.1); }
+                        for v in ys { add(&mut bbox, cur.0, v); }
+                        add(&mut bbox, p.0, p.1);
+                        cur = p;
+                        ctrl = Some(c1);
+                        last = 'Q';
+                    }
+                    'A' => {
+                        let (Some(rx), Some(ry), Some(rot), Some(large), Some(sweep), Some(x), Some(y)) =
+                            (scan.number(), scan.number(), scan.number(), scan.flag(), scan.flag(), scan.number(), scan.number())
+                        else { break };
+                        let p = (base.0 + x, base.1 + y);
+                        for (px, py) in arc_points(cur, rx, ry, rot, large, sweep, p) {
+                            add(&mut bbox, px, py);
+                        }
+                        cur = p;
+                        ctrl = None;
+                        last = 'A';
+                    }
+                    _ => return bbox,
+                }
+            }
+            if cmd == 'Z' || cmd == 'z' {
+                continue;
+            }
+            if scan.peek_command().is_none() {
+                break;
+            }
+        }
+        bbox
+    }
+
+    fn shape_bbox(el: &Element, lookup: &dyn Fn(&str) -> Option<BBox>) -> Option<BBox> {
+        let tag = el.tag.as_str();
+        match tag {
+            "rect" | "image" | "foreignObject" => {
+                let x = attr_num(el, "x", 0.0);
+                let y = attr_num(el, "y", 0.0);
+                let w = attr_num(el, "width", 0.0);
+                let h = attr_num(el, "height", 0.0);
+                if w <= 0.0 && h <= 0.0 {
+                    return None;
+                }
+                let mut b = BBox::new(x, y);
+                b.add(x + w, y + h);
+                Some(b)
+            }
+            "circle" => {
+                let cx = attr_num(el, "cx", 0.0);
+                let cy = attr_num(el, "cy", 0.0);
+                let r = attr_num(el, "r", 0.0);
+                if r <= 0.0 {
+                    return None;
+                }
+                let mut b = BBox::new(cx - r, cy - r);
+                b.add(cx + r, cy + r);
+                Some(b)
+            }
+            "ellipse" => {
+                let cx = attr_num(el, "cx", 0.0);
+                let cy = attr_num(el, "cy", 0.0);
+                let rx = attr_num(el, "rx", 0.0);
+                let ry = attr_num(el, "ry", 0.0);
+                if rx <= 0.0 && ry <= 0.0 {
+                    return None;
+                }
+                let mut b = BBox::new(cx - rx, cy - ry);
+                b.add(cx + rx, cy + ry);
+                Some(b)
+            }
+            "line" => {
+                let mut b = BBox::new(attr_num(el, "x1", 0.0), attr_num(el, "y1", 0.0));
+                b.add(attr_num(el, "x2", 0.0), attr_num(el, "y2", 0.0));
+                Some(b)
+            }
+            "polyline" | "polygon" => {
+                let nums = number_list(el.attr("points").unwrap_or(""));
+                let mut b: Option<BBox> = None;
+                let mut i = 0usize;
+                while i + 1 < nums.len() {
+                    let x = nums[i];
+                    let y = nums[i + 1];
+                    match b.as_mut() {
+                        Some(existing) => existing.add(x, y),
+                        None => b = Some(BBox::new(x, y)),
+                    }
+                    i += 2;
+                }
+                b
+            }
+            "path" => el.attr("d").and_then(path_bbox),
+            "use" => {
+                let href = el
+                    .attr("href")
+                    .or_else(|| el.attr("xlink:href"))
+                    .unwrap_or("");
+                let id = href.strip_prefix('#').unwrap_or("");
+                let target = lookup(id)?;
+                let mut b = target;
+                let x = attr_num(el, "x", 0.0);
+                let y = attr_num(el, "y", 0.0);
+                if x != 0.0 || y != 0.0 {
+                    b = b.map(Mat::translate(x, y));
+                }
+                Some(b)
+            }
+            _ => None,
+        }
+    }
+
+    fn skip_subtree(tag: &str) -> bool {
+        matches!(
+            tag,
+            "defs"
+                | "mask"
+                | "clippath"
+                | "lineargradient"
+                | "radialgradient"
+                | "pattern"
+                | "symbol"
+                | "filter"
+                | "marker"
+                | "title"
+                | "desc"
+                | "metadata"
+                | "style"
+                | "script"
+                | "stop"
+        )
+    }
+
+    fn collect_ids<'a>(
+        el: &'a Element,
+        out: &mut std::collections::HashMap<String, &'a Element>,
+    ) {
+        if let Some(id) = el.attr("id") {
+            if !id.is_empty() {
+                out.insert(id.to_string(), el);
+            }
+        }
+        for child in &el.children {
+            if let HtmlNode::Element(child_el) = child {
+                collect_ids(child_el, out);
+            }
+        }
+    }
+
+    fn element_local_bbox<'a>(
+        el: &'a Element,
+        parent: Mat,
+        ids: &std::collections::HashMap<String, &'a Element>,
+        depth: usize,
+    ) -> Option<BBox> {
+        if depth > 16 {
+            return None;
+        }
+        let tag = el.tag.to_ascii_lowercase();
+        if skip_subtree(tag.as_str()) {
+            return None;
+        }
+        if el.attr("display").map(|v| v.trim() == "none").unwrap_or(false) {
+            return None;
+        }
+        let own = el.attr("transform").map(parse_transform).unwrap_or_else(Mat::identity);
+        let matrix = parent.mul(own);
+        let local = match tag.as_str() {
+            "g" | "a" | "switch" => {
+                let mut acc: Option<BBox> = None;
+                for child in &el.children {
+                    if let HtmlNode::Element(child_el) = child {
+                        if let Some(b) = element_local_bbox(child_el, matrix, ids, depth + 1) {
+                            acc = Some(match acc {
+                                Some(existing) => existing.union(b),
+                                None => b,
+                            });
+                        }
+                    }
+                }
+                return acc;
+            }
+            "svg" => {
+                let x = attr_num(el, "x", 0.0);
+                let y = attr_num(el, "y", 0.0);
+                let w = attr_num(el, "width", 0.0);
+                let h = attr_num(el, "height", 0.0);
+                if w <= 0.0 && h <= 0.0 {
+                    return None;
+                }
+                let mut b = BBox::new(x, y);
+                b.add(x + w, y + h);
+                return Some(b.map(matrix));
+            }
+            "use" => {
+                let href = el
+                    .attr("href")
+                    .or_else(|| el.attr("xlink:href"))
+                    .unwrap_or("");
+                let id = href.strip_prefix('#').unwrap_or("");
+                let target = ids.get(id).copied();
+                match target {
+                    Some(target_el) => {
+                        let b = element_local_bbox(target_el, matrix, ids, depth + 1)?;
+                        let x = attr_num(el, "x", 0.0);
+                        let y = attr_num(el, "y", 0.0);
+                        if x != 0.0 || y != 0.0 {
+                            b.map(Mat::translate(x, y))
+                        } else {
+                            b
+                        }
+                    }
+                    None => return None,
+                }
+            }
+            _ => {
+                let lookup = |_id: &str| -> Option<BBox> { None };
+                let b = shape_bbox(el, &lookup)?;
+                b.map(matrix)
+            }
+        };
+        Some(local)
+    }
+
+    fn viewport_matrix(
+        svg: &Element,
+        rect: Rect,
+        parent: Mat,
+    ) -> (Mat, f64, f64) {
+        let vp_w = rect.width.max(1) as f64;
+        let vp_h = rect.height.max(1) as f64;
+        let origin_x = rect.x as f64;
+        let origin_y = rect.y as f64;
+        if let Some(view_box) = svg.attr("viewBox").or_else(|| svg.attr("viewbox")) {
+            let nums = number_list(view_box);
+            if nums.len() >= 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+                let (min_x, min_y, vb_w, vb_h) = (nums[0], nums[1], nums[2], nums[3]);
+                let par = svg.attr("preserveAspectRatio").unwrap_or("xMidYMid meet");
+                let tokens: Vec<&str> = par.split_whitespace().collect();
+                if tokens.first().copied() == Some("none") {
+                    let sx = vp_w / vb_w;
+                    let sy = vp_h / vb_h;
+                    let m = parent.mul(Mat::translate(origin_x, origin_y)).mul(Mat {
+                        a: sx,
+                        b: 0.0,
+                        c: 0.0,
+                        d: sy,
+                        e: -min_x * sx,
+                        f: -min_y * sy,
+                    });
+                    return (m, vp_w, vp_h);
+                }
+                let slice = tokens.iter().any(|t| *t == "slice");
+                let sx = vp_w / vb_w;
+                let sy = vp_h / vb_h;
+                let scale = if slice { sx.max(sy) } else { sx.min(sy) };
+                let align = tokens.first().copied().unwrap_or("xMidYMid");
+                let tx = if align.starts_with("xMin") {
+                    0.0
+                } else if align.starts_with("xMax") {
+                    vp_w - vb_w * scale
+                } else {
+                    (vp_w - vb_w * scale) / 2.0
+                };
+                let ty = if align.ends_with("YMin") && align.len() >= 4 {
+                    0.0
+                } else if align.ends_with("YMax") {
+                    vp_h - vb_h * scale
+                } else {
+                    (vp_h - vb_h * scale) / 2.0
+                };
+                let m = parent.mul(Mat {
+                    a: scale,
+                    b: 0.0,
+                    c: 0.0,
+                    d: scale,
+                    e: origin_x + tx - min_x * scale,
+                    f: origin_y + ty - min_y * scale,
+                });
+                return (m, vb_w, vb_h);
+            }
+        }
+        (parent.mul(Mat::translate(origin_x, origin_y)), vp_w, vp_h)
+    }
+
+    /// Record a box for every rendered descendant of the `<svg>` element.
+    pub(super) fn record_svg_subtree_boxes(
+        layout: &super::Layout,
+        svg: &Element,
+        svg_style: &super::ComputedStyle,
+        ancestors: &[&Element],
+        rect: Rect,
+        recorder: &BoxRecorder,
+    ) {
+        // A root transform on the svg element itself applies to the subtree.
+        let root = svg
+            .attr("transform")
+            .map(parse_transform)
+            .unwrap_or_else(Mat::identity);
+        let (matrix, _vb_w, _vb_h) = viewport_matrix(svg, rect, root);
+        let mut ids: std::collections::HashMap<String, &Element> = std::collections::HashMap::new();
+        collect_ids(svg, &mut ids);
+        fn walk<'a>(
+            layout: &super::Layout,
+            el: &'a Element,
+            parent: Mat,
+            chain: &[&'a Element],
+            parent_style: &super::ComputedStyle,
+            ids: &std::collections::HashMap<String, &'a Element>,
+            recorder: &BoxRecorder,
+            depth: usize,
+        ) {
+            if depth > 16 {
+                return;
+            }
+            let tag = el.tag.to_ascii_lowercase();
+            if skip_subtree(tag.as_str()) {
+                return;
+            }
+            if el.attr("display").map(|v| v.trim() == "none").unwrap_or(false) {
+                return;
+            }
+            let computed = layout.style_for(el, chain, parent_style);
+            if computed.display == super::Display::None {
+                return;
+            }
+            let own = el.attr("transform").map(parse_transform).unwrap_or_else(Mat::identity);
+            let matrix = parent.mul(own);
+            if let Some(b) = element_local_bbox(el, parent, ids, depth) {
+                let x0 = b.min_x.round() as i32;
+                let y0 = b.min_y.round() as i32;
+                let x1 = b.max_x.round() as i32;
+                let y1 = b.max_y.round() as i32;
+                recorder.record_key(
+                    el as *const Element as usize,
+                    Rect::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0)),
+                );
+            }
+            if matches!(tag.as_str(), "g" | "a" | "switch" | "svg") {
+                let inner = if tag == "svg" {
+                    let x = attr_num(el, "x", 0.0);
+                    let y = attr_num(el, "y", 0.0);
+                    let w = attr_num(el, "width", 0.0);
+                    let h = attr_num(el, "height", 0.0);
+                    if w > 0.0 && h > 0.0 {
+                        let (px, py) = matrix.point(x, y);
+                        let (qx, qy) = matrix.point(x + w, y + h);
+                        let r = Rect::new(
+                            px.round() as i32,
+                            py.round() as i32,
+                            (qx - px).abs().round().max(1.0) as i32,
+                            (qy - py).abs().round().max(1.0) as i32,
+                        );
+                        viewport_matrix(el, r, Mat::identity()).0
+                    } else {
+                        matrix
+                    }
+                } else {
+                    matrix
+                };
+                let mut child_chain = chain.to_vec();
+                child_chain.push(el);
+                for child in &el.children {
+                    if let HtmlNode::Element(child_el) = child {
+                        walk(
+                            layout,
+                            child_el,
+                            inner,
+                            &child_chain,
+                            &computed,
+                            ids,
+                            recorder,
+                            depth + 1,
+                        );
+                    }
+                }
+            }
+        }
+        let svg_chain: Vec<&Element> = ancestors.to_vec();
+        for child in &svg.children {
+            if let HtmlNode::Element(child_el) = child {
+                walk(
+                    layout,
+                    child_el,
+                    matrix,
+                    &svg_chain,
+                    svg_style,
+                    &ids,
+                    recorder,
+                    0,
+                );
+            }
         }
     }
 }
@@ -9955,5 +10974,63 @@ mod tests {
             Color::rgba(0, 0, 255, 255),
             "an unpainted img box shows the page behind it, not a grey placeholder"
         );
+    }
+
+    #[test]
+    fn svg_child_elements_get_viewbox_and_transform_boxes() {
+        let document = parse(
+            "<svg id=\"s\" width=\"100\" height=\"100\" viewBox=\"0 0 200 200\">\
+               <g id=\"grp\" transform=\"translate(10,20)\">\
+                 <rect id=\"r\" x=\"0\" y=\"0\" width=\"40\" height=\"20\"/>\
+                 <circle id=\"c\" cx=\"100\" cy=\"50\" r=\"10\"/>\
+               </g>\
+               <path id=\"p\" d=\"M 10 10 L 50 10 L 50 30 Z\"/>\
+               <defs><rect id=\"hidden\" width=\"40\" height=\"20\"/></defs>\
+             </svg>",
+        );
+        let sheet = StyleSheet::parse("body { margin: 0; }");
+        let boxes = layout_element_boxes(&document, &sheet, 200, 200);
+        let svg = boxes.iter().find(|b| b.path == vec![0]).unwrap();
+        assert_eq!((svg.width, svg.height), (100, 100), "the svg viewport box");
+        let (sx, sy) = (svg.x, svg.y);
+        // viewBox 200 user units into 100 px: scale 0.5. The group translates
+        // by (10,20) user units -> (5,10) px; the rect 40x20 -> 20x10 px.
+        let r = boxes.iter().find(|b| b.path == vec![0, 0, 0]).unwrap();
+        assert_eq!((r.x - sx, r.y - sy, r.width, r.height), (5, 10, 20, 10));
+        let c = boxes.iter().find(|b| b.path == vec![0, 0, 1]).unwrap();
+        // centre (100,50) + (10,20) = (110,70) user -> (55,35) px, r=10 -> 5 px.
+        assert_eq!((c.x - sx, c.y - sy, c.width, c.height), (50, 30, 10, 10));
+        let p = boxes.iter().find(|b| b.path == vec![0, 1]).unwrap();
+        assert_eq!((p.x - sx, p.y - sy, p.width, p.height), (5, 5, 20, 10));
+        assert!(
+            boxes.iter().all(|b| b.path != vec![0, 2, 0]),
+            "a defs subtree is not rendered and gets no box"
+        );
+    }
+
+    #[test]
+    fn inline_spans_and_br_get_their_own_boxes() {
+        let document = parse(
+            "<div id=\"box\"><span id=\"s\">hi</span><span id=\"empty\"></span><br><span id=\"t\">there</span></div>",
+        );
+        let sheet = StyleSheet::parse("#box { font-size: 14px; line-height: 20px; }");
+        let boxes = layout_element_boxes(&document, &sheet, 200, 200);
+        let s = boxes.iter().find(|b| b.path == vec![0, 0]).unwrap();
+        assert!(s.width > 0, "an inline span with text gets its own box");
+        assert_eq!(s.height, 20, "the span box is its line height");
+        let empty = boxes.iter().find(|b| b.path == vec![0, 1]).unwrap();
+        assert_eq!(
+            (empty.width, empty.height),
+            (0, 20),
+            "an empty span is a zero-width line-height box"
+        );
+        let br = boxes.iter().find(|b| b.path == vec![0, 2]).unwrap();
+        assert_eq!(
+            (br.width, br.height),
+            (0, 20),
+            "a br is a zero-width line-height box"
+        );
+        let t = boxes.iter().find(|b| b.path == vec![0, 3]).unwrap();
+        assert!(t.y >= s.y, "the span after the br sits on a later line");
     }
 }
