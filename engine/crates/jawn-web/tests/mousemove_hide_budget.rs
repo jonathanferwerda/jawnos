@@ -1705,3 +1705,62 @@ fn class_toggle_starting_a_transition_repaints_midway_and_matches_a_full_rebuild
         cache.rebuild_count()
     );
 }
+
+/// Job 00001405: an attribute named by a CSS-escaped attribute selector must
+/// not be treated as inert. The parsed selector names (escapes decoded) decide,
+/// so the write clears the style cache and the restyle paints.
+fn escaped_attribute_selector_page() -> String {
+    String::from(
+        "<html><head><style>body{margin:0} .note{color:#112233} [data\\-mode=\"on\"]{color:#00ff00}</style></head><body><div id=\"note\" class=\"note\">clue</div></body></html>",
+    )
+}
+
+#[test]
+fn escaped_attribute_selector_write_is_not_inert_and_restyles() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&escaped_attribute_selector_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        1_000_000_000_000,
+    )
+    .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    assert_eq!(cache.rebuild_count(), 1);
+    let note_color = |cache: &mut SceneCache, page: &mut Page| -> Option<jawn_ui::Color> {
+        cache.scene(page, WIDTH, HEIGHT).nodes().find_map(|(_, node)| {
+            match &node.paint {
+                jawn_ui::Paint::Text { text, .. } if text == "clue" => Some(node.color),
+                _ => None,
+            }
+        })
+    };
+    let before = note_color(&mut cache, &mut page).expect("the note is painted before");
+    let (_, misses_before) = page.style_cache_stats();
+
+    let note = page.dom.get_element_by_id("note").expect("note");
+    page.dom
+        .set_attribute(note, "data-mode", "on")
+        .expect("attribute write");
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    assert!(prepared.is_some(), "the escaped-selector restyle changed the frame");
+    let after = note_color(&mut cache, &mut page).expect("the note is painted after");
+    assert_ne!(
+        before, after,
+        "the CSS-escaped [data\\-mode=\"on\"] rule restyles the element"
+    );
+    let (_, misses_after) = page.style_cache_stats();
+    assert!(
+        misses_after > misses_before,
+        "a write to an attribute named by a CSS-escaped selector must not be inert ({misses_before} -> {misses_after} misses)"
+    );
+    eprintln!(
+        "job 00001405 escaped attribute selector: misses {misses_before} -> {misses_after} rebuilds={}",
+        cache.rebuild_count()
+    );
+}

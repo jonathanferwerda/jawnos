@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-host/src/page.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web/tests/a47_real_page.rs docs/engine-a-compatibility.md docs/compositor-backed-engine.md
+# tests-for: engine/crates/jawn-web-text/src/text.rs engine/crates/jawn-web-host/src/page.rs engine/crates/jawn-web-dom/src/layout.rs engine/crates/jawn-web-dom/src/css.rs engine/crates/jawn-web/tests/a47_real_page.rs docs/engine-a-compatibility.md docs/compositor-backed-engine.md
 # covers:    job 00000981 — jawn-web P4: the DOM-change scene rebuild's hot
 #            phase is named (preload/doc/layout + style cascade), text
 #            measurement takes a single-call fast path, and the scene build
@@ -15,6 +15,7 @@ use File::Slurp qw(read_file);
 my $root = abs_path("$FindBin::Bin/..");
 my $page = read_file("$root/engine/crates/jawn-web-host/src/page.rs");
 my $layout = read_file("$root/engine/crates/jawn-web-dom/src/layout.rs");
+my $css = read_file("$root/engine/crates/jawn-web-dom/src/css.rs");
 my $text = read_file("$root/engine/crates/jawn-web-text/src/text.rs");
 my $real = read_file("$root/engine/crates/jawn-web/tests/a47_real_page.rs");
 my $compat = read_file("$root/docs/engine-a-compatibility.md");
@@ -48,6 +49,9 @@ like($layout, qr/struct StyleDigest \{/, 'through a two-lane 128-bit digest');
 like($layout, qr/fn sheet_has_pseudo_rules\(/, 'pseudo styles join the guard only when the sheet has pseudo rules');
 like($page, qr/fn in_flow_dirty_nodes\(&self, page: &Page\)/, 'the incremental in-flow dirty set is still computed there');
 unlike($page, qr/let mut attributes: Vec<usize>/, 'attribute mutations no longer dirty every descendant (job 00001357)');
+like($css, qr/fn attribute_selector_names\(/, 'inert attribute writes match the parsed attribute-selector names (job 00001405)');
+like($css, qr/fn decode_css_escapes\(/, 'with CSS escapes decoded in attribute selector names');
+like($page, qr/style_attr_names: std::collections::HashSet<String>/, 'page.rs keeps the parsed attribute-name set for inert writes');
 
 like($compat, qr/jawn-web P4/, 'the compatibility doc records P4');
 like($compat, qr/job 00000981/, 'naming the slice');

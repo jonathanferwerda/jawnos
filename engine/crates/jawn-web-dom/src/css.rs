@@ -1647,6 +1647,23 @@ impl StyleSheet {
         self.user_rules = StyleSheet::parse(HOUSE_STYLESHEET).rules;
     }
 
+    /// Lowercased names of every attribute named by an attribute selector in
+    /// the sheet's rules or house user rules, recursing into `:not()`, `:is()`,
+    /// `:where()` and `:has()` (job 00001405). CSS escapes in the selector name
+    /// are already decoded by the parser, so `[data\-mode]` reports
+    /// `data-mode`.
+    pub fn attribute_selector_names(&self) -> std::collections::HashSet<String> {
+        let mut names = std::collections::HashSet::new();
+        for rule in self.rules.iter().chain(self.user_rules.iter()) {
+            for selector in &rule.selectors {
+                for part in &selector.parts {
+                    collect_attribute_names(part, &mut names);
+                }
+            }
+        }
+        names
+    }
+
     /// Drop every user rule (used when the page's styles are reparsed).
     pub fn clear_user_rules(&mut self) {
         self.user_rules.clear();
@@ -2217,6 +2234,33 @@ fn parse_compound_list(text: &str) -> Option<Vec<CompoundSelector>> {
     Some(list)
 }
 
+/// Collect the lowercased attribute names in one compound selector and inside
+/// its `:not()`, `:is()`, `:where()` and `:has()` pseudo-classes (job 00001405).
+fn collect_attribute_names(
+    part: &CompoundSelector,
+    names: &mut std::collections::HashSet<String>,
+) {
+    for attribute in &part.attributes {
+        names.insert(attribute.name.to_ascii_lowercase());
+    }
+    for pseudo in &part.pseudos {
+        match pseudo {
+            PseudoClass::Not(inner) => collect_attribute_names(inner, names),
+            PseudoClass::Is(list) | PseudoClass::Where(list) => {
+                for inner in list {
+                    collect_attribute_names(inner, names);
+                }
+            }
+            PseudoClass::Has { selectors, .. } => {
+                for inner in selectors {
+                    collect_attribute_names(inner, names);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn parse_attribute_selector(inner: &str) -> Option<AttributeSelector> {
     let inner = inner.trim();
     if inner.is_empty() {
@@ -2224,13 +2268,43 @@ fn parse_attribute_selector(inner: &str) -> Option<AttributeSelector> {
     }
     let bytes = inner.as_bytes();
     let mut index = 0usize;
-    while index < bytes.len()
-        && !bytes[index].is_ascii_whitespace()
-        && !matches!(bytes[index], b'=' | b'~' | b'^' | b'$' | b'*' | b'|')
-    {
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'\\' {
+            // A backslash escape is part of the attribute name (`data\-mode`,
+            // `data-\6d ode`); skip the escape so the name scan reaches the
+            // real end (job 00001405).
+            index += 1;
+            if index >= bytes.len() {
+                break;
+            }
+            if bytes[index].is_ascii_hexdigit() {
+                let start = index;
+                while index < bytes.len() && index - start < 6 && bytes[index].is_ascii_hexdigit() {
+                    index += 1;
+                }
+                if index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                    index += 1;
+                }
+            } else {
+                let ch = inner[index..].chars().next()?;
+                index += ch.len_utf8();
+            }
+            continue;
+        }
+        if byte >= 0x80 {
+            let ch = inner[index..].chars().next()?;
+            index += ch.len_utf8();
+            continue;
+        }
+        if byte.is_ascii_whitespace()
+            || matches!(byte, b'=' | b'~' | b'^' | b'$' | b'*' | b'|')
+        {
+            break;
+        }
         index += 1;
     }
-    let name = inner[..index].trim().to_ascii_lowercase();
+    let name = decode_css_escapes(inner[..index].trim()).to_ascii_lowercase();
     if name.is_empty() {
         return None;
     }
@@ -2283,6 +2357,48 @@ fn parse_attribute_selector(inner: &str) -> Option<AttributeSelector> {
 
 fn is_ident_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
+}
+
+/// Decode CSS backslash escapes in a selector name (`data\-mode` and
+/// `data-\6d ode` both become `data-mode`; job 00001405). A backslash followed
+/// by one to six hex digits is a code point, with one optional following
+/// whitespace consumed; any other backslash escapes the next character.
+fn decode_css_escapes(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] != b'\\' {
+            let Some(ch) = text[index..].chars().next() else {
+                break;
+            };
+            out.push(ch);
+            index += ch.len_utf8();
+            continue;
+        }
+        index += 1;
+        if index >= bytes.len() {
+            break;
+        }
+        if bytes[index].is_ascii_hexdigit() {
+            let start = index;
+            while index < bytes.len() && index - start < 6 && bytes[index].is_ascii_hexdigit() {
+                index += 1;
+            }
+            let value = u32::from_str_radix(&text[start..index], 16).unwrap_or(0xFFFD);
+            if index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                index += 1;
+            }
+            out.push(char::from_u32(value).unwrap_or('\u{FFFD}'));
+        } else {
+            let Some(ch) = text[index..].chars().next() else {
+                break;
+            };
+            out.push(ch);
+            index += ch.len_utf8();
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -3033,5 +3149,24 @@ mod tests {
             sheet.candidate_rule_indices(None, None, "span"),
             vec![4, 5]
         );
+    }
+
+    #[test]
+    fn escaped_attribute_selector_names_are_decoded_and_collected() {
+        let sheet = StyleSheet::parse(
+            ".a[data\\-mode=\"x\"] { color: red } [data-\\6d ode] { color: blue } \
+             :not([aria-live]) { color: green } div:has([data-flag]) { color: black }",
+        );
+        let names = sheet.attribute_selector_names();
+        assert!(names.contains("data-mode"), "backslash and hex escapes decode to the real name: {names:?}");
+        assert!(names.contains("aria-live"), "names inside :not() are collected");
+        assert!(names.contains("data-flag"), "names inside :has() are collected");
+
+        let root = el("html", &[]);
+        let target = el("div", &[("data-mode", "x")]);
+        let dash = Selector::parse("[data\\-mode=\"x\"]").expect("escaped selector parses");
+        assert!(dash.matches_tree(&target, &[&root]), "[data\\-mode=\"x\"] matches data-mode=x");
+        let hex = Selector::parse("[data-\\6d ode]").expect("hex escape selector parses");
+        assert!(hex.matches_tree(&target, &[&root]), "[data-\\6d ode] matches data-mode");
     }
 }

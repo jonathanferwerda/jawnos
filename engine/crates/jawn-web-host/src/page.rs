@@ -134,9 +134,11 @@ pub struct Page {
     /// The CSS source and house-sheet flag the stylesheet was last parsed
     /// from, so an element style/attribute write reuses the parsed sheet.
     style_source: String,
-    /// Lowercased `style_source`, so an inert attribute write can be checked
-    /// against every attribute selector the sheet names (job 00001393).
-    style_source_lower: String,
+    /// Lowercased attribute names named by attribute selectors in the parsed
+    /// stylesheet (house user rules included, CSS escapes decoded), so an
+    /// inert attribute write is checked against the parsed selectors instead of
+    /// the raw CSS text (job 00001405).
+    style_attr_names: std::collections::HashSet<String>,
     style_house: bool,
     /// Bumped whenever `refresh_styles` actually parses the stylesheet.
     style_generation: Arc<std::sync::atomic::AtomicU64>,
@@ -328,7 +330,7 @@ impl Default for Page {
             native_jquery: false,
             style_snapshot: Arc::new(Mutex::new(StyleSheet::default())),
             style_source: String::new(),
-            style_source_lower: String::new(),
+            style_attr_names: std::collections::HashSet::new(),
             style_house: false,
             style_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             base_style_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -379,6 +381,7 @@ impl Page {
         let css = dom.style_text();
         let stylesheet = StyleSheet::parse(&css);
         let style_snapshot = Arc::new(Mutex::new(stylesheet.clone()));
+        let style_attr_names = stylesheet.attribute_selector_names();
         let (csp, _csp_report_only) = csp_from_meta(&dom);
         let network = Network::offline();
         network.set_content_security_policy(csp.clone());
@@ -404,7 +407,7 @@ impl Page {
             jquery_policy: JQueryPolicy::house(),
             native_jquery: false,
             style_snapshot,
-            style_source_lower: css.to_ascii_lowercase(),
+            style_attr_names,
             style_source: css,
             style_house: false,
             style_generation: Arc::new(std::sync::atomic::AtomicU64::new(1)),
@@ -1188,12 +1191,12 @@ impl Page {
             sheet.apply_house_sheet();
         }
         sheet.set_reduced_motion(reduced_motion);
+        self.style_attr_names = sheet.attribute_selector_names();
         self.stylesheet = sheet.clone();
         if let Ok(mut snapshot) = self.style_snapshot.lock() {
             *snapshot = sheet;
         }
         self.style_source = css;
-        self.style_source_lower = self.style_source.to_ascii_lowercase();
         self.style_house = self.house_stylesheet;
         self.style_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.base_style_generation
@@ -1279,8 +1282,9 @@ impl Page {
 
     /// True when `record` is an attribute write that cannot change any computed
     /// style: a `data-*` / `aria-*` attribute (outside the engine's own
-    /// `data-jawn*` hooks) whose name never appears in the author stylesheet
-    /// text (job 00001393).
+    /// `data-jawn*` hooks) that no attribute selector in the parsed stylesheet
+    /// names (CSS escapes decoded, so `[data\-mode]` names `data-mode`; job
+    /// 00001405, from 00001393).
     fn inert_style_attribute(&self, record: &crate::dom::MutationRecord) -> bool {
         if record.kind != crate::dom::MutationKind::Attributes {
             return false;
@@ -1291,7 +1295,7 @@ impl Page {
         let lower = name.to_ascii_lowercase();
         (lower.starts_with("data-") || lower.starts_with("aria-"))
             && !lower.starts_with("data-jawn")
-            && !self.style_source_lower.contains(&lower)
+            && !self.style_attr_names.contains(&lower)
     }
 
     /// Computed-style cache `(hits, misses)` (diagnostics/tests).

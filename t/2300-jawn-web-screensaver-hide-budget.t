@@ -40,6 +40,7 @@ like($budget, qr/fn ancestor_class_change_restyles_descendants_and_matches_a_ful
 like($budget, qr/fn text_only_change_keeps_the_computed_style_cache_and_reuses_clean_children\(\)/, 'job 00001393: a pure text change adds no CSS cascade misses');
 like($budget, qr/fn inert_data_attribute_write_keeps_the_style_cache_until_a_style_write\(\)/, 'job 00001393: inert data-* writes keep the style cache; class writes clear it');
 like($budget, qr/fn class_toggle_starting_a_transition_repaints_midway_and_matches_a_full_rebuild\(\)/, 'job 00001393: a class-triggered transition repaints through the tick');
+like($budget, qr/fn escaped_attribute_selector_write_is_not_inert_and_restyles\(\)/, 'job 00001405: a write named by a CSS-escaped attribute selector is not inert and restyles');
 like($budget, qr/cache\.rebuild_count\(\)/, 'checking the scene cache did not relayout');
 like($budget, qr/page\.dom\.revision\(\)/, 'and the hide did not mutate the DOM');
 
