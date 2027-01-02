@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.23 - docs(restart): note the engine-on-kernel dependent unit (jawnos-vpnd on j-vpn)
+- fix(t/2383): j-vpn maps to the kernel manifest; engine manifest only for jawnos-vpnd
 - v0.2.22 - utf8 output layer: tinyasr_build.pl and jawnql_usability.pl (t/2289 trunk fix)
 - v0.2.21 - fix(crypto): peer_verify upgrades an Ed25519-pinned row on a verified hybrid offer
 - v0.2.20 - crypto S3 Crest hybrid verify: bound pubkey_mldsa and sig_mldsa before openssl

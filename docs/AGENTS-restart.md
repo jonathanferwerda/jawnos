@@ -174,7 +174,8 @@ artifact) beside it, the same manifest shape as the web host; `VERSION` is stamp
   change (the net-service asm `j-core` embeds) maps to `j-core` and its dependents. Every kernel
   crate with host cargo tests has a `t/` wrapper that runs `cargo test --offline -p <crate>`
   (`t/2372` j-vpn, `t/2373` j-dns, `t/2377` j-vpn-l3, `t/2380` j-media-router/j-media, `t/2378`
-  j-compositor, `t/2345` …); `j-core` is `no_std` with its own panic handler, so its unit tests are
+  j-compositor, `t/2345` …); an engine crate that path-depends on a kernel crate (`jawnos-vpnd` on
+  `j-vpn`) follows it as its own engine-manifest unit; `j-core` is `no_std` with its own panic handler, so its unit tests are
   the QEMU selftests pinned by `t/2345`/`t/2377`. `t/2383-j-kernel-test-parity.t` pins that map and
   the wrappers.
 
