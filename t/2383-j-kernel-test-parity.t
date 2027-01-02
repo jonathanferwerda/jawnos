@@ -115,7 +115,14 @@ sub run_et {
 	is($code, 0, 'engine_tests maps a kernel crate change');
 	like($out, qr/cargo test --offline --manifest-path \S*kernel\/Cargo\.toml -p j-vpn\b/,
 		'to cargo test -p j-vpn on the kernel manifest, offline');
-	unlike($out, qr/engine\/Cargo\.toml/, 'not the engine manifest');
+	like($out, qr/kernel\/Cargo\.toml -p j-vpn\b/, 'the j-vpn unit itself runs from the kernel manifest');
+	# An engine crate may path-depend on j-vpn (jawnos-vpnd does since
+	# v0.2.14), so an engine-manifest line is legitimate for that dependent
+	# only; it must never be the j-vpn unit itself.
+	my @engine_lines = grep { /engine\/Cargo\.toml/ } split /\n/, $out;
+	ok( !grep({ !/-p jawnos-vpnd\b/ } @engine_lines),
+		'any engine-manifest line is only the path-dependent engine crate (jawnos-vpnd)' );
+	unlike($out, qr/engine\/Cargo\.toml -p j-vpn\b/, 'j-vpn is not run from the engine manifest');
 }
 
 {
