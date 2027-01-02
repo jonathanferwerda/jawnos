@@ -1656,7 +1656,7 @@ with no gate regression; the cutover gate compares the live house snapshot befor
   `unsupported` array): FTS5/virtual tables/MATCH/bm25/aux/vocab and FTS sync triggers -> slice 5
   `jawnql-5-fts-vectors`; JDoc `->`/`->>` path operators and paths -> slice 6b
   `jawnql-document-type`; window functions, upsert, RETURNING, COLLATE, recursive CTEs, NULLS
-  FIRST/LAST, UPDATE FROM, DELETE LIMIT, standalone VALUES, ALTER RENAME/DROP COLUMN -> slice 4
+  FIRST/LAST, UPDATE FROM, DELETE LIMIT, standalone VALUES (built 2027-01-01, job 00001294), ALTER RENAME/DROP COLUMN -> slice 4
   `jawnql-4-sql-breadth`; connection PRAGMAs and ATTACH -> slice 6 `jawnql-6-service`;
   transactions/savepoints -> slice 2 `jawnql-2-concurrency`; VACUUM/ANALYZE/REINDEX and
   integrity_check -> slice 1 `jawnql-1-storage-core`.

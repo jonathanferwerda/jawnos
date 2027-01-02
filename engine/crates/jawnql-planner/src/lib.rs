@@ -315,6 +315,13 @@ pub enum Plan {
         columns: Vec<String>,
         rows: Vec<Vec<Value>>,
     },
+    /// Standalone `VALUES (...), (...)` rows: like `Values`, but each cell is
+    /// an expression evaluated per row (parameters, constants, scalar
+    /// functions) with SQLite's `column1`, `column2`, ... output names.
+    ValueRows {
+        columns: Vec<String>,
+        rows: Vec<Vec<Expr>>,
+    },
     /// `PRAGMA table_info(...)` / `PRAGMA table_list` named metadata shim,
     /// resolved against the catalog by the executor compiler. Arguments keep
     /// their lowered expression shape so bound parameters and literals both

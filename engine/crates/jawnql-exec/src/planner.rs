@@ -284,6 +284,7 @@ fn compile_node(plan: &PlanNode, ctx: &CompileCtx) -> Result<CompiledNode, ExecE
         PlanNode::Order { input, keys } => compile_order(input, keys, ctx),
         PlanNode::With { ctes, body } => compile_with(ctes, body, ctx),
         PlanNode::Values { columns, rows } => compile_values(columns, rows),
+        PlanNode::ValueRows { columns, rows } => compile_value_rows(columns, rows, ctx),
         PlanNode::Pragma { name, args } => compile_pragma(name, args, ctx),
         PlanNode::Limit {
             input,
@@ -650,6 +651,68 @@ fn compile_values(columns: &[String], rows: &[Vec<PlanValue>]) -> Result<Compile
     })
 }
 
+/// Compile a standalone `VALUES` row source: each cell is an expression with
+/// no input columns (literals, bound parameters, scalar expressions), so each
+/// row is a Project over a one-row empty constant and the rows are chained
+/// with `UNION ALL` in written order. Column names come from the planner
+/// (`column1`, `column2`, ...).
+fn compile_value_rows(
+    columns: &[String],
+    rows: &[Vec<PlanExpr>],
+    ctx: &CompileCtx,
+) -> Result<CompiledNode, ExecError> {
+    let names: Vec<Option<String>> = columns.iter().map(|name| Some(name.clone())).collect();
+    let width = columns.len();
+    if rows.is_empty() {
+        return Ok(CompiledNode {
+            plan: Plan::Values {
+                rows: Vec::new(),
+                width,
+            },
+            columns: names,
+            computed: Vec::new(),
+            qualified: false,
+        });
+    }
+    let empty = Scope {
+        columns: &[],
+        computed: &[],
+    };
+    let mut combined: Option<Plan> = None;
+    for row in rows {
+        if row.len() != width {
+            return Err(ExecError::UnsupportedPlan(
+                "all VALUES must have the same number of terms".to_string(),
+            ));
+        }
+        let exprs = row
+            .iter()
+            .map(|expr| compile_expr_in(expr, &empty, ctx))
+            .collect::<Result<Vec<_>, _>>()?;
+        let single = Plan::Project {
+            input: Box::new(Plan::Values {
+                rows: vec![Vec::new()],
+                width: 0,
+            }),
+            exprs,
+        };
+        combined = Some(match combined {
+            None => single,
+            Some(left) => Plan::Compound {
+                op: CompoundOp::UnionAll,
+                left: Box::new(left),
+                right: Box::new(single),
+            },
+        });
+    }
+    Ok(CompiledNode {
+        plan: combined.unwrap(),
+        columns: names,
+        computed: Vec::new(),
+        qualified: false,
+    })
+}
+
 fn table_pk_columns(catalog: &Catalog, table: &str) -> Vec<String> {
     let mut keys = Vec::new();
     for constraint in catalog.table_constraints(table) {
@@ -970,7 +1033,7 @@ fn compile_pragma(name: &str, args: &[PlanExpr], ctx: &CompileCtx) -> Result<Com
 
 fn plan_uses_fts_aux(plan: &PlanNode) -> bool {
     match plan {
-        PlanNode::Scan { .. } | PlanNode::Values { .. } | PlanNode::Pragma { .. } => false,
+        PlanNode::Scan { .. } | PlanNode::Values { .. } | PlanNode::ValueRows { .. } | PlanNode::Pragma { .. } => false,
         PlanNode::Search { input, .. }
         | PlanNode::Limit { input, .. }
         | PlanNode::PathExtract { input, .. }
@@ -2007,6 +2070,7 @@ fn contains_plan_aggregate(expr: &PlanExpr) -> bool {
 fn plan_contains_aggregate(plan: &PlanNode) -> bool {
     match plan {
         PlanNode::Aggregate { .. } => true,
+        PlanNode::ValueRows { rows, .. } => rows.iter().flatten().any(contains_plan_aggregate),
         PlanNode::Scan { .. } | PlanNode::Values { .. } | PlanNode::Pragma { .. } => false,
         PlanNode::Filter { input, predicate } => {
             plan_contains_aggregate(input) || contains_plan_aggregate(predicate)
@@ -2259,6 +2323,7 @@ fn plan_node_name(plan: &PlanNode) -> &'static str {
         PlanNode::Compound { .. } => "compound",
         PlanNode::With { .. } => "with",
         PlanNode::Values { .. } => "values",
+        PlanNode::ValueRows { .. } => "values",
         PlanNode::Pragma { .. } => "pragma",
         PlanNode::IndexLookup { .. } => "index lookup",
         PlanNode::Filter { .. } => "filter",
@@ -4347,5 +4412,69 @@ mod tests {
         let err = compile_plan(&plan, &catalog).unwrap_err();
         assert_eq!(err.code(), "EXEC_SUBSELECT_COLUMNS");
         assert_eq!(err.to_string(), "sub-select returns 4 columns - expected 2");
+    }
+
+    #[test]
+    fn standalone_values_rows_lower_and_execute_like_sqlite() {
+        // Rows in written order with SQLite's column1..columnN names.
+        let plan = plan_sql("values (1, 'a'), (2, 'b')").unwrap();
+        assert!(matches!(plan, PlanNode::ValueRows { .. }));
+        let compiled = compile_plan(&plan, &catalog()).unwrap();
+        assert_eq!(
+            compiled.columns,
+            vec![Some("column1".to_string()), Some("column2".to_string())]
+        );
+        assert_eq!(
+            execute(&compiled.plan, &[]).unwrap(),
+            vec![vec![Value::Int(1), t("a")], vec![Value::Int(2), t("b")]]
+        );
+        // A single row of general scalar expressions and typed literals.
+        let rows = run("values (1 + 1, upper('x'), null, 2.5)", &[]);
+        assert_eq!(
+            rows,
+            vec![vec![Value::Int(2), t("X"), Value::Null, Value::Real(2.5)]]
+        );
+        // Bound parameters in positional order, including a repeated one.
+        let statement = jawnql_sql_parser::parse_statement("values (?, ?, ?), (?, ?, ?)").unwrap();
+        let plan = jawnql_planner::lowering::lower_statement(&statement).unwrap();
+        let compiled = compile_plan(&plan, &catalog()).unwrap();
+        let rows = crate::execute_with_params(
+            &compiled.plan,
+            &[],
+            &[Value::Int(7), t("x"), Value::Int(3), Value::Int(8), t("y"), Value::Int(4)],
+        )
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![Value::Int(7), t("x"), Value::Int(3)],
+                vec![Value::Int(8), t("y"), Value::Int(4)],
+            ]
+        );
+        // ORDER BY position, output column name and direction, then LIMIT/OFFSET.
+        let rows = run("values (2), (1), (3) order by 1", &[]);
+        assert_eq!(rows, vec![vec![Value::Int(1)], vec![Value::Int(2)], vec![Value::Int(3)]]);
+        let rows = run("values (1, 'a'), (3, 'c'), (2, 'b') order by column2 desc", &[]);
+        assert_eq!(
+            rows,
+            vec![
+                vec![Value::Int(3), t("c")],
+                vec![Value::Int(2), t("b")],
+                vec![Value::Int(1), t("a")],
+            ]
+        );
+        let rows = run("values (3), (1), (2) order by 1 limit 2 offset 1", &[]);
+        assert_eq!(rows, vec![vec![Value::Int(2)], vec![Value::Int(3)]]);
+        let rows = run("values (10), (20) limit 1", &[]);
+        assert_eq!(rows, vec![vec![Value::Int(10)]]);
+        // Refusals: unequal row widths, an ORDER BY position out of range and a
+        // column an expression cannot resolve with no source table.
+        let err = plan_sql("values (1, 2), (3)").unwrap_err();
+        assert!(err.contains("same number of terms"), "{err}");
+        let err = plan_sql("values (1), (2) order by 3").unwrap_err();
+        assert!(err.contains("ORDER BY position 3"), "{err}");
+        let column_ref = plan_sql("values (nope)").unwrap();
+        assert!(compile_plan(&column_ref, &catalog()).is_err());
+        assert!(plan_sql("values ()").is_err());
     }
 }

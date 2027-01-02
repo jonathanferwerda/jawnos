@@ -191,6 +191,9 @@ impl Parser {
 		if self.at_kw("WITH") || self.at_kw("SELECT") {
 			return Ok(Statement::Select(self.parse_select()?));
 		}
+		if self.at_kw("VALUES") {
+			return Ok(Statement::Values(self.parse_values_statement()?));
+		}
 		if self.at_kw("INSERT") {
 			self.bump();
 			return self.parse_insert(None);
@@ -241,6 +244,46 @@ impl Parser {
 	}
 
 	// ---- SELECT --------------------------------------------------------
+
+	/// SQLite's standalone `VALUES (expr, ...), ...` row source: the same
+	/// tail clauses a SELECT has (ORDER BY, LIMIT [OFFSET]) follow the rows.
+	fn parse_values_statement(&mut self) -> Result<ValuesStatement, ParseError> {
+		self.expect_kw("VALUES")?;
+		let mut rows = Vec::new();
+		loop {
+			self.expect_punct('(')?;
+			let mut row = Vec::new();
+			if !self.at_punct(')') {
+				row = self.parse_expr_list()?;
+			}
+			self.expect_punct(')')?;
+			rows.push(row);
+			if !self.eat_punct(',') {
+				break;
+			}
+		}
+		let order_by = if self.eat_kw("ORDER") {
+			self.expect_kw("BY")?;
+			self.parse_order_by_list()?
+		} else {
+			Vec::new()
+		};
+		let mut limit = None;
+		let mut offset = None;
+		if self.eat_kw("LIMIT") {
+			let first = self.parse_expr()?;
+			if self.eat_kw("OFFSET") {
+				limit = Some(first);
+				offset = Some(self.parse_expr()?);
+			} else if self.eat_punct(',') {
+				offset = Some(first);
+				limit = Some(self.parse_expr()?);
+			} else {
+				limit = Some(first);
+			}
+		}
+		Ok(ValuesStatement { rows, order_by, limit, offset })
+	}
 
 	fn parse_select(&mut self) -> Result<Select, ParseError> {
 		let with = if self.eat_kw("WITH") { Some(self.parse_with()?) } else { None };

@@ -13,6 +13,7 @@ use jawnql_sql_parser::{
     IndexedColumn, Insert as SqlInsert, JoinKind as SqlJoinKind, Literal as SqlLiteral,
     PragmaStatement, PragmaValue, SortDirection, Statement as SqlStatement, TableConstraint,
     Update as SqlUpdate, Delete as SqlDelete, Select as SqlSelect, SelectItem as SqlSelectItem,
+    ValuesStatement as SqlValues,
     TableSource as SqlTableSource, UnaryOp as SqlUnaryOp,
 };
 use jawnql_types::Value;
@@ -60,6 +61,7 @@ fn unsupported(message: impl Into<String>) -> LowerError {
 pub fn lower_statement(statement: &SqlStatement) -> Result<Plan, LowerError> {
     match statement {
         SqlStatement::Select(select) => lower_select(select),
+        SqlStatement::Values(values) => lower_values(values),
         SqlStatement::Insert(insert) => lower_insert(insert),
         SqlStatement::Update(update) => lower_update(update),
         SqlStatement::Delete(delete) => lower_delete(delete),
@@ -1542,6 +1544,95 @@ fn contains_search(expr: &Expr) -> bool {
         } => contains_search(when) || contains_search(then) || contains_search(otherwise),
         _ => false,
     }
+}
+
+/// Standalone `VALUES (expr, ...), ...`: SQLite treats it as a row source with
+/// `column1`, `column2`, ... output names, the rows in written order. Each cell
+/// is lowered like an expression with no source tables, so literals, bound
+/// parameters and scalar expressions work; every row must have the same width.
+fn lower_values(values: &SqlValues) -> Result<Plan, LowerError> {
+    if values.rows.is_empty() {
+        return Err(unsupported("empty VALUES list"));
+    }
+    let width = values.rows[0].len();
+    if width == 0 {
+        return Err(unsupported("VALUES row with no terms"));
+    }
+    let mut rows = Vec::with_capacity(values.rows.len());
+    for row in &values.rows {
+        if row.len() != width {
+            return Err(LowerError::InvalidLiteral(
+                "all VALUES must have the same number of terms".to_string(),
+            ));
+        }
+        let mut lowered = Vec::with_capacity(width);
+        for expr in row {
+            lowered.push(lower_expr_ctx(expr, &[], false)?);
+        }
+        rows.push(lowered);
+    }
+    let columns: Vec<String> = (1..=width).map(|index| format!("column{}", index)).collect();
+    let mut plan = Plan::ValueRows {
+        columns: columns.clone(),
+        rows,
+    };
+    if !values.order_by.is_empty() {
+        let aliases: Vec<(String, Expr)> = columns
+            .iter()
+            .map(|name| (name.clone(), Expr::Column(name.clone())))
+            .collect();
+        let mut keys = Vec::with_capacity(values.order_by.len());
+        for order in &values.order_by {
+            keys.push(OrderKey {
+                expr: lower_values_order_expr(&order.expr, &aliases, &columns)?,
+                desc: matches!(order.direction, Some(SortDirection::Desc)),
+            });
+        }
+        plan = Plan::Order {
+            input: Box::new(plan),
+            keys,
+        };
+    }
+    if values.limit.is_some() || values.offset.is_some() {
+        if values.limit.is_none() {
+            return Err(unsupported("OFFSET without LIMIT"));
+        }
+        let limit = literal_u64(values.limit.as_ref().unwrap())?;
+        let offset = values
+            .offset
+            .as_ref()
+            .map(literal_u64)
+            .transpose()?
+            .unwrap_or(0);
+        plan = Plan::Limit {
+            input: Box::new(plan),
+            limit,
+            offset,
+        };
+    }
+    Ok(plan)
+}
+
+/// One `ORDER BY` term over a VALUES row source: an integer literal selects
+/// the output column by position (SQLite `ORDER BY 1`), anything else resolves
+/// against the `column1..columnN` names (aliases) or a constant expression.
+fn lower_values_order_expr(
+    expr: &SqlExpr,
+    aliases: &[(String, Expr)],
+    columns: &[String],
+) -> Result<Expr, LowerError> {
+    if let SqlExpr::Literal(SqlLiteral::Integer(position)) = expr {
+        let position = *position;
+        if position < 1 || position as usize > columns.len() {
+            return Err(LowerError::InvalidLiteral(format!(
+                "ORDER BY position {} is outside the {} VALUES columns",
+                position,
+                columns.len()
+            )));
+        }
+        return Ok(Expr::Column(columns[position as usize - 1].clone()));
+    }
+    lower_clause_expr(expr, aliases, &[], false)
 }
 
 fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {

@@ -11,6 +11,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
 	Select(Select),
+	Values(ValuesStatement),
 	Insert(Insert),
 	Update(Update),
 	Delete(Delete),
@@ -37,6 +38,14 @@ pub struct Cte {
 	pub name: String,
 	pub columns: Vec<String>,
 	pub query: Box<Select>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValuesStatement {
+	pub rows: Vec<Vec<Expr>>,
+	pub order_by: Vec<OrderBy>,
+	pub limit: Option<Expr>,
+	pub offset: Option<Expr>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
