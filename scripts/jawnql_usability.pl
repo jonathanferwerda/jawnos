@@ -47,6 +47,11 @@ use strict;
 use warnings;
 use utf8;
 
+# Decoded JSON and names are printed to the terminal: give the output layer
+# UTF-8 explicitly (t/2289-utf8-output-audit).
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 BEGIN { $ENV{'TZ'} = 'UTC' }
 
 use Cwd qw(abs_path);

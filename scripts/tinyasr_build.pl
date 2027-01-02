@@ -27,6 +27,11 @@
 use strict;
 use warnings;
 
+# Decoded model names and pack paths are printed to the terminal: give the
+# output layer UTF-8 explicitly (t/2289-utf8-output-audit).
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 use Cwd qw(getcwd);
 use File::Basename qw(basename dirname);
 use File::Find ();
