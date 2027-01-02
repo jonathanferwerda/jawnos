@@ -117,11 +117,14 @@ sub run_et {
 		'to cargo test -p j-vpn on the kernel manifest, offline');
 	like($out, qr/kernel\/Cargo\.toml -p j-vpn\b/, 'the j-vpn unit itself runs from the kernel manifest');
 	# An engine crate may path-depend on j-vpn (jawnos-vpnd does since
-	# v0.2.14), so an engine-manifest line is legitimate for that dependent
-	# only; it must never be the j-vpn unit itself.
+	# v0.2.14, jawn-vpn-android since v0.2.49), so an engine-manifest line is
+	# legitimate for those dependents only; it must never be the j-vpn unit
+	# itself.
 	my @engine_lines = grep { /engine\/Cargo\.toml/ } split /\n/, $out;
-	ok( !grep({ !/-p jawnos-vpnd\b/ } @engine_lines),
-		'any engine-manifest line is only the path-dependent engine crate (jawnos-vpnd)' );
+	ok( !grep({ !/-p (?:jawnos-vpnd|jawn-vpn-android)\b/ } @engine_lines),
+		'any engine-manifest line is only a path-dependent engine crate (jawnos-vpnd, jawn-vpn-android)' );
+	like($out, qr/engine\/Cargo\.toml -p jawn-vpn-android\b/,
+		'jawn-vpn-android (path-dependent on j-vpn) runs from the engine manifest');
 	unlike($out, qr/engine\/Cargo\.toml -p j-vpn\b/, 'j-vpn is not run from the engine manifest');
 }
 

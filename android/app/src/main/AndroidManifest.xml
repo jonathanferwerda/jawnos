@@ -881,6 +881,21 @@
                 android:value="jawnos-tailnet" />
         </service>
 
+        <!-- The house VPN client (job 00001381), beside the Tailscale one until
+             the parity gate in docs/tailnet-parity.md is green. -->
+        <service
+            android:name=".app.JawnVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="jawnos-vpn" />
+        </service>
+
         <!-- The GPS-provider foreground service. It is the only writer of this
              machine's place: every record it emits names provider=gps, which
              the page's geolocation could not promise. -->

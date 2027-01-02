@@ -8,6 +8,24 @@ when the release is first created. If GitHub refuses the body edit the publish
 fails loudly instead of reporting success. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2027-01-01 — house VPN Android VpnService classes behind JawnVpnBridge
+
+- **The house VPN's Android VpnService is in the app, beside Tailscale.**
+  `JawnVpnService extends VpnService`, `JawnVpnController`, `JawnVpnNetwork`,
+  `JawnVpnBuilder` and `JawnVpnParcel` mirror the `JawnTailnet*` classes with
+  their own `jawn_vpn` / `jawn_vpn_supervisor` prefs (no state beside the
+  tailnet status file) and the same status vocabulary and status JSON keys,
+  so the Network card and the remote_control VPN button keep working through
+  `JawnVpnBridge.status()`/`setExitNode()`, which now answer from the house
+  controller (the Tailscale client still answers while the house VPN is off
+  and Tailscale is on). The supervisor rules match: chase while enabled and
+  autoconnect, 30 s start leash, 5 s/15 s/60 s/5 m/15 m ladder reset on
+  connect, Handler plus allow-while-idle alarm mirror. Guests get no DNS;
+  `libtailscale.aar` and the `JawnTailnet*` classes stay until the parity gate
+  (`docs/tailnet-parity.md`). The native `libjawn_vpn_android.so` client still
+  needs the house crypto suite injected, so a start records `error` until that
+  seam lands. Build 1633 / 0.118.635.
+
 ## 2026-12-30 — scripted JawnOS UI launch through the device bridge
 
 - **The device bridge can open the JawnOS UI in the chosen web engine.**

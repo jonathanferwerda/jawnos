@@ -4,10 +4,14 @@ import android.content.Context;
 import android.webkit.JavascriptInterface;
 
 /**
- * The remote_control VPN button's native half. The embedded Tailscale client
- * owns the VpnService, so the page asks this bridge to read the tailnet status
- * and to choose the exit node. A Linux peer uses the manager route instead;
- * the page prefers this bridge whenever it is present.
+ * The remote_control VPN button's native half (job 00001381). The house
+ * VPN client owns the VpnService ({@link JawnVpnService} /
+ * {@link JawnVpnController}), so the page asks this bridge to read the VPN
+ * status and to choose the exit node. While the house VPN has not been
+ * switched on, {@link JawnVpnController#statusJson} keeps answering from the
+ * embedded Tailscale client so the button works on a phone still on the
+ * tailnet (docs/tailnet-parity.md). A Linux peer uses the manager route
+ * instead; the page prefers this bridge whenever it is present.
  */
 public class JawnVpnBridge {
     private final Context context;
@@ -18,11 +22,11 @@ public class JawnVpnBridge {
 
     @JavascriptInterface
     public String status() {
-        return JawnTailnetController.statusJson(context);
+        return JawnVpnController.statusJson(context);
     }
 
     @JavascriptInterface
     public String setExitNode(String ip) {
-        return JawnTailnetController.setExitNode(context, ip == null ? "" : ip);
+        return JawnVpnController.setExitNode(context, ip == null ? "" : ip);
     }
 }
