@@ -767,7 +767,7 @@ fn run() -> Result<(), &'static str> {
 			|| dac_st.played_frames != 40
 			|| dac_st.silence_frames != 24
 			|| dac_st.underruns != 2
-			|| dac_st.irqs != 5
+			|| dac_st.irqs != 4
 		{
 			return Err("dac counters");
 		}

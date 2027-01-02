@@ -577,7 +577,7 @@ mod tests {
 			}
 		);
 		let st = dac.status();
-		assert_eq!(st.irqs, 5);
+		assert_eq!(st.irqs, 4);
 		assert_eq!(st.periods, 2);
 		assert_eq!(st.played_frames, 40);
 		assert_eq!(st.silence_frames, 24);

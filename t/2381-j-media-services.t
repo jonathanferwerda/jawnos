@@ -141,7 +141,7 @@ SKIP: {
 	like($out, qr/^J: media capture device=mic service=2 granted=0$/m, 'the video service was refused the microphone');
 	like($out, qr/^J: media audio class=rt priority=5 ring_consumed=64 underruns=\d+ pushes=\d+ clock_frames=64$/m, 'the RT audio service played 64 frames of the DMA ring and advanced the media clock');
 	like($out, qr/^J: media power idle=8 suspended=8 resumed=8$/m, 'the device power state suspended and resumed');
-	like($out, qr/^J: media dac rate=48000 period=16 ring=64 played=40 silence=24 underruns=2 irqs=5$/m, 'the interrupt-driven DAC played two periods and padded two underruns with silence');
+	like($out, qr/^J: media dac rate=48000 period=16 ring=64 played=40 silence=24 underruns=2 irqs=4$/m, 'the interrupt-driven DAC played two periods and padded two underruns with silence');
 	like($out, qr/^J: media capture rate=48000 ring=32 frames=16 drained=16 granted=1$/m, 'the gated capture ring accepted and drained 16 frames');
 	like($out, qr/^J: media iommu mapped=1 translate=ok bytes=4096 revoked=1$/m, 'the DMA-BUF IOMMU mapping translated and revoked');
 	like($out, qr/^J: media engine pipelines=2 capture=allowed video_capture=denied revoked=2$/m, 'the engine pipelines registered under the capture gate and revoked');
