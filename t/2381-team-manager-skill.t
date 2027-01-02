@@ -44,8 +44,8 @@ like($skill, qr/overlords/,
     'it creates its own overlords team');
 like($skill, qr/assistant/,
     'it keeps one agent as the assistant');
-like($skill, qr/One agent.*one team|one agent, one team/i,
-    'it states one agent belongs to one team');
+like($skill, qr/one leader may lead many teams|leader may lead many teams/i,
+    'it states one leader may lead many teams');
 like($skill, qr/themed name|naming theme/,
     'it gives the owner per-team naming themes');
 

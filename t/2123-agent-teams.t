@@ -209,8 +209,9 @@ ok(!subs::claim_message_matches_agent($hm, 'worker-2'), 'ClaimMessages does not 
 	my ($jn, $jnerr) = subs::agent_team_join($common, 'no-such-team', 'helper-3');
 	ok(!$jn && $jnerr =~ /no team no-such-team/, 'joining a missing team is refused');
 
-	# One agent belongs to one team: add, join and set_leader all refuse a
-	# second membership.
+	# One worker belongs to one team; one leader may lead many teams: add and
+	# join refuse a second membership, while a leader of one team may lead
+	# another (set_leader) and a worker of one team still cannot lead another.
 	my $sc = tempdir(CLEANUP => 1);
 	make_path("$sc/agent-claims");
 	subs::agent_team_create($sc, id => 'alpha', leader => 'alpha-lead');
@@ -227,6 +228,18 @@ ok(!subs::claim_message_matches_agent($hm, 'worker-2'), 'ClaimMessages does not 
 	ok(!$mj2e, 'multi-2 joins alpha') or diag($mj2e // '');
 	my ($ml2, $ml2e) = subs::agent_team_set_leader($sc, 'beta', 'multi-2');
 	ok(!$ml2 && $ml2e && $ml2e =~ /already on team alpha/, 'a worker of one team cannot lead another');
+
+	# One leader may lead many teams: the leader of alpha takes the lead of beta
+	# as well, and alpha keeps its leader seat.
+	my ($ml3, $ml3e) = subs::agent_team_set_leader($sc, 'beta', 'alpha-lead');
+	ok(!$ml3e, 'the leader of one team may lead another (one leader, many teams)') or diag($ml3e // '');
+	my ($ar_l) = subs::agent_team_load($sc, 'alpha');
+	my ($br_l) = subs::agent_team_load($sc, 'beta');
+	is($ar_l->{'leader'}, 'alpha-lead', 'alpha keeps its leader seat');
+	is($br_l->{'leader'}, 'alpha-lead', 'beta takes the same leader');
+	is($br_l->{'members'}{'alpha-lead'}{'role'}, 'leader', 'the second team adds the leader member');
+	my ($am3, $ame3) = subs::agent_team_add_member($sc, 'alpha', 'beta-lead');
+	ok(!$am3 && $ame3 && $ame3 =~ /already on team beta/, 'a leader of one team is not added as another team worker');
 
 	# A team:<id>/<agent> address for a worker who left the roster (a
 	# completed slice returns workers to the peasantry) fails fast instead of

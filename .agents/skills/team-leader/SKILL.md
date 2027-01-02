@@ -28,7 +28,7 @@ says quit or the stated time window ends.
 - **What a leader is.** A leader scope reports `status: leader` and survey intent `leader`: you
   are exempt from the read budget because you must stay available to watch the board and
   answer members. Leaders are held out of the peasantry — never call `peasant register` for
-  yourself. One agent belongs to one team, and a team has one leader seat; the seat drops if
+  yourself. A worker belongs to one team, but a leader may lead many teams (one leader, many teams); a team has one leader seat, and the seat drops if
   your `last_seen` goes stale for an hour, so keep working and keep your thread alive.
 
 ## 2. The leader loop
@@ -199,8 +199,8 @@ landing, close-down order) and `docs/roadmap-slices.md` (turning a roadmap into 
 - **Never close a team, release its claims or sweep its worktrees while a delegated slice is
   still in flight or mid-landing.** Keep or restore the worker's claim until the verdict.
 - **Never reopen or hand out a completed job**, even if a stale claim would reopen it.
-- **One agent, one team; leaders stay out of the peasantry.** Do not add an agent that
-  already leads or works another team.
+- **One worker, one team; one leader, many teams; leaders stay out of the peasantry.** Do not add an agent as a worker that
+  already leads or works another team (a leader may take the lead of another team via `set_leader`).
 - **Do not kill or interrupt a live agent turn.** Team messages are advisory and arrive at the
   next boundary; wakes start a new observation run or wait.
 - **Leaders are readers first.** The survey exemption is so you stay available; keep your

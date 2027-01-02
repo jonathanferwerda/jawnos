@@ -42,8 +42,8 @@ like($skill, qr/action:"board" op:"list"/,
     'it reads the team job board');
 like($skill, qr/op:"grab"/,
     'it can grab an advertised board job');
-like($skill, qr/One agent belongs to one team/,
-    'it states one agent belongs to one team');
+like($skill, qr/worker belongs to one team|leader may lead many teams/i,
+    'it states a worker belongs to one team and a leader may lead many');
 like($skill, qr/leader seat/,
     'it does not take the leader seat when only told to join');
 

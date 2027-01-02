@@ -30,8 +30,8 @@ your context is full.
   `perl scripts/agent_teams.pl create --id <team> --if-missing --json` (no leader) and then
   join; do not use the MCP `create` to take the leader seat when you were only told to join
   (that is the `team-leader` skill).
-- **One agent belongs to one team.** If you already lead or work another team, join and
-  membership writes refuse. Tell the owner; an owner-directed move is
+- **A worker belongs to one team; a leader may lead many teams.** If you already lead or work another team, join and
+  worker-add writes refuse (an agent that already leads teams may take another leader seat); tell the owner; an owner-directed move is
   `perl scripts/agent_teams.pl peasant move --agent <you> --id <new-team> --from <you>
   --json` (leaves the old roster, joins the new, notifies its leader). Never sit silently on
   two teams.

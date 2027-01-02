@@ -33,7 +33,7 @@ is the per-team brief; this skill is the seat above the teams.
   leader cycle finds its slices, and the owner's naming theme (for example Scientists,
   Star Trek, Rock and Roll, Bible names). Write the table down: team id, root/task, theme.
 - A team created without a leader seats the creator; that is fine for the Manager while
-  the team is small. One agent belongs to one team and a team has one leader seat.
+  the team is small. A worker belongs to one team; a leader may lead many teams (one leader, many teams) and a team has one leader seat.
 - Populate each team board: `action:"cycle"` publishes and advertises ready slices; when
   the cycle cannot see a team's jobs (no root/task match) `action:"board" op:"post"
   job:"<id>"` them by hand. Advertise available jobs to waiting members.
@@ -50,7 +50,7 @@ When an agent messages "what should I do" / "standing by":
   theme (say it in the brief: "call `jawnos_privacy_scope` with
   `name:"<ThemedName>"`; if taken use <alt>").
 - Add it to the team (`jawnos_team action:"add"` member:<agent id> role:"worker"). If it
-  is on another team, remove it there first: one agent, one team. A rename can change
+  is a worker on another team, remove it there first: a worker belongs to one team (the Manager may hold the leader seat of many teams). A rename can change
   the agent id — remove the dead pre-rename id from the roster and address the live one
   (by name when the id is unreadable).
 - Send the assignment with `jawnos_team action:"send"` (`id:"<team>"`,
@@ -167,7 +167,7 @@ leader:"<you>"`; `jawnos_jobs action:"similar"` then `action:"post"`.
 
 ## Rules that bite
 
-- One agent, one team; a leader seat per team; the Manager's own team is `overlords` and
+- One worker, one team; one leader may lead many teams (one leader seat per team); the Manager's own team is `overlords` and
   the assistant lives there.
 - Land only through the queue; never `scripts/agent_land.pl` without the owner's
   explicit permission; never hand-push `main` or `testing`.

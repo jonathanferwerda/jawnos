@@ -669,9 +669,11 @@ sub agent_team_delete {
 }
 
 # Teams whose roster lists the agent (as a member or its leader seat), other
-# than $except. One agent belongs to one team: taking, adding, joining or
-# leading another team refuses a second membership so a worker is never
-# double-booked or a leader taken as another team's worker.
+# than $except. A worker belongs to one team: taking, adding or joining another
+# team as a worker refuses a second membership so a worker is never
+# double-booked or a leader taken as another team's worker. A LEADER may lead
+# many teams (one leader, many teams): agent_team_set_leader checks
+# agent_team_worker_memberships instead, so leader seats are not exclusive.
 sub agent_team_memberships {
 	my ($common, $agent, $except) = @_;
 	return () unless defined $agent && length $agent;
@@ -689,6 +691,36 @@ sub agent_team_memberships {
 		my $lead = (defined $roster->{'leader'} && !ref $roster->{'leader'}) ? "$roster->{'leader'}" : '';
 		my $is_member = ref $roster->{'members'} eq 'HASH' && $roster->{'members'}{$agent};
 		push @out, $tid if (length $lead && $lead eq "$agent") || $is_member;
+	}
+	return @out;
+}
+
+# Teams (other than $except) where the agent is a WORKER: a member that is not
+# that roster's leader seat and whose role is not 'leader'. One leader may
+# lead many teams, so agent_team_set_leader refuses only a second membership
+# that is a worker seat; an agent whose other memberships are all leader seats
+# may take another team's lead. add/join still use agent_team_memberships, so
+# a leader of any team is not taken as another team's worker.
+sub agent_team_worker_memberships {
+	my ($common, $agent, $except) = @_;
+	return () unless defined $agent && length $agent;
+	my $dir = agent_team_teams_dir($common);
+	opendir(my $dh, $dir) or return ();
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	my @out;
+	for my $name (@names) {
+		my $roster = agent_team_read_json("$dir/$name");
+		next unless ref $roster eq 'HASH';
+		my $tid = (defined $roster->{'id'} && !ref $roster->{'id'} && length "$roster->{'id'}")
+			? "$roster->{'id'}" : ($name =~ s/\.json$//r);
+		next if defined $except && length $except && $tid eq "$except";
+		my $lead = (defined $roster->{'leader'} && !ref $roster->{'leader'}) ? "$roster->{'leader'}" : '';
+		next if length $lead && $lead eq "$agent";
+		my $m = ref $roster->{'members'} eq 'HASH' ? $roster->{'members'}{$agent} : undef;
+		next unless ref $m eq 'HASH';
+		next if (($m->{'role'} // '') eq 'leader');
+		push @out, $tid;
 	}
 	return @out;
 }
@@ -1049,7 +1081,7 @@ sub agent_team_set_leader {
 	my ($roster, $err) = agent_team_with_lock($common, sub {
 		my ($roster, $err) = agent_team_load($common, $id);
 		return (undef, $err) if $err;
-		my @other = agent_team_memberships($common, $agent, $id);
+		my @other = agent_team_worker_memberships($common, $agent, $id);
 		return (undef, "agent $agent is already on team $other[0]; remove it there first") if @other;
 		my $now = time();
 		my ($lname, $lnerr) = _team_name_for($common, $agent, $a{'name'});

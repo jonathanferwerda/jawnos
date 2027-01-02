@@ -43,8 +43,8 @@ like($skill, qr/stay available|status: leader/,
     'it says the leader survey exemption keeps the leader available');
 like($skill, qr/peasantry/,
     'it keeps leaders out of the peasantry');
-like($skill, qr/One agent belongs to one team|One agent, one team/,
-    'it states one agent belongs to one team');
+like($skill, qr/leader may lead many teams|one leader, many teams/i,
+    'it states a leader may lead many teams');
 
 like($skill, qr/action:"cycle"/,
     'it runs the leader cycle');
