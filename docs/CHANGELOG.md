@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.96 - jawnql accepts INDEXED BY / NOT INDEXED as a planner hint (job 00001296)
 - v0.2.95 - A11.5 seam capability/degradation report from the real staged jawn-web host (job 00000315) - t/2390-jawn-web-seam-report.t pins the seam chain against the recorded staged host record: jawn_web_capabilities -> jawn_web_feature_report (host, js_runtime selected jawnjs, console, threads) -> declared_capabilities('jawn-web', record) floor (bridge/console/downloads/profiles/threads/webauthn; no rtc/getUserMedia/displayCapture/serviceWorkers/virtualScreen) -> degradation_report (display_capture -> hide_screen_source, rtc -> refuse_calls_and_screening, bridge/downloads/webauthn/profiles not degraded, service_workers available false not degraded), plus flip_default/rollback_default/legacy_default_engine/legacy_fallback_order, the no-host browser-mode floor, and the live staged host --capabilities probe when present. - docs/engine-a-compatibility.md and docs/compositor-backed-engine.md record the A11.5 real-host report, the degradation rows and the verified rollback path (flip_default({'engine':'auto'}) -> jawn-web, rollback_default -> qt). Jawn-Job: 00000315
 - v0.2.94 - docs: the Master Plan — 2016 whiteboard mapped to the tree and the two-year plan
 - v0.2.93 - fix(android): jawn-web host IME InputConnection, hardware Back and lifecycle logs (A8.3)

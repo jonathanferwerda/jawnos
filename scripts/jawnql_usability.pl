@@ -257,8 +257,7 @@ my @PROBES = (
 	  sql => q{SELECT app FROM main.appointments ORDER BY uuid LIMIT 2},
 	  gap => '00001297' },
 	{ cat => 'from', name => 'indexed_by',
-	  sql => q{SELECT app FROM appointments INDEXED BY appointments_app WHERE app = 'music' ORDER BY uuid},
-	  gap => '00001296' },
+	  sql => q{SELECT app FROM appointments INDEXED BY appointments_app WHERE app = 'music' ORDER BY uuid} },
 	{ cat => 'values', name => 'standalone_values',
 	  sql => q{VALUES (1, 'a'), (2, 'b')},
 	  # engine lowering/exec landed (00001294); the read adapter cannot derive

@@ -2511,6 +2511,39 @@ mod tests {
     }
 
     #[test]
+    fn indexed_by_hint_is_accepted_and_ignored() {
+        // job 00001296: `INDEXED BY name` / `NOT INDEXED` is a planner hint;
+        // jawnql accepts it and returns the same rows as without it
+        // (Appointment.pm, Log.pm and Usual.pm use the hint on appointments).
+        let tables = [users(), orders()];
+        let plain = run("select name from users where city = 'lyon' order by name", &tables);
+        assert_eq!(
+            run("select name from users indexed by users_city where city = 'lyon' order by name", &tables),
+            plain
+        );
+        assert_eq!(
+            run("select name from users not indexed where city = 'lyon' order by name", &tables),
+            plain
+        );
+        assert_eq!(
+            run(
+                "select u.name, o.total from users u indexed by users_id join orders o indexed by orders_user on o.user_id = u.id order by u.name, o.total",
+                &tables,
+            ),
+            run(
+                "select u.name, o.total from users u join orders o on o.user_id = u.id order by u.name, o.total",
+                &tables,
+            )
+        );
+        // The Appointment.pm shape: cast projection + hint + where + order.
+        let rows = run(
+            "select cast(age as integer) as ts from users indexed by idx_users_age where age > 20 order by ts",
+            &tables,
+        );
+        assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
     fn limit_over_sort_streams_top_n_with_stable_ties() {
         // Streaming top-N (job 00000962): only the winning rows are
         // projected, and equal sort keys keep scan order, exactly like

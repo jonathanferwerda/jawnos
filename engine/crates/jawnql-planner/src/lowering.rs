@@ -1814,9 +1814,10 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
         return lower_constant_select(select, ctes);
     }
     let from = &select.from[0];
-    if from.indexed_by.is_some() {
-        return Err(unsupported("INDEXED BY"));
-    }
+    // `INDEXED BY name` / `NOT INDEXED` is a planner hint only (SQLite uses it
+    // to force an index; results never depend on it). jawnql accepts and
+    // ignores it, like the SQLite planner would when the hint is not needed
+    // (job 00001296).
     let extra_from = &select.from[1..];
     let joined = !extra_from.is_empty() || !from.joins.is_empty();
     let mut sources = Vec::new();
@@ -1848,7 +1849,7 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     };
     let base = push_source(&mut sources, base_table, from.alias.clone());
     for join in &from.joins {
-        if join.natural || !join.using.is_empty() || join.indexed_by.is_some() {
+        if join.natural || !join.using.is_empty() {
             return Err(unsupported("NATURAL/USING/INDEXED BY join"));
         }
         let kind = match join.kind {
@@ -1876,9 +1877,6 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
     // Comma-separated FROM entries are cross joins; a `json_each(...)` entry is
     // a correlated lateral source expanded over the rows built so far.
     for extra in extra_from {
-        if extra.indexed_by.is_some() {
-            return Err(unsupported("INDEXED BY"));
-        }
         match &extra.source {
             SqlTableSource::TableFunction { name, args } if name.eq_ignore_ascii_case("json_each") => {
                 let (value, path) = lower_json_each_arguments(args, &sources, true)?;
@@ -1914,7 +1912,7 @@ fn lower_select(select: &SqlSelect) -> Result<Plan, LowerError> {
             }
         }
         for join in &extra.joins {
-            if join.natural || !join.using.is_empty() || join.indexed_by.is_some() {
+            if join.natural || !join.using.is_empty() {
                 return Err(unsupported("NATURAL/USING/INDEXED BY join"));
             }
             let kind = match join.kind {
@@ -2493,6 +2491,35 @@ fn lower_delete(delete: &SqlDelete) -> Result<Plan, LowerError> {
 mod tests {
     use super::*;
     use jawnql_sql_parser::parse_statement;
+
+    #[test]
+    fn indexed_by_hint_lowers_like_no_hint() {
+        // job 00001296: INDEXED BY / NOT INDEXED is a planner hint only, so
+        // the lowered plan is identical with or without it.
+        for (with, without) in [
+            (
+                "select a from items indexed by idx_items_a where a = 7",
+                "select a from items where a = 7",
+            ),
+            (
+                "select a from items not indexed where a = 7",
+                "select a from items where a = 7",
+            ),
+            (
+                "select a.a from items a indexed by ia join items b indexed by ib on a.a = b.a",
+                "select a.a from items a join items b on a.a = b.a",
+            ),
+            (
+                "select a.a from items a, items b indexed by ib where a.a = b.a",
+                "select a.a from items a, items b where a.a = b.a",
+            ),
+        ] {
+            let statement = parse_statement(with).unwrap();
+            let hinted = lower_statement(&statement).unwrap();
+            let plain = lower_statement(&parse_statement(without).unwrap()).unwrap();
+            assert_eq!(format!("{hinted:?}"), format!("{plain:?}"), "{with}");
+        }
+    }
 
     #[test]
     fn lowers_binary_collate_and_refuses_unsupported_expression_forms() {
