@@ -1067,7 +1067,10 @@ not processes.
 - **P0 — identity + identity pre-flight (2-3 weeks).** Mint one canonical
   person id per person; give each house a `house_uuid`; audit the app identity
   values, duplicate app identities and `sc_*` references; use the app `unique`
-  flag to mark device-local settings. No writes yet.
+  flag to mark device-local settings. No writes yet. The read-only audit is
+  `scripts/multiuser_p0_audit.pl` (`--db`, `--json`, pinned by
+  `t/2391-multiuser-p0-audit.t`); the 2027-01-02 findings are in
+  `docs/multiuser-p0.md` (job `00000154`).
 - **P1 — app identity + membership (3-4 weeks).** Canonicalize the app identity
   value (not row uuids), rewrite `sc_*`/stored references, fix the mint path;
   add `construct_members`; take `master_plan` as the hierarchy; write `can()`.
