@@ -4,7 +4,9 @@
 #            has no request method, so every signed call died inside the route
 #            once the house had a crest. The transaction still carries the
 #            signed headers and body. A connection with no response is the
-#            switch not answering, not a crash.
+#            switch not answering, not a crash. A hybrid crest key (CK2/CK3)
+#            also signs the ML-DSA half (X-JG-Signature-MLDSA) beside the
+#            Ed25519 one; a bare Ed25519 crest sends only that.
 
 use strict;
 use warnings;
@@ -13,6 +15,8 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Cwd qw(abs_path);
+use MIME::Base64 qw(encode_base64 decode_base64);
+use JawnOSTest;
 
 # junderground.pl declares package Manager itself. Load it from the repo, not
 # a sandbox - the file needs no config, database or network.
@@ -122,6 +126,49 @@ subtest 'no response is the switch not answering' => sub {
 		is(ref $answer, 'HASH', 'it still returns an answer hash');
 		is($answer->{'error'}, 'the switch did not answer', 'the answer names the cause');
 		is($answer->{'http'},  0, 'there is no http status');
+	});
+};
+
+# Build a CK2 (Ed25519 + ML-DSA-65) crest key blob from a real openssl ML-DSA-65
+# key, the form jawnos crest_key_generate mints.
+sub hybrid_crest {
+	my $tmp = "/tmp/jg-mldsa-$$-" . int(rand(1_000_000));
+	mkdir $tmp or return undef;
+	my $ok = system('openssl', 'genpkey', '-algorithm', 'ML-DSA-65', '-out', "$tmp/k.pem") == 0
+		&& system('openssl', 'pkey', '-in', "$tmp/k.pem", '-pubout', '-outform', 'DER', '-out', "$tmp/k.der") == 0;
+	my ($pem, $der) = ('', '');
+	if ($ok) {
+		local $/;
+		if (open my $pf, '<', "$tmp/k.pem") { $pem = <$pf>; close $pf }
+		if (open my $df, '<:raw', "$tmp/k.der") { $der = <$df>; close $df }
+	}
+	unlink "$tmp/k.pem", "$tmp/k.der";
+	rmdir $tmp;
+	return undef unless length $pem && length $der;
+	return 'CK2:' . encode_base64($PRIV, '') . ':' . encode_base64($pem, '') . ':' . encode_base64($der, '');
+}
+
+subtest 'a hybrid crest signs the ML-DSA half beside the Ed25519 one' => sub {
+	my $CK = hybrid_crest();
+	plan skip_all => 'openssl has no ML-DSA-65' unless $CK;
+
+	my $ua = FakeUA->new(FakeRes->new(code => 200, body => '{"ok":1}'));
+	with_switch($ua, sub {
+		local *Manager::jg_key = sub { $CK };
+		Manager::jg_call(undef, 'GET', '/v1/houses/test_house', '', 1);
+		my $h = $ua->{'calls'}[0]{'headers'};
+		ok(length $h->{'x-jg-signature'}, 'the call still carries the Ed25519 signature');
+		ok(length $h->{'x-jg-signature-mldsa'}, 'and the ML-DSA half beside it');
+		is(length decode_base64($h->{'x-jg-signature-mldsa'}), 3309, 'the ML-DSA-65 signature is 3309 bytes');
+		is($h->{'x-jg-handle'}, 'test_house', 'and the call is still signed for the house');
+	});
+
+	my $ua2 = FakeUA->new(FakeRes->new(code => 200, body => '{"ok":1}'));
+	with_switch($ua2, sub {
+		Manager::jg_call(undef, 'GET', '/v1/houses/test_house', '', 1);
+		my $h = $ua2->{'calls'}[0]{'headers'};
+		ok(length $h->{'x-jg-signature'}, 'a bare Ed25519 crest still signs');
+		ok(!exists $h->{'x-jg-signature-mldsa'}, 'and sends no ML-DSA half');
 	});
 };
 

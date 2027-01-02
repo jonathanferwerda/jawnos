@@ -37,6 +37,16 @@ sub session {
 package main;
 
 my $KEY = 'K' x 32;
+my $CK2 = 'CK2:' . ('A' x 44) . ':' . ('B' x 16) . ':' . ('C' x 16);
+
+# The core's crest_key_ok (subs::) is not loaded in this standalone test: stub the
+# two forms it accepts - the raw 32-byte Ed25519 key and the hybrid CK2/CK3 blob.
+sub crest_key_ok_stub {
+	my ($key) = @_;
+	return 0 unless defined $key && !ref $key;
+	return 1 if length($key) == 32;
+	return $key =~ /\ACK[23]:[A-Za-z0-9+\/=]+:[A-Za-z0-9+\/=]+:[A-Za-z0-9+\/=]+\z/ ? 1 : 0;
+}
 
 subtest 'suds_id is resolved server-side' => sub {
 	my $c = FakeSession->new(suds_id => 'session-7');
@@ -51,6 +61,7 @@ subtest 'suds_id is resolved server-side' => sub {
 		push @keyed, $_[0];
 		return $_[0] eq 'resolved-suds' ? $KEY : undef;
 	};
+	local *subs::crest_key_ok = \&crest_key_ok_stub;
 
 	is(Manager::jg_key($c), $KEY, 'jg_key returns the 32-byte house key');
 	is_deeply(\@asked, [$c], 'session_suds was asked for this request');
@@ -67,9 +78,19 @@ subtest 'no suds means no key' => sub {
 	local *subs::crest_key_read = sub {
 		return defined $_[0] ? $KEY : undef;
 	};
+	local *subs::crest_key_ok = \&crest_key_ok_stub;
 
 	is(Manager::jg_key($c), undef, 'jg_key is undef when session_suds yields undef');
 	is_deeply(\@asked, [$c], 'session_suds was still asked for this request');
+};
+
+subtest 'a hybrid CK2/CK3 crest key is accepted' => sub {
+	my $c = FakeSession->new(suds_id => 'session-9');
+	local *subs::session_suds = sub { return 'resolved-suds' };
+	local *subs::crest_key_read = sub { return $CK2 };
+	local *subs::crest_key_ok = \&crest_key_ok_stub;
+
+	is(Manager::jg_key($c), $CK2, 'jg_key accepts the hybrid CK2 blob the crest now mints');
 };
 
 done_testing();

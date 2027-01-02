@@ -15,7 +15,7 @@ one-use bearer pass, hands out grants, and relays signaling. The House renders.
 ### 1.1 The House side (today's documented flow)
 
 These four calls are **house-signed** (`Junderground.Auth.verify/2`): every write
-carries `X-JG-Handle/Timestamp/Nonce/Signature` over the raw body
+carries `X-JG-Handle/Timestamp/Nonce/Signature` (and `X-JG-Signature-MLDSA` for a hybrid crest key) over the raw body
 (`lib/junderground/auth.ex:26-43`, `docs/API.md:553-580`).
 
 | step | call | source |
@@ -26,7 +26,7 @@ carries `X-JG-Handle/Timestamp/Nonce/Signature` over the raw body
 | presence | `POST /v1/rooms/<h>/<r>/presence` `{"grant":"JG1…"}` → `{presence_id, roster, …}` | `router.ex:625-659`; `presence.ex:20-22,34-54`; House `jg_join` `perl/junderground.pl:341-347` |
 | socket | `GET /v1/rooms/<h>/<r>/ws?grant=<grant>` (WebSocket upgrade) | `router.ex:598-623`; `docs/API.md:515-533` |
 
-A pass minted by `jg_room_pass` is a **ticket**: `kind:"ticket"`, `bind:"bearer"`,
+A grant or pass minted by a hybrid switch is `JG2.<body>.<ed25519 sig>.<ML-DSA sig>`; an Ed25519-only switch still mints `JG1.<body>.<ed25519 sig>` (`docs/crypto.md` in the switch repo). A pass minted by `jg_room_pass` is a **ticket**: `kind:"ticket"`, `bind:"bearer"`,
 `uses:1`, `caps:["join","publish_audio","publish_video"]`, one room, one expiry
 (`rooms.ex:296-325`; `perl/junderground.pl:291-306`). The token exchange spends
 one use (`rooms.ex:843-868,892-899`) and mints a grant whose `sub` is the

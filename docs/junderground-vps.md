@@ -332,7 +332,15 @@ X-JG-Admin:     <base64 Ed25519 public key>
 X-JG-Timestamp: 1760000000
 X-JG-Nonce:     <at least 16 characters>
 X-JG-Signature: <base64 Ed25519>
+X-JG-Signature-MLDSA: optional <base64 ML-DSA> (hybrid crest key)
 ```
+
+A hybrid crest key (the `CK2`/`CK3` blob the crest now mints) also signs the
+ML-DSA half of the same message and sends it as `X-JG-Signature-MLDSA` beside
+`X-JG-Signature` (`perl/junderground.pl`); the switch verifies it against the
+house record's `pubkey_mldsa` and refuses a wrong half. A bare Ed25519 crest
+sends only the Ed25519 header. The switch accepts both during the dual-trust
+window.
 
 The timestamp must be within ±300 s of the switch's clock (`max_skew` in
 `/v1/meta`); a nonce is remembered for the window and reuse is `409 replay`.

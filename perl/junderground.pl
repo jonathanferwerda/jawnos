@@ -83,8 +83,10 @@ sub jg_ua {
 sub jg_key {
 	my ($c) = @_;
 	# Sessions carry only suds_id; the suds itself is resolved server-side.
+	# A crest key is either the raw 32-byte Ed25519 key (an old crest) or the
+	# hybrid CK2/CK3 blob the crest now mints; both sign here.
 	my $key = &subs::crest_key_read(&subs::session_suds($c));
-	return (defined $key && length $key == 32) ? $key : undef;
+	return (defined $key && &subs::crest_key_ok($key)) ? $key : undef;
 }
 
 # The switch names a failure (bad_signature, ...) only in its answer, so without
@@ -124,12 +126,21 @@ sub jg_call {
 		$ts = time;
 		$nonce = &jg_nonce();
 		my $msg = join("\n", $method, $path, sha256_hex($body // ''), $ts, $nonce);
+		my $ed = &subs::crest_private_ed($priv);
 		my $key = Crypt::PK::Ed25519->new;
-		$key->import_key_raw($priv, 'private');
+		$key->import_key_raw($ed, 'private');
 		$headers{'x-jg-handle'} = $handle;
 		$headers{'x-jg-timestamp'} = $ts;
 		$headers{'x-jg-nonce'} = $nonce;
 		$headers{'x-jg-signature'} = encode_base64($key->sign_message($msg), '');
+		# A hybrid crest key (CK2/CK3) also signs the ML-DSA half of the same
+		# message; the switch verifies it against the house record's
+		# pubkey_mldsa when offered. A bare Ed25519 crest sends no such header.
+		my $mldsa = &subs::crest_private_mldsa($priv);
+		if (defined $mldsa && length $mldsa) {
+			my $md_sig = &subs::crest_mldsa_sign($mldsa, $msg);
+			$headers{'x-jg-signature-mldsa'} = encode_base64($md_sig, '') if defined $md_sig && length $md_sig;
+		}
 	}
 
 	my $ua = &jg_ua();
