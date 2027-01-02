@@ -186,8 +186,16 @@ or with paper kept off-site. Do Part 1 first for that reason.
   wrap recipient, so `house_key_share_wrap` seals the share as alg 3 when the KEM
   half is on file and as alg 1 without it — a corrupt KEM half refuses the wrap
   rather than downgrading. `house_key_shares.alg` records the registry algo name
-  (`x25519+mlkem768` or `x25519`). The browser still generates and unwraps only
-  the X25519 half (follow-up job for the device side).
+  (`x25519+mlkem768` or `x25519`). **Client side (2027-01-01, job 00001336).**
+  `public/js/universal/08_device_shares_shadow_mode.js` (`jawnosShareCrypto`) generates an
+  ML-KEM-768 key beside the X25519 share key where WebCrypto has ML-KEM-768, keeps its private
+  half non-extractable in IndexedDB (`share_kem_key`, SPKI at `share_kem_spki`), and unwraps
+  the alg 3 blob with both halves under the `jawnos/house-key/v1/x25519+mlkem768` context;
+  `public/js/manager/security/01_house_key.js` posts the base64 SPKI DER as `share_pubkey_kem`
+  beside `share_pubkey` (minting the KEM half for an existing device too) and passes the
+  ML-KEM-768 private key to unwrap. A platform without ML-KEM omits the KEM half and keeps the
+  alg 1 fallback; an alg 3 blob without the ML-KEM key, with a ciphertext length that is not
+  1088 or with a corrupt ciphertext is refused rather than downgraded.
 - `house_key_shares` stores each share wrapped to that key
   (`house_key_share_wrap`). The server never sees a share in the clear; a copy
   of the database carries only blobs.

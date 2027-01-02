@@ -32,8 +32,55 @@
 		});
 	}
 
-	// Make (or load) this device's share key and tell the house its public half.
-	// The key is non-extractable; only the public half ever leaves the device.
+	// Make one X25519 share key: the private half stays non-extractable in
+	// IndexedDB, the public raw key and SPKI DER are written beside it.
+	function freshShareKey() {
+		var S = window.jawnosShareCrypto;
+		return S.generate().then(function (pair) {
+			return Promise.all([S.publicRaw(pair.publicKey), S.publicSpki(pair.publicKey)]).then(function (b) {
+				var p = S.b64(b[0]);
+				return idbPut('share_key', pair.privateKey)
+					.then(function () { return idbPut('share_pub', p); })
+					.then(function () { return idbPut('share_spki', S.b64(b[1])); })
+					.then(function () { return { key: pair.privateKey, pub: p, spki: b[1], fresh: true }; });
+			});
+		});
+	}
+	// The ML-KEM-768 half of the alg 3 hybrid, where the platform has WebCrypto
+	// ML-KEM (FIPS 203). Its private key is non-extractable too, and only the
+	// public SPKI DER is stored/returned; without the platform support this
+	// resolves to null and the device simply keeps the alg 1 fallback.
+	function freshKemKey() {
+		var S = window.jawnosShareCrypto;
+		if (!S || typeof S.mlkemSupported !== 'function' || !S.mlkemSupported()) { return Promise.resolve(null); }
+		return S.generateMlkem().then(function (pair) {
+			return S.publicSpki(pair.publicKey).then(function (spki) {
+				return idbPut('share_kem_key', pair.privateKey)
+					.then(function () { return idbPut('share_kem_spki', S.b64(spki)); })
+					.then(function () { return { kemKey: pair.privateKey, kemSpki: spki }; });
+			});
+		}, function () { return null; });
+	}
+	function withKemKey(got) {
+		if (!got) { return Promise.resolve(got); }
+		var S = window.jawnosShareCrypto;
+		return Promise.all([idbGet('share_kem_key'), idbGet('share_kem_spki')]).then(function (a) {
+			if (a[0] && a[1]) {
+				got.kemKey = a[0];
+				got.kemSpki = S.unb64(a[1]);
+				return got;
+			}
+			// an older device with only the X25519 key gains the hybrid half now
+			return freshKemKey().then(function (k) {
+				if (k) { got.kemKey = k.kemKey; got.kemSpki = k.kemSpki; }
+				return got;
+			});
+		});
+	}
+
+	// Make (or load) this device's share keys and tell the house their public
+	// halves. The private halves never leave the device; the ML-KEM-768 half is
+	// sent as base64 SPKI DER only when the platform has WebCrypto ML-KEM.
 	function ensureShareKey() {
 		var S = window.jawnosShareCrypto;
 		if (!S || !S.supported()) { return Promise.reject(new Error('no x25519')); }
@@ -45,29 +92,14 @@
 					if (pub && spki) { return { key: key, pub: pub, spki: S.unb64(spki) }; }
 					// an old key with no recorded public half cannot be used for the
 					// key derivation; replace it rather than fail every release
-					return S.generate().then(function (pair) {
-						return Promise.all([S.publicRaw(pair.publicKey), S.publicSpki(pair.publicKey)]).then(function (b) {
-							var p = S.b64(b[0]);
-							return idbPut('share_key', pair.privateKey)
-								.then(function () { return idbPut('share_pub', p); })
-								.then(function () { return idbPut('share_spki', S.b64(b[1])); })
-								.then(function () { return { key: pair.privateKey, pub: p, spki: b[1], fresh: true }; });
-						});
-					});
+					return freshShareKey();
 				});
 			}
-			return S.generate().then(function (pair) {
-				return Promise.all([S.publicRaw(pair.publicKey), S.publicSpki(pair.publicKey)]).then(function (a) {
-					var pub = S.b64(a[0]);
-					var spki = a[1];
-					return idbPut('share_key', pair.privateKey)
-						.then(function () { return idbPut('share_pub', pub); })
-						.then(function () { return idbPut('share_spki', S.b64(spki)); })
-						.then(function () { return { key: pair.privateKey, pub: pub, spki: spki, fresh: true }; });
-				});
-			});
-		}).then(function (got) {
-			return $.post('/manager/security/shares/key', { share_pubkey: got.pub }).then(function (r) {
+			return freshShareKey();
+		}).then(withKemKey).then(function (got) {
+			var data = { share_pubkey: got.pub };
+			if (got.kemSpki) { data.share_pubkey_kem = S.b64(got.kemSpki); }
+			return $.post('/manager/security/shares/key', data).then(function (r) {
 				got.registered = !!(r && r.ok);
 				return got;
 			}, function () { return got; });
@@ -124,7 +156,7 @@
 			return $.post('/manager/security/shares/mine', { set_id: row.attr('set_id') || '' }).then(function (r) {
 				if (!r || !r.ok || !r.shares || !r.shares.length) { throw new Error('no share'); }
 				var mine = r.shares[0];
-				return window.jawnosShareCrypto.unwrap(mine.wrapped, got.key, got.spki).then(function (raw) {
+				return window.jawnosShareCrypto.unwrap(mine.wrapped, got.key, got.spki, got.kemKey).then(function (raw) {
 					return window.jawnosShareCrypto.wrap(raw, asker).then(function (blob) {
 						return $.post('/manager/security/shares/release', {
 							request_uuid: request_uuid,
