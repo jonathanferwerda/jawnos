@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.102 - fix(utf8): UTF-8 output layer on jawnos_dns_resolver.pl and jkeyboard.pl (t/2289 red trunk)
 - v0.2.101 - jawnql dualread adapter: typed columns for standalone VALUES (...) (job 00001417)
 - v0.2.100 - j-kernel: host-testable NVMe driver model (job 00001415)
 - v0.2.99 - jawn-web StyleCache: parsed attribute-selector names for inert writes, CSS escape decoding - css: decode CSS backslash/hex escapes in attribute-selector names so   [data\-mode] / [data-\6d ode] parse to data-mode and match; add   StyleSheet::attribute_selector_names (rules + user_rules, recursing into   :not/:is/:where/:has) - host: page.rs replaces the raw-CSS style_source_lower substring check with   style_attr_names populated from the parsed sheet at parse/refresh, so an   escaped attribute selector is no longer treated as inert - tests: css unit test for escaped names/collection; mousemove_hide_budget   escaped_attribute_selector_write_is_not_inert_and_restyles; t/2298 and t/2300   pins - docs: docs/engine-a-compatibility.md dated record Jawn-Job: 00001405

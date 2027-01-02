@@ -25,6 +25,11 @@ use Getopt::Long qw(GetOptionsFromArray :config no_auto_abbrev no_ignore_case);
 use JSON::PP ();
 use Mojo::JSON qw(decode_json encode_json);
 
+# t/2289: decoded text (a device name or report grep) printed to a pipe/terminal
+# needs the UTF-8 output layer.
+binmode STDOUT, ':encoding(UTF-8)';
+binmode STDERR, ':encoding(UTF-8)';
+
 chdir "$RealBin/.." or die "jkeyboard: cannot find the jawnos root\n";
 require './perl/subroutines.pl';
 

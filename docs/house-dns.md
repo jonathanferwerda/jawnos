@@ -30,7 +30,9 @@ to the clean SERVFAIL. **Client wiring landed:** `scripts/jawnos_dns_resolver.pl
 block of `/manager/network/status` (`house_dns_status`: zone, digest, names, clients, port, upstream, dropped,
 and the policy - guests refused, blackout fails cleanly), `house_dns_resolver_order` gives the client resolver
 order (the house resolver leads on the LAN or VPN path, the machine's own resolvers stay behind it), and the
-`network` help topic describes the House DNS line. Remaining: the Android `VpnService` DNS setting on the
+`network` help topic describes the House DNS line. The resolver script prints through the UTF-8 output layer
+(`binmode(STDOUT/STDERR, ':encoding(UTF-8)')`) so decoded house names never warn or double-encode (`t/2289`).
+Remaining: the Android `VpnService` DNS setting on the
 phone client side, and a CSPRNG-derived upstream txid once the host daemon can draw from the crypto profile's
 `fill_random`.
 **Single home:** the house name service — the wire codec, the zone built from the roster, the resolver

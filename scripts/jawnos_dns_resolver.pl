@@ -31,6 +31,11 @@ BEGIN {
 use JSON::PP ();
 use File::Path qw(make_path);
 
+# Prints house names and a decoded status row: the UTF-8 output layer keeps
+# Perl from warning "Wide character in print" and from double-encoding.
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my $JSON = JSON::PP->new->canonical->pretty;
 
 sub default_state_dir {
