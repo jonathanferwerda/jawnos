@@ -26,6 +26,7 @@ use warnings;
 use utf8;
 
 use Cwd qw(abs_path);
+use Digest::SHA qw(sha1_hex);
 use Encode qw(decode encode FB_CROAK);
 use Fcntl qw(:flock);
 use File::Basename qw(basename);
@@ -33,12 +34,32 @@ use File::Path qw(make_path);
 use Getopt::Long qw(GetOptions);
 use IPC::Open3 qw(open3);
 use JSON::PP ();
+use Storable qw(nstore retrieve);
 use Symbol qw(gensym);
 use Sys::Hostname qw(hostname);
 
 my $DIR_NAME      = 'agent-claims';
 my $JOBS_DIR_NAME = 'jobs';
 my $LOCK_NAME     = '.lock';
+my $CACHE_DIR     = '.cache';
+my $CACHE_EXT     = '.sto';
+# The cache stores records after this script's normalization, so it is keyed to
+# the script's own source: any edit to this file or a normalizer it calls
+# invalidates every cache with no constant to remember to bump.
+my $CACHE_VERSION_CACHE;
+sub cache_version {
+	return $CACHE_VERSION_CACHE if defined $CACHE_VERSION_CACHE;
+	my $sha = eval {
+		open(my $fh, '<', __FILE__) or die;
+		binmode $fh;
+		local $/;
+		my $src = <$fh>;
+		close $fh;
+		sha1_hex(defined $src ? $src : '');
+	};
+	$CACHE_VERSION_CACHE = defined $sha && length $sha ? $sha : 'v1';
+	return $CACHE_VERSION_CACHE;
+}
 
 my $JSON     = JSON::PP->new->utf8->canonical->pretty;
 my $JSON_ONE = JSON::PP->new->utf8->canonical;
@@ -409,27 +430,114 @@ sub board_fix_deep {
 	return $n;
 }
 
-sub read_jobs {
-	my ($dir) = @_;
+# Every command reads the whole board, and JSON::PP needs seconds to decode
+# the thousands of pretty-printed job files, so each file's decoded record is
+# kept by content hash in <board>/.cache/jobs.sto. An unchanged board is read,
+# hashed and served from the cache (tens of milliseconds); a file whose bytes
+# changed or appeared is decoded again, and a removed file leaves the cache.
+# The cache is plain Storable data and never trusted blind: a foreign version,
+# unreadable file or object-carrying record is ignored and rebuilt. Living in
+# the board's .cache/ rather than inside the jobs dir keeps it out of the
+# <id>.json listing and leaves the directory listing and mtime the board
+# watchers use untouched.
+# A tampered cache file in a shared writable board dir must not revive objects
+# or fire Storable thaw hooks: accept only plain data (hashes, arrays, scalars
+# and JSON::PP booleans) after retrieve, otherwise ignore and rebuild.
+sub cache_plain_data {
+	my ($v, $depth) = @_;
+	$depth = 0 unless defined $depth;
+	return 0 if $depth > 32;
+	return 1 if !defined $v || !ref $v;
+	my $r = ref $v;
+	return 1 if $r eq 'JSON::PP::Boolean';
+	return 0 unless $r eq 'HASH' || $r eq 'ARRAY';
+	if ($r eq 'HASH') {
+		for my $k (keys %$v) {
+			return 0 if ref $k;
+			return 0 unless cache_plain_data($v->{$k}, $depth + 1);
+		}
+		return 1;
+	}
+	for my $e (@$v) { return 0 unless cache_plain_data($e, $depth + 1); }
+	return 1;
+}
+
+sub read_dir_records {
+	my ($dir, $final) = @_;
 	opendir(my $dh, $dir) or return ();
-	my @jobs;
+	my (@names, %id_of);
 	for my $name (sort readdir($dh)) {
 		next unless $name =~ /^(\d+)\.json$/;
-		my $id = $1;
+		$id_of{$name} = $1;
+		push @names, $name;
+	}
+	closedir $dh;
+	my $slug = $dir;
+	$slug =~ s{/+$}{};
+	my $parent = $slug;
+	$parent =~ s{/[^/]+$}{};
+	my ($base) = $slug =~ m{([^/]+)$};
+	my $cdir = length $parent && $parent ne $slug ? "$parent/$CACHE_DIR" : "$dir/$CACHE_DIR";
+	my $cache_path = "$cdir/" . (defined $base && length $base ? $base : 'records') . $CACHE_EXT;
+	my $cache;
+	if (-f $cache_path) {
+		my $loaded = eval { retrieve($cache_path) };
+		$cache = $loaded if ref $loaded eq 'HASH'
+			&& ($loaded->{'version'} // '') eq cache_version()
+			&& ref $loaded->{'records'} eq 'HASH'
+			&& cache_plain_data($loaded);
+	}
+	my $old = $cache ? $cache->{'records'} : {};
+	my (%records, @out);
+	my $dirty = !$cache;
+	for my $name (@names) {
 		open(my $fh, '<', "$dir/$name") or next;
 		local $/;
 		my $text = <$fh>;
 		close $fh;
-		my $j = eval { $JSON_ONE->decode($text // '') };
-		next unless ref $j eq 'HASH';
-		board_fix_deep($j);
-		$j->{'id'} = $id unless defined $j->{'id'} && length $j->{'id'};
+		next unless defined $text;
+		my $sha = sha1_hex($text);
+		my $hit = $old->{$name};
+		my $record;
+		if (ref $hit eq 'HASH' && ($hit->{'sha'} // '') eq $sha && ref $hit->{'record'} eq 'HASH') {
+			$record = $hit->{'record'};
+		}
+		else {
+			my $j = eval { $JSON_ONE->decode($text) };
+			next unless ref $j eq 'HASH';
+			board_fix_deep($j);
+			$j->{'id'} = $id_of{$name} unless defined $j->{'id'} && length $j->{'id'};
+			$final->($j) if ref $final eq 'CODE';
+			$record = $j;
+			$dirty = 1;
+		}
+		$records{$name} = { sha => $sha, record => $record };
+		push @out, $record;
+	}
+	for my $name (keys %$old) {
+		next if exists $records{$name};
+		$dirty = 1;
+		last;
+	}
+	if ($dirty && (-d $cdir || eval { make_path($cdir); 1 })) {
+		my $tmp = "$cache_path.$$.tmp";
+		if (eval { nstore({ version => cache_version(), records => \%records }, $tmp); 1 }) {
+			rename($tmp, $cache_path) or unlink $tmp;
+		}
+		else {
+			unlink $tmp;
+		}
+	}
+	return @out;
+}
+
+sub read_jobs {
+	my ($dir) = @_;
+	return read_dir_records($dir, sub {
+		my ($j) = @_;
 		$j->{'labels'} = [] unless ref $j->{'labels'} eq 'ARRAY';
 		$j->{'paths'} = [] unless ref $j->{'paths'} eq 'ARRAY';
-		push @jobs, $j;
-	}
-	closedir $dh;
-	return @jobs;
+	});
 }
 
 sub write_job {
@@ -606,6 +714,19 @@ sub reconcile_stale_jobs {
 		@reopened = reconcile_stale_jobs_unlocked($board, $jdir, \@jobs, time);
 	});
 	return @reopened;
+}
+
+# The job board as a command sees it: stale jobs reconciled under the board lock
+# and the reconciled records returned, so the caller does not decode the board a
+# second time for the same command.
+sub reconcile_and_read_jobs {
+	my ($board, $jdir) = @_;
+	my @jobs;
+	with_lock($board, sub {
+		@jobs = read_jobs($jdir);
+		reconcile_stale_jobs_unlocked($board, $jdir, \@jobs, time);
+	});
+	return @jobs;
 }
 
 # What already covers this job's paths before it is taken: another live claim
@@ -963,18 +1084,21 @@ sub build_tree {
 	return \%copy;
 }
 
+my %GLOB_RE_CACHE;
+
 sub glob_to_re {
 	my ($g) = @_;
+	return $GLOB_RE_CACHE{$g} if exists $GLOB_RE_CACHE{$g};
 	my $re = join '', map {
 		$_ eq '*' ? '.*' : $_ eq '?' ? '.' : quotemeta($_)
 	} split //, $g;
-	return qr/^$re$/;
+	return $GLOB_RE_CACHE{$g} = qr/^$re$/;
 }
 
-sub job_path_matches {
+# Two already-normalized paths match when equal, one is a directory prefix of
+# the other, or either glob pattern covers the other.
+sub job_paths_match_normed {
 	my ($a, $b) = @_;
-	$a = norm_path($a);
-	$b = norm_path($b);
 	return 0 unless length $a && length $b;
 	return 1 if $a eq $b;
 	my $re_a = $a =~ /[*?]/ ? glob_to_re($a) : undef;
@@ -986,6 +1110,11 @@ sub job_path_matches {
 		return 1 if index($a, $b . '/') == 0;
 	}
 	return 0;
+}
+
+sub job_path_matches {
+	my ($a, $b) = @_;
+	return job_paths_match_normed(norm_path($a), norm_path($b));
 }
 
 # The paths of a live claim that are scoped within a job's declared paths: the
@@ -1154,14 +1283,18 @@ sub job_task_explicit {
 	return 1;
 }
 
+# Walk the parent chain to see whether $anc is an ancestor of $desc. Callers
+# looping over pairs pass a prebuilt id => job map so the lookup is not
+# rebuilt for every comparison (overlaps over the whole board is O(n^2)).
 sub job_is_ancestor {
 	my ($jobs, $anc, $desc) = @_;
-	my %by = map { ($_->{'id'} // '') => $_ } grep { ref $_ eq 'HASH' } @{$jobs || []};
+	my $by = ref $jobs eq 'HASH' ? $jobs
+		: { map { ($_->{'id'} // '') => $_ } grep { ref $_ eq 'HASH' } @{$jobs || []} };
 	my $cur = $desc->{'parent_id'} // '';
 	my %seen;
 	while (length $cur && !$seen{$cur}++) {
 		return 1 if $cur eq ($anc->{'id'} // '');
-		my $p = $by{$cur};
+		my $p = $by->{$cur};
 		last unless $p;
 		$cur = $p->{'parent_id'} // '';
 	}
@@ -1182,36 +1315,135 @@ sub job_overlaps {
 	my @pool = grep { job_matches($_, $status, [], undef) } grep { ref $_ eq 'HASH' } @{$jobs || []};
 	@pool = grep { !length($want_path) || grep { job_path_matches($_, $want_path) } @{ $_->{'paths'} || [] } } @pool;
 	@pool = sort { ($a->{'id'} // '') cmp ($b->{'id'} // '') } @pool;
-	my @out;
+	my %by_id = map { ($_->{'id'} // '') => $_ } @pool;
+
+	# Two jobs can only overlap through a shared path (same, nested directory
+	# or a glob), a depends_on edge or the same explicit task slug, so those
+	# pairs are indexed instead of comparing every pair on the board with full
+	# path glob matching: that O(n^2) pass cost seconds of CPU once the board
+	# held a few hundred active jobs. Paths are normalized once, and each
+	# matched path is recorded on the pair, so the report never rescans path
+	# lists (a roadmap doc shared by 160 jobs makes tens of thousands of pairs).
+	my (@raw_paths, @norm_paths, @doc_flags, %cand, %pmatch, %index_of, %by_path, %task_group, %path_alias, @globs);
+	my $add_pair = sub {
+		my ($i, $k) = @_;
+		return if $i == $k;
+		($i, $k) = ($k, $i) if $k < $i;
+		$cand{ sprintf('%09d:%09d', $i, $k) } = 1;
+	};
+	my $add_norm_pair = sub {
+		my ($a, $na, $b, $nb) = @_;
+		return if $a == $b;
+		my ($u, $nu, $v, $nv) = $a < $b ? ($a, $na, $b, $nb) : ($b, $nb, $a, $na);
+		my $key = sprintf('%09d:%09d', $u, $v);
+		for my $al (@{ $path_alias{$u}{$nu} || [] }) { $pmatch{$key}{$al->[0]} = $al->[1]; }
+		$cand{$key} = 1;
+	};
 	for my $i (0 .. $#pool) {
-		for my $k ($i + 1 .. $#pool) {
-			my ($x, $y) = ($pool[$i], $pool[$k]);
-			next if job_is_ancestor(\@pool, $x, $y) || job_is_ancestor(\@pool, $y, $x);
-			my (@shared, @shared_docs);
-			for my $a (@{ $x->{'paths'} || [] }) {
-				for my $b (@{ $y->{'paths'} || [] }) {
-					next unless job_path_matches($a, $b);
-					if (job_doc_path($a) && !$include_docs) { push @shared_docs, $a unless grep { $_ eq $a } @shared_docs; next; }
+		my $j = $pool[$i];
+		my $id = $j->{'id'} // '';
+		$index_of{$id} = $i if length $id;
+		my (@raw, @nrm, @doc);
+		for my $r (@{ $j->{'paths'} || [] }) {
+			my $n = norm_path($r);
+			next unless length $n;
+			my $ord = scalar @raw;
+			push @raw, $r;
+			push @nrm, $n;
+			push @doc, (job_doc_path($r) ? 1 : 0);
+			if ($path_alias{$i}{$n}) {
+				push @{$path_alias{$i}{$n}}, [ $r, $ord ] unless grep { $_->[0] eq $r } @{$path_alias{$i}{$n}};
+				next;
+			}
+			$path_alias{$i}{$n} = [ [ $r, $ord ] ];
+			if ($n =~ /[*?]/) { push @globs, [ $i, $n ]; }
+			else { push @{$by_path{$n}}, $i; }
+		}
+		$raw_paths[$i] = \@raw;
+		$norm_paths[$i] = \@nrm;
+		$doc_flags[$i] = \@doc;
+		my $task = $j->{'task'} // '';
+		if (length $task && job_task_explicit($j)) { push @{$task_group{$task}}, $i; }
+	}
+	for my $n (keys %by_path) {
+		my $list = $by_path{$n};
+		next unless @{$list} > 1;
+		for my $x (0 .. $#{$list}) {
+			for my $y ($x + 1 .. $#{$list}) {
+				$add_norm_pair->($list->[$x], $n, $list->[$y], $n);
+			}
+		}
+	}
+	for my $i (0 .. $#pool) {
+		for my $n (@{ $norm_paths[$i] || [] }) {
+			next if $n =~ /[*?]/;
+			my @parts = split m{/}, $n;
+			next unless @parts > 1;
+			my $pre = '';
+			for my $d (0 .. $#parts - 1) {
+				$pre = length $pre ? "$pre/$parts[$d]" : $parts[$d];
+				next unless exists $by_path{$pre};
+				$add_norm_pair->($i, $n, $_, $pre) for @{$by_path{$pre}};
+			}
+		}
+	}
+	for my $g (@globs) {
+		my ($i, $p) = @$g;
+		for my $n (keys %by_path) {
+			next unless job_paths_match_normed($p, $n);
+			$add_norm_pair->($i, $p, $_, $n) for @{$by_path{$n}};
+		}
+		for my $h (@globs) {
+			next if $h->[0] == $i;
+			$add_norm_pair->($i, $p, $h->[0], $h->[1]) if job_paths_match_normed($p, $h->[1]);
+		}
+	}
+	for my $list (values %task_group) {
+		next unless @{$list} > 1;
+		for my $x (0 .. $#{$list}) {
+			for my $y ($x + 1 .. $#{$list}) { $add_pair->($list->[$x], $list->[$y]); }
+		}
+	}
+	for my $i (0 .. $#pool) {
+		for my $d (@{ $pool[$i]->{'depends_on'} || [] }) {
+			next unless defined $d && exists $index_of{$d};
+			$add_pair->($i, $index_of{$d});
+		}
+	}
+
+	my @out;
+	for my $key (sort keys %cand) {
+		my ($i, $k) = split /:/, $key;
+		my ($x, $y) = ($pool[$i], $pool[$k]);
+		next if job_is_ancestor(\%by_id, $x, $y) || job_is_ancestor(\%by_id, $y, $x);
+		my (@shared, @shared_docs);
+		my $mi = $pmatch{$key};
+		if ($mi) {
+			for my $a (sort { $mi->{$a} <=> $mi->{$b} } keys %$mi) {
+				if (job_doc_path($a) && !$include_docs) {
+					push @shared_docs, $a unless grep { $_ eq $a } @shared_docs;
+				}
+				else {
 					push @shared, $a unless grep { $_ eq $a } @shared;
 				}
 			}
-			my $dep = 0;
-			for my $d (@{ $x->{'depends_on'} || [] }) { $dep = 1 if $d eq ($y->{'id'} // ''); }
-			for my $d (@{ $y->{'depends_on'} || [] }) { $dep = 1 if $d eq ($x->{'id'} // ''); }
-			my $same_task = (job_task_explicit($x) && job_task_explicit($y) && (length($x->{'task'} // '') && ($x->{'task'} // '') eq ($y->{'task'} // ''))) ? 1 : 0;
-			next unless @shared || $dep || $same_task;
-			my @kinds;
-			push @kinds, 'path' if @shared;
-			push @kinds, 'dependency' if $dep;
-			push @kinds, 'task' if $same_task;
-			push @out, {
-				a => ($x->{'id'} // ''), b => ($y->{'id'} // ''),
-				a_title => ($x->{'title'} // ''), b_title => ($y->{'title'} // ''),
-				a_status => ($x->{'status'} // 'open'), b_status => ($y->{'status'} // 'open'),
-				a_parent => ($x->{'parent_id'} // ''), b_parent => ($y->{'parent_id'} // ''),
-				kinds => \@kinds, paths => \@shared, shared_docs => \@shared_docs,
-			};
 		}
+		my $dep = 0;
+		for my $d (@{ $x->{'depends_on'} || [] }) { $dep = 1 if $d eq ($y->{'id'} // ''); }
+		for my $d (@{ $y->{'depends_on'} || [] }) { $dep = 1 if $d eq ($x->{'id'} // ''); }
+		my $same_task = (job_task_explicit($x) && job_task_explicit($y) && (length($x->{'task'} // '') && ($x->{'task'} // '') eq ($y->{'task'} // ''))) ? 1 : 0;
+		next unless @shared || $dep || $same_task;
+		my @kinds;
+		push @kinds, 'path' if @shared;
+		push @kinds, 'dependency' if $dep;
+		push @kinds, 'task' if $same_task;
+		push @out, {
+			a => ($x->{'id'} // ''), b => ($y->{'id'} // ''),
+			a_title => ($x->{'title'} // ''), b_title => ($y->{'title'} // ''),
+			a_status => ($x->{'status'} // 'open'), b_status => ($y->{'status'} // 'open'),
+			a_parent => ($x->{'parent_id'} // ''), b_parent => ($y->{'parent_id'} // ''),
+			kinds => \@kinds, paths => \@shared, shared_docs => \@shared_docs,
+		};
 	}
 	@out = sort {
 		(scalar(@{ $b->{'paths'} }) <=> scalar(@{ $a->{'paths'} }))
@@ -1232,8 +1464,7 @@ sub cmd_overlaps {
 	my ($root, $common) = @_;
 	my $board = board_dir($common);
 	my $jdir  = jobs_dir($board);
-	reconcile_stale_jobs($board, $jdir);
-	my @jobs  = read_jobs($jdir);
+	my @jobs  = reconcile_and_read_jobs($board, $jdir);
 	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'} : ($opt{'all'} ? 'all' : 'active');
 	my %allowed = map { $_ => 1 } qw(active all open claimed planning building testing done completed);
 	fail(2, "unknown status '$status' (want active, open, claimed, planning, building, testing, done or all)")
@@ -1815,8 +2046,7 @@ sub cmd_guard {
 	$task =~ s{[^A-Za-z0-9_.-]+}{-}g;
 	my $explicit = defined $opt{'job'} && length $opt{'job'} ? pad_id($opt{'job'})
 		: (defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef);
-	reconcile_stale_jobs($board, $jdir);
-	my @jobs = read_jobs($jdir);
+	my @jobs = reconcile_and_read_jobs($board, $jdir);
 	my ($job, $action, @blockers, @similar);
 	if (defined $explicit) {
 		($job) = grep { ($_->{'id'} // '') eq $explicit } @jobs;
@@ -2096,8 +2326,7 @@ sub cmd_similar {
 	my ($root, $common) = @_;
 	my $board = board_dir($common);
 	my $jdir  = jobs_dir($board);
-	reconcile_stale_jobs($board, $jdir);
-	my @jobs  = read_jobs($jdir);
+	my @jobs  = reconcile_and_read_jobs($board, $jdir);
 	my $probe = {
 		title  => defined $opt{'title'} ? trim_text($opt{'title'}) : '',
 		body   => defined $opt{'body'} ? trim_text($opt{'body'}) : (defined $opt{'note'} ? trim_text($opt{'note'}) : ''),
@@ -2198,9 +2427,9 @@ sub cmd_take {
 		? int($ENV{'JAWNOS_CLAIM_TTL'}) : 12 * 3600;
 
 	my ($job, $claim_id, $found_claim, @displaced);
-	reconcile_stale_jobs($board, $jdir);
 	with_lock($board, sub {
 		my @jobs = read_jobs($jdir);
+		reconcile_stale_jobs_unlocked($board, $jdir, \@jobs, time);
 		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
 		fail(1, "no job $id") unless $job;
 		if (($job->{'status'} // 'open') eq 'done') {
@@ -2799,8 +3028,7 @@ sub cmd_gate {
 	my $jdir  = jobs_dir($board);
 	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
 	fail(2, 'gate wants --id JOB_ID') unless defined $id;
-	reconcile_stale_jobs($board, $jdir);
-	my @jobs = read_jobs($jdir);
+	my @jobs = reconcile_and_read_jobs($board, $jdir);
 	my ($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
 	fail(1, "no job $id") unless $job;
 	my $g = job_gate(\@jobs, $job);
@@ -2825,8 +3053,7 @@ sub cmd_ready {
 	my $jdir  = jobs_dir($board);
 	my $parent = defined $opt{'parent'} && length $opt{'parent'} ? pad_id($opt{'parent'}) : undef;
 	fail(2, 'ready wants --parent JOB_ID') unless defined $parent;
-	reconcile_stale_jobs($board, $jdir);
-	my @jobs = read_jobs($jdir);
+	my @jobs = reconcile_and_read_jobs($board, $jdir);
 	my ($p) = grep { ($_->{'id'} // '') eq $parent } @jobs;
 	fail(1, "no parent job $parent") unless $p;
 	my @out;

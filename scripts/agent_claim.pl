@@ -92,6 +92,7 @@ use warnings;
 use utf8;
 
 use Cwd qw(abs_path getcwd);
+use Digest::SHA qw(sha1_hex);
 use Encode qw(decode encode FB_CROAK);
 use Fcntl qw(:flock);
 use File::Basename qw(basename dirname);
@@ -99,12 +100,32 @@ use File::Path qw(make_path);
 use Getopt::Long qw(GetOptions);
 use IPC::Open3 qw(open3);
 use JSON::PP ();
+use Storable qw(nstore retrieve);
 use Symbol qw(gensym);
 use Sys::Hostname qw(hostname);
 
 my $DIR_NAME    = 'agent-claims';
 my $LOCK_NAME   = '.lock';
 my $DEFAULT_TTL = 12 * 3600;
+my $CACHE_DIR     = '.cache';
+my $CACHE_EXT     = '.sto';
+# The cache stores records after this script's normalization, so it is keyed to
+# the script's own source: any edit to this file or a normalizer it calls
+# invalidates every cache with no constant to remember to bump.
+my $CACHE_VERSION_CACHE;
+sub cache_version {
+	return $CACHE_VERSION_CACHE if defined $CACHE_VERSION_CACHE;
+	my $sha = eval {
+		open(my $fh, '<', __FILE__) or die;
+		binmode $fh;
+		local $/;
+		my $src = <$fh>;
+		close $fh;
+		sha1_hex(defined $src ? $src : '');
+	};
+	$CACHE_VERSION_CACHE = defined $sha && length $sha ? $sha : 'v1';
+	return $CACHE_VERSION_CACHE;
+}
 
 # The pulse lease defaults live beside the claim board (Domain/ClaimPulse.pm) so
 # the script, the domain reader and the landing scripts agree. The script keeps
@@ -671,26 +692,153 @@ sub messages_dir {
 	return $mdir;
 }
 
+# Every message command reads the whole messages dir, and JSON::PP needs
+# seconds to decode the thousands of pretty-printed notes, so each file's
+# decoded record is kept by content hash in <board>/.cache/messages.sto. An
+# unchanged board is read, hashed and served from the cache (tens of
+# milliseconds); a changed or new file is decoded again, a removed file leaves
+# the cache. A foreign version, unreadable file or object-carrying record is
+# ignored and rebuilt. Living in the board's .cache/ rather than inside the
+# messages dir keeps it out of the <id>.json listing and leaves the messages
+# directory listing and mtime the MCP board watcher uses untouched.
+# A tampered cache file in a shared writable board dir must not revive objects
+# or fire Storable thaw hooks: accept only plain data (hashes, arrays, scalars
+# and JSON::PP booleans) after retrieve, otherwise ignore and rebuild.
+sub cache_plain_data {
+	my ($v, $depth) = @_;
+	$depth = 0 unless defined $depth;
+	return 0 if $depth > 32;
+	return 1 if !defined $v || !ref $v;
+	my $r = ref $v;
+	return 1 if $r eq 'JSON::PP::Boolean';
+	return 0 unless $r eq 'HASH' || $r eq 'ARRAY';
+	if ($r eq 'HASH') {
+		for my $k (keys %$v) {
+			return 0 if ref $k;
+			return 0 unless cache_plain_data($v->{$k}, $depth + 1);
+		}
+		return 1;
+	}
+	for my $e (@$v) { return 0 unless cache_plain_data($e, $depth + 1); }
+	return 1;
+}
+
+sub read_dir_records {
+	my ($dir, $final) = @_;
+	opendir(my $dh, $dir) or return ();
+	my (@names, %id_of);
+	for my $name (sort readdir($dh)) {
+		next unless $name =~ /^(\d+)\.json$/;
+		$id_of{$name} = $1;
+		push @names, $name;
+	}
+	closedir $dh;
+	my $slug = $dir;
+	$slug =~ s{/+$}{};
+	my $parent = $slug;
+	$parent =~ s{/[^/]+$}{};
+	my ($base) = $slug =~ m{([^/]+)$};
+	my $cdir = length $parent && $parent ne $slug ? "$parent/$CACHE_DIR" : "$dir/$CACHE_DIR";
+	my $cache_path = "$cdir/" . (defined $base && length $base ? $base : 'records') . $CACHE_EXT;
+	my $cache;
+	if (-f $cache_path) {
+		my $loaded = eval { retrieve($cache_path) };
+		$cache = $loaded if ref $loaded eq 'HASH'
+			&& ($loaded->{'version'} // '') eq cache_version()
+			&& ref $loaded->{'records'} eq 'HASH'
+			&& cache_plain_data($loaded);
+	}
+	my $old = $cache ? $cache->{'records'} : {};
+	my (%records, @out);
+	my $dirty = !$cache;
+	for my $name (@names) {
+		open(my $fh, '<', "$dir/$name") or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		next unless defined $text;
+		my $sha = sha1_hex($text);
+		my $hit = $old->{$name};
+		my $record;
+		if (ref $hit eq 'HASH' && ($hit->{'sha'} // '') eq $sha && ref $hit->{'record'} eq 'HASH') {
+			$record = $hit->{'record'};
+		}
+		else {
+			my $j = eval { $JSON_ONE->decode($text) };
+			next unless ref $j eq 'HASH';
+			claim_fix_deep($j);
+			$j->{'id'} = $id_of{$name} unless defined $j->{'id'} && length $j->{'id'};
+			$final->($j) if ref $final eq 'CODE';
+			$record = $j;
+			$dirty = 1;
+		}
+		$records{$name} = { sha => $sha, record => $record };
+		push @out, $record;
+	}
+	for my $name (keys %$old) {
+		next if exists $records{$name};
+		$dirty = 1;
+		last;
+	}
+	if ($dirty && (-d $cdir || eval { make_path($cdir); 1 })) {
+		my $tmp = "$cache_path.$$.tmp";
+		if (eval { nstore({ version => cache_version(), records => \%records }, $tmp); 1 }) {
+			rename($tmp, $cache_path) or unlink $tmp;
+		}
+		else {
+			unlink $tmp;
+		}
+	}
+	return @out;
+}
+
 sub read_messages {
 	my ($dir) = @_;
 	my $mdir = messages_dir($dir);
-	opendir(my $dh, $mdir) or return ();
-	my @messages;
-	for my $name (sort readdir($dh)) {
-		next unless $name =~ /^(\d+)\.json$/;
-		my $id = $1;
-		open(my $fh, '<', "$mdir/$name") or next;
+	return read_dir_records($mdir, undef);
+}
+
+# One message by id, read straight from its file instead of decoding the whole
+# messages dir: a message send or reply only needs its parent note, not every
+# note on the board. Tries the padded then the raw id, like the old scan.
+sub read_message_by_id {
+	my ($dir, $id) = @_;
+	return undef unless defined $id && length $id && !ref $id;
+	my $mdir = messages_dir($dir);
+	my %seen;
+	for my $cand (pad_id($id), "$id") {
+		next unless defined $cand && length $cand && $cand =~ /^\d+$/;
+		next if $seen{$cand}++;
+		my $path = "$mdir/$cand.json";
+		next unless -f $path;
+		open(my $fh, '<', $path) or next;
 		local $/;
 		my $text = <$fh>;
 		close $fh;
 		my $m = eval { $JSON_ONE->decode($text // '') };
 		next unless ref $m eq 'HASH';
 		claim_fix_deep($m);
-		$m->{'id'} = $id unless defined $m->{'id'} && length $m->{'id'};
-		push @messages, $m;
+		$m->{'id'} = $cand unless defined $m->{'id'} && length $m->{'id'};
+		return $m;
 	}
-	closedir $dh;
-	return @messages;
+	return undef;
+}
+
+# The next message id from the file names alone (the old path decoded every
+# note just to find the largest id). User-defined in one place: the messages
+# dir holds claim notes and team messages alike.
+sub next_message_id {
+	my ($dir) = @_;
+	my $max = 0;
+	my $mdir = messages_dir($dir);
+	if (opendir(my $dh, $mdir)) {
+		for my $name (readdir($dh)) {
+			next unless $name =~ /^(\d+)\.json$/;
+			$max = $1 if $1 > $max;
+		}
+		closedir $dh;
+	}
+	return sprintf('%08d', $max + 1);
 }
 
 sub write_message {
@@ -2167,15 +2315,13 @@ sub _write_note {
 	}
 	my $stored;
 	with_lock($dir, sub {
-		my @messages = read_messages($dir);
-		my %by_id = map { ($_->{'id'} // '') => $_ } @messages;
-		my $parent = length $reply_id ? $by_id{$reply_id} : undef;
+		my $parent = length $reply_id ? read_message_by_id($dir, $reply_id) : undef;
 		if (length $reply_id && !$parent) {
 			# A parent may be in the board's messages dir reached another way
 			# (team message, padded/unpadded id): try the padded form too.
 			my $pad = pad_id($reply_id);
-			$parent = $by_id{$pad} if length $pad && $by_id{$pad};
-			$reply_id = $pad if $parent && $pad;
+			$parent = $pad ne $reply_id ? read_message_by_id($dir, $pad) : undef;
+			$reply_id = $pad if $parent && length $pad;
 		}
 		if (defined $reply_all && $reply_all) {
 			fail(2, 'reply-all wants --reply-to <message id>') unless length $reply_id && $parent;
@@ -2218,7 +2364,7 @@ sub _write_note {
 				push @to_agent_ids, $res unless $seen_a{$res}++;
 			}
 		}
-		my $id = next_id(\@messages);
+		my $id = next_message_id($dir);
 		my $now = time;
 		my $warranty;
 		if ($opt{'no_warranty'}) {
@@ -2319,8 +2465,7 @@ sub cmd_show {
 	$raw =~ s/^#//;
 	fail(2, 'show wants --id <message id>') unless length $raw;
 	my $id = pad_id($raw);
-	my @messages = read_messages($dir);
-	my ($m) = grep { ($_->{'id'} // '') eq $id || ($_->{'id'} // '') eq $raw } @messages;
+	my $m = read_message_by_id($dir, $id) || read_message_by_id($dir, $raw);
 	fail(1, "no message $id") unless $m;
 	if ($opt{'json'}) {
 		print $JSON_OUT->encode({ ok => JSON::PP::true, message => $m }), "\n";
@@ -2354,8 +2499,7 @@ sub cmd_reply {
 	$clean = pad_id($clean);
 	# Find the parent: the messages store holds claim notes; a team message
 	# might live in the same dir (AgentTeams reuses it), so the same lookup works.
-	my @messages = read_messages($dir);
-	my ($parent) = grep { ($_->{'id'} // '') eq $clean } @messages;
+	my $parent = read_message_by_id($dir, $clean);
 	if (!$parent) { fail(1, "no message $clean to reply to"); }
 	if (!$reply_all && !length $to) {
 		my $from = $parent->{'from'} // '';

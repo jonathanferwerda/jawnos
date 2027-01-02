@@ -358,7 +358,14 @@ landing verdict.
 Claims are ephemeral and disappear when released; the job board keeps the backlog, caveats, risks,
 gaps and finished work. `perl scripts/agent_jobs.pl` stores one JSON file per job under
 `<git-common-dir>/agent-claims/jobs/`, beside claims and messages, using the same board lock, agent
-id, worktree and branch identity. Roadmaps stay the source of truth for planned product work; jobs
+id, worktree and branch identity. Every command reads the whole board, so `agent_jobs.pl` (jobs)
+and `agent_claim.pl` (messages) keep each file's decoded record in
+`<git-common-dir>/agent-claims/.cache/jobs.sto` and `.cache/messages.sto` (Storable, plain data
+only, keyed by the content hash of each file and by a SHA-1 of the script's own source so any edit
+to the script invalidates the cache); a changed, new or removed file is decoded again, and a
+corrupt, foreign or object-carrying cache file is refused and rebuilt. `job_overlaps` indexes
+candidate pairs (shared/nested/glob path, depends_on, explicit task) instead of comparing every
+pair of active jobs. Roadmaps stay the source of truth for planned product work; jobs
 are the shared playbook for what agents should build, fix, verify or watch for.
 
 - **Every agent posts discovered work.** When you find or defer something that needs completing —
