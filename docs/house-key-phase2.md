@@ -121,7 +121,9 @@ once the throwaway half is gone.
   beside `share_pubkey` (`ensureShareKey`); a platform without ML-KEM omits the KEM half and keeps
   alg 1 (the fallback row), and an alg 3 blob without the ML-KEM private key, with a ciphertext
   length that is not 1088 or with a corrupt ciphertext is refused (never downgraded to alg 1).
-  Legacy alg 1 shares still open through the fallback. The recovery release path (holder re-wraps to
+  An existing device with only the X25519 key mints the ML-KEM-768 half the next time
+  `ensureShareKey` runs (Recovery view opened or a share release), and the re-post is idempotent, so
+  older installs move to alg 3 without re-pairing. Legacy alg 1 shares still open through the fallback. The recovery release path (holder re-wraps to
   the asker's ephemeral X25519 key in the browser) is unaffected and still alg 1; an optional
   ML-KEM-768 half on the recovery asker remains (job `00001394`). Because legacy alg 1 shares still
   open, a device that registered `share_pubkey_kem` still accepts an alg 1 wrap — a residual
