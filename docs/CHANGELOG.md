@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.94 - docs: the Master Plan — 2016 whiteboard mapped to the tree and the two-year plan
 - v0.2.93 - fix(android): jawn-web host IME InputConnection, hardware Back and lifecycle logs (A8.3)
 - v0.2.92 - perf(tests_for): cache the parsed test-header index
 - perf(where): cache walked source lists and parsed help topics
