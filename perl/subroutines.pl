@@ -826,6 +826,18 @@ our @crypto_profile = (
 	{ use => 'house_key_wrap', id => 4, primitive => 'ML-KEM-768', family => 'lattice',
 	  algo => 'mlkem768', context => 'jawnos/house-key/v1/mlkem768',
 	  status => 'planned', replacement => '', retire_after => '2032-12-31' },
+	# S6: a code-based KEM hedge beside the lattice alg 3. Classic McEliece
+	# (libmceliece CLI: no openssl provider, no CryptX binding) hybridised with
+	# X25519; a recipient holding the McEliece public half beside its X25519 key
+	# gets alg 5 written (alg 3 stays the default while the recipient also holds
+	# ML-KEM-768, because row 3 comes first in this registry). The lengths are
+	# the Classic McEliece 6960119 parameter set: 1047319-byte public key,
+	# 194-byte ciphertext and 13948-byte secret key, 32-byte session key.
+	{ use => 'house_key_wrap', id => 5, primitive => 'X25519 + Classic McEliece 6960119', family => 'code-based',
+	  algo => 'x25519+mceliece6960119', hybrid => 1, components => [ 'x25519', 'mceliece6960119' ],
+	  context => 'jawnos/house-key/v1/x25519+mceliece6960119',
+	  pub_len => 1047319, ct_len => 194, secret_len => 13948,
+	  status => 'current', replacement => 4, retire_after => '2032-12-31' },
 	# peer request signing and the paired-device challenge (PEM keys). New peer
 	# keys are the hybrid; pure Ed25519 stays the fallback for older peers and
 	# is verified per peer through its recorded kind.

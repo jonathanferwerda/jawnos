@@ -73,6 +73,7 @@ What JawnOS does own is its **cryptographic profile**:
 | Peer request signing | Ed25519 primary + ML-DSA-65 half (hybrid); new peer keys are hybrid, pure Ed25519 is the fallback kind | `lib/JawnOS/Domain/Crypt.pm:950-1330`; verify `lib/JawnOS/Domain/People.pm:197-214` | hybrid current; Ed25519 accepted per peer through its recorded kind | pure ML-DSA-65 accepted too | ML-DSA-65 / ML-DSA-87 |
 | Crest record signing | hybrid Ed25519 + ML-DSA-87 (`alg` `ed25519+ml-dsa-87`, `sig` 64 + `sig_mldsa` 4627 + `pubkey_mldsa` 2614 SPKI) for a new `CK3:` key; an older `CK2:` key signs hybrid Ed25519 + ML-DSA-65 (sig 3309, SPKI 1974); old Ed25519 records (no `alg`) still verify | `lib/JawnOS/Domain/Crypt.pm` (`crest_key_generate`, `crest_sign_record`, `crest_verify_record`), registry `perl/subroutines.pl` `@crypto_profile` | S7 landed 2027-01-01 (job `00001217`): ML-DSA-87 current for long-lived records; ML-DSA-65 hybrid and pure ML-DSA-65 readable | pure ML-DSA-87 accepted too | hash-based (SLH-DSA) record signature when its size is acceptable |
 | House-key wrap, Shamir share wrap | alg 3 = ephemeral X25519 + FIPS 203 ML-KEM-768 (both shared secrets mixed under their own context, AES-256-GCM body); alg 1 = X25519, alg 2 = P-256 classical fallbacks | `lib/JawnOS/Domain/Tunnel.pm:604-899`; magic `perl/subroutines.pl:787`, registry `:812` | hybrid current; 1 and 2 fallback for a device holding only the classical half | server and device share transport landed (`share_pubkey_kem`, `house_key_share_wrap` alg 3; browser/desktop ML-KEM-768 share key and alg 3 unwrap in `08_device_shares_shadow_mode.js`, job `00001336`); recovery asker ML-KEM half optional (job `00001394`) | alg 4 = ML-KEM-768 (ML-KEM-1024 for CNSA) |
+| House-key wrap, Shamir share wrap | alg 3 = ephemeral X25519 + FIPS 203 ML-KEM-768; alg 5 = ephemeral X25519 + Classic McEliece 6960119 (libmceliece CLI, code-based hedge, S6); both hybrids mix both shared secrets under their own context, AES-256-GCM body; alg 1 = X25519, alg 2 = P-256 classical fallbacks | `lib/JawnOS/Domain/Tunnel.pm` (`house_key_wrap`, `house_key_unwrap`, `house_key_mceliece_*`); magic `perl/subroutines.pl:787`, registry `@crypto_profile` | alg 3 and alg 5 current (alg 5 when the recipient holds a Classic McEliece public key and no ML-KEM-768; row 3 stays first); 1 and 2 fallback for a device holding only the classical half; 4 (ML-KEM-768) planned | server-side share transport landed (`share_pubkey_kem`, `house_key_share_wrap` alg 3); browser/desktop ML-KEM-768 share key remains; alg 5 needs the Debian `mceliece` package (libmceliece 0~20241009) on the machines that run it | alg 4 = ML-KEM-768 (ML-KEM-1024 for CNSA); HQC when packaged |
 | Browser login / desktop app key | Ed25519 (WebCrypto / desktop keyring); phone bio key EC P-256 | `lib/JawnOS/Controller/manager_device.pm:308-309`; `docs/app-only-access.md:38-47` | migrating-out | hybrid when the platform exposes ML-DSA | platform-driven |
 | Passkey / WebAuthn credential | EC2 P-256 or OKP Ed25519 | `perl/webauthn.pl:229-266`, `:407` | accepted, platform-controlled | keep accepting; add ML-DSA when authenticators ship it | platform-driven |
 | Phone biometric unlock key | EC P-256 in Android Keystore, `SHA256withECDSA` | `android/app/src/main/java/com/jawnos/app/JawnBiometricKey.java:110`, `:243` | accepted, platform-controlled; lowest priority (local factor, not long-term data) | — | Android Keystore's own PQC support |
@@ -214,6 +215,19 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    its own context (`jawnos/house-key/v1/x25519+mlkem768`) over both shared secrets, the
    ephemeral and recipient X25519 keys and the KEM ciphertext (GCM AAD = that context). Alg 4
    (ML-KEM-768) needs **no magic change** either — the alg byte already selects the unwrap path.
+   **Landed S6 (2027-01-01, job `00001216`):** alg 5 (`x25519+mceliece6960119`, family
+   code-based, registry row 5 `current`, `pub_len` 1047319, `ct_len` 194, `secret_len` 13948)
+   keeps the same head and 2-byte ciphertext-length field, appends the 194-byte Classic McEliece
+   6960119 ciphertext after the ephemeral X25519 key, and derives under its own context
+   (`jawnos/house-key/v1/x25519+mceliece6960119`) with the same SHA-256 mix; `house_key_unwrap`
+   bounds the KEM ciphertext length to the row's `ct_len` (194 for alg 5, 1088 for alg 3) before
+   any decapsulation. A recipient hash `{ x25519 => …, mceliece6960119 => <1047319-byte public
+   key> }` resolves to alg 5; a recipient that also holds `mlkem768` still gets alg 3 because row
+   3 comes first in the registry. No OpenSSL provider or CryptX binding exists for Classic
+   McEliece on this box: the code-based family runs the `mceliece` CLI (Debian package
+   `mceliece` 0~20241009-2 / `libmceliece1`, file descriptors only, no shell —
+   `mceliece6960119f-keypair 5>pub 9>sec`, `mceliece6960119-enc 4<pub >ct 7>ss`,
+   `mceliece6960119-dec 8<sec 7>ss <ct`); HQC has no Debian package on this box.
    `house_key_unwrap` keeps accepting 1 and 2 until every stored wrap and share is re-wrapped.
 2. **Peer signature.** The signed request now carries `X-Peer-Key-Kind` (`ed25519`,
    `ed25519+ml-dsa-65`, `ml-dsa-65`) and, for the hybrid, `X-Peer-Key-MLDSA` with the second
@@ -316,7 +330,7 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
 | 3 | **Peer and Crest signatures: hybrid Ed25519 + ML-DSA-65** — landed 2027-01-01 | New peer keys are hybrid; verify accepts pure Ed25519 and hybrid per peer during the migration window and pure ML-DSA-65; pins record the kind and the ML-DSA-65 half (`remote_machines.pubkey_kind`, `pubkey_ml_dsa`). Crest records carry an `alg` tag and are signed hybrid (both halves required, old Ed25519 records still verify, pure ML-DSA-65 accepted); a new Crest key is the `CK2:` hybrid blob. Crest vouches remain Ed25519-only (note below) |
 | 4 | **House CA and leaf: P-256 → P-384, then ML-DSA-65** — step 1 landed 2027-01-01; step 2 is job `00001347` | Step 1: CA and leaf issue P-384 under SHA-384 (`house_ca.pl:59-60`, `:198`, `:327`, `:332`), the placeholder cert (`TLS.pm:68`) moves off RSA-2048 to P-384, `init --force` rotates the CA and keeps the outgoing cert (`house-ca-previous.pem`) plus the trust bundle (`house-ca-bundle.pem`), `retire-previous` closes the window, `verify` dual-trusts a pre-rotation leaf, `ca_fingerprint` prints the announced SHA-384 fingerprint (rotation log below), and `subs::peer_ca_file` reads the bundle. Step 2 (job `00001347`): the CA also holds an ML-DSA-65 key and issues ML-DSA leaves in a dual-trust window |
 | 5 | **TLS listener group list** — landed 2027-01-01 (S5) | Explicit groups with `X25519MLKEM768` first, verified on the live listener (`openssl s_client`) |
-| 6 | **Second KEM family for the house-key wrap (HQC or Classic McEliece)** | A code-based KEM (HQC or Classic McEliece) hybridised with X25519/ML-KEM as a new alg id in the `JHKY1` blob, round-tripped by a test, so a lattice warning has a drop-in replacement instead of a redesign |
+| 6 | **Second KEM family for the house-key wrap (HQC or Classic McEliece)** — landed 2027-01-01 (job `00001216`) | Chosen Classic McEliece 6960119 (Debian `mceliece` package / libmceliece 0~20241009-2; HQC has no package on this box and OpenSSL 3.5.10 has no provider or CryptX binding for either): registry row alg 5 `x25519+mceliece6960119` (family `code-based`, hybrid, `pub_len` 1047319 / `ct_len` 194 / `secret_len` 13948), `house_key_wrap`/`house_key_unwrap` round-trip the hybrid under its own context, a recipient holding X25519 + the McEliece public key gets alg 5 while a recipient that also holds ML-KEM-768 keeps alg 3, a bad-length key is ignored and the classical fallback still applies, and retiring alg 5 is a registry edit. Remaining: the browser/desktop device half (generate the Classic McEliece keypair, send the public key, unwrap alg 5), and the `mceliece` package on every machine that runs it |
 | 7 | **Higher-margin root and record signing (ML-DSA-87 or SLH-DSA/XMSS)** — landed 2027-01-01 (job `00001217`) | Chosen ML-DSA-87 (CNSA 2.0): the house CA root is an ML-DSA-87 CA (`house-ca-root.{key,pem}`) signing the ML-DSA-65 CA, and a new Crest key is a `CK3:` Ed25519 + ML-DSA-87 blob whose record carries `alg` `ed25519+ml-dsa-87`; records signed by an old `CK2:` key (ML-DSA-65), old Ed25519 records and pure ML-DSA-87/ML-DSA-65 records still verify. Leaf and per-request signatures stay P-384/ML-DSA-65. SLH-DSA is the hash-based hedge but its 29,792-byte signature (82-byte SPKI) dwarfs a Crest record and LMS/XMSS need a provider this OpenSSL build lacks; the `peer_signature` `ml-dsa-87` row stays `planned` |
 | 8 | **Track only: passkeys, phone key, SSH** | Nothing to build until platform authenticators / Android Keystore / OpenSSH ship PQC; accept-list already permits adding ML-DSA |
 
@@ -341,6 +355,14 @@ Slices 1–7 are the build path; slice 8 is a reminder to revisit, not work.
   `30820a32300b060960864801650304031303820a2100`) and signature 4627 bytes; ML-DSA-65 as
   registered (1974 / 3309); SLH-DSA-SHA2-256s SPKI 82 bytes and signature 29,792 bytes;
   SLH-DSA-SHA2-256f 49,856 bytes. Chosen: ML-DSA-87 for the root and long-lived Crest record.
+- S6 measured on the box (2027-01-01): `openssl list -kem-algorithms` has no HQC or Classic
+  McEliece and no oqs/HQC provider is installed (only `legacy.so`); CryptX 0.085 has no
+  McEliece/HQC module; Debian 13's apt has `libmceliece1` / `libmceliece-dev` / `mceliece`
+  **0~20241009-2** (Classic McEliece microlibrary, no HQC package), installed on this box. The
+  CLI speaks file descriptors only: `mceliece6960119f-keypair 5>pub 9>sec`,
+  `mceliece6960119-enc 4<pub >ct 7>ss`, `mceliece6960119-dec 8<sec 7>ss <ct`; measured Classic
+  McEliece 6960119 sizes: public key 1,047,319 bytes, secret key 13,948 bytes, ciphertext 194
+  bytes, session key 32 bytes.
 - `openssl list -tls-groups` prints the supported list; whether `X25519MLKEM768` is in the
   **default** negotiated order is confirmed by the read-only `openssl s_client` probe below.
 - **Live listener probe (2027-01-01, dev listener, read-only `openssl s_client`):**
@@ -412,6 +434,12 @@ Rotation runbook (in order, so no peer loses trust):
   vouches (still Ed25519-only), recovery-code sealing (AEAD only, no signature), and the
   `peer_signature` `ml-dsa-87` row stays `planned` (per-request signatures stay ML-DSA-65). An
   SLH-DSA record signature is the hash-based hedge once a 29,792-byte signature fits the record.
+- S6 landed (job `00001216`): alg 5 `x25519+mceliece6960119` (Classic McEliece 6960119 through
+  the libmceliece CLI) is a current `house_key_wrap` row, so a lattice warning has a code-based
+  drop-in instead of a redesign. Remaining: the browser/desktop device half (generate and hold a
+  Classic McEliece keypair, send its 1,047,319-byte public key, unwrap alg 5), and the `mceliece`
+  package (libmceliece1 0~20241009) on every machine that runs alg 5; HQC stays a later row when
+  Debian packages it (OpenSSL 3.5.10 still has no code-based provider).
 - The CA key kinds (ECDSA P-384, ML-DSA-65) are recorded in the profile table above rather than as
   `@crypto_profile` rows (`perl/subroutines.pl`), whose `use` vocabulary is `house_key_wrap` and
   `peer_signature`; add CA rows there if a later slice needs programmatic key-kind lookup.

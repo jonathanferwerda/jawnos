@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.46 - crypto profile S6: second KEM family - X25519 + Classic McEliece 6960119 (house-key wrap alg 5)
 - v0.2.45 - tinyasr streaming: harden the live path (gateway gate, stderr drain, non-blocking feed)
 - v0.2.44 - docs(crypto-profile): S2 client share key (ML-KEM-768) and alg 3 unwrap, residual downgrade note, asker ML-KEM follow-up job 00001394 (partial of job 00001336)
 - v0.2.43 - docs(jkeyboard): laptop test path and solo dev-box handover bench rule Record the laptop-attached Pico facts (read-only) and the owner rule: do not flash/serial/device-ws while it is on the owner's laptop; ask the owner to move it to the dev box, claim the device, then run one serialized flash/serial/HID check. Name the fixture/board and the Embedded app path.

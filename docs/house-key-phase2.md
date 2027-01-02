@@ -82,7 +82,8 @@ checked against libsodium (see below). Decision:
 - a bare Ed25519 object is **refused** by `house_key_wrap`; conversion is an
   explicit step (`house_key_ed25519_x25519_public`), never silent;
 - the blob records the algorithm (`JHKY1`; alg 1 = X25519, alg 2 = P-256, alg 3
-  = X25519 + ML-KEM-768 hybrid), so a later route can add one without
+  = X25519 + ML-KEM-768 hybrid, alg 5 = X25519 + Classic McEliece 6960119
+  hybrid), so a later route can add one without
   ambiguity. The ids are the `house_key_wrap` rows of the crypto profile
   registry (`@crypto_profile` in `perl/subroutines.pl`; `docs/crypto-profile.md`).
 
@@ -126,6 +127,26 @@ once the throwaway half is gone.
   open, a device that registered `share_pubkey_kem` still accepts an alg 1 wrap — a residual
   downgrade a compromised house could use; the house is the trust boundary, and an alg floor tied to
   the recorded share alg is optional future hardening.
+
+### Implemented 2027-01-01 — alg 5, the X25519 + Classic McEliece 6960119 hybrid (S6)
+
+- `house_key_wrap` sends alg 5 when the recipient holds `{ x25519 => …, mceliece6960119 =>
+  <1047319-byte public key> }` and does not also hold `mlkem768` (row 3 comes first, so an
+  ML-KEM-768 recipient still gets alg 3). `house_key_unwrap` takes `{ x25519 => …, mceliece6960119
+  => <13948-byte secret key> }`; both halves must be present and right.
+- The code-based KEM runs the `mceliece` CLI from the Debian package `mceliece` 0~20241009-2
+  (`libmceliece1`, Classic McEliece microlibrary): OpenSSL 3.5.10 has no HQC/McEliece provider and
+  CryptX has no binding, and HQC is not packaged on this box. The tools speak file descriptors
+  only: `mceliece6960119f-keypair 5>pub 9>sec`, `mceliece6960119-enc 4<pub >ct 7>ss`,
+  `mceliece6960119-dec 8<sec 7>ss <ct`; the wrap runs them with fork + dup2, no shell.
+- The blob keeps the `JHKY1` head and the same shape: magic | alg(5) | len | eph_pub (44) |
+  kct_len(2) | 194-byte McEliece ciphertext | iv | tag | ct, derived under its own context
+  `jawnos/house-key/v1/x25519+mceliece6960119` with the same SHA-256 mix. Unwrap bounds
+  `kct_len` to the row's `ct_len` (194) before decapsulation.
+- Still to come: the browser/desktop device half (generate the Classic McEliece keypair, send
+  the public key, unwrap alg 5) and the `mceliece` package on every machine that runs it.
+  `t/2385-crypto-s6-code-kem.t` round-trips alg 5 and refuses a wrong half, a tampered
+  ciphertext, a forged ciphertext length and a retired row.
 
 ### Implemented 2026-10-20 (v0.1.940–v0.1.941)
 

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Tunnel: extracted from subroutines.pl (package subs). Loaded on
@@ -696,6 +697,150 @@ sub house_key_mlkem_decap {
 	return length($secret) ? $secret : undef;
 }
 
+# --- Classic McEliece 6960119 via the libmceliece CLI (crypto profile S6) -----
+# The box's OpenSSL 3.5.10 has no HQC or Classic McEliece KEM and no such
+# provider, and CryptX 0.085 has no binding; the Debian `mceliece` package
+# (libmceliece 0~20241009, HQC is not packaged) supplies the Classic McEliece
+# command-line tools. They speak file descriptors only (no shell):
+#   mceliece6960119f-keypair 5>pub 9>sec
+#   mceliece6960119-enc      4<pub >ct 7>ss
+#   mceliece6960119-dec      8<sec 7>ss <ct
+# The parameter set is Classic McEliece 6960119: 1047319-byte public key,
+# 13948-byte secret key, 194-byte ciphertext, 32-byte session key.
+sub house_key_mceliece_row {
+	return &crypto_profile_row('house_key_wrap', 5);
+}
+
+sub house_key_mceliece_public {
+	my ($key) = @_;
+	return undef unless defined $key;
+	$key = $key->{'public'} if ref $key eq 'HASH';
+	return undef unless defined $key && !ref $key;
+	my $row = &house_key_mceliece_row() or return undef;
+	return (length($key) == ($row->{'pub_len'} // 0)) ? $key : undef;
+}
+
+sub house_key_mceliece_private {
+	my ($key) = @_;
+	return undef unless defined $key;
+	$key = $key->{'secret'} if ref $key eq 'HASH';
+	return undef unless defined $key && !ref $key;
+	my $row = &house_key_mceliece_row() or return undef;
+	return (length($key) == ($row->{'secret_len'} // 0)) ? $key : undef;
+}
+
+# Run one mceliece command with the file descriptors it expects. $from maps a
+# descriptor to [file, open mode]; $to maps a descriptor to an output file.
+sub house_key_mceliece_cmd {
+	my ($cmd, $from, $to) = @_;
+	require POSIX;
+	my $pid = fork();
+	return 0 unless defined $pid;
+	if (!$pid) {
+		for my $fd (sort keys %{ $from || {} }) {
+			my ($file, $mode) = @{ $from->{$fd} };
+			open(my $fh, $mode, $file) or POSIX::_exit(126);
+			POSIX::dup2(fileno($fh), $fd) || POSIX::_exit(126);
+		}
+		for my $fd (sort keys %{ $to || {} }) {
+			open(my $fh, '>', $to->{$fd}) or POSIX::_exit(126);
+			POSIX::dup2(fileno($fh), $fd) || POSIX::_exit(126);
+		}
+		exec { $cmd } $cmd;
+		POSIX::_exit(127);
+	}
+	my $status = 1;
+	my $timed_out = 0;
+	eval {
+		local $SIG{'ALRM'} = sub { die "timeout\n" };
+		alarm(30);
+		my $r;
+		do { $r = waitpid($pid, 0); } while ($r == -1 && $! == POSIX::EINTR());
+		$status = $?;
+		alarm(0);
+		1;
+	} or do {
+		alarm(0);
+		$timed_out = 1;
+		kill 'KILL', $pid;
+		waitpid($pid, 0);
+	};
+	return (!$timed_out && $status == 0) ? 1 : 0;
+}
+
+# Classic McEliece 6960119 encapsulate to a public key: ($ciphertext, $session_key) or ().
+sub house_key_mceliece_encap {
+	my ($pub) = @_;
+	$pub = &house_key_mceliece_public($pub);
+	return () unless defined $pub;
+	my $row = &house_key_mceliece_row() or return ();
+	require File::Temp;
+	require File::Slurp;
+	my $dir = File::Temp::tempdir('jawnos-mceliece-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $pubf = "$dir/pub";
+	my $ctf = "$dir/ct";
+	my $ssf = "$dir/ss";
+	File::Slurp::write_file($pubf, $pub);
+	my $ok = &house_key_mceliece_cmd('mceliece6960119-enc', { 4 => [ $pubf, '<' ] }, { 1 => $ctf, 7 => $ssf });
+	my $ct = ($ok && -s $ctf) ? File::Slurp::read_file($ctf) : '';
+	my $ss = ($ok && -s $ssf) ? File::Slurp::read_file($ssf) : '';
+	unlink $pubf, $ctf, $ssf;
+	return () unless length($ct) == ($row->{'ct_len'} // 0) && length($ss) == 32;
+	return ($ct, $ss);
+}
+
+# Classic McEliece 6960119 decapsulate a ciphertext with a secret key: session key or undef.
+sub house_key_mceliece_decap {
+	my ($secret, $ciphertext) = @_;
+	$secret = &house_key_mceliece_private($secret);
+	return undef unless defined $secret;
+	my $row = &house_key_mceliece_row() or return undef;
+	return undef unless defined $ciphertext && length($ciphertext) == ($row->{'ct_len'} // 0);
+	require File::Temp;
+	require File::Slurp;
+	my $dir = File::Temp::tempdir('jawnos-mceliece-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $secf = "$dir/sec";
+	my $ctf = "$dir/ct";
+	my $ssf = "$dir/ss";
+	File::Slurp::write_file($secf, $secret);
+	chmod 0600, $secf;
+	$secret = '';
+	File::Slurp::write_file($ctf, $ciphertext);
+	my $ok = &house_key_mceliece_cmd('mceliece6960119-dec', { 0 => [ $ctf, '<' ], 8 => [ $secf, '<' ] }, { 7 => $ssf });
+	my $ss = ($ok && -s $ssf) ? File::Slurp::read_file($ssf) : '';
+	unlink $secf, $ctf, $ssf;
+	return (length($ss) == 32) ? $ss : undef;
+}
+
+# Classic McEliece 6960119 key pair: ($public_bytes, $secret_bytes) or ().
+sub house_key_mceliece_keypair {
+	my $row = &house_key_mceliece_row() or return ();
+	require File::Temp;
+	require File::Slurp;
+	my $dir = File::Temp::tempdir('jawnos-mceliece-key-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $pubf = "$dir/pub";
+	my $secf = "$dir/sec";
+	my $ok = &house_key_mceliece_cmd('mceliece6960119f-keypair', {}, { 5 => $pubf, 9 => $secf });
+	chmod 0600, $secf if -e $secf;
+	my $pub = ($ok && -s $pubf) ? File::Slurp::read_file($pubf) : '';
+	my $sec = ($ok && -s $secf) ? File::Slurp::read_file($secf) : '';
+	unlink $pubf, $secf;
+	return () unless length($pub) == ($row->{'pub_len'} // 0) && length($sec) == ($row->{'secret_len'} // 0);
+	return ($pub, $sec);
+}
+
+# Is the libmceliece CLI installed? (the box package `mceliece`, 0~20241009).
+sub house_key_mceliece_available {
+	my $row = &house_key_mceliece_row() or return 0;
+	return 0 unless ($row->{'algo'} // '') eq 'x25519+mceliece6960119';
+	my $found = 0;
+	foreach my $dir ( split /:/, ($ENV{'PATH'} // '') ) {
+		next unless length $dir;
+		if (-x "$dir/mceliece6960119-enc" && -x "$dir/mceliece6960119-dec" && -x "$dir/mceliece6960119f-keypair") { $found = 1; last; }
+	}
+	return $found;
+}
+
 # What this recipient can run, keyed by the registry's `algo` name, with the
 # key material each implementation needs. A bare Ed25519 key names nothing
 # (signing only), so it has no recipient and is still refused, not converted.
@@ -708,6 +853,11 @@ sub house_key_recipient {
 		$avail{'x25519'} = $x if $x;
 		my $kem = &house_key_mlkem_pem($device->{'mlkem768'}, 'public');
 		$avail{'mlkem768'} = $kem if defined $kem;
+		# Only offer the code-based half on a box that can actually run the
+		# libmceliece CLI; otherwise a McEliece-keyed device resolves to alg 5 and
+		# the wrap fails instead of falling back to alg 3 / alg 1.
+		my $mc = &house_key_mceliece_public($device->{'mceliece6960119'});
+		$avail{'mceliece6960119'} = $mc if defined $mc && &house_key_mceliece_available();
 		return %avail ? \%avail : undef;
 	}
 	my $class = ref $device;
@@ -748,13 +898,12 @@ sub house_key_wrap {
 	require Crypt::AuthEnc::GCM;
 	require Crypt::PRNG;
 	if ($row->{'hybrid'}) {
-		# alg 3: ephemeral X25519 and an ML-KEM-768 encapsulation, both shared
-		# secrets mixed into the key. A missing half is a refused wrap, not a
-		# classical-only envelope.
-		return undef unless $algo eq 'x25519+mlkem768';
+		# alg 3 (X25519 + ML-KEM-768) and alg 5 (X25519 + Classic McEliece 6960119):
+		# an ephemeral X25519 key and a KEM encapsulation, both shared secrets mixed
+		# into the key. A missing half is a refused wrap, not a classical-only envelope.
+		return undef unless $algo eq 'x25519+mlkem768' || $algo eq 'x25519+mceliece6960119';
 		return undef unless &crypto_profile_hybrid_ok($row, $avail);
 		my $xkey = $avail->{'x25519'};
-		my $kem_pub = $avail->{'mlkem768'};
 		my $x_device_pub = eval { $xkey->export_key_der('public') };
 		return undef unless defined $x_device_pub && length $x_device_pub;
 		require Crypt::PK::X25519;
@@ -764,10 +913,19 @@ sub house_key_wrap {
 		return undef unless defined $eph_pub && length $eph_pub;
 		my $x_shared = eval { $eph->shared_secret($xkey) };
 		return undef unless defined $x_shared && length $x_shared;
-		my ($kem_ct, $kem_ss) = &house_key_mlkem_encap($kem_pub);
-		return undef unless defined $kem_ct && length $kem_ct && defined $kem_ss && length $kem_ss;
-		# ML-KEM-768 (FIPS 203): 1088-byte ciphertext, 32-byte shared secret
-		return undef unless length($kem_ct) == 1088 && length($kem_ss) == 32;
+		my ($kem_ct, $kem_ss);
+		if ($algo eq 'x25519+mlkem768') {
+			($kem_ct, $kem_ss) = &house_key_mlkem_encap($avail->{'mlkem768'});
+			return undef unless defined $kem_ct && length $kem_ct && defined $kem_ss && length $kem_ss;
+			# ML-KEM-768 (FIPS 203): 1088-byte ciphertext, 32-byte shared secret
+			return undef unless length($kem_ct) == 1088 && length($kem_ss) == 32;
+		}
+		else {
+			($kem_ct, $kem_ss) = &house_key_mceliece_encap($avail->{'mceliece6960119'});
+			return undef unless defined $kem_ct && length $kem_ct && defined $kem_ss && length $kem_ss;
+			# Classic McEliece 6960119: 194-byte ciphertext, 32-byte session key
+			return undef unless length($kem_ct) == ($row->{'ct_len'} // 194) && length($kem_ss) == 32;
+		}
 		my $aes = Digest::SHA::sha256(join("\0", $context, $x_shared, $kem_ss, $eph_pub, $x_device_pub, $kem_ct));
 		my $iv = Crypt::PRNG::random_bytes(12);
 		my ($ct, $tag) = Crypt::AuthEnc::GCM::gcm_encrypt_authenticate('AES', $aes, $iv, $context, $K);
@@ -828,11 +986,20 @@ sub house_key_unwrap {
 	my $context = $row->{'context'} // $house_key_wrap_context;
 	require Crypt::AuthEnc::GCM;
 	if ($row->{'hybrid'}) {
-		return undef unless $algo eq 'x25519+mlkem768';
+		return undef unless $algo eq 'x25519+mlkem768' || $algo eq 'x25519+mceliece6960119';
 		# Both halves must be present and agree, or the envelope is refused.
 		return undef unless ref $device eq 'HASH';
 		my $xkey = &house_key_x25519_private($device->{'x25519'});
-		my $kem_priv = &house_key_mlkem_pem($device->{'mlkem768'}, 'private');
+		my $kem_priv;
+		my $decap;
+		if ($algo eq 'x25519+mlkem768') {
+			$kem_priv = &house_key_mlkem_pem($device->{'mlkem768'}, 'private');
+			$decap = sub { &house_key_mlkem_decap($kem_priv, $_[0]) };
+		}
+		else {
+			$kem_priv = &house_key_mceliece_private($device->{'mceliece6960119'});
+			$decap = sub { &house_key_mceliece_decap($kem_priv, $_[0]) };
+		}
 		return undef unless $xkey && defined $kem_priv;
 		my $eph_len = unpack('n', substr($blob, 6, 2));
 		my $off = $head;
@@ -840,6 +1007,10 @@ sub house_key_unwrap {
 		my $eph_pub = substr($blob, $off, $eph_len); $off += $eph_len;
 		my $kct_len = unpack('n', substr($blob, $off, 2)); $off += 2;
 		return undef unless $kct_len >= 32 && length($blob) >= $off + $kct_len + 12 + 16;
+		# Bound the KEM ciphertext before any decapsulation runs: the row's ct_len
+		# for the code-based family (194 bytes) and the FIPS 203 size for ML-KEM-768.
+		if ($algo eq 'x25519+mlkem768') { return undef unless $kct_len == 1088; }
+		else { return undef unless $kct_len == ($row->{'ct_len'} // 194); }
 		my $kem_ct = substr($blob, $off, $kct_len); $off += $kct_len;
 		my $iv = substr($blob, $off, 12); $off += 12;
 		my $tag = substr($blob, $off, 16); $off += 16;
@@ -852,7 +1023,7 @@ sub house_key_unwrap {
 		return undef unless defined $x_shared && length $x_shared;
 		my $x_device_pub = eval { $xkey->export_key_der('public') };
 		return undef unless defined $x_device_pub && length $x_device_pub;
-		my $kem_ss = &house_key_mlkem_decap($kem_priv, $kem_ct);
+		my $kem_ss = $decap->($kem_ct);
 		return undef unless defined $kem_ss && length $kem_ss;
 		my $aes = Digest::SHA::sha256(join("\0", $context, $x_shared, $kem_ss, $eph_pub, $x_device_pub, $kem_ct));
 		my $K = eval { Crypt::AuthEnc::GCM::gcm_decrypt_verify('AES', $aes, $iv, $context, $ct, $tag) };
