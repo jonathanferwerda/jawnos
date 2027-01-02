@@ -142,6 +142,13 @@ public class JawnVpnController {
         return value == null || value.isEmpty() ? DEFAULT_ADDRESS : value;
     }
 
+    /** Store this device's house VPN address from its roster row (the join,
+     *  job 00001382). An empty value keeps the stored/default address. */
+    public static void setAddress(Context context, String address) {
+        if (address == null || address.trim().isEmpty()) return;
+        prefs(context).edit().putString(K_ADDRESS, address.trim()).apply();
+    }
+
     public static String getRoute(Context context) {
         String value = prefs(context).getString(K_ROUTE, DEFAULT_ROUTE);
         return value == null || value.isEmpty() ? DEFAULT_ROUTE : value;

@@ -286,6 +286,9 @@ public class JawnVpnService extends VpnService {
                 clearRetry();
                 return;
             }
+            // the roster join: the peers, this device's address, the exit grant
+            // and the house resolver are read from the house database before a start
+            JawnVpnJoin.join(this);
             // this attempt owns the leash: a stale one from an earlier start
             // would report on the wrong attempt
             handler.removeCallbacks(verify);

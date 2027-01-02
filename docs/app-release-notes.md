@@ -8,6 +8,22 @@ when the release is first created. If GitHub refuses the body edit the publish
 fails loudly instead of reporting success. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2027-01-02 — house VPN Android roster join: peer key, exit grant and resolver DNS
+
+- **The phone joins the house VPN from the roster it already carries.** The
+  new `JawnVpnRoster` (pure, JVM-tested) turns `remote_machines` rows into the
+  house VPN peer plan: a peer's j-vpn identity is its pinned Ed25519 `pubkey`
+  (the 32-byte key, 64 hex), its address is `vpn_ip` else the legacy
+  `tailnet_ip`, its UDP endpoint is the LAN `ip` else the VPN address on port
+  41820 with a /32 prefix, and its online flag comes from `connection`. The
+  exit-node grant goes to the chosen exit when the roster has it, else the
+  resolver/hub row; DNS is the resolver row's house VPN address (never the
+  phone's own TUN address) and a device with no roster row of its own is a
+  guest with no DNS. `JawnVpnJoin` reads `database/jawnos.db` read-only and
+  stores the peer plan, address, route and exit through `JawnVpnController`;
+  `JawnVpnService` joins before every start, and the bridge and status JSON
+  keys are unchanged. Build 1635 / 0.118.637.
+
 ## 2027-01-01 — house VPN Android VpnService classes behind JawnVpnBridge
 
 - **The house VPN's Android VpnService is in the app, beside Tailscale.**

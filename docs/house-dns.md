@@ -119,7 +119,7 @@ peer / phone / service
 ## 5. Clients
 
 - `resolv.conf`/systemd-resolved gets the VPN interface as the first resolver while the house VPN is up,
-  loopback otherwise; the phone's `VpnService` client sets the DNS server for its VPN interface. A WAN
+  loopback otherwise; the phone's `VpnService` client sets the DNS server for its VPN interface to the resolver row's house VPN address (the roster join `JawnVpnJoin`, job 00001382), with `house.internal` as the search domain and no DNS for a guest. A WAN
   blackout fails public names cleanly and the client resolves peers by IP; non-roster clients are refused.
 - A Manager surface: `/manager/network/status` reports the resolver (which zone, how many names, upstream,
   cache hits), the `network` help topic describes it, and the Configure → Network page can show the zone.
