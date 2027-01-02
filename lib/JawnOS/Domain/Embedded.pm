@@ -915,7 +915,7 @@ sub restore_list {
 
 sub embedded_hid_audit_read($chip_id) {
 	my $empty = { state => { armed => 0, begun => 0, host => 0, down => 0, cmds => 0, errs => 0, last => '' }, rows => [] };
-	return $empty unless defined $chip_id && length $chip_id;
+	return $empty unless defined $chip_id && $chip_id =~ /\A[A-Za-z0-9_-]{4,64}\z/;
 	my $raw = &setting_grabber({ app => 'embedded', setting => 'hid_audit', subsetting => $chip_id });
 	my $j = (defined $raw && length $raw) ? eval { decode_json($raw) } : undef;
 	$j = {} unless ref $j eq 'HASH';
@@ -925,7 +925,7 @@ sub embedded_hid_audit_read($chip_id) {
 }
 
 sub embedded_hid_audit_write($chip_id, $state, $rows) {
-	return 0 unless defined $chip_id && length $chip_id;
+	return 0 unless defined $chip_id && $chip_id =~ /\A[A-Za-z0-9_-]{4,64}\z/;
 	$state = {} unless ref $state eq 'HASH';
 	my @rows = ref $rows eq 'ARRAY' ? @{$rows} : ();
 	splice(@rows, 0, scalar(@rows) - 20) if @rows > 20;
@@ -940,6 +940,7 @@ sub embedded_hid_audit_write($chip_id, $state, $rows) {
 sub embedded_hid_state($params) {
 	my $p = ref $params eq 'HASH' ? $params : {};
 	my $chip = $p->{'chip_id'} || '';
+	$chip = '' unless $chip =~ /\A[A-Za-z0-9_-]{4,64}\z/;
 	my $audit = &embedded_hid_audit_read($chip);
 	my $online = (length $chip && eval { &device_ws_connected($chip) }) ? 1 : 0;
 	return {
@@ -956,7 +957,7 @@ sub embedded_hid_note_frame($chip_id, $frame) {
 	# Called from the /device/ws message handler when a board answers a HID
 	# command with {"t":"ack"|"err", "op":...} or a hid_state frame. Only
 	# HID-shaped frames touch this row; other boards' acks are ignored.
-	return 0 unless defined $chip_id && length $chip_id && ref $frame eq 'HASH';
+	return 0 unless defined $chip_id && $chip_id =~ /\A[A-Za-z0-9_-]{4,64}\z/ && ref $frame eq 'HASH';
 	my $op = $frame->{'op'} || '';
 	my $is_hid = ($op =~ /\A(?:arm|disarm|off|release|release_all|state|type|text|key|combo|move|wheel|click)\z/)
 		|| exists $frame->{'armed'} || exists $frame->{'begun'} || exists $frame->{'host'};
@@ -976,7 +977,7 @@ sub embedded_hid_note_frame($chip_id, $frame) {
 		$st->{'cmds'} = 0 + ($st->{'cmds'} || 0) + 1;
 	}
 	else {
-		my $err = $frame->{'error'} || 'error';
+		my $err = substr($frame->{'error'} || 'error', 0, 40);
 		$st->{'last'} = "$err";
 		$st->{'errs'} = 0 + ($st->{'errs'} || 0) + 1;
 	}
@@ -986,7 +987,7 @@ sub embedded_hid_note_frame($chip_id, $frame) {
 		op => $op || 'state',
 		summary => 'ack',
 		sent => 1,
-		result => $ok ? 'ok' : ('error:' . ($frame->{'error'} || 'error')),
+		result => $ok ? 'ok' : ('error:' . substr($frame->{'error'} || 'error', 0, 40)),
 	};
 	&embedded_hid_audit_write($chip_id, $st, \@rows);
 	return 1;
@@ -1008,10 +1009,14 @@ sub embedded_hid_send($params) {
 		return { ok => 0, sent => 0, error => $err, chip_id => $chip, state => $state, rows => \@r };
 	};
 	return $refuse->('no_chip') unless length $chip;
+	return $refuse->('bad_chip') unless $chip =~ /\A[A-Za-z0-9_-]{4,64}\z/;
 	return $refuse->('bad_op') unless $op =~ /\A(?:arm|disarm|off|release|release_all|state|type|text|key|combo|move|wheel|click)\z/;
-	my $recent = scalar grep { ref $_ eq 'HASH' && ($_->{'sent'} || 0) && ($_->{'at'} || 0) > $now - 5000 } @{$rows};
+	# Rate limit from a dedicated timestamp list in state, not the display rows:
+	# refused rows must not evict sent rows from the window.
+	my $rate = ref $state->{'rate'} eq 'ARRAY' ? $state->{'rate'} : [];
+	$rate = [ grep { defined $_ && $_ > $now - 5000 } @{$rate} ];
 	return $refuse->('rate_limited')
-		if $recent >= 20 && $op !~ /\A(?:disarm|off|release|release_all)\z/;
+		if scalar(@{$rate}) >= 20 && $op !~ /\A(?:disarm|off|release|release_all)\z/;
 	my %frame = (
 		t => 'hid',
 		op => $op,
@@ -1081,6 +1086,9 @@ sub embedded_hid_send($params) {
 	elsif ($op eq 'release' || $op eq 'release_all') { $state->{'down'} = 0; }
 	$state->{'last_op'} = $op;
 	$state->{'last_sent_at'} = $now;
+	push @{$rate}, $now;
+	splice(@{$rate}, 0, scalar(@{$rate}) - 40) if scalar(@{$rate}) > 40;
+	$state->{'rate'} = $rate;
 	my @r = @{$rows};
 	push @r, { at => $now, op => $op, summary => $summary, sent => 1, result => 'sent' };
 	&embedded_hid_audit_write($chip, $state, \@r);

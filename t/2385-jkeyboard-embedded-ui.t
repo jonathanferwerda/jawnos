@@ -52,6 +52,11 @@ like($domain, qr/t => 'hid',\s*op => \$op,\s*id =>/s, 'the sender builds the HID
 like($domain, qr/\\A\(\?:arm\|disarm\|off\|release\|release_all\|state\|type\|text\|key\|combo\|move\|wheel\|click\)\\z/, 'the action allowlist is explicit');
 like($domain, qr/bad_op/, 'an unknown op is refused');
 like($domain, qr/rate_limited/, 'a burst is rate limited');
+like($domain, qr/\$state->\{'rate'\}/, 'the rate limit uses a dedicated state list');
+like($domain, qr/grep \{ defined \$_ && \$_ > \$now - 5000 \} @\{\$rate\}/, 'the rate window is independent of the display rows');
+like($domain, qr/substr\(\$frame->\{'error'\} \|\| 'error', 0, 40\)/, 'ack errors are clipped to 40 chars');
+like($domain, qr/\\A\[A-Za-z0-9_-\]\{4,64\}\\z/, 'chip ids are shape-checked before audit read/write');
+like($domain, qr/return \$refuse->\('bad_chip'\)/, 'a bad chip id is refused');
 like($domain, qr/bad_key/, 'a bad key name is refused');
 like($domain, qr/bad_button/, 'a bad mouse button is refused');
 like($domain, qr/empty_text/, 'empty typed text is refused');
