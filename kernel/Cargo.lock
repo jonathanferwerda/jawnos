@@ -120,6 +120,14 @@ name = "j-net"
 version = "0.1.0"
 
 [[package]]
+name = "j-nic"
+version = "0.1.0"
+dependencies = [
+ "j-net",
+ "j-route",
+]
+
+[[package]]
 name = "j-nvme"
 version = "0.1.0"
 dependencies = [

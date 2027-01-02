@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.121 - j-kernel: host-testable Ethernet real-NIC + DHCP model (job 00001460)
 - v0.2.120 - fix(crypto): guard peer_verify's hybrid upgrade and persist it for mirror entries (job 00001379)
 - v0.2.119 - junderground client review nits: File::Temp for the test key, warn when crest_mldsa_sign fails (job 00001408) - perl/junderground.pl: when a hybrid crest's crest_mldsa_sign returns undef/empty, warn once per process (`junderground: crest_mldsa_sign failed for the hybrid crest key; sending no x-jg-signature-mldsa header`) so a broken openssl provider is diagnosable instead of looking like a switch key mismatch; the Ed25519 header still goes out. `our %jg_warned` beside `%jg_failure_logged`. - t/538-junderground-transport.t: hybrid_crest builds its ephemeral ML-DSA key in File::Temp::tempdir (0700, CLEANUP) instead of a predictable /tmp/jg-mldsa-$$-rand dir; new subtest pins the single warning, the missing ML-DSA header and the surviving Ed25519 signature. - docs/junderground-vps.md: records the warn-once behaviour (nit 3, the optional signature context prefix, is skipped: it needs the switch and client to change the signed bytes together across a deploy). Jawn-Job: 00001408
 - v0.2.118 - tinyasr installer: write packs.json as UTF-8 bytes so multi-language installs decode

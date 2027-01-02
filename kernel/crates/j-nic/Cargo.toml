@@ -1,0 +1,14 @@
+[package]
+name = "j-nic"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J real-NIC driver + DHCP client model (host-testable, no_std): e1000-style registers and descriptor ring, DHCP over j-net/j-route, MockNic"
+
+[lib]
+name = "j_nic"
+crate-type = ["rlib"]
+
+[dependencies]
+j-net = { path = "../j-net" }
+j-route = { path = "../j-route" }
