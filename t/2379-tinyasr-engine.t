@@ -153,7 +153,7 @@ is(subs::transcribe_local_engine('groq:whisper-large-v3'), undef,
 	local *subs::whisper_models_dir = sub { $tmp };
 	my ($model, $note) = subs::whisper_stream_model('ivr');
 	is($model, $wmodel, 'a live call still uses the local whisper model');
-	like($note, qr/cannot read a call/, 'and says tinyasr cannot read a live call yet');
+	like($note, qr/not ready for a live call/, 'and says tinyasr is not ready for the live call');
 }
 
 # The Test button branch.

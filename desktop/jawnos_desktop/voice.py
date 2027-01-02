@@ -478,6 +478,53 @@ def better_transcript(final, provisional):
     return final
 
 
+def tinyasr_stream_paths():
+    """The installed tinyasr tree and its streamer, or None when it is not here."""
+    root = os.environ.get("JAWNOS_TINYASR_DIR") or os.path.join(
+        os.path.expanduser("~"), ".local/share/jawnos/tinyasr")
+    binary = os.environ.get("JAWNOS_TINYASR_RUN") or os.path.join(root, "tinyasr-run")
+    models = os.environ.get("JAWNOS_TINYASR_MODELS") or os.path.join(root, "models")
+    vad = os.path.join(models, "silero_vad.onnx")
+    if not (os.access(binary, os.X_OK) and os.path.isfile(vad)):
+        return None
+    pack = ""
+    lang = "en"
+    try:
+        with open(os.path.join(root, "packs.json"), "r", encoding="utf-8") as fh:
+            state = json.load(fh)
+        languages = state.get("languages") or {}
+        packs = state.get("packs") or {}
+        for code in ("en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh-Hans"):
+            pid = languages.get(code)
+            if not pid:
+                continue
+            info = packs.get(pid) or {}
+            name = info.get("file") or (pid + ".tzf")
+            path = os.path.join(models, name)
+            if os.path.isfile(path):
+                pack = path
+                lang = code
+                break
+    except Exception:
+        pass
+    if not pack:
+        return None
+    streamer = os.environ.get("JAWNOS_TINYASR_STREAMER") or ""
+    if not streamer:
+        here = os.path.dirname(os.path.abspath(__file__))
+        for cand in (os.path.join(here, "..", "..", "scripts", "tinyasr_stream.py"),
+                     os.path.expanduser("~/jawnos/scripts/tinyasr_stream.py")):
+            if os.path.isfile(cand):
+                streamer = os.path.abspath(cand)
+                break
+    if not streamer or not os.path.isfile(streamer):
+        return None
+    para = os.path.join(models, "tinypar.tpar")
+    return {"bin": binary, "model": pack, "vad": vad,
+            "para": para if os.path.isfile(para) else "",
+            "lang": lang, "streamer": streamer}
+
+
 _WAKE_ANY = re.compile(r"\b(?:jawn|john|jahn|jaunt)\b", re.IGNORECASE)
 
 _BYE = re.compile(
@@ -1723,6 +1770,12 @@ class Daemon:
         self.partial_done_at = 0.0
         self.partial_next_at = 0.0
         self.partial_tail = False
+        # Optional local tinyasr streaming partials: a persistent session paints
+        # the bubble faster than the rolling HTTP read; without an installed
+        # tinyasr tree or if the stream fails, the HTTP read carries on.
+        self.tiny_stream = None
+        self.tiny_paths = None
+        self.tiny_disabled_until = 0.0
         # A read belongs to the capture it was taken from; a slow answer must
         # not paint words from one question into the next one's bubble.
         self.capture_seq = 0
@@ -2635,6 +2688,7 @@ class Daemon:
     def _cancel_capture(self, error=""):
         self.capture = None
         self.capture_reason = ""
+        self._tiny_stream_stop()
         with self.partial_lock:
             self.partial_pending = None
         self._unduck()
@@ -2671,6 +2725,7 @@ class Daemon:
                 self.capture_silence += FRAME_MS / 1000.0
         silence = max(200, int(self.settings.get("silence_ms") or 1000)) / 1000.0
         longest = max(2000, int(self.settings.get("max_utterance_ms") or 12000)) / 1000.0
+        self._tiny_feed(SILENCE_FRAME if suppressed else frame)
         if self.capture_speech:
             if not self.partial_inflight and now >= self.partial_next_at:
                 self._partial_kick(self.capture)
@@ -2694,6 +2749,111 @@ class Daemon:
             self.log.info("no speech after the gate; dropping the capture")
             self._cancel_capture("I did not hear anything.")
 
+    def _tiny_stream_start(self):
+        if self.tiny_stream is not None or time.monotonic() < self.tiny_disabled_until:
+            return
+        if self.tiny_paths is None:
+            self.tiny_paths = tinyasr_stream_paths() or {}
+        paths = self.tiny_paths
+        if not paths:
+            return
+        cmd = [sys.executable or "python3", paths["streamer"], "--pcm-stdin",
+               "--rate", str(RATE), "--bin", paths["bin"],
+               "--model", paths["model"], "--vad", paths["vad"],
+               "--lang", paths["lang"], "--threads", "2"]
+        if paths.get("para"):
+            cmd += ["--para", paths["para"]]
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, bufsize=0)
+        except Exception as exc:
+            self.log.debug("tinyasr stream start failed: %s", exc)
+            self.tiny_disabled_until = time.monotonic() + 300.0
+            return
+        seq = self.capture_seq
+        self.tiny_stream = proc
+        threading.Thread(target=self._tiny_reader, args=(proc, seq), daemon=True).start()
+
+    def _tiny_reader(self, proc, seq):
+        try:
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if event.get("event") not in ("partial", "line"):
+                    continue
+                text = str(event.get("text") or "").strip()
+                if not text:
+                    continue
+                text = clean_transcript(strip_wake_phrase(text))
+                if not text or transcript_fragment(text):
+                    continue
+                keep = False
+                with self.partial_lock:
+                    keep = (seq == self.capture_seq
+                            and (self.capture is not None or self.busy))
+                    if keep:
+                        self.partial_text = text
+                        self.partial_done_at = time.monotonic()
+                if keep and self.capture is not None:
+                    self._publish(last_heard=text)
+                    self._notice("partial", text, persistent=False)
+        except Exception as exc:
+            self.log.debug("tinyasr stream read failed: %s", exc)
+        finally:
+            if self.tiny_stream is proc:
+                self.tiny_stream = None
+
+    def _tiny_stream_stop(self):
+        proc = self.tiny_stream
+        self.tiny_stream = None
+        if proc is None:
+            return
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=1)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    def _tiny_feed(self, frame):
+        if not self.capture_speech:
+            return False
+        if self.tiny_stream is None:
+            self._tiny_stream_start()
+        proc = self.tiny_stream
+        if proc is None:
+            return False
+        try:
+            ready, _, _ = select.select([], [proc.stdin], [], 0.05)
+            if not ready:
+                self.log.debug("tinyasr stream is not reading; falling back")
+                self._tiny_stream_stop()
+                self.tiny_disabled_until = time.monotonic() + 300.0
+                return False
+            proc.stdin.write(frame)
+            return True
+        except Exception as exc:
+            self.log.debug("tinyasr stream write failed: %s", exc)
+            self._tiny_stream_stop()
+            self.tiny_disabled_until = time.monotonic() + 300.0
+            return False
+
     def _partial_client(self):
         # Its own client: the turn's listen request must not wait behind a
         # rolling read (the manager client serializes requests on one lock).
@@ -2702,6 +2862,8 @@ class Daemon:
         return self.partial_client
 
     def _partial_kick(self, pcm, tail=False):
+        if self.tiny_stream is not None:
+            return
         if not self.capture_speech or len(pcm) < int(RATE * 0.8) * 2:
             return
         with self.partial_lock:
@@ -2768,6 +2930,7 @@ class Daemon:
             return
         self.capture = None
         self.capture_reason = ""
+        self._tiny_stream_stop()
         with self.partial_lock:
             self.partial_pending = None
         self._unduck()

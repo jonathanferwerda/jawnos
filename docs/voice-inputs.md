@@ -274,6 +274,12 @@ almost-always-empty result. Instead, the same shape as the watch:
   transcription role offers `local:tinyasr` beside whisper.cpp. It is free,
   offline, CPU-only (~33 MB English pack) and runs one-shot on the captured
   clip like whisper; whisper.cpp stays the default and last-resort fallback.
+- **Live partials can use tinyasr streaming.** When a screened call's role is
+  `local:tinyasr`, the gateway runs `scripts/tinyasr_stream.py` over the call
+  FIFO with tinyasr's session API (whisper stays the live fallback); the
+  desktop listener feeds its captured frames to the same helper when an
+  installed English tinyasr tree is present and falls back to the rolling HTTP
+  provisional reads otherwise.
 
 The models are identical across watch/deck/laptop/phone/Pico, so the wake words are the
 same everywhere.

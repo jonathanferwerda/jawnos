@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.36 - tinyasr: streaming partials for screened calls and the desktop listener
 - v0.2.35 - feat(dns): per-source rate limit for the house DNS daemon (job 00001362 remainder)
 - v0.2.34 - crypto profile S7: ML-DSA-87 house CA root and long-lived Crest record signing
 - v0.2.33 - docs(jkeyboard): roadmap for Pico 2 W HID keyboard/mouse + serial relay to drive the table Add docs/jkeyboard-roadmap.md: findings (arduino-pico Keyboard/Mouse + CDC composite, device_ws/BLE path, Embedded app, table = i5-6500T J slice 8 box), architecture, 5 slices with paths/deps/estimates, risks and verification. Link it in docs/roadmap.md single-home table and Documents by status. Jawn-Job: 00001380

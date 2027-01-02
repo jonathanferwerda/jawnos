@@ -1310,10 +1310,6 @@ sub _start_transcript {
 	$self->{'partial'} = '';
 	$self->{'transcript_engine'} = '';
 	$self->{'transcript_note'} = '';
-	unless (eval { &subs::whisper_available() }) {
-		$self->{'transcript_note'} = 'whisper.cpp is not installed on this machine';
-		return 0;
-	}
 	# A gateway that is armed is a gateway expecting a call, and this one keeps
 	# the warm server up for as long as it is armed (President.pl's loop starts it
 	# while the demand marker is fresh). That costs the model - base, a 148 MB file
@@ -1327,18 +1323,6 @@ sub _start_transcript {
 	# without a second model load.
 	eval { &subs::whisper_server_wanted(1) };
 	my $python   = eval { &subs::whisper_python() } || '';
-	# The screened call's transcription role names which service reads it. Only
-	# this machine's own engine can read a live call, so a role pointing at a
-	# cloud model or the phone's recogniser falls back to the base model and the
-	# note says so (the pane shows it under the live transcript).
-	my ($model, $model_note) = eval { &subs::whisper_stream_model('ivr') };
-	$model = eval { &subs::whisper_models_dir() } || '' unless defined $model && length $model;
-	$self->{'transcript_note'} = $model_note if defined $model_note && length $model_note;
-	my $streamer = eval { &subs::whisper_streamer() } || '';
-	unless (-x $python && length $model && -f $streamer) {
-		$self->{'transcript_note'} = 'whisper.cpp is installed but its streamer or model is missing';
-		return 0;
-	}
 	my $dir = $self->{'dir'} . '/transcripts';
 	make_path($dir) unless -d $dir;
 	my $fifo = $dir . '/' . $self->{'call_id'} . '.fifo';
@@ -1350,6 +1334,47 @@ sub _start_transcript {
 	}
 	$self->{'tee'} = $fifo;
 	$self->{'transcript_file'} = $dir . '/' . $self->{'call_id'} . '.jsonl';
+	# The screened call's transcription role names which service reads it. A role
+	# naming local:tinyasr streams through scripts/tinyasr_stream.py when that
+	# engine and its pack are installed; anything else (or a tinyasr that is
+	# missing) keeps the warm whisper.cpp reader below as the live fallback.
+	my $service = eval { &subs::transcription_service_for('ivr') } || '';
+	if ($service eq 'local:tinyasr') {
+		my ($live, $why) = eval { &subs::tinyasr_live_model() };
+		my $tiny_streamer = eval { &subs::tinyasr_streamer() } || '';
+		if (ref $live eq 'HASH' && length $python && length $tiny_streamer && -f $tiny_streamer) {
+			$self->{'transcript_note'} = '';
+			my @targs = ($python, $tiny_streamer, '--fifo', $fifo,
+				'--bin', $live->{'bin'}, '--model', $live->{'pack'},
+				'--vad', $live->{'vad'}, '--lang', $live->{'lang'},
+				'--rate', 8000, '--threads', 2);
+			push @targs, '--para', $live->{'para'} if length($live->{'para'} // '');
+			return 1 if $self->_spawn_transcript(@targs);
+			$self->{'transcript_note'} = 'the tinyasr streamer would not start; using whisper';
+		}
+		else {
+			my $note = (defined $why && length $why) ? $why : 'tinyasr is not available';
+			$self->{'transcript_note'} = $note . '; using whisper for this call';
+		}
+	}
+	unless (eval { &subs::whisper_available() }) {
+		$self->{'transcript_note'} = 'whisper.cpp is not installed on this machine'
+			unless length $self->{'transcript_note'};
+		unlink $fifo;
+		delete $self->{'tee'};
+		return 0;
+	}
+	my ($model, $model_note) = eval { &subs::whisper_stream_model('ivr') };
+	$model = eval { &subs::whisper_models_dir() } || '' unless defined $model && length $model;
+	$self->{'transcript_note'} = $model_note if defined $model_note && length $model_note
+		&& !length $self->{'transcript_note'};
+	my $streamer = eval { &subs::whisper_streamer() } || '';
+	unless (-x $python && length $model && -f $streamer) {
+		$self->{'transcript_note'} = 'whisper.cpp is installed but its streamer or model is missing';
+		unlink $fifo;
+		delete $self->{'tee'};
+		return 0;
+	}
 	return 1 if $self->_spawn_transcript(
 		$python, $streamer, '--fifo', $fifo, '--model', $model, '--rate', 8000
 	);
@@ -1402,7 +1427,7 @@ sub _transcript_event {
 	my ($self, $event) = @_;
 	my $name = $event->{'event'} || '';
 	if ($name eq 'ready') {
-		$self->{'transcript_engine'} = 'whisper.cpp';
+		$self->{'transcript_engine'} = $event->{'engine'} || 'whisper.cpp';
 		$self->write_status();
 		return 1;
 	}

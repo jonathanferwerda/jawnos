@@ -1100,6 +1100,43 @@ sub tinyasr_lid_file {
 	return '';
 }
 
+sub tinyasr_streamer {
+	my $streamer = $ENV{'JAWNOS_TINYASR_STREAMER'};
+	return $streamer if defined $streamer && length $streamer;
+	return &subs::home('~/jawnos/scripts/tinyasr_stream.py');
+}
+
+# The pack and helper paths a live stream needs: English when its pack is
+# installed, otherwise the first installed house language. Returns (hashref,
+# note); undef with the reason when no pack or VAD is on disk.
+sub tinyasr_live_model {
+	return (undef, 'tinyasr is not installed on this machine') unless &tinyasr_available();
+	my $lang = 'en';
+	my $pack = &tinyasr_model_file('en');
+	if (!length $pack || !-s $pack) {
+		my $found = 0;
+		foreach my $house (qw(en es fr de it pt ja ko zh)) {
+			my $candidate = &tinyasr_model_file($house);
+			next unless length $candidate && -s $candidate;
+			$pack = $candidate;
+			$lang = &tinyasr_lang_code($house);
+			$found = 1;
+			last;
+		}
+		return (undef, 'tinyasr has no language pack installed') unless $found;
+	}
+	my $vad = &tinyasr_vad_file();
+	return (undef, 'tinyasr VAD is missing') unless length $vad;
+	return ({
+		pack => $pack,
+		vad  => $vad,
+		para => &tinyasr_para_file(),
+		lang => $lang,
+		bin  => &tinyasr_run_bin(),
+		lid  => &tinyasr_lid_file(),
+	}, '');
+}
+
 # The installed pack for a house language ('' when that language has no pack
 # on disk). A packs.json resolution wins; a tree staged by hand falls back to
 # the project's default pack file for the language.
@@ -1355,6 +1392,9 @@ sub whisper_stream_model {
 		return ($base, '');
 	}
 	return ($base, '') unless @named;
+	if (($named[0] // '') eq 'local:tinyasr') {
+		return ($base, $named[0] . ' is not ready for a live call here; using the local whisper model');
+	}
 	return ($base, $named[0] . ' cannot read a call on this gateway; using the local model');
 }
 

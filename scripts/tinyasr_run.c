@@ -253,6 +253,168 @@ static int run_detect(const Audio *a, const char *lid_path, const char *vad_path
     return 0;
 }
 
+static void emit_events(const char *events) {
+    if (!events) return;
+    const char *p = events;
+    while (*p && *p != '[') p++;
+    if (*p != '[') return;
+    p++;
+    while (*p) {
+        while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t' || *p == ',') p++;
+        if (!*p || *p == ']') break;
+        if (*p != '{') { p++; continue; }
+        const char *start = p;
+        int depth = 0, in_str = 0, esc = 0;
+        for (; *p; p++) {
+            char c = *p;
+            if (in_str) {
+                if (esc) esc = 0;
+                else if (c == '\\') esc = 1;
+                else if (c == '"') in_str = 0;
+                continue;
+            }
+            if (c == '"') { in_str = 1; continue; }
+            if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) { p++; break; }
+            }
+        }
+        if (p > start) {
+            fwrite(start, 1, (size_t)(p - start), stdout);
+            fputc('\n', stdout);
+        }
+    }
+    fflush(stdout);
+}
+
+static int stream_detect(const float *pcm, size_t n, const char *lid_path,
+                         const char *vad_path, const char *candidates,
+                         char *lang_out, size_t lang_len) {
+    unsigned char *lid_bytes = NULL, *vad_bytes = NULL;
+    size_t lid_len = 0, vad_len = 0;
+    if (!lid_path || !read_bytes(lid_path, &lid_bytes, &lid_len)) return 0;
+    TinylidModel *lid = tinylid_load(lid_bytes, lid_len);
+    free(lid_bytes);
+    if (!lid) return 0;
+    if (vad_path && read_bytes(vad_path, &vad_bytes, &vad_len)) {
+        tinylid_set_vad(lid, vad_bytes, vad_len);
+    }
+    free(vad_bytes);
+    float p = 0.0f;
+    int rc = tinylid_detect(lid, pcm, n, candidates, lang_out, lang_len, &p);
+    tinylid_free(lid);
+    return rc == 1 && lang_out[0] ? 1 : 0;
+}
+
+static int run_stream_mode(const tinyasr_models *m, const char *lang,
+                           const char *context, const char *lid_path,
+                           const char *candidates, const char *vad_path,
+                           uint32_t beam, int rate) {
+    if (rate != 8000 && rate != 16000) {
+        fprintf(stderr, "--rate wants 8000 or 16000\n");
+        return 2;
+    }
+    int auto_lang = !strcmp(lang, "auto");
+    if (auto_lang && (!lid_path || !candidates || !*candidates)) {
+        fprintf(stderr, "--lang auto in stream mode needs --lid and --candidates\n");
+        return 2;
+    }
+    char err[512] = {0};
+    tinyasr_session *s = NULL;
+    float auto_buf[3 * 16000];
+    size_t auto_n = 0;
+    float pend[700];
+    size_t pend_n = 0;
+    unsigned char raw[4096];
+    size_t carry = 0;
+    const size_t frame_floats = 320; /* 20 ms at 16 kHz */
+    const size_t want_bytes = (size_t)rate / 50 * 2;
+    char chosen[32] = {0};
+    int rc = 0;
+    while (!feof(stdin)) {
+        if (carry < want_bytes) {
+            size_t got = fread(raw + carry, 1, want_bytes - carry, stdin);
+            if (got == 0) break;
+            carry += got;
+            if (carry < want_bytes) continue;
+        }
+        size_t frames = want_bytes / 2;
+        pend_n = 0;
+        for (size_t i = 0; i < frames; i++) {
+            int16_t smp = (int16_t)(raw[2 * i] | (raw[2 * i + 1] << 8));
+            float f = (float)smp / 32768.0f;
+            if (rate == 8000) {
+                float next = (i + 1 < frames)
+                    ? (float)(int16_t)(raw[2 * (i + 1)] | (raw[2 * (i + 1) + 1] << 8)) / 32768.0f
+                    : f;
+                pend[2 * i] = f;
+                pend[2 * i + 1] = (f + next) * 0.5f;
+            } else {
+                pend[i] = f;
+            }
+        }
+        pend_n = (rate == 8000) ? frames * 2 : frames;
+        carry = 0;
+        if (auto_lang) {
+            size_t room = sizeof auto_buf / sizeof auto_buf[0];
+            size_t take = pend_n < room - auto_n ? pend_n : room - auto_n;
+            if (take > 0) {
+                memcpy(auto_buf + auto_n, pend, take * sizeof(float));
+                auto_n += take;
+            }
+            if (auto_n < 3 * 16000) continue;
+            if (!stream_detect(auto_buf, auto_n, lid_path, vad_path, candidates,
+                               chosen, sizeof chosen)) {
+                fprintf(stderr, "tinyasr could not detect the stream language\n");
+                return 1;
+            }
+            s = tinyasr_session_new(m, chosen, now_s, beam, 0, err, sizeof err);
+            if (!s) {
+                fprintf(stderr, "tinyasr_session_new: %s\n", err);
+                return 1;
+            }
+            if (context && *context) tinyasr_session_set_context(s, context, NULL, NULL, 0);
+            emit_events(tinyasr_session_push(s, auto_buf, auto_n));
+            auto_lang = 0;
+            auto_n = 0;
+            continue;
+        }
+        if (!s) {
+            s = tinyasr_session_new(m, lang, now_s, beam, 0, err, sizeof err);
+            if (!s) {
+                fprintf(stderr, "tinyasr_session_new: %s\n", err);
+                return 1;
+            }
+            if (context && *context) tinyasr_session_set_context(s, context, NULL, NULL, 0);
+        }
+        emit_events(tinyasr_session_push(s, pend, pend_n));
+    }
+    if (auto_lang) {
+        if (auto_n < 8000) {
+            fprintf(stderr, "tinyasr heard too little audio to detect a language\n");
+            return 1;
+        }
+        if (!stream_detect(auto_buf, auto_n, lid_path, vad_path, candidates,
+                           chosen, sizeof chosen)) {
+            fprintf(stderr, "tinyasr could not detect the stream language\n");
+            return 1;
+        }
+        s = tinyasr_session_new(m, chosen, now_s, beam, 0, err, sizeof err);
+        if (!s) {
+            fprintf(stderr, "tinyasr_session_new: %s\n", err);
+            return 1;
+        }
+        if (context && *context) tinyasr_session_set_context(s, context, NULL, NULL, 0);
+        emit_events(tinyasr_session_push(s, auto_buf, auto_n));
+    }
+    if (s) {
+        emit_events(tinyasr_session_finish(s));
+        tinyasr_session_free(s);
+    }
+    return rc;
+}
+
 static int parse_uint(const char *s, unsigned long min, unsigned long max,
                       uint32_t *out) {
     if (!s || !*s) return 0;
@@ -271,7 +433,8 @@ int main(int argc, char **argv) {
     const char *model = NULL, *vad = NULL, *para = NULL, *lang = NULL;
     const char *context = NULL, *file = NULL, *lid = NULL, *candidates = NULL;
     uint32_t threads = 1, beam = 0;
-    int use_stdin = 0, detect = 0, progress = 0;
+    int use_stdin = 0, detect = 0, progress = 0, stream = 0;
+    uint32_t rate = 16000;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--model") && i + 1 < argc) model = argv[++i];
@@ -295,7 +458,14 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--lid") && i + 1 < argc) lid = argv[++i];
         else if (!strcmp(a, "--candidates") && i + 1 < argc) candidates = argv[++i];
         else if (!strcmp(a, "--detect")) detect = 1;
+        else if (!strcmp(a, "--stream")) stream = 1;
         else if (!strcmp(a, "--progress")) progress = 1;
+        else if (!strcmp(a, "--rate") && i + 1 < argc) {
+            if (!parse_uint(argv[++i], 8000, 16000, &rate)) {
+                fprintf(stderr, "--rate wants 8000 or 16000\n");
+                return 2;
+            }
+        }
         else if (!strcmp(a, "--stdin")) use_stdin = 1;
         else if (!strcmp(a, "--help")) {
             fprintf(stderr, "usage: tinyasr-run --version\n"
@@ -303,7 +473,11 @@ int main(int argc, char **argv) {
                     "                   [--threads N] [--beam N] [--context TEXT] [--progress]\n"
                     "                   (--file CLIP.wav | --stdin)\n"
                     "       tinyasr-run --detect --lid TINYLID.bin [--vad VAD]\n"
-                    "                   [--candidates en,fr] (--file CLIP.wav | --stdin)\n");
+                    "                   [--candidates en,fr] (--file CLIP.wav | --stdin)\n"
+                    "       tinyasr-run --stream --model PACK --vad VAD [--para TPAR]\n"
+                    "                   --lang CODE|auto [--lid TINYLID.bin --candidates en,fr]\n"
+                    "                   [--rate 8000|16000] [--threads N] [--beam N]\n"
+                    "                   [--context TEXT] --stdin\n");
             return 0;
         } else {
             fprintf(stderr, "unknown argument: %s\n", a);
@@ -349,6 +523,16 @@ int main(int argc, char **argv) {
         return 3;
     }
     if (threads > 1) tinyasr_set_threads(m, threads);
+    if (stream) {
+        if (!use_stdin) {
+            fprintf(stderr, "--stream reads raw PCM on stdin (--stdin)\n");
+            tinyasr_free(m);
+            return 2;
+        }
+        int src = run_stream_mode(m, lang, context, lid, candidates, vad, beam, (int)rate);
+        tinyasr_free(m);
+        return src;
+    }
     Audio a = {0};
     if (!read_audio(use_stdin ? "-" : file, &a, err, sizeof err)) {
         fprintf(stderr, "%s\n", err);

@@ -178,6 +178,23 @@ progress lines, stock-silence drop), dispatched from `music_subtitle_whisper` wh
 gained `--detect --lid --candidates` and `--progress`; `t/2380-tinyasr-subtitles.t` covers the
 builder, picker, route, stub-runner end-to-end, Auto detection and the fallbacks.
 
+### 2027-01-01 — tinyasr streaming partials (job 00001327)
+
+`scripts/tinyasr_run.c` gained `--stream`: raw mono PCM16 on stdin at `--rate 8000|16000`
+(8 kHz upsampled to 16 kHz), pushed in 20 ms chunks into a `tinyasr_session`; an explicit
+`--lang` or `--lang auto` with `--lid`/`--candidates` (the first 3 s are buffered for
+tinylid), and each session event (commit/partial/eou/replace) printed as one JSON object
+line. `scripts/tinyasr_stream.py` (stdlib only) supervises it and maps events to the
+existing line protocol: `ready` names `engine: tinyasr`, `partial` combines the committed
+line with the open words, `line` closes on `eou` p > 0.5 or a 15 s ceiling, words capped at
+500 and partial text at 2000 chars. The gateway streams a screened call through it when the
+call's role resolves to `local:tinyasr` and the pack/VAD/streamer are present
+(`tinyasr_live_model`), falling back to the warm whisper streamer with a note; `ready`
+carries the engine. The desktop listener feeds its captured frames to the same helper when
+an installed tinyasr tree is found (one child per capture, stopped at finish/cancel) and
+keeps the rolling HTTP provisional reads as fallback. `t/2381-tinyasr-stream.t` covers the
+source pieces and the stub-runner event mapping.
+
 Decision unchanged for now: whisper stays the engine and no role offers tinyasr. The candidate's follow-up slices are jobs 00001328 (engine seam `local:tinyasr`, installer, language map), 00001326 (subtitles), 00001327 (streaming partials) and 00001325 (Android JNI). Before any role offers it, re-run the corpus on the laptop (Vulkan + quiet) so the runtime comparison is not skewed by this box's load.
 
 ## Where it stands
@@ -204,8 +221,9 @@ Decision unchanged for now: whisper stays the engine and no role offers tinyasr.
   tinyasr was measured on 2027-01-01 (Status): the open candidate, faster and smaller, with
   better command/noisy/8 kHz WER but worse clean English than base.en-q5_1 on this box. Its
   engine seam landed as opt-in `local:tinyasr` (job 00001328) and subtitles use it when chosen
-  as the Quality option (job 00001326); whisper stays the default and last resort, and
-  streaming/Android slices 00001327/00001325 are open.
+  as the Quality option (job 00001326); streaming partials use it for screened calls and the
+  desktop listener (job 00001327). whisper stays the default and last resort; the Android
+  JNI slice 00001325 is open.
 - **OEM is a live-microphone service only.** It can never take a file: the watch, deck and IVR
   roles must name a file engine.
 - **8 kHz live stream; 16 kHz file only when WiFi carries it.** The MTU was measured on
