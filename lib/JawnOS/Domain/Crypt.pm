@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Crypt: extracted from subroutines.pl (package subs). Loaded on
@@ -1281,10 +1282,23 @@ sub peer_verify {
 	my $offered_mldsa = length($b64mldsa) ? (eval { decode_base64 $b64mldsa } || '') : '';
 	my $stored_kind = $rm->{'pubkey_kind'} // '';
 	$stored_kind = &peer_key_kind($stored) || '' unless length $stored_kind;
-	my $kind = length($stored) ? $stored_kind : ($offered_kind || &peer_key_kind($pubkey) || '');
-	# No downgrade: a pinned peer keeps the kind its row records, so a hybrid
-	# peer cannot fall back to a single Ed25519 signature by saying so.
-	return 0 if length($stored_kind) && length($offered_kind) && $offered_kind ne $stored_kind;
+	# A peer pinned as a bare Ed25519 key (the row every machine carried before
+	# the hybrid became the current peer_signature row) signs as the hybrid the
+	# moment it mints its ML-DSA-65 half. Accepting that from the pinned Ed25519
+	# identity is an upgrade, never a downgrade: the pinned key still proves the
+	# Ed25519 half, and the ML-DSA-65 half is verified against the key the same
+	# request offers before that key is pinned. Without this every row pinned
+	# Ed25519-only answered 403 to a hybrid peer, which took the whole signed
+	# peer rail (the in-app IDE claims/teams relay, house levels, peer login)
+	# down as soon as a machine restarted with the S3 hybrid key.
+	my $upgrade_hybrid = 0;
+	if (length($stored) && length($stored_kind) && length($offered_kind) && $offered_kind ne $stored_kind) {
+		$upgrade_hybrid = ($stored_kind eq 'ed25519' && $offered_kind eq 'ed25519+ml-dsa-65') ? 1 : 0;
+		# No downgrade: a pinned peer keeps the kind its row records, so a hybrid
+		# peer cannot fall back to a single Ed25519 signature by saying so.
+		return 0 unless $upgrade_hybrid;
+	}
+	my $kind = length($stored) ? ($upgrade_hybrid ? $offered_kind : $stored_kind) : ($offered_kind || &peer_key_kind($pubkey) || '');
 	my $row = &crypto_profile_row('peer_signature', $kind);
 	return 0 unless $row && &crypto_profile_allows($row, 'read');
 	# On first contact the offered kind must be the kind the offered key's own
@@ -1299,7 +1313,11 @@ sub peer_verify {
 			return 0 unless $offered_kind eq $key_kind;
 		}
 	}
-	my $mldsa = length($stored) ? ($rm->{'pubkey_ml_dsa'} // '') : $offered_mldsa;
+	my $mldsa = length($stored) ? ($upgrade_hybrid ? $offered_mldsa : ($rm->{'pubkey_ml_dsa'} // '')) : $offered_mldsa;
+	# An upgraded row has no pinned ML-DSA-65 key yet, so the offered one has to
+	# name its own kind (a valid ML-DSA-65 SPKI) before openssl is asked to
+	# verify anything; the hybrid check below then requires both halves.
+	return 0 if $upgrade_hybrid && (!length $mldsa || (&peer_key_kind($mldsa) || '') ne 'ml-dsa-65');
 	my $keys = &peer_key_map($pubkey, $mldsa);
 	if ($row->{'hybrid'}) {
 		foreach my $half ( @{ $row->{'components'} || [] } ) {
@@ -1332,11 +1350,16 @@ sub peer_verify {
 		&db_query('delete from cache where context = ? and uuid = ?', 'peer_nonce', $stamp);
 		return 0;
 	}
-	# the claim row is the spent nonce; the first verified contact pins the key
+	# the claim row is the spent nonce; the first verified contact pins the key,
+	# and a verified hybrid offer from a row pinned Ed25519-only upgrades that
+	# row with the ML-DSA-65 half (the pinned Ed25519 key stays pubkey)
 	unless ($stored) {
 		my %pin = ( pubkey => $pubkey, pubkey_kind => $kind );
 		$pin{'pubkey_ml_dsa'} = $mldsa if length $mldsa && $row->{'hybrid'};
 		&db_update('remote_machines', \%pin, { uuid => $rm->{'uuid'} });
+	}
+	elsif ($upgrade_hybrid) {
+		&db_update('remote_machines', { pubkey_kind => $kind, pubkey_ml_dsa => $mldsa }, { uuid => $rm->{'uuid'} });
 	}
 	$c->stash('peer_verified_key' => $row_key) if $row_key;
 	return 1;

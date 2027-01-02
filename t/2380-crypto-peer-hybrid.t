@@ -6,9 +6,12 @@
 #            kind and the ML-DSA-65 key, peer_verify pins a first hybrid contact
 #            with its kind and second key, requires BOTH halves for a hybrid
 #            peer (a single Ed25519 signature or a wrong ML-DSA-65 signature is
-#            refused), never downgrades a pinned hybrid peer, still accepts a
-#            pure Ed25519 peer (recorded kind or an old row with no kind), and
-#            accepts a pure ML-DSA-65 peer.
+#            refused), never downgrades a pinned hybrid peer, upgrades a peer
+#            pinned Ed25519-only when it offers a hybrid whose Ed25519 half is
+#            the pinned key and whose ML-DSA-65 half verifies against the key
+#            the same request offers (then pins kind + second key), still
+#            accepts a pure Ed25519 peer (recorded kind or an old row with no
+#            kind), and accepts a pure ML-DSA-65 peer.
 
 use strict;
 use warnings;
@@ -227,12 +230,43 @@ my $pinned_hybrid = {
 		sig => sign_msg($ed_key, $slot->{'msg'}, 'o2'), key => $ed_pub, kind => 'ed25519');
 	is($ok, 1, 'a pinned ed25519 peer verifies a single Ed25519 signature');
 }
+# --- an Ed25519-pinned row upgrades to the hybrid on a verified hybrid offer ---
 {
+	# the row every machine carried before the hybrid became the current row:
+	# pubkey pinned Ed25519, no kind recorded, no ML-DSA-65 half. The peer has
+	# since minted its ML-DSA-65 key and signs as the hybrid.
 	my $slot = fresh_slot();
-	my ($ok) = run_verify({ signatorial => 'peer-old', uuid => 'rm-2', pubkey => $ed_pub, pubkey_kind => 'ed25519' }, $slot,
+	my ($ok, $pin) = run_verify({ signatorial => 'rm-2', uuid => 'rm-2', pubkey => $ed_pub, pubkey_kind => 'ed25519' }, $slot,
 		sig => sign_msg($ed_key, $slot->{'msg'}, 'o3') . sign_msg($md_key, $slot->{'msg'}, 'o4'),
 		key => $ed_pub, kind => 'ed25519+ml-dsa-65', mldsa_key => $md_pub);
-	is($ok, 0, 'a pinned ed25519 peer cannot claim the hybrid kind on a request');
+	is($ok, 1, 'a pinned ed25519 peer that now signs hybrid verifies (upgrade, not downgrade)');
+	is($pin->{'table'}, 'remote_machines', 'the verified hybrid offer pins on the roster row');
+	is($pin->{'values'}{'pubkey_kind'}, 'ed25519+ml-dsa-65', 'the row records the hybrid kind');
+	is($pin->{'values'}{'pubkey_ml_dsa'}, $md_pub, 'and the ML-DSA-65 half it offered');
+	ok(!exists $pin->{'values'}{'pubkey'}, 'keeping the pinned Ed25519 key as pubkey');
+}
+{
+	my $slot = fresh_slot();
+	my ($ok, $pin) = run_verify({ signatorial => 'rm-2', uuid => 'rm-2', pubkey => $ed_pub, pubkey_kind => 'ed25519' }, $slot,
+		sig => sign_msg($ed_key, $slot->{'msg'}, 'o5') . sign_msg($md2_key, $slot->{'msg'}, 'o6'),
+		key => $ed_pub, kind => 'ed25519+ml-dsa-65', mldsa_key => $md_pub);
+	is($ok, 0, 'a hybrid offer whose ML-DSA-65 half is not the offered key is refused');
+	is($pin, undef, 'and nothing is pinned');
+}
+{
+	my $slot = fresh_slot();
+	my ($ok, $pin) = run_verify({ signatorial => 'rm-2', uuid => 'rm-2', pubkey => $ed_pub, pubkey_kind => 'ed25519' }, $slot,
+		sig => sign_msg($ed2_key, $slot->{'msg'}, 'o7') . sign_msg($md_key, $slot->{'msg'}, 'o8'),
+		key => $ed_pub, kind => 'ed25519+ml-dsa-65', mldsa_key => $md_pub);
+	is($ok, 0, 'a hybrid offer whose Ed25519 half is not the pinned key is refused');
+	is($pin, undef, 'and nothing is pinned');
+}
+{
+	my $slot = fresh_slot();
+	my ($ok, $pin) = run_verify({ signatorial => 'rm-2', uuid => 'rm-2', pubkey => $ed_pub, pubkey_kind => 'ed25519' }, $slot,
+		sig => sign_msg($ed_key, $slot->{'msg'}, 'o9'), key => $ed_pub, kind => 'ml-dsa-65');
+	is($ok, 0, 'a pinned ed25519 peer cannot claim another kind on a request');
+	is($pin, undef, 'and nothing is pinned');
 }
 
 # --- a pure ML-DSA-65 peer ------------------------------------------------------

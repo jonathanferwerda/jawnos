@@ -219,7 +219,17 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    `peer_verify_signature` accepts Ed25519 / ML-DSA-65 through `openssl pkeyutl -verify -rawin`
    (RSA in-process for a legacy pinned key) and `peer_verify_hybrid` requires both halves.
    `remote_machines.pubkey_kind` and `remote_machines.pubkey_ml_dsa` carry the pinned kind and
-   the ML-DSA-65 half beside `pubkey`. Crest records carry `alg` (`ed25519` for an old or
+   the ML-DSA-65 half beside `pubkey`. **Upgrade on a verified hybrid offer (2027-01-01, job
+   00001368).** A row pinned Ed25519-only (no `pubkey_kind`, no `pubkey_ml_dsa` — every peer
+   row before this) signs as the hybrid as soon as the machine mints `~/.peer.mldsa.key`;
+   refusing the kind change answered 403 to every peer, which took the signed rail (the
+   in-app IDE claims/teams relay, house levels, peer login) down. `peer_verify` now accepts
+   `ed25519+ml-dsa-65` from an `ed25519`-pinned row when the Ed25519 half verifies against
+   the pinned key and the ML-DSA-65 half verifies against the `X-Peer-Key-MLDSA` key the
+   same request offers (a valid ML-DSA-65 SPKI, checked before openssl), then pins
+   `pubkey_kind` and `pubkey_ml_dsa` on the row and keeps the pinned Ed25519 key as
+   `pubkey`. A hybrid-pinned row still refuses Ed25519-only (no downgrade), a mismatched
+   Ed25519 half refuses, and a wrong ML-DSA-65 half refuses. Crest records carry `alg` (`ed25519` for an old or
    bare-Ed25519 key, `ed25519+ml-dsa-65` for a hybrid key, `ml-dsa-65` for a pure ML-DSA-65
    record): `crest_key_generate` mints a `CK2:` hybrid key blob (Ed25519 seed + ML-DSA-65
    private + SPKI public), `crest_sign_record` sets `alg`/`pubkey_mldsa` and signs `sig`
