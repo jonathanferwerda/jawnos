@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.43 - docs(jkeyboard): laptop test path and solo dev-box handover bench rule Record the laptop-attached Pico facts (read-only) and the owner rule: do not flash/serial/device-ws while it is on the owner's laptop; ask the owner to move it to the dev box, claim the device, then run one serialized flash/serial/HID check. Name the fixture/board and the Embedded app path.
 - v0.2.42 - feat(dns): upstream forwarder with anti-poisoning checks + limiter hardening (job 00001362 remainder)
 - v0.2.41 - jawnql: backup retention --keep N on store backup, backup and jawnqld backup
 - v0.2.40 - automatic build from b11a916adb

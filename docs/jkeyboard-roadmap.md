@@ -40,6 +40,28 @@ does not replace the firmware pattern or the manager's board transport.
 | J kernel and JawnOS image | `docs/j-kernel.md`, `kernel/`, `scripts/j_kernel.pl`, `scripts/j_kernel_vm.pl`, `scripts/j_kernel_reload.pl`; `scripts/build_engine.pl --kernel-vpn` builds and stages the `j-boot` EFI image at `perl/kernel/jawn-kernel.efi`; JawnOS image seed `desktop/mkosi/` (live USB + install-to-disk) built by `scripts/mkosi_build.pl`, VM103 boots the installed image (`docs/roadmap-handoff.md#operating-system-backbones`) |
 | Serial port helpers | `lib/JawnOS/Platform/Serial.pm`, `scripts/remote_machine.pl` (table ssh), existing Pico USB port discovery in `lib/JawnOS/Domain/Boardpins.pm` / `lib/JawnOS/Domain/Ble.pm` patterns |
 
+### Bench hardware and test path
+
+- **One operation at a time.** The Pico 2 W bench device is **serialized**: only one agent or operation
+  may use it at once (flash, serial read, `/device/ws` test). Claim it in the task note, release when the
+  window ends, and do not run concurrent tests.
+- **Owner's laptop — do not touch.** While the board is plugged into the owner's laptop, do **not** flash it,
+  open its serial port, or send it `/device/ws` commands; the owner is using the laptop. Read-only facts read
+  2027-01-01: `perl scripts/remote_machine.pl ssh laptop` sees
+  `/dev/serial/by-id/usb-Raspberry_Pi_Pico_2W_*-if00` -> `/dev/ttyACM0` (USB `2e8a:f00f`), and the laptop has
+  `~/jawnos` with `~/.platformio/penv/bin/pio`.
+- **Dev-box handover.** Ask the owner (through the team leader) to move the Pico 2 W from the laptop to the
+  dev box. Once it is on the dev box, claim the device and flash from the dev-box checkout:
+  `cd jp/alarmclock && ~/.platformio/penv/bin/pio run -j 4 -e pico2w -t upload` (or
+  `perl scripts/stage_firmware.pl --build --bump --target alarmclock --from origin/working`), then read the
+  CDC lines (`JAWNCFG?`, `JAWNPINS?`, `JAWNHID?`, `JAWNARM 1`, `JAWNHID <json>`, `JAWNARM 0`) with `stty`/
+  `cat` or `JawnOS::Platform::Serial`. Verify UEFI/HID enumeration, typing/mouse/scroll and
+  release-on-unplug. Report the window's results and release the device.
+- **Fixture naming and what the Embedded app drives.** Pair the board as `edt = microcontroller` with the
+  `chip_id` printed by `JAWNCFG STATE` / `/device_query`; name the bench board `jkeyboard-test` through
+  Embedded Now Me. The Embedded app drives it over `/device/ws` (`t:"hid"` / `t:"host_cmd"`) with the BLE
+  NUS fallback (`type:"hid"` / `host_cmd`), so the house never dials the board's USB serial port.
+
 ## 3. Architecture
 
 ```
