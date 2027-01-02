@@ -3563,6 +3563,23 @@ settings/flag change. Tests:
   commits and 151k lines in ~55.5 h from v0.1.6918, 154 board jobs done —
   with ~35–45 agent-weeks remaining and a 3–6 week (8–12 if A6/A8 stalls)
   completion range instead of the original 10–13 months.
+- **A11.5 seam capability/degradation report from the real staged host (job 00000315, 2027-01-02):**
+  on dev the staged `perl/web/jawn-web` answers `--capabilities` with `jsBackends`
+  `[none, jawnjs]`, `auto` `jawnjs`, `reserved` `[v8]`, `capabilities` `[threads]` and
+  `console` true; `engine.probe_jawn_web` turns that into the `jawn_web_feature_report`
+  rows (`host`, `js_runtime` selected `jawnjs`, `console`, `threads` — all available)
+  and the `declared_capabilities('jawn-web', record)` floor: `bridge`, `console`,
+  `downloads`, `profiles`, `threads`, `webauthn` true; `rtc`, `getUserMedia`,
+  `displayCapture`, `serviceWorkers`, `virtualScreen` false. `degradation_report` on that
+  floor: `display_capture` degraded -> `hide_screen_source` (no `getDisplayMedia`), `rtc`
+  degraded -> `refuse_calls_and_screening` (Qt sidecar for calls), `bridge`, `downloads`,
+  `webauthn`, `profiles` not degraded, `service_workers` available false and not degraded
+  (guarded registration). Rollback verified: `flip_default({'engine':'auto'})` -> `jawn-web`,
+  `rollback_default(...)` -> `qt`, `legacy_default_engine()` -> `qt`, `legacy_fallback_order()`
+  `[qt, webkit]`, `default_engine()` `jawn-web` on this box; the launcher falls back to the
+  legacy chain when a saved jawn-web host is unavailable (`t/2213`). Pinned by
+  `t/2390-jawn-web-seam-report.t`. Still open for the cutover: flip the laptop/phone defaults
+  once their harness rows are PASS and record the per-machine cutover.
 - **A4.10.7 pty console Ctrl+C/Ctrl+D landed 2026-12-25 (job 00000338):**
   the pty console session interrupts a running eval on Ctrl+C (globals
   kept), clears a pending line on Ctrl+C at the prompt, and closes on Ctrl+D,

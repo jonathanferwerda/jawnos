@@ -6530,6 +6530,21 @@ unsupported.
   unavailable. Rollback is saving `engine=qt` or `webkit`. Tests:
   `desktop/tests/test_jawn_web_runtime.py` and `t/2213-jawn-web-a11-default-flip.t`.
 
+- **A11.5 seam capability/degradation report from the real staged host (job 00000315,
+  2027-01-02):** the staged `perl/web/jawn-web` (`--capabilities`: `jsBackends`
+  `[none, jawnjs]`, `auto` `jawnjs`, `reserved` `[v8]`, `capabilities` `[threads]`, `console`
+  true) drives `engine.probe_jawn_web` -> `jawn_web_feature_report` rows (`host`,
+  `js_runtime` selected `jawnjs`, `console`, `threads` all available) ->
+  `declared_capabilities('jawn-web', record)` floor (`bridge`/`console`/`downloads`/`profiles`/
+  `threads`/`webauthn` true; `rtc`, `getUserMedia`, `displayCapture`, `serviceWorkers`,
+  `virtualScreen` false) -> `degradation_report`: `display_capture` hides the Screen source,
+  `rtc` refuses calls/screening and offers the Qt sidecar, `service_workers` available false
+  but not degraded (guarded registration). Rollback verified: `flip_default({'engine':'auto'})`
+  -> `jawn-web`, `rollback_default` -> `qt`, `legacy_default_engine()` -> `qt`,
+  `legacy_fallback_order()` `[qt, webkit]`, `default_engine()` `jawn-web` here; the launcher
+  falls back to the legacy chain when a saved jawn-web host is unavailable (`t/2213`).
+  Pinned by `t/2390-jawn-web-seam-report.t`.
+
 ### A4.7/A8 Android host cookie remint and script-failure reporting landed 2026-12-26
 
 - **Stale session cookie fix (job 00000381, app build 1555 / 0.118.557):**
@@ -6935,6 +6950,9 @@ reset by a class change); full `cargo test -p jawn-web --lib` 862 passed.
   `qt`; a saved `qt`/`webkit` remains an explicit rollback choice.
   `engine_for_launch()` keeps an explicit request or saved legacy choice and
   falls back to `legacy_default_engine()` when a saved engine is unavailable
+  (`t/2213`). A11.5 (job 00000315, 2027-01-02) records the real-host
+  capability/degradation report and the verified rollback in
+  `docs/engine-a-compatibility.md`.
   (so a saved `jawn-web` without its host rolls back to Qt instead of
   bouncing back), and `desktop/jawnos-desktop choose_engine` resolves `auto`
   through `default_engine()`.
