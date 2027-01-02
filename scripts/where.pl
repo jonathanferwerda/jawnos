@@ -44,13 +44,17 @@ use strict;
 use warnings;
 
 use Cwd qw(abs_path getcwd);
+use Digest::SHA qw(sha1_hex);
 use File::Find qw(find);
+use File::Path qw(make_path);
 use FindBin ();
 use lib "$FindBin::Bin/../lib";
 use Getopt::Long qw(GetOptionsFromArray);
 use JSON::PP ();
 use POSIX qw(strftime);
+use Storable qw(nstore retrieve);
 use Sys::Hostname qw(hostname);
+use Time::HiRes ();
 
 my @raw_argv   = @ARGV;
 my $real_root  = abs_path("$FindBin::Bin/..");
@@ -87,6 +91,9 @@ my (@perl_extra_files, @perl_extra_mention, @mention_files);
 my (%tool_path, %tool_catalog, %mapped, %basename, %FILE_EXT, %helper_part, %domain_file, %agent_entry, %grep_cand);
 my $package_map;
 my $package_at;
+my $WHERE_CACHE_LOADED;   # cache file tried this pass (where_main resets it)
+my $WHERE_CACHE_DATA;     # parsed cache hashref, or undef
+my $WHERE_CACHE_VERSION_CACHE;
 my $serve_worker = 0;
 my %declared_cache;
 my $in_agent = 0;
@@ -191,6 +198,8 @@ sub where_privacy_filter {
 # The lookup flow: every branch prints to the selected handle and returns an
 # exit code, so the CLI wrapper and the serve worker share one implementation.
 sub where_main {
+$WHERE_CACHE_LOADED = undef;
+$WHERE_CACHE_DATA = undef;
 # An agent that acted on a hit can tell us whether it was the right one. This is
 # a write, not a lookup: it records the verdict against the latest call for the
 # same name and exits, so a report never grows the lookup counts.
@@ -460,23 +469,152 @@ sub package_lookup {
 	return $hits;
 }
 
+# The file lists below are a File::Find walk of every scanned directory, and
+# the help-topic registry parses every perl/help/topics_*.pl: together most of
+# a lookup's CPU. Both are kept in a Storable cache under the git common dir,
+# keyed per checkout root and by a SHA-1 of this script's source. A list is
+# valid while every directory it was built from still has its recorded mtime:
+# adding, removing or renaming a file changes its directory's mtime, so a new
+# file is always seen - including in the serve worker, which runs a fresh pass
+# per request. A tree without git (a fixture --root) simply walks as before.
+sub file_sig {
+	my ($path) = @_;
+	my @st = Time::HiRes::stat($path);
+	return @st ? sprintf('%.6f:%d', $st[9], $st[7]) : '';
+}
+
+# A cache file lives in a shared writable .git: accept only plain data after
+# retrieve (hashes, arrays, scalars, JSON::PP booleans, depth-capped), so a
+# tampered Storable file cannot revive objects or fire thaw hooks.
+sub cache_plain_data {
+	my ($v, $depth) = @_;
+	$depth = 0 unless defined $depth;
+	return 0 if $depth > 32;
+	return 1 if !defined $v || !ref $v;
+	my $r = ref $v;
+	return 1 if $r eq 'JSON::PP::Boolean';
+	return 0 unless $r eq 'HASH' || $r eq 'ARRAY';
+	if ($r eq 'HASH') {
+		for my $k (keys %$v) {
+			return 0 if ref $k;
+			return 0 unless cache_plain_data($v->{$k}, $depth + 1);
+		}
+		return 1;
+	}
+	for my $e (@$v) { return 0 unless cache_plain_data($e, $depth + 1); }
+	return 1;
+}
+
+sub where_cache_version {
+	return $WHERE_CACHE_VERSION_CACHE if defined $WHERE_CACHE_VERSION_CACHE;
+	my $sha = eval {
+		open(my $fh, '<', __FILE__) or die;
+		binmode $fh;
+		local $/;
+		my $src = <$fh>;
+		close $fh;
+		sha1_hex(defined $src ? $src : '');
+	};
+	$WHERE_CACHE_VERSION_CACHE = defined $sha && length $sha ? $sha : 'v1';
+	return $WHERE_CACHE_VERSION_CACHE;
+}
+
+sub where_cache_file {
+	my $dot = "$root/.git";
+	my $common = '';
+	if (-d $dot) { $common = $dot; }
+	elsif (-f $dot) {
+		open(my $fh, '<', $dot) or return '';
+		my $line = <$fh>;
+		close $fh;
+		my ($gd) = ($line // '') =~ /^gitdir:\s*(.+?)\s*$/;
+		return '' unless defined $gd && length $gd;
+		$gd = "$root/$gd" unless $gd =~ m{^/};
+		if ($gd =~ s{/worktrees/[^/]+$}{}) { $common = -d $gd ? $gd : ''; }
+		else { $common = -d $gd ? $gd : ''; }
+	}
+	return '' unless length $common && -d $common;
+	return "$common/jawnos-cache/where-" . sha1_hex($root) . '.sto';
+}
+
+sub where_cache {
+	unless (defined $WHERE_CACHE_LOADED) {
+		$WHERE_CACHE_LOADED = 1;
+		my $path = where_cache_file();
+		if (length $path && -f $path) {
+			my $d = eval { retrieve($path) };
+			if (ref $d eq 'HASH'
+				&& ($d->{'version'} // '') eq where_cache_version()
+				&& ($d->{'root'} // '') eq $root
+				&& ref $d->{'specs'} eq 'HASH'
+				&& cache_plain_data($d)) {
+				$WHERE_CACHE_DATA = $d;
+			}
+		}
+	}
+	$WHERE_CACHE_DATA ||= { 'version' => where_cache_version(), 'root' => $root, 'specs' => {} };
+	return $WHERE_CACHE_DATA;
+}
+
+sub where_cache_save {
+	my $d = $WHERE_CACHE_DATA or return;
+	my $path = where_cache_file();
+	return unless length $path;
+	my ($cdir) = $path =~ m{^(.*)/[^/]+$};
+	unless (-d $cdir) { eval { make_path($cdir) }; }
+	return unless -d $cdir;
+	my $tmp = "$path.$$.tmp";
+	if (eval { nstore($d, $tmp); 1 }) {
+		rename($tmp, $path) or unlink $tmp;
+	}
+	else {
+		unlink $tmp;
+	}
+	return;
+}
+
 sub source_files {
 	my (%spec) = @_;
 	my %ext    = map { $_ => 1 } @{ $spec{'ext'} };
 	my $skip   = $spec{'skip_names'};
 	my $max    = $spec{'max_bytes'};
-	my @out;
+	my @dirs   = @{ $spec{'dirs'} };
+	my $cd = where_cache();
+	my $key = join("\x1f", @dirs) . "\x1e" . join(',', sort keys %ext)
+		. "\x1e" . (defined $skip ? "$skip" : '');
+	my $ent = $cd->{'specs'}{$key};
+	if (ref $ent eq 'HASH' && ref $ent->{'files'} eq 'ARRAY' && ref $ent->{'dirs'} eq 'HASH') {
+		my $ok = 1;
+		for my $d (keys %{ $ent->{'dirs'} }) {
+			my $sig = file_sig("$root/$d");
+			if (!length $sig || $sig ne ($ent->{'dirs'}{$d} // '')) { $ok = 0; last }
+		}
+		if ($ok) {
+			my @out;
+			for my $rel (@{ $ent->{'files'} }) {
+				my $path = "$root/$rel";
+				next if $max && -s $path > $max;
+				push @out, $path;
+			}
+			return sort @out;
+		}
+	}
 
-	for my $dir (@{ $spec{'dirs'} }) {
+	my (@out, %dirsig);
+	for my $dir (@dirs) {
 		my $base = "$root/$dir";
 		next unless -d $base;
+		$dirsig{$dir} = file_sig($base);
 		find({
 			no_chdir => 1,
 			wanted   => sub {
 				my $path = $File::Find::name;
 				if (-d $path) {
-					$File::Find::prune = 1
-						if $path =~ m{/(?:\.pio|\.gradle|\.cxx|build|externalNativeBuild|__pycache__|node_modules|target)(?:/|\z)};
+					if ($path =~ m{/(?:\.pio|\.gradle|\.cxx|build|externalNativeBuild|__pycache__|node_modules|target)(?:/|\z)}) {
+						$File::Find::prune = 1;
+						return;
+					}
+					$dirsig{ rel($path) } = file_sig($path);
 					return;
 				}
 				return unless -f $path;
@@ -484,13 +622,17 @@ sub source_files {
 				return if $skip && $name =~ $skip;
 				my ($ext) = $name =~ /\.([^.]+)\z/ or return;
 				return unless $ext{ lc $ext };
-				return if $max && -s $path > $max;
 				push @out, $path;
 			},
 		}, $base);
 	}
-
-	return sort @out;
+	my @files = sort @out;
+	$cd->{'specs'}{$key} = {
+		'dirs' => \%dirsig,
+		'files' => [ map { my $r = $_; $r =~ s{^\Q$root\E/+}{}; $r } @files ],
+	};
+	where_cache_save();
+	return $max ? grep { -s $_ <= $max } @files : @files;
 }
 
 $topics_cache = undef;
@@ -650,10 +792,14 @@ sub candidate_set {
 	return undef unless length $literal;
 	my $key = ($icase ? 'i' : 's') . "\0" . $literal;
 	return $grep_cand{$key} if exists $grep_cand{$key};
+	# Only the trees the locator scans: docs, database, qa and releases hold no
+	# mention candidate and were most of git grep's work.
+	my @grep_dirs = grep { -d "$root/$_" }
+		qw(lib perl scripts t public/js js templates jp jw jt firmware engine src app android);
 	my @cmd = ('git', '-C', $root, 'grep', '--untracked', '--exclude-standard',
 		'-l', '-z', '-F');
 	push @cmd, '-i' if $icase;
-	push @cmd, '-e', $literal, '--', '.';
+	push @cmd, '-e', $literal, '--', (@grep_dirs ? @grep_dirs : '.');
 	my $pid = open(my $fh, '-|', @cmd);
 	return $grep_cand{$key} = undef unless $pid;
 	my %set;
@@ -1071,8 +1217,21 @@ sub emit {
 
 sub topics {
 	return $topics_cache if $topics_cache;
+	my @files = sort grep { -f $_ } glob "$root/perl/help/topics_*.pl";
+	my %sigs = map { rel($_) => file_sig($_) } @files;
+	my $cd = where_cache();
+	my $cached = $cd->{'topics'};
+	if (ref $cached eq 'HASH' && ref $cached->{'list'} eq 'ARRAY' && ref $cached->{'files'} eq 'HASH') {
+		my $ok = join("\x1f", sort keys %sigs) eq join("\x1f", sort keys %{ $cached->{'files'} });
+		if ($ok) {
+			for my $f (keys %sigs) {
+				if ($sigs{$f} ne ($cached->{'files'}{$f} // '')) { $ok = 0; last }
+			}
+		}
+		if ($ok) { $topics_cache = $cached->{'list'}; return $topics_cache; }
+	}
 	my @out;
-	for my $file (sort grep { -f $_ } glob "$root/perl/help/topics_*.pl") {
+	for my $file (@files) {
 		my $text = slurp($file) // next;
 		my @lines = split /\n/, $text, -1;
 		my @starts;
@@ -1110,6 +1269,8 @@ sub topics {
 		}
 	}
 	$topics_cache = \@out;
+	$cd->{'topics'} = { 'files' => \%sigs, 'list' => \@out };
+	where_cache_save();
 	return $topics_cache;
 }
 

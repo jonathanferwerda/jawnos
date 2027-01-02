@@ -8,6 +8,7 @@ use warnings;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use Cwd qw(getcwd);
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
@@ -277,6 +278,72 @@ EP
 	my (undef, $out) = where('--body-chars', 300, 'jawnosAgentsPanel');
 	cmp_ok(length($out), '<', 400, 'a small character budget bounds the body');
 	like($out, qr{^  \.\.\.$}m, 'and marks the cut');
+}
+
+# --- the source-list cache is rebuilt when a directory changes -------------
+# The locator keeps the walked file lists in <git-common-dir>/jawnos-cache: a
+# file added after the first lookup is still found (its directory's mtime
+# invalidates the list), a removed file is gone, an ignored build tree is not
+# scanned, and a tree without git (the fixture blocks above) walks as before.
+{
+	my $git = '';
+	for my $dir (split /:/, ($ENV{'PATH'} // '')) {
+		next unless length $dir;
+		if (-x "$dir/git") { $git = "$dir/git"; last }
+	}
+	SKIP: {
+		skip 'git is required', 10 unless length $git;
+		my $tmp = tempdir(CLEANUP => 1);
+		make_path("$tmp/lib/JawnOS/Manager", "$tmp/lib/JawnOS/Domain", "$tmp/public/js/build");
+		write_file("$tmp/.gitignore", "build/\n");
+		write_file("$tmp/lib/JawnOS/Manager/Index.pm",
+			"our %SUB = (\n\t'probe_helper' => 'JawnOS/Manager/Part01.pm',\n);\n1;\n");
+		write_file("$tmp/lib/JawnOS/Domain/Loader.pm",
+			"our %DOMAIN_MODULE = (\n\t'JawnOS::Domain::Probe' => [qw(probe_domain_sub)],\n);\n1;\n");
+		write_file("$tmp/lib/JawnOS/Manager/Part01.pm",
+			"package JawnOS::Manager::Part01;\nsub probe_helper {\n\treturn 1;\n}\n1;\n");
+		write_file("$tmp/lib/JawnOS/Domain/Probe.pm",
+			"package subs;\nsub probe_domain_sub {\n\treturn 1;\n}\n1;\n");
+		write_file("$tmp/public/js/build/hidden.js", "function probe_ignored_fn() {\n}\n");
+		my $grun = sub {
+			my @a = @_;
+			local %ENV = %ENV;
+			delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+			my $old = getcwd();
+			chdir($tmp) or die "chdir $tmp: $!";
+			my $rc = system({ $git } $git, @a);
+			chdir($old);
+			return $rc >> 8;
+		};
+		is($grun->('init', '-q', '-b', 'working'), 0, 'git fixture initialised');
+		$grun->('config', 'user.email', 'test@example.com');
+		$grun->('config', 'user.name', 'where git test');
+		$grun->('add', '.');
+		is($grun->('commit', '-q', '-m', 'base'), 0, 'git fixture committed');
+		my ($code, $out) = where('--root', $tmp, 'probe_helper');
+		is($code, 0, 'a mapped helper resolves and builds the source-list cache');
+		like($out, qr{^Manager::probe_helper\tlib/JawnOS/Manager/Part01\.pm:2$}m,
+			'named with its file and line');
+		like(join(' ', glob("$tmp/.git/jawnos-cache/where-*.sto")), qr/where-[0-9a-f]+\.sto/,
+			'the cache file lives under the git common dir');
+		# untracked and not ignored: appears after the first lookup
+		write_file("$tmp/lib/JawnOS/Domain/Fresh.pm",
+			"package JawnOS::Domain::Fresh;\nsub probe_fresh_sub {\n\treturn 1;\n}\n1;\n");
+		($code, $out) = where('--root', $tmp, 'probe_fresh_sub');
+		is($code, 0, 'a file added after the first lookup is found');
+		like($out, qr{^probe_fresh_sub\tlib/JawnOS/Domain/Fresh\.pm:2$}m,
+			'and its declaration resolves');
+		unlink "$tmp/lib/JawnOS/Domain/Fresh.pm";
+		my ($gone) = where('--root', $tmp, 'probe_fresh_sub');
+		is($gone, 1, 'a removed file is gone from the next lookup');
+		(undef, $out) = where('--root', $tmp, 'probe_domain_sub');
+		like($out, qr{^subs::probe_domain_sub\tlib/JawnOS/Domain/Probe\.pm:2$}m,
+			'a mapped domain sub resolves in the cached tree');
+		my ($ign) = where('--root', $tmp, 'probe_ignored_fn');
+		is($ign, 1, 'an ignored build-tree file is not scanned');
+		my ($miss) = where('--root', $tmp, 'probe_not_there_anywhere');
+		is($miss, 1, 'a name nothing declares still misses');
+	}
 }
 
 done_testing();
