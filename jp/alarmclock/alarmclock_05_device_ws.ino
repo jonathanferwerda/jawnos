@@ -61,6 +61,8 @@ static String dev_ws_escape(const String &in) {
 static void dev_ws_close() {
   if (dev_ws_up || dev_ws_tls.connected()) { dev_ws_tls.stop(); }
   dev_ws_up = false;
+  // Losing the house link must not leave a synthetic key held.
+  hid_request_release();
   dev_ws_retry_at = millis() + dev_ws_backoff;
   if (dev_ws_backoff < 30000) { dev_ws_backoff *= 2; }
 }
@@ -104,6 +106,14 @@ static void dev_ws_send_frame(uint8_t opcode, const String &payload) {
 }
 
 static void dev_ws_send_text(const String &text) { dev_ws_send_frame(0x1, text); }
+
+// Core 1's only outbound door for jkeyboard replies/host reports: true when
+// the socket took the frame, false so the caller can fall back to BLE NUS.
+bool dev_ws_send_out(const String &frame) {
+  if (!dev_ws_up || !dev_ws_tls.connected()) { return false; }
+  dev_ws_send_text(frame);
+  return true;
+}
 
 static bool dev_ws_handshake() {
   // homebaseIP is "host:arm" (the watch rail). The websocket listener is the
@@ -243,6 +253,20 @@ static void dev_ws_handle_text(const String &text) {
       dev_ws_send_text("{\"t\":\"learn\",\"pin\":" + String(pin)
         + ",\"ms\":" + String((unsigned long)ms)
         + ",\"state\":\"" + (ms == 0 ? "stopping" : "started") + "\"}");
+    }
+  }
+  else if (t == "hid") {
+    // HID belongs to core 0; queue the command and let it ack there.
+    String raw = JSON.stringify(m);
+    if (!hid_command_submit(raw)) {
+      dev_ws_send_text("{\"t\":\"err\",\"error\":\"busy\"}");
+    }
+  }
+  else if (t == "host_cmd") {
+    JSONVar d = m["data"];
+    String hc = (JSON.typeof(d) == "undefined" || JSON.typeof(d) == "null") ? JSON.stringify(m) : JSON.stringify(d);
+    if (!hid_host_cmd_submit(hc)) {
+      dev_ws_send_text("{\"t\":\"err\",\"error\":\"busy\"}");
     }
   }
   else if (t == "toggles") {

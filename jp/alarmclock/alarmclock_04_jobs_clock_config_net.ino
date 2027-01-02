@@ -388,6 +388,8 @@ void config_init() {
     ap_ssid = saved_ap_ssid;
     ap_password = saved_ap_password;
   }
+  // jkeyboard: queue the persisted HID arm flag for core 0 (default off).
+  hid_apply_config();
 
 /*    
 

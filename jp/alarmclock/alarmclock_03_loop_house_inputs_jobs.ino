@@ -328,6 +328,10 @@ void jawn_loop() {
   // still answer while a BLE central is busy; nothing below this line may hold
   // the radio's async lock (see ble_send_json in alarmclock_01).
   usb_config_loop();
+  // jkeyboard: HID commands/host lines queued by core 1 or the USB console run
+  // here, on the core that owns USB; host-loss/idle releases are checked too.
+  hid_command_poll();
+  hid_core_poll();
   server.handleClient();
   read_time();
   ble_loop();
@@ -393,6 +397,8 @@ void loop1() {
   // The device bus: the manager pushes relay/led/servo commands here instead of
   // dialing the board per command. Non-blocking, and it backs off on its own.
   device_ws_poll();
+  // Drain HID acks and host reports over the device socket, else BLE NUS.
+  hid_relay_poll();
 //  delay(10);
 }
 

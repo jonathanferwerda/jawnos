@@ -186,6 +186,6 @@ One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware
 
-- jp/alarmclock: jp/alarmclock/alarmclock.ino, 5 part file(s), builds with `pio run -j 4`.
+- jp/alarmclock: jp/alarmclock/alarmclock.ino, 6 part file(s), builds with `pio run -j 4`.
 - jt: jt/jt.ino, 20 part file(s), builds with `pio run -j 4`.
 - jw: jw/jw.ino, 21 part file(s), builds with `pio run -j 4`.

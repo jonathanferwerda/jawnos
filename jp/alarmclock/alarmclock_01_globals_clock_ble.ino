@@ -164,6 +164,23 @@ void call_the_president();
 void device_ws_poll();
 // Its counters, printed by the USB diagnostic where a host is reading.
 String dev_ws_report();
+// jkeyboard: USB HID keyboard/mouse + serial condition relay (alarmclock_06_hid_serial_relay.ino).
+// USB/HID runs on core 0 only; the other cores queue JSON commands.
+void hid_init();
+void hid_apply_config();
+void hid_command_poll();
+void hid_core_poll();
+void hid_relay_poll();
+bool hid_command_submit(const String &json);
+bool hid_host_report_submit(const String &json);
+bool hid_host_cmd_submit(const String &json);
+void hid_request_release();
+void hid_set_armed(bool on, bool persist);
+bool hid_is_armed();
+bool hid_is_begun();
+int hid_host_connected();
+String hid_status_report();
+bool dev_ws_send_out(const String &frame);
 // The board's own pin map, plus a probe of the pins nothing is configured on.
 String board_pins_json();
 
@@ -764,10 +781,12 @@ static bool cfg_missing(JSONVar v) {
 
 // Give every optional config key a defined type before it is read or written.
 static void config_ensure() {
-  const char *obj_keys[] = { "relay", "led", "button", "switch", "pot", "servo", "irrx", "irtx", "outputs", "jobs", "__specs" };
+  const char *obj_keys[] = { "relay", "led", "button", "switch", "pot", "servo", "irrx", "irtx", "outputs", "jobs", "hid", "__specs" };
   for (size_t i = 0; i < sizeof(obj_keys) / sizeof(obj_keys[0]); i++) {
     if (cfg_missing(config[obj_keys[i]])) { config[obj_keys[i]] = JSON.parse("{}"); }
   }
+  // jkeyboard arms only when the board config says so; default off.
+  if (cfg_missing(config["hid"]["armed"])) { config["hid"]["armed"] = "0"; }
   const char *str_keys[] = { "houses", "ssid", "password", "ap_ssid", "ap_password", "authorization", "homebase", "homebaseIP", "homebasePreferredIP", "name", "chip_id", "purpose", "model", "pins", "uptime", "outputs_json" };
   for (size_t i = 0; i < sizeof(str_keys) / sizeof(str_keys[0]); i++) {
     if (cfg_missing(config[str_keys[i]])) { config[str_keys[i]] = ""; }

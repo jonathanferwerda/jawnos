@@ -187,6 +187,50 @@ The manager's `ble_message_processor` stores
 the reading with `ble_rssi_record`, which refreshes the anchor's `rssi_seen` so
 the P2P map can range a connected board.
 
+### Pico keyboard/mouse and serial relay (jkeyboard)
+
+The Pico 2 W sketch (`jp/alarmclock`) is also a composite USB device: its CDC
+`Serial` port plus a HID keyboard and HID mouse. The arduino-pico 6.1.0 core
+ships `Keyboard`/`Mouse` for the Pico SDK USB stack (the stack this project
+uses), and `cores/rp2040/USB.cpp` composes every registered HID report
+(keyboard, consumer, mouse) into one HID interface beside CDC. The new part is
+`jp/alarmclock/alarmclock_06_hid_serial_relay.ino`; `docs/jkeyboard-roadmap.md`
+owns the roadmap.
+
+- **Default off, armed only.** Board config `hid.armed` defaults to `0`
+  (`config_ensure`). `hid_set_armed()` starts `Keyboard.begin(KeyboardLayout_en_US)`
+  and `Mouse.begin()`, or releases all and calls `Keyboard.end()`/`Mouse.end()`.
+  Arming persists the flag; the USB provision keep list and `config_init()`
+  preserve it. USB/HID runs **only on core 0** (`hid_command_poll`,
+  `hid_core_poll` in `jawn_loop`); core 1 and the BLE path enqueue JSON commands
+  into a locked bounded queue (`hid_command_submit`).
+- **Commands.** `/device/ws` frames `{"t":"hid","op":...}` and BLE NUS
+  `{"type":"hid","data":{...}}` carry `arm`, `disarm`, `type`/`text`,
+  `key`/`combo` (with `mods` and optional `down`), `move` (`dx`/`dy`/`wheel`),
+  `click` (`left`/`right`/`middle`), `release_all` and `state`. Ack/err frames
+  (`{"t":"ack",...}` / `{"t":"err",...}`) and `{"t":"host_report","report":{...}}`
+  leave through `hid_relay_poll()` on core 1: `dev_ws_send_out()` first, BLE NUS
+  (`ble_send_json`) fallback. Text is capped at 96 characters, mouse deltas at
+  -127..127, queues at 4 commands / 8 outbox frames (384/512 bytes).
+- **Safety.** `release_all` runs on disarm, `/device/ws` close, BLE disconnect,
+  host loss (`tud_mounted()` false) and a 1.5 s idle timeout after held input;
+  commands while unarmed answer `not_armed`. Typed text is never printed to
+  serial or logged.
+- **USB CDC lines.** Alongside `JAWNCFG?`/`JAWNPINS?`/`JAWNREBOOT`, the console
+  accepts `JAWNARM 1|0`, `JAWNARM?`/`JAWNHID?` (status), `JAWNHID <json>` (a
+  local HID command) and `JAWNREPORT <json>` (a bounded JSON object from the host
+  computer; validated and forwarded as `host_report`). Manager `host_cmd` frames
+  are written to the host as `JAWNCMD <json>` lines. `/device_query` reports
+  `hid_armed`, `hid_begun`, `hid_host` and `hid_status`.
+- **Tests / staging.** `t/2384-jkeyboard-firmware.t` pins the source contract.
+  Build and stage before commit with
+  `perl scripts/stage_firmware.pl --build --bump --target alarmclock --from origin/working`.
+  Bench hardware is serialized: do **not** flash, open serial on or touch the Pico
+  while it is plugged into the owner's laptop. Ask the owner (through the team
+  leader) to move it to the dev box, then run one operation at a time (flash,
+  serial read, `/device/ws` test) and check its config with `JAWNCFG?` before
+  overwriting a live role.
+
 ## Bench verification
 
 After a voice or OTA firmware change, run `docs/firmware-bench-checklist.md` on

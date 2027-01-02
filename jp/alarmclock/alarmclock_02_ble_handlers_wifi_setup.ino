@@ -55,6 +55,18 @@ static void ble_handle_json(String json) {
     ble_send_json(pong);
     return;
   }
+  if (type == "hid") {
+    JSONVar d = msg["data"];
+    String raw = (JSON.typeof(d) == "object") ? JSON.stringify(d) : JSON.stringify(msg);
+    if (!hid_command_submit(raw)) { ble_send_json("{\"type\":\"err\",\"error\":\"busy\"}"); }
+    return;
+  }
+  if (type == "host_cmd") {
+    JSONVar d = msg["data"];
+    String hc = (JSON.typeof(d) == "undefined" || JSON.typeof(d) == "null") ? JSON.stringify(msg) : JSON.stringify(d);
+    hid_host_cmd_submit(hc);
+    return;
+  }
   if (type == "now_me") { ble_apply_now_me(msg["data"]); }
   else if (type == "board_config") { ble_apply_board_config(msg["data"]); }
   else if (type == "room") { ble_apply_board_config(msg["data"]["payload"]); }
@@ -325,6 +337,26 @@ static void usb_config_loop() {
         usb_reboot_pending = true;
         usb_reboot_at = millis() + 300;
       }
+      else if (line == "JAWNARM?" || line == "JAWNHID?") {
+        Serial.println("JAWNHID " + hid_status_report());
+      }
+      else if (line == "JAWNARM 1") {
+        hid_set_armed(true, true);
+        Serial.println("JAWNHID " + hid_status_report());
+      }
+      else if (line == "JAWNARM 0") {
+        hid_set_armed(false, true);
+        Serial.println("JAWNHID " + hid_status_report());
+      }
+      else if (line.startsWith("JAWNHID ")) {
+        String json = line.substring(8);
+        if (hid_command_submit(json)) { Serial.println("JAWNHID QUEUED"); }
+        else { Serial.println("JAWNHID ERR busy"); }
+      }
+      else if (line.startsWith("JAWNREPORT ")) {
+        String json = line.substring(11);
+        if (!hid_host_report_submit(json)) { Serial.println("JAWNREPORT ERR bad_or_too_long"); }
+      }
       else if (line.startsWith("JAWNCFG ")) {
         String json = line.substring(8);
         JSONVar incoming = JSON.parse(json);
@@ -337,7 +369,7 @@ static void usb_config_loop() {
           // copy below wrote an empty role into an otherwise-fine board.
           JSONVar prior = JSON.parse(JSON.stringify(config));
           config = incoming;
-          const char *keep_keys[] = { "relay", "led", "button", "switch", "pot", "servo", "outputs", "internal_jobs", "houses", "__specs" };
+          const char *keep_keys[] = { "relay", "led", "button", "switch", "pot", "servo", "outputs", "internal_jobs", "houses", "hid", "__specs" };
           for (size_t ki = 0; ki < sizeof(keep_keys) / sizeof(keep_keys[0]); ki++) {
             if (cfg_missing(config[keep_keys[ki]]) && !cfg_missing(prior[keep_keys[ki]])) {
               config[keep_keys[ki]] = prior[keep_keys[ki]];
@@ -413,6 +445,7 @@ static void ble_nus_handler(uint8_t packet_type, uint16_t channel, uint8_t *pack
       ble_rx_total = 0;
       ble_rssi_ready = false;
       ble_rssi_last_req = 0;
+      hid_request_release();
       // Come back discoverable as soon as the central drops the link.
       ble_ping_requested = true;
       async_context_set_work_pending(cyw43_arch_async_context(), &ble_ping_worker);
@@ -473,6 +506,7 @@ void setup1() {
 void jawn_setup() {
   Serial.begin(115200);
   delay(200);
+  hid_init();
   pinMode(led, OUTPUT);
   digitalWrite(led,HIGH);
   delay(200);
@@ -587,6 +621,10 @@ void jawn_setup() {
     JSONVar jonfig = config;
     // uptime is for the reply only, and as a string so JSONVar never mangles it.
     jonfig["uptime"] = String(millis());
+    jonfig["hid_armed"] = hid_is_armed() ? "1" : "0";
+    jonfig["hid_begun"] = hid_is_begun() ? "1" : "0";
+    jonfig["hid_host"] = String(hid_host_connected());
+    jonfig["hid_status"] = hid_status_report();
     jonfig["ssid"] = undefined;
     jonfig["password"] = undefined;
     jonfig["ap_password"] = undefined;
