@@ -1803,4 +1803,82 @@ FAKE
 	is(scalar(@boots), 1, 'one persistent where worker serves both lookups');
 }
 
+# --- hints skip the where.pl and tests_for.pl subprocesses where they can ----
+# A prose note is never a help topic's template: the doc write still asks
+# tests_for.pl (tests claim docs) but not where.pl. A scratch (.shots/) write
+# has neither a test mapping nor a help topic, so neither subprocess runs.
+my $where_fake = "#!/usr/bin/perl\nif (my \$log = \$ENV{'AW_WHERE_LOG'}) { open(my \$fh, '>>', \$log) or die; print \$fh join(' ', \@ARGV), \"\\n\"; close \$fh; }\nprint \"named by help::things perl/help/topics_things.pl:12\\n\";\n";
+for my $wr ("$repo/scripts/where.pl", "$wt/scripts/where.pl") {
+	put_file($wr, $where_fake);
+	chmod(0755, $wr);
+}
+my $where_log = "$tmp/where.log";
+{
+	local $ENV{AW_WHERE_LOG} = $where_log;
+	put_file("$wt/docs/note.md", "doc note\n");
+	($code, $out, $err) = run_aw($wt, "doc note two\n", 'docs/note.md');
+	is($code, 0, 'a docs write succeeds') or diag("stderr: $err");
+	like($out, qr/^tests: t\/fake-things\.t/m, 'docs write still asks tests_for.pl');
+	unlike($out, qr/^help: /m, 'docs write skips the where.pl help lookup');
+	is(read_raw($where_log), '', 'where.pl is not spawned for a prose write');
+}
+{
+	unlink $where_log;
+	local $ENV{AW_WHERE_LOG} = $where_log;
+	($code, $out, $err) = run_aw($wt, "package WhereProbe;\n1;\n", 'lib/WhereProbe.pm');
+	is($code, 0, 'a source write succeeds') or diag("stderr: $err");
+	like($out, qr/^help: .*help::things/m, 'source write still shows the help topic');
+	like(read_raw($where_log), qr/WhereProbe/, 'where.pl ran for a source write');
+}
+{
+	unlink $where_log;
+	my $tfor_log2 = "$tmp/tfor-scratch.log";
+	unlink $tfor_log2;
+	local $ENV{AW_WHERE_LOG} = $where_log;
+	local $ENV{AW_TESTS_FOR_LOG} = $tfor_log2;
+	make_path("$wt/.shots");
+	($code, $out, $err) = run_aw($wt, "scratch note\n", '.shots/note.txt');
+	is($code, 0, 'a scratch write succeeds') or diag("stderr: $err");
+	like($out, qr/^tests: none \(prose, skill or scratch\)$/m, 'scratch write reports no tests');
+	is(read_raw($where_log), '', 'where.pl is not spawned for a scratch write');
+	is(read_raw($tfor_log2), '', 'tests_for.pl is not spawned for a scratch write');
+}
+
+# --- a batch write runs the claim guard once per worktree -------------------
+# write-guard checks the worktree's claim and its linked slice job, not the
+# file, so two files in one worktree need one guard call.
+my $claim_log = "$tmp/claim-guard.log";
+put_file("$repo/scripts/agent_claim.pl", <<'FAKE');
+#!/usr/bin/perl
+use JSON::PP ();
+if (my $log = $ENV{AW_CLAIM_LOG}) {
+	open(my $fh, '>>', $log) or die "open $log: $!";
+	print $fh join(' ', @ARGV), "\n";
+	close $fh;
+}
+my $cmd = @ARGV ? $ARGV[0] : '';
+print JSON::PP->new->utf8->canonical->encode(
+	$cmd eq 'warn'
+		? { ok => JSON::PP::true, warnings => [] }
+		: { ok => JSON::PP::true, claim => { id => '00000001' }, job => { id => '00000001', status => 'claimed' } }
+), "\n";
+exit 0;
+FAKE
+make_path("$repo/.git/agent-claims");
+{
+	local $ENV{AW_CLAIM_LOG} = $claim_log;
+	my $batch = JSON::PP->new->utf8->encode([
+		{ path => 'lib/BatchA.pm', content => "package BatchA;\n1;\n" },
+		{ path => 'lib/BatchB.pm', content => "package BatchB;\n1;\n" },
+	]);
+	($code, $out, $err) = run_aw($wt, $batch, '--batch', '--no-hints');
+	is($code, 0, 'a batch write of two files succeeds') or diag("stderr: $err\n$out");
+	ok(-f "$wt/lib/BatchA.pm" && -f "$wt/lib/BatchB.pm", 'both batch files were written');
+	my @calls = grep { length } split /\n/, read_raw($claim_log);
+	my @guards = grep { /^write-guard\b/ } @calls;
+	is(scalar(@guards), 1, 'write-guard runs once for a two-file batch in one worktree');
+	my @warns = grep { /^warn\b/ } @calls;
+	is(scalar(@warns), 1, 'warn runs once for the batch');
+}
+
 done_testing();

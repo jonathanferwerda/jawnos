@@ -589,11 +589,12 @@ raw term. The same restore runs on a `jawnos_run` command before it executes.
 Write and patch results are the tool's JSON object (or stderr on a crash):
 `ok`, `dry_run`, `files` (with `path`, `display`, `rel`, `changed`, `ignored`,
 `sha256`, `hunks`), `tests`,
-`help`, `hints`, `warnings`, `test`, `diff`; the read-side tools return plain filtered text. Before a
+`help`, `hints`, `warnings`, `test`, `diff`; the read-side tools return plain filtered text. `hints` skips the `where.pl` lookup for a prose write (`docs/`, `*.md`, a skill file) and skips both `where.pl` and `tests_for.pl` for a `.shots/` scratch write. Before a
 changed write, `agent_write.pl` runs `agent_claim.pl write-guard`: the writing worktree must have
 an active claim linked to a live slice job (not done, not held by another agent/worktree/claim),
 otherwise the write is refused (`ok:false` / exit 1) and nothing is written; `.shots/` and
-gitignored files are exempt. The guard's slice check narrows a sibling job with a live holder
+gitignored files are exempt. A batch write to several files in one worktree runs the guard once
+(the result is per worktree and linked slice, not per file). The guard's slice check narrows a sibling job with a live holder
 claim to the holder claim paths the job itself declares, rather than the board's broader path
 globs, so a wholesale board job whose holder works one file does not refuse a disjoint sibling
 write. `warnings` is the same list`warnings` is the same list `agent_write.pl` prints as `warning:` lines: the

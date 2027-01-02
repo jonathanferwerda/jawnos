@@ -196,7 +196,12 @@ command.
   tier; up to 20 shown), `help:` from
   `scripts/where.pl <path>`, and path-specific `hint:` lines (name maps, help
   topic, jawncode, language, icons, firmware, new-file test claim,
-  unmapped/deferred selection notes).
+  unmapped/deferred selection notes). A prose write (`docs/`, `*.md`, a skill
+  file) still asks `tests_for.pl` (tests do claim docs) but skips `where.pl`,
+  since no help topic's template is prose; a `.shots/` scratch write asks
+  neither.
+- Runs `scripts/agent_claim.pl write-guard` once per worktree for a batch: the
+  guard checks the worktree's claim and its linked slice job, not the file.
 - Prints `warning:` lines (also `warnings` in `--json`) from the claim board
   (`scripts/agent_claim.pl warn --paths <file> --worktree <root>`): another
   worktree's active claim on the file, naming its claim id and the message

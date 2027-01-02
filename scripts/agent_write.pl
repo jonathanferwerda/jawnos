@@ -1109,6 +1109,11 @@ sub claim_warnings {
 	return @msgs;
 }
 
+# write-guard verifies the worktree's claim and its linked job slice, not the
+# individual file (its --paths goes unused), so a batch write to several files
+# in one worktree needs one guard call, not one per file. The result is kept
+# for the rest of this process.
+my %claim_guard_cache;
 sub claim_guard_problem {
 	my ($root, $rel) = @_;
 	return '' unless defined $root && length $root && defined $rel && length $rel;
@@ -1116,14 +1121,15 @@ sub claim_guard_problem {
 	return '' if git_ignored($root, $rel);
 	my $script = claim_script_for($root);
 	return '' unless length $script;
+	return $claim_guard_cache{$root} if exists $claim_guard_cache{$root};
 	my ($raw, $code) = run_in($root, 15, $^X, $script, 'write-guard', '--worktree', $root, '--paths', $rel, '--json');
-	return '' if $code == 0;
+	return $claim_guard_cache{$root} = '' if $code == 0;
 	my $data = eval { JSON::PP->new->utf8->decode($raw // '') };
 	if (ref $data eq 'HASH' && defined $data->{'error'} && length $data->{'error'}) {
-		return "claim guard: $data->{'error'}";
+		return $claim_guard_cache{$root} = "claim guard: $data->{'error'}";
 	}
 	my $text = defined $raw && $raw =~ /\S/ ? $raw : 'claim guard failed';
-	return "claim guard: $text";
+	return $claim_guard_cache{$root} = "claim guard: $text";
 }
 
 sub emit_warnings {
@@ -1212,14 +1218,20 @@ sub emit_json_success {
 
 sub emit_hints {
 	my ($records) = @_;
-	my $selection = tests_for_selection($records);
+	my $all_scratch = @$records ? !grep { ($_->{'rel'} // '') !~ m{^\.shots/} } @$records : 0;
+	my $all_prose = @$records ? !grep { !prose_rel($_->{'rel'} // '') } @$records : 0;
+	# A scratch write has no test mapping or help topic, and a prose write (docs,
+	# a markdown note, a skill file) is never a help topic's template: skip the
+	# subprocesses that can only answer "none" for those records. A doc write
+	# still asks tests_for.pl, because tests do claim docs.
+	my $selection = $all_scratch ? { tests => [], unmapped => [], deferred => [] } : tests_for_selection($records);
 	my @tests = @{ $selection->{'tests'} };
 	my @shown = @tests > $HINT_TEST_CAP ? @tests[0 .. $HINT_TEST_CAP - 1] : @tests;
 	note_test($_) for @shown;
 	my @help_lines;
 	my %seen_help;
 	my %roots_seen;
-	for my $rec (@$records) {
+	for my $rec (($all_prose || $all_scratch) ? () : @$records) {
 		my $root = $rec->{'root'};
 		next unless defined $root && length $root && !$roots_seen{$root}++;
 		next unless -f "$root/scripts/where.pl";
