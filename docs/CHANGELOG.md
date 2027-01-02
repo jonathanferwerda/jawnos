@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.104 - downloads: the app release names 0.118.637 (jawnos-app-1635-0.118.637.apk)
 - v0.2.103 - automatic build from 862edbdfe3
 - v0.2.102 - fix(utf8): UTF-8 output layer on jawnos_dns_resolver.pl and jkeyboard.pl (t/2289 red trunk)
 - v0.2.101 - jawnql dualread adapter: typed columns for standalone VALUES (...) (job 00001417)
