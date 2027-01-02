@@ -2705,7 +2705,9 @@ done
     #[test]
     fn window_content_host_relays_accessibility_walker_and_actions() {
         let site = SiteKey::new("https://example.test", "default");
-        let script = r#"while read line; do
+        let script = r#"printf '%s\n' '{"type":"hello","version":1,"site":"https://example.test","profile":"default"}'
+read ready
+while read line; do
   case "$line" in
     *'"type":"surface"'*) printf '%s\n' '{"type":"frame","windowId":1,"sequence":1}' ;;
     *'"type":"navigate"'*) printf '%s\n' '{"type":"frame","windowId":1,"sequence":2}' ;;
