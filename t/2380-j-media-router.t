@@ -98,7 +98,7 @@ SKIP: {
 	like($out, qr/audio_and_video_services_exchange_zero_copy_buffers/, 'audio and video services exchange zero-copy buffers');
 	my $media_out = `'$cargo' test --offline --manifest-path '$manifest' -p j-media 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-media passes') or diag($media_out);
-	like($media_out, qr/test result: ok\. 12 passed; 0 failed/, 'the j-media tests ran');
+	like($media_out, qr/test result: ok\. 15 passed; 0 failed/, 'the j-media tests ran');
 	like($media_out, qr/power_state_idles_then_suspends_and_resumes/, 'device power states idle, suspend and resume');
 	like($media_out, qr/media_clock_advances_and_converts_frames_and_nanoseconds/, 'the media clock converts frames and nanoseconds');
 }
