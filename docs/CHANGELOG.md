@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.57 - jawnql backup retention: protect the written snapshot by name/canonical path, report partial prune
 - v0.2.56 - fix(dns): strip additional section, cap and thread the forwards (Freja II review, job 00001362)
 - v0.2.55 - jawnql typed select builder scans every column before it filters (job 00001352)
 - v0.2.54 - share key client part 2: Security share key mints ML-KEM-768 half, posts share_pubkey_kem and passes the KEM key to unwrap (01_house_key.js; partial of job 00001336)

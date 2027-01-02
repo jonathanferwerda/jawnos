@@ -450,13 +450,31 @@ pub fn prune_snapshots(dest: &Path, keep: usize) -> Result<PruneReport, String> 
     // Newest first; equal mtimes sort by name so the choice is deterministic.
     members.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
     let newest = members.first().map(|(path, _)| path.clone());
+    // Protect the just-written destination by its file name in this directory
+    // and by its canonical path, so an unnormalized `--dest` spelling
+    // (`./snap.jawnql`, `dir/../snap.jawnql`) and tied mtimes (coarse
+    // timestamps) can never put the fresh snapshot past `keep` (job 00001398).
+    let dest_name = dest.file_name().map(|name| name.to_os_string());
+    let dest_canonical = fs::canonicalize(dest).ok();
+    let is_dest = |path: &Path| -> bool {
+        path.file_name().map(|name| name.to_os_string()) == dest_name
+            || match (&dest_canonical, fs::canonicalize(path).ok()) {
+                (Some(want), Some(got)) => want == &got,
+                _ => false,
+            }
+    };
     let mut removed = Vec::new();
     for (idx, (path, _)) in members.iter().enumerate() {
-        if idx < keep || path == dest || Some(path) == newest.as_ref() {
+        if idx < keep || is_dest(path) || Some(path) == newest.as_ref() {
             continue;
         }
-        fs::remove_file(path)
-            .map_err(|e| format!("cannot prune snapshot '{}': {e}", path.display()))?;
+        if let Err(e) = fs::remove_file(path) {
+            return Err(format!(
+                "cannot prune snapshot '{}': {e} ({} older snapshot(s) removed first)",
+                path.display(),
+                removed.len()
+            ));
+        }
         removed.push(path.clone());
     }
     Ok(PruneReport { kept: members.len() - removed.len(), removed })
@@ -1316,6 +1334,39 @@ mod tests {
         assert_eq!(keep_option(Some("3")).unwrap(), Some(3));
         assert!(keep_option(Some("0")).is_err());
         assert!(keep_option(Some("two")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_snapshots_protects_unnormalized_dest_with_tied_mtimes() {
+        // Freja II follow-up (job 00001398): tied mtimes and a `./` or `..`
+        // destination spelling must still keep the just-written snapshot.
+        let dir = temp_dir("prune-tie");
+        let dest = dir.join("store-1.jawnql");
+        touch(&dest, 1_700_000_000);
+        touch(&dir.join("store-2.jawnql"), 1_700_000_000);
+        touch(&dir.join("store-3.jawnql"), 1_700_000_000);
+        let spelled = dir.join(".").join("store-1.jawnql");
+        let report = prune_snapshots(&spelled, 1).unwrap();
+        assert!(
+            dest.exists(),
+            "a tied mtime and unnormalized dest never prune the written snapshot"
+        );
+        assert!(dir.join("store-3.jawnql").exists(), "the kept newest survives");
+        assert!(!dir.join("store-2.jawnql").exists());
+        assert_eq!(report.kept, 2);
+        assert_eq!(report.removed.len(), 1);
+
+        let nested = dir.join("sub");
+        fs::create_dir_all(&nested).unwrap();
+        touch(&dir.join("store-2.jawnql"), 1_700_000_000);
+        let via_dotdot = nested.join("..").join("store-1.jawnql");
+        let report = prune_snapshots(&via_dotdot, 1).unwrap();
+        assert!(dest.exists());
+        assert!(dir.join("store-3.jawnql").exists());
+        assert!(!dir.join("store-2.jawnql").exists());
+        assert_eq!(report.kept, 2);
+        assert_eq!(report.removed.len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

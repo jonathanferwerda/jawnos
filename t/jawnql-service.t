@@ -238,6 +238,7 @@ like($ops, qr/pub fn backup/, 'online backup is public');
 like($ops, qr/pub fn prune_snapshots\(/, 'backup snapshot retention pruning is public (job 00001363)');
 like($ops, qr/pub fn keep_option\(/, 'the --keep option parser is public');
 like($ops, qr/fn prune_snapshots_keeps_the_newest_and_the_just_written_backup/, 'the retention prune crate test is pinned');
+like($ops, qr/fn prune_snapshots_protects_unnormalized_dest_with_tied_mtimes/, 'the unnormalized dest/tied-mtime retention crate test is pinned (job 00001398)');
 like($ops, qr/pub fn restore/, 'restore is public');
 like($ops, qr/pub fn status_json/, 'status json renderer is public');
 like($ops, qr/load_local_auth_token_file/, 'the local auth token file loader is public');
