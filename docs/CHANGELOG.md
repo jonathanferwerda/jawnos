@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.137 - share key client part 4: t/2383 crypto share client tests and Node WebCrypto harness against the real Perl house_key_wrap (completes job 00001336)
 - v0.2.136 - fix(j-kernel): wait for the complete selftest summary line before stopping QEMU
 - fix(j-kernel): pin the new j-nvme/j-ahci/j-nic path crates in t/2344's j-core deps list
 - j-kernel: wire nvme/ahci/nic model selftests into the QEMU ladder (job 00001467)
