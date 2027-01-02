@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Warehouse: extracted from subroutines.pl (package subs). Loaded on
@@ -715,7 +716,7 @@ sub media_file_type {
 # the receiving side reads any of those for a mirror, so send the routing and
 # identity fields the picker, the roster proof and the LAN fallback use.
 my @REMOTE_MACHINE_MIRROR_FIELDS = qw(
-	uuid signatorial pubkey
+	uuid signatorial pubkey pubkey_kind pubkey_ml_dsa
 	ip hostname fqdn port manager ws_port dock_port nic
 	network tailnet_ip pseudonyms
 	tunnel device connection status mirror

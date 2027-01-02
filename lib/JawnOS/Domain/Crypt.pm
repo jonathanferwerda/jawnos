@@ -1227,8 +1227,48 @@ sub peer_verify_hybrid {
 # seen? A v2 signature binds method, path, stamp, nonce, body digest and
 # recipient; an older signature cannot prove the body or the recipient and is
 # refused. A first contact may offer its key, but only with a v2 signature.
+
 sub peer_verify {
 	my ($c, $rm) = @_;
+	# Persist a verified pin or upgrade on the row that actually holds the peer:
+	# a direct remote_machines row is matched by its uuid, while a hub-published
+	# mirror entry is not a row here - its copy inside the hub row's `mirrors`
+	# blob is updated instead, because the uuid update matches no row (job
+	# 00001379). A closure, not a domain sub: it belongs to peer_verify alone.
+	my $pin_store = sub {
+		my ($fields) = @_;
+		return 0 unless ref $rm eq 'HASH' && ref $fields eq 'HASH';
+		my $uuid = $rm->{'uuid'} // '';
+		my $res = length($uuid) ? eval { &db_update('remote_machines', $fields, { uuid => $uuid }) } : 0;
+		my $rows = (ref($res) && $res->can('rows')) ? ($res->rows || 0) : 0;
+		return $rows if $rows;
+		my $sig = $rm->{'signatorial'} // '';
+		return 0 unless length $sig;
+		my $hub_rows = eval { &db_select('remote_machines')->hashes };
+		$hub_rows = [] unless ref($hub_rows) && reftype($hub_rows) eq 'ARRAY';
+		my $updated = 0;
+		for my $hub ( @{$hub_rows} ) {
+			next unless ref $hub eq 'HASH' && $hub->{'mirrors'};
+			my $list = eval { decode_json $hub->{'mirrors'} };
+			next unless ref $list eq 'ARRAY';
+			my $changed = 0;
+			for my $entry ( @{$list} ) {
+				next unless ref $entry eq 'HASH';
+				next unless ($entry->{'signatorial'} // '') eq $sig;
+				next if length($uuid) && (($entry->{'uuid'} // '') ne $uuid);
+				for my $key ( keys %{$fields} ) {
+					next if $key eq 'server_time';
+					$entry->{$key} = $fields->{$key};
+				}
+				$changed = 1;
+			}
+			next unless $changed;
+			my $where = length($hub->{'signatorial'} // '') ? { signatorial => $hub->{'signatorial'} } : { uuid => $hub->{'uuid'} };
+			&db_update('remote_machines', { mirrors => encode_json($list) }, $where);
+			$updated++;
+		}
+		return $updated;
+	};
 	return 0 unless $rm && $rm->{'signatorial'};
 	# The app gate can verify the caller before the route does. Its success has
 	# already spent the nonce, so a second call for the same row answers from
@@ -1298,6 +1338,18 @@ sub peer_verify {
 		# peer cannot fall back to a single Ed25519 signature by saying so.
 		return 0 unless $upgrade_hybrid;
 	}
+	# A row may already pin an ML-DSA-65 half beside an Ed25519 kind (a
+	# half-written row from an old sync). The upgrade never replaces a pinned
+	# half: it is allowed only when the row has none or carries the key this
+	# request offers; a different pinned half is accepted only under the hybrid
+	# kind, verified against the pinned key (job 00001379).
+	if ($upgrade_hybrid) {
+		my $pinned_mldsa = $rm->{'pubkey_ml_dsa'} // '';
+		if (length($pinned_mldsa) && (!length($offered_mldsa) || $pinned_mldsa ne $offered_mldsa)) {
+			$upgrade_hybrid = 0;
+			$stored_kind = 'ed25519+ml-dsa-65';
+		}
+	}
 	my $kind = length($stored) ? ($upgrade_hybrid ? $offered_kind : $stored_kind) : ($offered_kind || &peer_key_kind($pubkey) || '');
 	my $row = &crypto_profile_row('peer_signature', $kind);
 	return 0 unless $row && &crypto_profile_allows($row, 'read');
@@ -1356,10 +1408,10 @@ sub peer_verify {
 	unless ($stored) {
 		my %pin = ( pubkey => $pubkey, pubkey_kind => $kind );
 		$pin{'pubkey_ml_dsa'} = $mldsa if length $mldsa && $row->{'hybrid'};
-		&db_update('remote_machines', \%pin, { uuid => $rm->{'uuid'} });
+		$pin_store->(\%pin);
 	}
 	elsif ($upgrade_hybrid) {
-		&db_update('remote_machines', { pubkey_kind => $kind, pubkey_ml_dsa => $mldsa }, { uuid => $rm->{'uuid'} });
+		$pin_store->({ pubkey_kind => $kind, pubkey_ml_dsa => $mldsa });
 	}
 	$c->stash('peer_verified_key' => $row_key) if $row_key;
 	return 1;

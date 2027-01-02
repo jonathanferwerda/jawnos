@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Crypt.pm perl/subroutines.pl lib/JawnOS/Domain/Loader.pm
 # covers:    hybrid peer signatures (Ed25519 + ML-DSA-65, job 00001212): the
 #            registry makes the hybrid the current peer_signature row and pure
@@ -22,6 +23,7 @@ use Test::More;
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
 use MIME::Base64 qw(encode_base64 decode_base64);
+use Mojo::JSON qw(decode_json encode_json);
 use Mojo::URL;
 use JawnOSTest;
 
@@ -112,6 +114,10 @@ is(length(decode_base64($md_b64)), $md_row->{'spki_len'}, 'the ML-DSA-65 SPKI le
 	sub new { bless { rows => $_[1] }, $_[0] }
 	sub rows { return $_[0]{'rows'} }
 }
+{ package PeerRows;
+	sub new { my ($class, $rows) = @_; return bless { rows => $rows }, $class }
+	sub hashes { return $_[0]{'rows'} }
+}
 
 my $audience = 'example.test';
 my $method = 'POST';
@@ -155,6 +161,28 @@ sub run_verify {
 	my $c = PeerCtx->new(build_ctx($slot, %o));
 	my $ok = &subs::peer_verify($c, $rm);
 	return ($ok, $pin);
+}
+
+# A peer that is only a hub-published mirror entry: the local roster holds the
+# hub row (with the entry in its `mirrors` blob), never a row of its own, so the
+# uuid update matches no row and the entry in the hub blob is what carries the
+# upgrade (job 00001379).
+sub run_verify_mirror {
+	my ($hub, $mirror, $slot, %o) = @_;
+	my @updates;
+	no warnings 'redefine', 'once';
+	local *subs::db_query = sub { return PeerClaim->new(1) };
+	local *subs::db_select = sub { return PeerRows->new([ $hub ]) };
+	local *subs::db_update = sub {
+		my ($t, $v, $w) = @_;
+		push @updates, { table => $t, values => $v, where => $w };
+		my $rows = (ref($w) eq 'HASH' && ($w->{'uuid'} // '') eq ($mirror->{'uuid'} // '')) ? 0 : 1;
+		return PeerClaim->new($rows);
+	};
+	local *subs::rightNow = sub { return 0 };
+	my $c = PeerCtx->new(build_ctx($slot, %o));
+	my $ok = &subs::peer_verify($c, $mirror);
+	return ($ok, \@updates);
 }
 
 # --- first contact: a hybrid peer pins both halves ----------------------------
@@ -327,6 +355,72 @@ my $pinned_hybrid = {
 		my $c = PeerCtx->new($req);
 		is(&subs::peer_verify($c, $rm), 1, 'a request signed by this machine verifies against its own public keys');
 	}
+}
+
+# --- job 00001379: an upgrade never replaces a pinned ML-DSA-65 half ----------
+{
+	# a half-written row: Ed25519 pinned, pubkey_kind empty, but pubkey_ml_dsa
+	# already pins the md2 half. A hybrid offer carrying a different ML-DSA-65
+	# key is not an upgrade: the pinned half is the key that has to verify.
+	my $half_written = {
+		signatorial => 'aa', uuid => 'rm-2',
+		pubkey => $ed_pub, pubkey_ml_dsa => $md2_pub,
+	};
+	my $slot = fresh_slot();
+	my ($ok, $pin) = run_verify($half_written, $slot,
+		sig => sign_msg($ed_key, $slot->{'msg'}, 'g1') . sign_msg($md_key, $slot->{'msg'}, 'g2'),
+		key => $ed_pub, kind => 'ed25519+ml-dsa-65', mldsa_key => $md_pub);
+	is($ok, 0, 'an upgrade offering a different ML-DSA-65 half than the pinned one is refused');
+	is($pin, undef, 'and the pinned ML-DSA-65 half is not replaced');
+}
+{
+	my $half_written = {
+		signatorial => 'aa', uuid => 'rm-2',
+		pubkey => $ed_pub, pubkey_ml_dsa => $md2_pub,
+	};
+	my $slot = fresh_slot();
+	my ($ok, $pin) = run_verify($half_written, $slot,
+		sig => sign_msg($ed_key, $slot->{'msg'}, 'g3') . sign_msg($md2_key, $slot->{'msg'}, 'g4'),
+		key => $ed_pub, kind => 'ed25519+ml-dsa-65', mldsa_key => $md2_pub);
+	is($ok, 1, 'a request proved by the pinned ML-DSA-65 half verifies as the hybrid kind');
+	is($pin->{'values'}{'pubkey_kind'}, 'ed25519+ml-dsa-65', 'and pins the hybrid kind');
+	is($pin->{'values'}{'pubkey_ml_dsa'}, $md2_pub, 'keeping the same pinned ML-DSA-65 half');
+}
+{
+	my $same = {
+		signatorial => 'aa', uuid => 'rm-2',
+		pubkey => $ed_pub, pubkey_kind => 'ed25519', pubkey_ml_dsa => $md_pub,
+	};
+	my $slot = fresh_slot();
+	my ($ok, $pin) = run_verify($same, $slot,
+		sig => sign_msg($ed_key, $slot->{'msg'}, 'g5') . sign_msg($md_key, $slot->{'msg'}, 'g6'),
+		key => $ed_pub, kind => 'ed25519+ml-dsa-65', mldsa_key => $md_pub);
+	is($ok, 1, 'an upgrade offering the same ML-DSA-65 half verifies');
+	is($pin->{'values'}{'pubkey_kind'}, 'ed25519+ml-dsa-65', 'and pins the hybrid kind');
+	is($pin->{'values'}{'pubkey_ml_dsa'}, $md_pub, 'and the same ML-DSA-65 half');
+}
+
+# --- job 00001379: a hub-published mirror entry persists its upgrade -----------
+{
+	my $mirror = {
+		uuid => 'rm-laptop', signatorial => 'bb',
+		pubkey => $ed_pub, pubkey_kind => 'ed25519',
+	};
+	my $hub = {
+		uuid => 'rm-hub', signatorial => 'hubserver',
+		mirrors => encode_json([ { %$mirror } ]),
+	};
+	my $slot = fresh_slot();
+	my ($ok, $updates) = run_verify_mirror($hub, $mirror, $slot,
+		sig => sign_msg($ed_key, $slot->{'msg'}, 'r1') . sign_msg($md_key, $slot->{'msg'}, 'r2'),
+		key => $ed_pub, kind => 'ed25519+ml-dsa-65', mldsa_key => $md_pub);
+	is($ok, 1, 'a hub-published mirror entry verifies its hybrid upgrade');
+	my ($hub_update) = grep { ref($_->{'where'}) eq 'HASH' && ($_->{'where'}{'signatorial'} // '') eq 'hubserver' } @$updates;
+	ok($hub_update, 'the upgrade writes the hub row whose mirrors blob holds the entry');
+	my $list = $hub_update ? (eval { decode_json($hub_update->{'values'}{'mirrors'}) } || []) : [];
+	my ($entry) = grep { ref $_ eq 'HASH' && ($_->{'signatorial'} // '') eq 'bb' } @$list;
+	is($entry->{'pubkey_kind'}, 'ed25519+ml-dsa-65', 'and the mirror entry records the hybrid kind');
+	is($entry->{'pubkey_ml_dsa'}, $md_pub, 'and its ML-DSA-65 half');
 }
 
 done_testing();

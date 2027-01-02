@@ -246,7 +246,16 @@ The pattern already exists in the house-key wrap blob; the other three surfaces 
    same request offers (a valid ML-DSA-65 SPKI, checked before openssl), then pins
    `pubkey_kind` and `pubkey_ml_dsa` on the row and keeps the pinned Ed25519 key as
    `pubkey`. A hybrid-pinned row still refuses Ed25519-only (no downgrade), a mismatched
-   Ed25519 half refuses, and a wrong ML-DSA-65 half refuses. **Recurrence (2027-01-01, job
+   Ed25519 half refuses, and a wrong ML-DSA-65 half refuses. **Upgrade guard and mirror
+   persistence (2027-01-02, job 00001379).** An upgrade never replaces a pinned ML-DSA-65 half:
+   a row that already carries `pubkey_ml_dsa` (a half-written kind from an old sync) is
+   upgraded only when that half is empty or equals the offered key, otherwise the request must
+   verify as the hybrid kind against the pinned half. A hub-published mirror entry is not a
+   local `remote_machines` row, so its upgrade (or first-contact pin) writes the entry inside
+   the hub row's `mirrors` blob instead of matching 0 uuid rows
+   (a pin-store closure inside `peer_verify`); `remote_machine_mirror_row` (`lib/JawnOS/Domain/Warehouse.pm`) now carries `pubkey_kind` and
+   `pubkey_ml_dsa` so the hub's copy travels with the entry. Tests:
+   `t/2380-crypto-peer-hybrid.t`. **Recurrence (2027-01-01, job
    00001401).** The owner's laptop Zed IDE lost the dev box again: both machines log `house
    levels: <peer> no answer` (the signed health GET dies at the HTTP level, so the peer
    rail is down both ways), the laptop logs `sesh_check peer login refused: <uuid> did not
