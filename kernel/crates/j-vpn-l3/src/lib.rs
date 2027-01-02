@@ -29,6 +29,9 @@ use j_net::{build_udp_frame, parse_udp_frame};
 use j_route::{Ipv4Addr, RouteError, RouteTable};
 use j_socket::{Cap as SocketCap, Proto, SocketError, SocketTable, OP_ALL as SOCKET_OP_ALL};
 
+/// The `PacketCrypto` seam and `j_vpn::CryptoSuite` bridge (job 00001351).
+pub mod bridge;
+
 /// UDP port the VPN transport datagrams ride on.
 pub const VPN_TRANSPORT_PORT: u16 = 41820;
 /// Inner packet MTU of the VPN interface (1500 minus tunnel overhead).

@@ -164,4 +164,5 @@ dependencies = [
  "j-net",
  "j-route",
  "j-socket",
+ "j-vpn",
 ]

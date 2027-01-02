@@ -204,6 +204,14 @@ Dependency: the interface is exercised through the parallel crates 4a–4d (`j-n
 `j-socket`); wiring the virtio-net driver service (slice 4) to it is remaining work, and the slice
 says so in its body (job 00001317).
 
+**Built (jobs 00001317 + 00001351, 2027-01-01):** the L3 interface (`kernel/crates/j-vpn-l3`) is wired to the
+virtio-net driver service (`kernel/crates/j-core/src/net_service.rs`: `receive_frame_with_crypto` routes a
+frame on the VPN transport port to `j_vpn_l3::tun_deliver`, `vpn_nic_frame` seals an inner packet into a NIC
+frame) and its `PacketCrypto` seam is bridged to `j_vpn::CryptoSuite` (`j_vpn_l3::bridge`: `SeamSuite` /
+`SuiteCrypto` with the 60-byte `JVPN0001` header as reference and AAD, two-phase `peek`/`commit` and
+`MAX_COUNTER_JUMP` kept, algorithm ids checked against the crypto profile registry, no cipher in the
+kernel). `j-remote::TransportAuth` for the relay/direct-UDP path remains a later wiring.
+
 ## 9. Clients and UI
 
 - **Linux (`jawnos-vpnd`):** Rust daemon over `/dev/net/tun`, sharing the `j-vpn` core, joining through the

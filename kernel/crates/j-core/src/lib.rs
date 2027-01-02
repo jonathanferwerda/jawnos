@@ -18,6 +18,8 @@
 //! - `live_swap` — live core swap state transfer, ABI check and rollback (H3);
 //! - `services` — privileged service reconnect block for the handoff (H4);
 //! - `net_service` — the ring-3 network service and minimal stack (Slice 4);
+//! - `vpn_bridge` — the kernel VPN transport bridge joining the net service to
+//!   the `j-vpn-l3` interface (job 00001351);
 //! - `ring3` — ring-3 user mode: our GDT/TSS, user address spaces and the
 //!   `int 0x80` syscall path;
 //! - `smp` — SMP after UP: the local APIC, the AP INIT/SIPI trampoline and
@@ -49,6 +51,7 @@ pub mod smp;
 pub mod storage;
 pub mod tick;
 pub mod virtio_blk;
+pub mod vpn_bridge;
 
 use core::fmt::Write;
 

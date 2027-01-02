@@ -333,6 +333,12 @@ pub fn sys_socket(pid: usize, port: u64, proto: u64, caps: u64) -> i64 {
 	if proto != 0 || port == 0 || port > u16::MAX as u64 {
 		return E_OUT_OF_RANGE;
 	}
+	// The VPN transport port is reserved for the kernel L3 VPN interface (job
+	// 00001351): a socket endpoint may not bind it, so a frame for that port
+	// always takes `receive_frame_with_crypto`'s VPN path.
+	if port == j_vpn_l3::VPN_TRANSPORT_PORT as u64 {
+		return E_OUT_OF_RANGE;
+	}
 	let inner = state();
 	if inner.socket_bound {
 		return E_RIGHTS_DENIED;
@@ -473,19 +479,22 @@ pub fn sys_send(pid: usize, payload_va: u64, len: u64, caps: u64) -> i64 {
 	(inner.tx_len) as i64
 }
 
-/// Receive path of the minimal stack: decode the legacy virtio-net header,
-/// validate it, parse the Ethernet/IPv4/UDP frame, deliver the payload to the
-/// socket endpoint on the destination port and only then learn the sender's
-/// MAC in the ARP cache, so an inbound frame to a port no socket owns cannot
-/// poison the cache. Answers the payload length.
-pub fn receive_frame(nic_frame: &[u8]) -> Result<usize, &'static str> {
+/// Outcome of one inbound NIC frame at the net service.
+pub enum FrameOutcome {
+	/// A UDP datagram delivered to the bound socket endpoint (payload length).
+	Datagram(usize),
+	/// A VPN transport frame handed to the kernel L3 VPN interface (inner length).
+	Vpn(usize),
+}
+
+fn parse_nic_udp<'a>(nic_frame: &'a [u8]) -> Result<j_net::UdpFrame<'a>, &'static str> {
 	let header = j_virtio_net::decode_legacy(nic_frame).map_err(|_| "bad virtio-net header")?;
 	let frame = &nic_frame[LEGACY_HEADER_LEN..];
 	j_virtio_net::validate_header(&header, frame.len()).map_err(|_| "invalid virtio-net header")?;
-	let parsed = j_net::parse_udp_frame(frame).map_err(|_| "bad udp frame")?;
-	if parsed.dst_ip != OUR_IP {
-		return Err("wrong destination ip");
-	}
+	j_net::parse_udp_frame(frame).map_err(|_| "bad udp frame")
+}
+
+fn deliver_datagram(parsed: &j_net::UdpFrame<'_>) -> Result<usize, &'static str> {
 	let inner = state();
 	let port = inner.socket_port;
 	if parsed.dst_port != port {
@@ -506,6 +515,74 @@ pub fn receive_frame(nic_frame: &[u8]) -> Result<usize, &'static str> {
 	inner.peer_port = parsed.src_port;
 	inner.delivered = inner.delivered.saturating_add(1);
 	Ok(parsed.payload.len())
+}
+
+/// Receive path of the minimal stack: decode the legacy virtio-net header,
+/// validate it, parse the Ethernet/IPv4/UDP frame, deliver the payload to the
+/// socket endpoint on the destination port and only then learn the sender's
+/// MAC in the ARP cache, so an inbound frame to a port no socket owns cannot
+/// poison the cache. Answers the payload length. A frame for the VPN transport
+/// port is refused here because it needs the crypto seam: use
+/// [`receive_frame_with_crypto`].
+pub fn receive_frame(nic_frame: &[u8]) -> Result<usize, &'static str> {
+	let parsed = parse_nic_udp(nic_frame)?;
+	if parsed.dst_port == j_vpn_l3::VPN_TRANSPORT_PORT {
+		return Err("vpn transport frame without a crypto seam");
+	}
+	if parsed.dst_ip != OUR_IP {
+		return Err("wrong destination ip");
+	}
+	deliver_datagram(&parsed)
+}
+
+/// Receive path with the VPN crypto seam (job 00001351): a frame whose UDP
+/// destination port is the VPN transport port is handed to the kernel L3 VPN
+/// interface (`vpn_bridge::deliver_transport` -> `j_vpn_l3` `tun_deliver`,
+/// which checks the VPN header, epoch, key slot, two-phase replay window,
+/// peer prefix grant and NAT boundary); every other datagram takes the
+/// socket path.
+pub fn receive_frame_with_crypto(
+	nic_frame: &[u8],
+	crypto: &impl j_vpn_l3::PacketCrypto,
+) -> Result<FrameOutcome, &'static str> {
+	let parsed = parse_nic_udp(nic_frame)?;
+	if parsed.dst_port == j_vpn_l3::VPN_TRANSPORT_PORT {
+		// The VPN transport frame's outer address is the L3 interface's own
+		// `outer_ip`, not the net service's stack address, so the VPN port is
+		// matched before the outer destination-IP check.
+		let frame = &nic_frame[LEGACY_HEADER_LEN..];
+		let inner = crate::vpn_bridge::deliver_transport(frame, crypto)
+			.map_err(|_| "vpn transport refused")?;
+		return Ok(FrameOutcome::Vpn(inner));
+	}
+	if parsed.dst_ip != OUR_IP {
+		return Err("wrong destination ip");
+	}
+	Ok(FrameOutcome::Datagram(deliver_datagram(&parsed)?))
+}
+
+/// Outbound VPN path (job 00001351): seal one inner IPv4 packet into a VPN
+/// transport frame through `vpn_bridge` (`j_vpn_l3` `tun_write` then
+/// `transport_recv`) and hand the network driver the legacy-virtio-net-framed
+/// NIC frame, ready for the wire or for [`receive_frame_with_crypto`].
+pub fn vpn_nic_frame(
+	owner: j_vpn_l3::Cap,
+	inner: &[u8],
+	crypto: &impl j_vpn_l3::PacketCrypto,
+	out: &mut [u8],
+) -> Result<usize, &'static str> {
+	crate::vpn_bridge::write_inner(owner, inner, crypto).map_err(|_| "vpn tun_write refused")?;
+	let mut udp = [0u8; 1600];
+	let len = crate::vpn_bridge::next_transport(owner, &mut udp)
+		.map_err(|_| "vpn transport_recv refused")?;
+	let header = VirtioNetHeader::none();
+	let hlen = j_virtio_net::encode_legacy(&header, out).map_err(|_| "encode net header")?;
+	if out.len() < hlen + len {
+		return Err("vpn frame too large");
+	}
+	out[hlen..hlen + len].copy_from_slice(&udp[..len]);
+	j_virtio_net::validate_header(&header, len).map_err(|_| "validate net header")?;
+	Ok(hlen + len)
 }
 
 extern "C" {

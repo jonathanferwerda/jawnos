@@ -1013,6 +1013,57 @@ fn test_vpn_l3() -> Result<(), &'static str> {
 	if vpn.tun_write(owner, &outside, &crypto) != Err(VpnError::NoRoute) {
 		return Err("vpn outside prefix accepted");
 	}
+	// Slice-4 net driver service wired to the L3 interface (job 00001351): open
+	// the kernel VPN bridge, seal an inner packet out through the bridge and
+	// the net service (`vpn_nic_frame`), then hand the resulting NIC frame to
+	// `net_service::receive_frame_with_crypto`, which must route the VPN
+	// transport port to the L3 interface (`tun_deliver`) rather than a socket;
+	// the inner packet is read back out of the TUN queue unchanged.
+	{
+		use crate::net_service;
+		use crate::vpn_bridge;
+		let vowner = Cap::new(0xA5A5_0002, OP_ALL);
+		let vb = vpn_bridge::open(
+			vowner,
+			InterfaceConfig {
+				local_ip: [100, 64, 0, 2],
+				prefix_len: 24,
+				mtu: VPN_MTU as u16,
+				outer_ip: [198, 51, 100, 11],
+				outer_mac: [0x02, 0, 0, 0, 0, 0x11],
+			},
+			VPN_TRANSPORT_PORT,
+		)
+		.map_err(|_| "vpn bridge open")?;
+		vb.add_peer(
+			vowner,
+			9,
+			[100, 64, 0, 0],
+			24,
+			[198, 51, 100, 21],
+			[0x02, 0, 0, 0, 0, 0x12],
+			false,
+		)
+		.map_err(|_| "vpn bridge peer")?;
+		vb.add_nat_rule(vowner, NatRule::LanInbound { peer: 9 }).map_err(|_| "vpn bridge nat")?;
+		vb.install_key(vowner, 9, 1, 3, [0x24; 32]).map_err(|_| "vpn bridge key")?;
+		let inner = vpn_inner([100, 64, 0, 9]);
+		let mut nic = [0u8; 1600];
+		let nic_len = net_service::vpn_nic_frame(vowner, &inner, &crypto, &mut nic)
+			.map_err(|_| "vpn net frame")?;
+		match net_service::receive_frame_with_crypto(&nic[..nic_len], &crypto)
+			.map_err(|_| "vpn net receive")?
+		{
+			net_service::FrameOutcome::Vpn(_) => {}
+			net_service::FrameOutcome::Datagram(_) => return Err("vpn frame reached a socket"),
+		}
+		let mut inner_out = [0u8; VPN_MTU];
+		let n = vpn_bridge::read_inner(vowner, &mut inner_out).map_err(|_| "vpn bridge read")?;
+		if n != inner.len() || inner_out[..n] != inner[..] {
+			return Err("vpn net inner packet changed");
+		}
+		vpn_bridge::reset();
+	}
 	Ok(())
 }
 

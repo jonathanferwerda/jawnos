@@ -3,7 +3,7 @@ name = "j-vpn-l3"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "J kernel L3 VPN interface: capability-gated TUN endpoint, VPN wire header, replay window, key slots and NAT boundary rules over j-net, j-route and j-socket (no_std)"
+description = "J kernel L3 VPN interface: capability-gated TUN endpoint, VPN wire header, replay window, key slots and NAT boundary rules over j-net, j-route, j-socket and the j-vpn protocol crate (no_std)"
 
 [lib]
 name = "j_vpn_l3"
@@ -13,3 +13,4 @@ crate-type = ["rlib"]
 j-net = { path = "../j-net" }
 j-route = { path = "../j-route" }
 j-socket = { path = "../j-socket" }
+j-vpn = { path = "../j-vpn" }
