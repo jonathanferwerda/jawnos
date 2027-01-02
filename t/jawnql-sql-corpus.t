@@ -93,6 +93,8 @@ $dbh->do("update settings set value = 'x' where app = 'a'");
 $dbh->do("delete from cache where uuid = 'z'");
 $dbh->do("pragma journal_mode=WAL");
 $dbh->do("insert into x (a) values (1) on conflict(a) do update set a = 2 returning a");
+$dbh->do('create trigger extra_trig after insert on extra begin select 1; end');
+$dbh->do('drop trigger if exists extra_trig');
 PERL
 
 write_text("$tmp/t/fake.t", <<'PERL');
@@ -270,6 +272,19 @@ close $add;
 is($rc, 1, '--check fails when a new SQL statement appears without the fixture');
 like($err, qr/drift: 1 added/, 'and names the added count');
 
+# triggers are their own deferred feature, never target DDL (job 00001340)
+{
+	my $trig = $find->(sub { ($_->{'sql'} // '') =~ /^create trigger/i });
+	ok($trig, 'a CREATE TRIGGER statement is extracted');
+	is($trig->{'kind'}, 'trigger', 'and classified as kind trigger, not ddl');
+	ok((grep { $_ eq 'trigger' } @{ $trig->{'features'} }), 'with the trigger feature');
+	ok(!(grep { $_ eq 'ddl' } @{ $trig->{'features'} }), 'and not the target ddl feature');
+	my $dropt = $find->(sub { ($_->{'sql'} // '') =~ /^drop trigger/i });
+	ok($dropt, 'a DROP TRIGGER statement is extracted');
+	is($dropt->{'kind'}, 'trigger', 'and classified as kind trigger too');
+	ok(!(grep { $_ eq 'ddl' } @{ $dropt->{'features'} }), 'with no target ddl feature');
+}
+
 # --- the committed fixture is internally consistent; the live tree extracts --
 {
 	my $fixture = eval { JSON::PP->new->utf8->decode(slurp("$root/t/fixtures/jawnql-sql-corpus.json")) };
@@ -285,6 +300,14 @@ like($err, qr/drift: 1 added/, 'and names the added count');
 	is($pm && $pm->{'status'}, 'engine', 'maintenance/tuning PRAGMAs are classified engine-tooling (job 00001339)');
 	like($pm->{'note'} // '', qr/jawnql store check.*jawnql store compact/, 'the classification names the tooling replacement');
 	ok(scalar(@{ $fixture->{'statements'} }) > 1000, 'the snapshot holds the whole tree corpus');
+	my $by_kind = $fixture->{'summary'}{'by_kind'} || {};
+	ok(($by_kind->{'trigger'} // 0) > 0, 'the fixture counts trigger statements under kind trigger');
+	my @trigger_ddl = grep {
+		($_->{'kind'} // '') eq 'ddl' && ($_->{'sql'} // '') =~ /\b(?:create|drop)\s+(?:temp(?:orary)?\s+)?trigger\b/i
+	} @{ $fixture->{'statements'} };
+	is(scalar @trigger_ddl, 0, 'no trigger statement is classified as target ddl');
+	my ($trig_own) = grep { $_->{'feature'} eq 'trigger' } @{ $fixture->{'assignments'} };
+	ok($trig_own && !$trig_own->{'supported_in_target'}, 'the trigger feature is owned and not supported in the target');
 
 	# --check compares the snapshot with the tree and exits 1 when line numbers or
 	# queries moved on since it was recorded. That is a refresh prompt for the

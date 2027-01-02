@@ -107,7 +107,7 @@ my @FEATURES = (
 	[ 'insert', sub { $_[0] =~ /\binsert\s+(?:or\s+\w+\s+)?into\b/i }, 3, '00000703', 'target', 'basic CRUD' ],
 	[ 'update', sub { $_[0] =~ /\bupdate\s+[\w"`\[\]$.]+\s+set\b/i }, 3, '00000703', 'target', 'basic CRUD' ],
 	[ 'delete', sub { $_[0] =~ /\bdelete\s+from\b/i }, 3, '00000703', 'target', 'basic CRUD' ],
-	[ 'ddl', sub { $_[0] =~ /\bcreate\s+(?:unique\s+)?(?:temp(?:orary)?\s+)?(?:table|index|view|trigger|virtual\s+table)\b|\balter\s+table\b|\bdrop\s+(?:table|index|view|trigger)\b/i }, 3, '00000703', 'target', 'catalog and DDL' ],
+	[ 'ddl', sub { $_[0] =~ /\bcreate\s+(?:unique\s+)?(?:temp(?:orary)?\s+)?(?:table|index|view|virtual\s+table)\b|\balter\s+table\b|\bdrop\s+(?:table|index|view)\b/i }, 3, '00000703', 'target', 'catalog and DDL' ],
 	[ 'primary_key', sub { $_[0] =~ /\bprimary\s+key\b|\browid\b/i }, 3, '00000703', 'target', 'rowid and primary keys' ],
 	[ 'unique_constraint', sub { $_[0] =~ /\bunique\b/i }, 3, '00000703', 'target', 'unique keys' ],
 	[ 'not_null', sub { $_[0] =~ /\bnot\s+null\b/i }, 3, '00000703', 'target', 'NOT NULL' ],
@@ -170,7 +170,7 @@ my @FEATURES = (
 	[ 'fts_bm25', sub { $_[0] =~ /\bbm25\s*\(/i }, 5, '00000705', 'implemented', 'FTS5 bm25() scalar and ORDER BY bm25()' ],
 	[ 'fts_snippet', sub { $_[0] =~ /\b(?:snippet|highlight)\s*\(/i }, 5, '00000705', 'implemented', 'FTS5 snippet()/highlight()' ],
 	[ 'fts_optimize', sub { $_[0] =~ /\boptimize\b/i && $_[0] =~ /fts/i }, 5, '00000705', 'engine', 'FTS optimize is engine-native index maintenance; the INSERT optimize command is accepted as a no-op' ],
-	[ 'trigger', sub { $_[0] =~ /\bcreate\s+(?:temp\s+)?trigger\b/i }, 5, '00000705', 'deferred', 'FTS sync triggers become engine-maintained indexes + change feed' ],
+	[ 'trigger', sub { $_[0] =~ /\b(?:create\s+(?:temp(?:orary)?\s+)?|drop\s+)trigger\b/i }, 5, '00000705', 'deferred', 'CREATE/DROP TRIGGER are refused by design (job 00001340): the house schema carries no triggers, and engine-native FTS index maintenance and the change feed replace FTS sync triggers' ],
 	[ 'partial_index', sub { $_[0] =~ /\bcreate\s+(?:unique\s+)?index\b[^;]*\bwhere\b/i }, 3, '00000703', 'target', 'partial indexes' ],
 	[ 'expression_index', sub { $_[0] =~ /\bcreate\s+(?:unique\s+)?index\b[^;]*\([^;]*\b(?:cast|substr|coalesce|json_extract|lower|upper|ifnull|trim|printf|length|typeof)\s*\(/i }, 3, '00000703', 'target', 'expression indexes' ],
 	[ 'pragma', sub { $_[0] =~ /^\s*pragma\s+[a-z_]+/i }, 6, '00000706', 'engine', 'connection tuning pragmas are service and storage policy, not SQL; the maintenance/tuning set is pragma_maintenance' ],
@@ -458,6 +458,7 @@ sub kind_of {
 	return 'insert'      if $t =~ /^(?:insert|replace)\b/i;
 	return 'update'      if $t =~ /^update\b/i;
 	return 'delete'      if $t =~ /^delete\b/i;
+	return 'trigger'     if $t =~ /^(?:create\s+(?:temp(?:orary)?\s+)?|drop\s+)trigger\b/i;
 	return 'ddl'         if $t =~ /^(?:create|alter|drop)\b/i;
 	return 'pragma'      if $t =~ /^pragma\b/i;
 	return 'transaction' if $t =~ /^(?:begin|commit|rollback|savepoint|release|end\s+transaction)\b/i;

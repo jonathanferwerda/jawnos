@@ -56,6 +56,7 @@ like(slurp("$crate/src/lowering.rs"), qr/mixed_wildcard_result_columns_lower_in_
 like(slurp("$crate/src/lowering.rs"), qr/ddl_refuses_invalid_constraint_shapes_like_sqlite/, 'the SQLite refusal test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/renames_and_drops_columns_with_dependent_metadata/, 'the ALTER RENAME/DROP COLUMN lowering test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/lowers_fts_match_to_a_search_node/, 'the FTS5 MATCH lowering test is pinned');
+like(slurp("$crate/src/lowering.rs"), qr/refuses_create_and_drop_trigger_by_design/, 'the trigger DDL refusal test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/lowers_compound_trailing_order_and_limit_on_the_compound_result/, 'the compound ORDER BY/LIMIT lowering test is pinned');
 like(slurp("$crate/src/lowering.rs"), qr/lowers_negative_limit_as_unbounded_and_negative_offset_as_zero/, 'the negative LIMIT/OFFSET lowering test is pinned');
 my $jawnql_doc = slurp("$root/docs/jawnql.md");

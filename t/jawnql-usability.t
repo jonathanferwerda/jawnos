@@ -50,6 +50,7 @@ like($src, qr/name => 'pragma_foreign_keys',/, 'the read-side PRAGMA foreign_key
 like($src, qr/tooling => '`jawnql store check` \/ `jawnql doctor`'/, 'the integrity_check probe names the store tooling replacement');
 like($src, qr/\$p->\{tooling\}/, 'a maintenance PRAGMA probe records the expected tooling refusal');
 like($src, qr/\$r\{status\} eq 'tooling'/, 'the tooling refusal is accounted for without a gap job');
+like($src, qr/refused => 'CREATE TRIGGER refused by design/, 'the trigger probe is a documented refusal (job 00001340)');
 like($src, qr/allowed non-pass answers|declares the gap job/,
 	'the harness documents that every non-pass probe names its gap job');
 
@@ -79,7 +80,7 @@ my @engines = grep { defined $_ && -f $_ && -x $_ } (
 	"$root/perl/jawnql/jawnql",
 );
 my %allowed = map { $_ => 1 } qw(
-	pass pass_allowed pass_rows gap error diff write_path unavailable golden_error tooling
+	pass pass_allowed pass_rows gap error diff write_path refused unavailable golden_error tooling
 );
 
 SKIP: {

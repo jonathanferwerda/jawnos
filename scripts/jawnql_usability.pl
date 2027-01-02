@@ -30,6 +30,9 @@
 #   write_path   the read bench adapter refused a DML/DDL statement (writes
 #                are exercised by the store/exec crate tests and the SQL
 #                corpus classification, job 00001277/00001312)
+#   refused      a documented design refusal: a probe marked
+#                `refused => 'reason'` was declined with UNSUPPORTED (never a
+#                gap job; the matrix fails if it stops being refused)
 #   unavailable  no jawnql binary on this host (set --jawnql-bin / JAWNQL_BIN)
 #
 # The store-path writes pass (`--writes N`, default 4) runs `jawnql bench
@@ -311,7 +314,7 @@ my @PROBES = (
 	  sql => q{DROP TABLE usability_probe} },
 	{ cat => 'write', name => 'ddl_create_trigger', write => 1,
 	  sql => q{CREATE TRIGGER usability_trig AFTER INSERT ON settings BEGIN SELECT 1; END},
-	  gap => '00001340' },
+	  refused => 'CREATE TRIGGER refused by design (job 00001340): engine-native FTS index maintenance and the change feed replace FTS sync triggers' },
 	{ cat => 'write', name => 'ddl_create_index', write => 1,
 	  sql => q{CREATE INDEX usability_value_idx ON settings (value)} },
 	{ cat => 'write', name => 'fts_rebuild', write => 1,
@@ -1371,6 +1374,12 @@ for my $p (@probes) {
 			$r{detail} = 'adapter returned neither rows nor a pending/error answer';
 		}
 	}
+	if ($p->{refused}
+		&& ($r{status} eq 'gap' || $r{status} eq 'error')
+		&& (($r{code} // '') eq 'UNSUPPORTED' || ($r{detail} // '') =~ /UNSUPPORTED/)) {
+		$r{status} = 'refused';
+		$r{refused} = $p->{refused};
+	}
 	$counts{$r{status}}++;
 	# Bookkeeping: every non-pass answer must have an owning gap job, and a
 	# declared gap that now passes is stale.
@@ -1378,12 +1387,15 @@ for my $p (@probes) {
 		push @stale, "$r{name} (declared $p->{gap}) passes now" if $p->{gap} && $r{status} eq 'pass';
 		push @stale, "$r{name} (declared tooling $p->{tooling}) passes now"
 			if $p->{tooling} && $r{status} eq 'pass';
+		push @stale, "$r{name} (documented refusal) is no longer refused" if $p->{refused};
 	} elsif ($r{status} eq 'tooling') {
 		push @unaccounted, "$r{name}: tooling refusal without a declared tooling replacement"
 			unless $p->{tooling};
 	} elsif ($r{status} eq 'unavailable') {
 		# No engine binary on this host: nothing to judge here; --check does
 		# not fail on an unavailable engine (the report says so).
+	} elsif ($r{status} eq 'refused') {
+		push @unaccounted, "$r{name}: refused without a documented refusal" unless $p->{refused};
 	} elsif ($r{status} eq 'pass_rows') {
 		push @unaccounted, "$r{name}: pass_rows without a gap job" unless $p->{gap};
 	} elsif ($r{status} eq 'write_path') {

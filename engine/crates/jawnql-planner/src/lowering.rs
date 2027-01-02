@@ -264,7 +264,11 @@ pub fn apply_ddl(catalog: &mut Catalog, statement: &SqlStatement) -> Result<(), 
                             .drop_view(name)
                             .map_err(|error| unsupported(format!("catalog: {error}")))?;
                     }
-                    _ => return Err(unsupported("DROP TRIGGER")),
+                    _ => {
+                        return Err(unsupported(
+                            "DROP TRIGGER (refused by design: native FTS index maintenance and the change feed replace triggers)",
+                        ))
+                    }
                 }
             }
             Ok(())
@@ -3802,5 +3806,28 @@ mod tests {
         };
         assert_eq!(keys[0].expr, Expr::Column("x".to_string()));
         assert!(matches!(*input, Plan::Compound { .. }));
+    }
+
+    #[test]
+    fn refuses_create_and_drop_trigger_by_design() {
+        // The house schema carries no triggers (job 00000705 removed the six
+        // legacy FTS triggers): native FTS index maintenance and the change
+        // feed replace them, so trigger DDL is refused with a message that
+        // says why (job 00001340).
+        let create = parse_statement(
+            "create trigger usability_trig after insert on settings begin select 1; end",
+        )
+        .unwrap_err();
+        assert!(
+            create.message.contains("CREATE TRIGGER") && create.message.contains("native FTS"),
+            "unexpected error: {create:?}"
+        );
+        let mut catalog = Catalog::new();
+        let drop = parse_statement("drop trigger if exists usability_trig").unwrap();
+        let err = apply_ddl(&mut catalog, &drop).unwrap_err();
+        assert!(
+            matches!(&err, LowerError::Unsupported(message) if message.contains("DROP TRIGGER") && message.contains("refused by design")),
+            "unexpected error: {err:?}"
+        );
     }
 }
