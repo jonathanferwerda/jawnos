@@ -7,6 +7,13 @@ name = "j-acpi"
 version = "0.1.0"
 
 [[package]]
+name = "j-ahci"
+version = "0.1.0"
+dependencies = [
+ "j-block",
+]
+
+[[package]]
 name = "j-block"
 version = "0.1.0"
 

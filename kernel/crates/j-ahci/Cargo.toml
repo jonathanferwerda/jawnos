@@ -1,0 +1,13 @@
+[package]
+name = "j-ahci"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J SATA/AHCI driver model (host-testable, no_std): register helpers, H2D/D2H FIS, command header and PRDT, Identify Device and a BlockDevice over an AhciTransport seam"
+
+[lib]
+name = "j_ahci"
+crate-type = ["rlib"]
+
+[dependencies]
+j-block = { path = "../j-block" }
