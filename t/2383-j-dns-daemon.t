@@ -75,7 +75,7 @@ SKIP: {
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
 	my $tests = `'$cargo' test --offline --manifest-path '$root/kernel/Cargo.toml' -p j-dns --features std 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-dns --features std passes') or diag($tests);
-	like($tests, qr/test result: ok\. 28 passed; 0 failed/, 'the codec and host tests ran');
+	like($tests, qr/test result: ok\. 30 passed; 0 failed/, 'the codec and host tests ran');
 	like($tests, qr/handle_query_answers_the_house_name_on_the_arrival_path/, 'the arrival-path answer is covered');
 	like($tests, qr/handle_query_refuses_a_guest_and_fails_foreign_names_cleanly/, 'and the guest/foreign refusals');
 

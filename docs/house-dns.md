@@ -13,6 +13,10 @@ reading the snapshot `house_dns_zone_snapshot` in `lib/JawnOS/Domain/Dns.pm` pub
 wildcard. Port 53 below 1024 needs `CAP_NET_BIND_SERVICE`. Freja's review notes still open on the daemon: a
 per-source token-bucket rate limit (the roster allowlist is source-IP based and spoofable on the LAN), and the
 upstream anti-poisoning rules (reply txid/question/source match, bailiwick, TTL cap, no cache resurrection).
+**Landed:** the per-source rate limit — a bounded `RateLimiter` token bucket in `host.rs` (60 burst,
+30/s refill, 64 tracked sources, the least recently seen evicted, over-burst queries dropped and logged)
+wired into `serve_udp`. Still open: the upstream forwarder with those anti-poisoning rules, and the client
+wiring.
 **Single home:** the house name service — the wire codec, the zone built from the roster, the resolver
 service, and how peers and the phone get their names.
 **Read with:** `docs/home-vpn-engine.md` (the VPN engine that carries it), `docs/j-kernel.md` (kernel

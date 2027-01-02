@@ -434,6 +434,73 @@ pub fn handle_query(snapshot: &ZoneSnapshot, client: Ipv4Addr, request: &[u8], o
 	Ok(at)
 }
 
+/// A per-source token-bucket rate limiter for the house resolver.
+///
+/// The roster allowlist is source-IP based, so a spoofed roster address would
+/// otherwise be a free reflection and lookup-flood vector. One bucket per
+/// source, bounded in size: a full table evicts the least recently seen source
+/// so new addresses cannot displace an active one, and a source that has spent
+/// its burst is refused until it refills.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RateLimiter {
+	capacity: u32,
+	refill_per_sec: u32,
+	max_sources: usize,
+	buckets: Vec<(Ipv4Addr, u32, u64)>,
+	dropped: u64,
+}
+
+impl RateLimiter {
+	/// A limiter allowing a burst of `capacity` queries per source, refilling
+	/// `refill_per_sec` tokens a second, with at most `max_sources` tracked.
+	pub fn new(capacity: u32, refill_per_sec: u32, max_sources: usize) -> RateLimiter {
+		RateLimiter {
+			capacity: capacity.max(1),
+			refill_per_sec,
+			max_sources: max_sources.max(1),
+			buckets: Vec::new(),
+			dropped: 0,
+		}
+	}
+
+	/// Whether `client` may ask right now; a future call sees the token spent.
+	pub fn allow(&mut self, client: Ipv4Addr, now_ms: u64) -> bool {
+		let capacity = self.capacity;
+		let refill = self.refill_per_sec;
+		if let Some(slot) = self.buckets.iter_mut().find(|(ip, _, _)| *ip == client) {
+			let elapsed = now_ms.saturating_sub(slot.2);
+			let added = ((elapsed as u128 * refill as u128) / 1000) as u32;
+			slot.1 = slot.1.saturating_add(added).min(capacity);
+			slot.2 = now_ms;
+			if slot.1 == 0 {
+				self.dropped += 1;
+				return false;
+			}
+			slot.1 -= 1;
+			return true;
+		}
+		if self.buckets.len() >= self.max_sources {
+			// Evict the least recently seen source: a flood of fresh spoofed
+			// addresses cannot grow the table or starve a live one.
+			if let Some((idx, _)) = self.buckets.iter().enumerate().min_by_key(|(_, (_, _, at))| *at) {
+				self.buckets.remove(idx);
+			}
+		}
+		self.buckets.push((client, capacity.saturating_sub(1), now_ms));
+		true
+	}
+
+	/// Refused lookups since the limiter was built.
+	pub fn dropped(&self) -> u64 {
+		self.dropped
+	}
+
+	/// Tracked sources (never above `max_sources`).
+	pub fn tracked(&self) -> usize {
+		self.buckets.len()
+	}
+}
+
 /// Serve one UDP socket until `max_queries` requests have been answered (0 = run
 /// until killed). The snapshot is re-read when the zone file's mtime changes,
 /// so a roster change is picked up without a restart; a snapshot that fails to
@@ -453,8 +520,11 @@ pub fn serve_udp(bind: &str, zone_path: &Path, max_queries: u64) -> std::io::Res
 	let mut buf = [0u8; 2048];
 	let mut out = [0u8; 4096];
 	let mut served = 0u64;
+	let mut limiter = RateLimiter::new(60, 30, 64);
+	let start = SystemTime::now();
 	loop {
 		let (n, from) = socket.recv_from(&mut buf)?;
+		let now_ms = start.elapsed().map(|d| d.as_millis() as u64).unwrap_or(0);
 		let now = modified(zone_path);
 		if now != stamp {
 			match std::fs::read_to_string(zone_path).ok().and_then(|text| ZoneSnapshot::parse(&text).ok()) {
@@ -470,6 +540,11 @@ pub fn serve_udp(bind: &str, zone_path: &Path, max_queries: u64) -> std::io::Res
 			SocketAddr::V4(v4) => *v4.ip(),
 			SocketAddr::V6(_) => Ipv4Addr::new(0, 0, 0, 0),
 		};
+		if !limiter.allow(client, now_ms) {
+			// Over the burst: drop the query without a reply, and say so on the log.
+			eprintln!("jawnos-dnsd rate limit dropped a query from {client}");
+			continue;
+		}
 		let reply_len = match handle_query(&snapshot, client, &buf[..n], &mut out) {
 			Ok(len) => len,
 			Err(_) => continue,
@@ -657,5 +732,52 @@ client 100.64.0.5
 		let header = Header::decode(&out[..len]).expect("header");
 		assert!(header.truncated(), "a reply past the UDP size sets TC");
 		assert_eq!(header.ancount, 0);
+	}
+}
+
+#[cfg(test)]
+mod rate_tests {
+	use super::*;
+	use std::net::Ipv4Addr;
+
+	fn client(n: u8) -> Ipv4Addr {
+		Ipv4Addr::new(100, 64, 0, n)
+	}
+
+	#[test]
+	fn rate_limiter_allows_a_burst_then_refuses_until_refill() {
+		let mut limiter = RateLimiter::new(3, 2, 8);
+		let c = client(1);
+		assert!(limiter.allow(c, 0));
+		assert!(limiter.allow(c, 0));
+		assert!(limiter.allow(c, 0));
+		assert!(!limiter.allow(c, 0), "the burst is spent");
+		assert_eq!(limiter.dropped(), 1);
+		// 2 tokens/sec: after 500 ms one token is back.
+		assert!(limiter.allow(c, 500));
+		assert!(!limiter.allow(c, 500));
+		// The bucket never grows past its capacity.
+		assert!(limiter.allow(c, 100_000));
+		assert!(limiter.allow(c, 100_000));
+		assert!(limiter.allow(c, 100_000));
+		assert!(!limiter.allow(c, 100_000));
+	}
+
+	#[test]
+	fn rate_limiter_isolates_sources_and_bounds_the_table() {
+		let mut limiter = RateLimiter::new(1, 2, 4);
+		assert!(limiter.allow(client(1), 0));
+		assert!(!limiter.allow(client(1), 0));
+		assert!(limiter.allow(client(2), 0), "another source has its own bucket");
+		for n in 3..40u8 {
+			assert!(limiter.allow(client(n), n as u64), "a fresh source is allowed");
+		}
+		assert!(limiter.tracked() <= 4, "a flood of spoofed addresses cannot grow the table");
+		// A live source that was seen recently still has its bucket.
+		assert!(limiter.allow(client(39), 1000));
+		// Refill zero means the bucket never refills: the second look is refused.
+		let mut strict = RateLimiter::new(1, 0, 2);
+		assert!(strict.allow(client(9), 0));
+		assert!(!strict.allow(client(9), 1_000_000));
 	}
 }
