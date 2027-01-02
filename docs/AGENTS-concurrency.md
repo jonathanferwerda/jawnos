@@ -879,7 +879,9 @@ checkout and the master — the authority:
   directory-mates are claimed selects those claimants (capped); whole-tree audit tests (`t/93`,
   `t/96-where*`, `t/97`, `t/99`, ...) are deferred; and a still-unmapped path selects the `t/00-load.t`
   pin and is named in the wave event (`gate_unmapped`, with the test count in `tests`) rather than
-  forcing 1,200 tests - while a `t/lib` change, no picker, or an older picker without `--gate` still
+  forcing 1,200 tests - while a `t/lib/*.pm` shared-harness change (a standalone `t/lib/*.js`
+  fixture or `t/lib/*.pl` helper such as `t/lib/share_crypto_wrap.pl`, run by one test,
+  scopes like any other claimed file; `t/93` pins it), no picker, or an older picker without `--gate` still
   means the full suite, and a wave whose files no test observes skips the suite. It leaves
   `# suite: nightly` files out of the working selection; the nightly/promotion run passes `--nightly`
   and covers them. A markdown file still selects the tests whose `tests-for:` header names it,

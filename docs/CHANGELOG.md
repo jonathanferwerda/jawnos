@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.135 - fix(tests_for): a standalone t/lib .pl helper scopes to its test, not the full suite
 - v0.2.134 - docs(jawnql): hub production-readiness audit on v0.2.122 (job 00001425)
 - v0.2.133 - docs(AGENTS-restart): record the boot open_browser system() program-name fix (job 00001407)
 - fix(boot): open_browser names the program instead of exec'ing "1"

@@ -403,6 +403,15 @@ subtest 'a t/lib JS fixture scopes to its test, the shared Perl harness does not
 	like($out, qr/"full":1/,
 		'the shared Perl harness still forces the full suite (591 tests use it unnamed)');
 
+	# A standalone .pl helper under t/lib is not the shared harness: one test
+	# runs it by path (t/lib/share_crypto_wrap.pl, t/2383). It must not force
+	# the whole suite the way the shared .pm harness does.
+	my $standalone = join('/', 't', 'lib', 'ghost-helper' . '.pl');
+	($out, $rc) = run_tests_for('--files', $standalone, '--gate', '--json');
+	is($rc, 0, 'the picker runs for a standalone .pl helper');
+	unlike($out, qr/"full":1/,
+		'a standalone t/lib .pl helper does not force the full suite');
+
 	my $ghost = join('/', 't', 'lib', 'ghost-fixture' . '.js');
 	($out, $rc) = run_tests_for('--files', $ghost, '--gate', '--json');
 	is($rc, 0, 'the picker runs');

@@ -744,17 +744,18 @@ my @every = sort keys %globs;
 
 # --- map the change ----------------------------------------------------------
 
-# A change under t/lib is in every test's process; no header can scope it.
-# That is true of the shared Perl harness (t/lib/*.pm: 591 tests `use
-# JawnOSTest` and 434 use RepoSource, none of them naming the path, so no
-# header or body tier can enumerate their users) - those stay full-suite.
-# A standalone JS fixture is different: exactly one test loads it, by header
-# claim or by the "$FindBin::Bin/lib/<name>.js" idiom tests_for_path claims,
-# so it scopes like any other claimed file. Unclaimed, it still fails safe
-# below (full suite, or the gate's t/00-load.t pin in --gate mode).
+# A shared Perl harness module under t/lib/*.pm is in every test's process; no
+# header can scope it. That is true of the shared harness (591 tests `use
+# JawnOSTest` and 434 use RepoSource, none of them naming the path, so no header
+# or body tier can enumerate their users) - those stay full-suite.
+# Any other t/lib file is a standalone fixture: a JS fixture one test loads by
+# header claim or by the "$FindBin::Bin/lib/<name>.js" idiom, a standalone .pl
+# helper one test runs by path (t/lib/share_crypto_wrap.pl, t/2383) - so those
+# scope like any other claimed file. Unclaimed, they still fail safe below
+# (full suite, or the gate's t/00-load.t pin in --gate mode).
 sub forces_full_suite {
 	my $path = shift;
-	return 1 if $path =~ m{^t/lib/} && $path !~ /\.js$/;
+	return 1 if $path =~ m{^t/lib/} && $path =~ /\.pm$/;
 	return 0;
 }
 
