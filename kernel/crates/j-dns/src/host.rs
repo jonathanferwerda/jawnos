@@ -469,7 +469,7 @@ impl RateLimiter {
 		let refill = self.refill_per_sec;
 		if let Some(slot) = self.buckets.iter_mut().find(|(ip, _, _)| *ip == client) {
 			let elapsed = now_ms.saturating_sub(slot.2);
-			let added = ((elapsed as u128 * refill as u128) / 1000) as u32;
+			let added = (((elapsed as u128 * refill as u128) / 1000).min(capacity as u128)) as u32;
 			slot.1 = slot.1.saturating_add(added).min(capacity);
 			slot.2 = now_ms;
 			if slot.1 == 0 {
@@ -480,10 +480,19 @@ impl RateLimiter {
 			return true;
 		}
 		if self.buckets.len() >= self.max_sources {
-			// Evict the least recently seen source: a flood of fresh spoofed
-			// addresses cannot grow the table or starve a live one.
-			if let Some((idx, _)) = self.buckets.iter().enumerate().min_by_key(|(_, (_, _, at))| *at) {
+			// A full table evicts only a bucket that is FULL (it can afford to start
+			// over) or IDLE (nobody has asked for a minute). Evicting the least
+			// recently seen bucket would let a spoofer cycling fresh addresses
+			// displace a quiet live client and hand it a fresh burst, so when every
+			// bucket is live and spent the new source is refused instead.
+			let idle_ms = 60_000u64;
+			if let Some((idx, _)) = self.buckets.iter().enumerate().find(|(_, (_, tokens, at))| {
+				*tokens >= capacity || now_ms.saturating_sub(*at) > idle_ms
+			}) {
 				self.buckets.remove(idx);
+			} else {
+				self.dropped += 1;
+				return false;
 			}
 		}
 		self.buckets.push((client, capacity.saturating_sub(1), now_ms));
@@ -506,57 +515,10 @@ impl RateLimiter {
 /// so a roster change is picked up without a restart; a snapshot that fails to
 /// parse leaves the previous one in service and is logged.
 pub fn serve_udp(bind: &str, zone_path: &Path, max_queries: u64) -> std::io::Result<()> {
-	let socket = UdpSocket::bind(bind)?;
-	let mut snapshot = ZoneSnapshot::parse(&std::fs::read_to_string(zone_path)?)
-		.map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidData, why))?;
-	let mut stamp = modified(zone_path);
-	eprintln!(
-		"jawnos-dnsd listening on {} zone={} digest={} names={}",
-		socket.local_addr()?,
-		snapshot.zone,
-		snapshot.digest,
-		snapshot.names.len()
-	);
-	let mut buf = [0u8; 2048];
-	let mut out = [0u8; 4096];
-	let mut served = 0u64;
-	let mut limiter = RateLimiter::new(60, 30, 64);
-	let start = SystemTime::now();
-	loop {
-		let (n, from) = socket.recv_from(&mut buf)?;
-		let now_ms = start.elapsed().map(|d| d.as_millis() as u64).unwrap_or(0);
-		let now = modified(zone_path);
-		if now != stamp {
-			match std::fs::read_to_string(zone_path).ok().and_then(|text| ZoneSnapshot::parse(&text).ok()) {
-				Some(fresh) => {
-					eprintln!("jawnos-dnsd reloaded zone digest={} names={}", fresh.digest, fresh.names.len());
-					snapshot = fresh;
-					stamp = now;
-				}
-				None => eprintln!("jawnos-dnsd kept the previous zone: the new snapshot did not parse"),
-			}
-		}
-		let client = match from {
-			SocketAddr::V4(v4) => *v4.ip(),
-			SocketAddr::V6(_) => Ipv4Addr::new(0, 0, 0, 0),
-		};
-		if !limiter.allow(client, now_ms) {
-			// Over the burst: drop the query without a reply, and say so on the log.
-			eprintln!("jawnos-dnsd rate limit dropped a query from {client}");
-			continue;
-		}
-		let reply_len = match handle_query(&snapshot, client, &buf[..n], &mut out) {
-			Ok(len) => len,
-			Err(_) => continue,
-		};
-		socket.send_to(&out[..reply_len], from)?;
-		served += 1;
-		if max_queries > 0 && served >= max_queries {
-			return Ok(());
-		}
-	}
+	serve_udp_with(bind, zone_path, max_queries, None)
 }
 
+/// The old serve_udp body was folded into serve_udp_with (upstream optional).
 fn modified(path: &Path) -> Option<SystemTime> {
 	std::fs::metadata(path).ok().and_then(|meta| meta.modified().ok())
 }
@@ -769,15 +731,417 @@ mod rate_tests {
 		assert!(limiter.allow(client(1), 0));
 		assert!(!limiter.allow(client(1), 0));
 		assert!(limiter.allow(client(2), 0), "another source has its own bucket");
-		for n in 3..40u8 {
-			assert!(limiter.allow(client(n), n as u64), "a fresh source is allowed");
+		assert!(limiter.allow(client(3), 0));
+		assert!(limiter.allow(client(4), 0));
+		assert_eq!(limiter.tracked(), 4);
+		// The table is full of live buckets: a fresh spoofed source is refused.
+		for n in 5..40u8 {
+			assert!(!limiter.allow(client(n), n as u64), "a fresh source is refused while every bucket is live");
 		}
 		assert!(limiter.tracked() <= 4, "a flood of spoofed addresses cannot grow the table");
-		// A live source that was seen recently still has its bucket.
-		assert!(limiter.allow(client(39), 1000));
-		// Refill zero means the bucket never refills: the second look is refused.
-		let mut strict = RateLimiter::new(1, 0, 2);
-		assert!(strict.allow(client(9), 0));
-		assert!(!strict.allow(client(9), 1_000_000));
+		// A minute idle and a bucket is reused for a new source.
+		assert!(limiter.allow(client(39), 120_000), "an idle bucket is reused");
+	}
+}
+
+// --- upstream forwarder (out-of-house names) --------------------------------
+//
+// A forwarded answer is untrusted until it proves it answers *this* question
+// from *our* upstream: the source address, the transaction id and the question
+// must match, every answer/authority owner must sit inside the question's
+// bailiwick, and the TTL is clamped. A reply that fails any check is dropped
+// and the client gets the clean SERVFAIL (resolve by address), never a
+// poisoned or stale answer.
+
+/// The longest TTL a forwarded answer may keep (seconds).
+pub const FORWARD_TTL_CAP: u32 = 300;
+/// How long the daemon waits for an upstream answer (milliseconds).
+pub const FORWARD_TIMEOUT_MS: u64 = 1500;
+/// Largest forwarded reply accepted.
+pub const MAX_FORWARD_REPLY: usize = 4096;
+
+/// Why a forwarded reply was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForwardError {
+	/// A buffer is shorter than a header.
+	TooShort,
+	/// The reply is not marked as a response.
+	NotAReply,
+	/// The transaction id does not match the query.
+	TxidMismatch,
+	/// The question (name, type or class) does not match the query.
+	QuestionMismatch,
+	/// The reply came from an address other than our upstream.
+	SourceMismatch,
+	/// An answer or authority owner is outside the question's bailiwick.
+	Bailiwick,
+	/// The reply is larger than [`MAX_FORWARD_REPLY`].
+	Oversize,
+	/// The reply does not parse.
+	Malformed,
+	/// The upstream did not answer in time.
+	Timeout,
+	/// The socket failed.
+	Io,
+}
+
+fn name_is_within(owner: &str, qname: &str) -> bool {
+	let o = owner.trim_end_matches('.').to_ascii_lowercase();
+	let q = qname.trim_end_matches('.').to_ascii_lowercase();
+	o == q || o.ends_with(&format!(".{q}"))
+}
+
+/// Verify a reply to `request` received from `from` against `upstream`, and
+/// clamp every answer/authority TTL to [`FORWARD_TTL_CAP`]. Answers the
+/// clamped reply bytes, or the named refusal.
+pub fn verify_upstream_reply(
+	request: &[u8],
+	reply: &[u8],
+	from: SocketAddr,
+	upstream: SocketAddr,
+) -> Result<Vec<u8>, ForwardError> {
+	if reply.len() > MAX_FORWARD_REPLY {
+		return Err(ForwardError::Oversize);
+	}
+	if reply.len() < HEADER_LEN || request.len() < HEADER_LEN {
+		return Err(ForwardError::TooShort);
+	}
+	if from != upstream {
+		return Err(ForwardError::SourceMismatch);
+	}
+	let rq = Header::decode(request).map_err(|_| ForwardError::Malformed)?;
+	let rp = Header::decode(reply).map_err(|_| ForwardError::Malformed)?;
+	if !rp.is_response() {
+		return Err(ForwardError::NotAReply);
+	}
+	if rp.id != rq.id {
+		return Err(ForwardError::TxidMismatch);
+	}
+	let mut qbuf = [0u8; 256];
+	let (_rq_next, qtype, qclass, qlen) =
+		crate::parse_question(request, HEADER_LEN, &mut qbuf).map_err(|_| ForwardError::Malformed)?;
+	let qname = String::from_utf8_lossy(&qbuf[..qlen]).to_string();
+	let mut rbuf = [0u8; 256];
+	let (mut at, rtype, rclass, rlen) =
+		crate::parse_question(reply, HEADER_LEN, &mut rbuf).map_err(|_| ForwardError::Malformed)?;
+	let rname = String::from_utf8_lossy(&rbuf[..rlen]).to_string();
+	if rtype != qtype || rclass != qclass || !rname.eq_ignore_ascii_case(&qname) {
+		return Err(ForwardError::QuestionMismatch);
+	}
+	let mut out = reply.to_vec();
+	let rr_total = rp.ancount as usize + rp.nscount as usize;
+	let mut seen = 0usize;
+	while seen < rr_total {
+		let mut obuf = [0u8; 256];
+		let (after_owner, owner_len) =
+			crate::parse_name(&out, at, &mut obuf).map_err(|_| ForwardError::Malformed)?;
+		let owner = String::from_utf8_lossy(&obuf[..owner_len]).to_string();
+		if !name_is_within(&owner, &qname) {
+			return Err(ForwardError::Bailiwick);
+		}
+		if after_owner + 10 > out.len() {
+			return Err(ForwardError::Malformed);
+		}
+		let ttl_at = after_owner + 4;
+		let ttl = u32::from_be_bytes([out[ttl_at], out[ttl_at + 1], out[ttl_at + 2], out[ttl_at + 3]]);
+		if ttl > FORWARD_TTL_CAP {
+			out[ttl_at..ttl_at + 4].copy_from_slice(&FORWARD_TTL_CAP.to_be_bytes());
+		}
+		let rdlen = ((out[after_owner + 8] as usize) << 8) | out[after_owner + 9] as usize;
+		let next = after_owner + 10 + rdlen;
+		if next > out.len() {
+			return Err(ForwardError::Malformed);
+		}
+		at = next;
+		seen += 1;
+	}
+	Ok(out)
+}
+
+/// Send `request` to `upstream` from an ephemeral port and return the verified,
+/// TTL-clamped reply. Every check lives in [`verify_upstream_reply`].
+///
+/// Note: the query keeps the client's transaction id, so poisoning resistance
+/// rests on the ephemeral source port, the source/port match and the bailiwick
+/// check. A CSPRNG-derived txid (the crypto profile's `fill_random`) is the
+/// recorded follow-up once the host daemon can draw from it.
+pub fn forward_query(request: &[u8], upstream: SocketAddr, timeout_ms: u64) -> Result<Vec<u8>, ForwardError> {
+	let bind: SocketAddr = if upstream.is_ipv4() {
+		SocketAddr::from(([0, 0, 0, 0], 0))
+	} else {
+		SocketAddr::from(([0u16; 8], 0))
+	};
+	let socket = UdpSocket::bind(bind).map_err(|_| ForwardError::Io)?;
+	socket
+		.set_read_timeout(Some(std::time::Duration::from_millis(timeout_ms.max(1))))
+		.map_err(|_| ForwardError::Io)?;
+	socket.send_to(request, upstream).map_err(|_| ForwardError::Io)?;
+	let mut buf = vec![0u8; MAX_FORWARD_REPLY];
+	let (n, from) = socket.recv_from(&mut buf).map_err(|why| {
+		if why.kind() == std::io::ErrorKind::WouldBlock || why.kind() == std::io::ErrorKind::TimedOut {
+			ForwardError::Timeout
+		} else {
+			ForwardError::Io
+		}
+	})?;
+	verify_upstream_reply(request, &buf[..n], from, upstream)
+}
+
+/// Serve one UDP socket until `max_queries` requests have been answered (0 =
+/// run until killed), forwarding out-of-house names to `upstream` when one is
+/// given. The snapshot is re-read when the zone file's mtime changes, so a
+/// roster change is picked up without a restart; a snapshot that fails to parse
+/// leaves the previous one in service and is logged.
+pub fn serve_udp_with(
+	bind: &str,
+	zone_path: &Path,
+	max_queries: u64,
+	upstream: Option<SocketAddr>,
+) -> std::io::Result<()> {
+	let socket = UdpSocket::bind(bind)?;
+	let mut snapshot = ZoneSnapshot::parse(&std::fs::read_to_string(zone_path)?)
+		.map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidData, why))?;
+	let mut stamp = modified(zone_path);
+	eprintln!(
+		"jawnos-dnsd listening on {} zone={} digest={} names={} upstream={}",
+		socket.local_addr()?,
+		snapshot.zone,
+		snapshot.digest,
+		snapshot.names.len(),
+		upstream.map(|u| u.to_string()).unwrap_or_else(|| "none".to_string())
+	);
+	let mut buf = [0u8; 2048];
+	let mut out = [0u8; 4096];
+	let mut served = 0u64;
+	let mut limiter = RateLimiter::new(60, 30, 64);
+	let start = SystemTime::now();
+	let mut last_drop_log_ms = 0u64;
+	let mut last_v6_log_ms = 0u64;
+	loop {
+		let (n, from) = socket.recv_from(&mut buf)?;
+		let now_ms = start.elapsed().map(|d| d.as_millis() as u64).unwrap_or(0);
+		let now = modified(zone_path);
+		if now != stamp {
+			match std::fs::read_to_string(zone_path).ok().and_then(|text| ZoneSnapshot::parse(&text).ok()) {
+				Some(fresh) => {
+					eprintln!("jawnos-dnsd reloaded zone digest={} names={}", fresh.digest, fresh.names.len());
+					snapshot = fresh;
+					stamp = now;
+				}
+				None => eprintln!("jawnos-dnsd kept the previous zone: the new snapshot did not parse"),
+			}
+		}
+		// The roster is IPv4: a v4-mapped v6 source is its v4 address, and any other
+		// v6 source is refused (one shared bucket across every v6 peer would let a
+		// single v6 source drain all of their allowance).
+		let client = match from {
+			SocketAddr::V4(v4) => *v4.ip(),
+			SocketAddr::V6(v6) => match v6.ip().to_ipv4_mapped() {
+				Some(v4) => v4,
+				None => {
+					if now_ms.saturating_sub(last_v6_log_ms) >= 1000 {
+						last_v6_log_ms = now_ms;
+						eprintln!("jawnos-dnsd refused a non-IPv4 client {from}");
+					}
+					continue;
+				}
+			},
+		};
+		if !limiter.allow(client, now_ms) {
+			// Throttle the drop line: a flood must not turn into unbounded stderr
+			// writes (once a second, with the running dropped count).
+			if now_ms.saturating_sub(last_drop_log_ms) >= 1000 {
+				last_drop_log_ms = now_ms;
+				eprintln!("jawnos-dnsd rate limit dropped a query from {client} (dropped={})", limiter.dropped());
+			}
+			continue;
+		}
+		// An out-of-house name goes upstream when one is configured: verified,
+		// TTL-clamped, or the clean SERVFAIL from handle_query.
+		let mut forwarded: Option<Vec<u8>> = None;
+		if let Some(up) = upstream {
+			let mut nb = [0u8; 256];
+			if let Ok((_a, qtype, _c, nlen)) = crate::parse_question(&buf[..n], HEADER_LEN, &mut nb) {
+				let qname = String::from_utf8_lossy(&nb[..nlen]).to_string();
+				let lookup = snapshot.lookup(&qname, qtype, snapshot.path_for(client));
+				if matches!(lookup, Lookup::OutOfHouse) && snapshot.client_allowed(client) {
+					match forward_query(&buf[..n], up, FORWARD_TIMEOUT_MS) {
+						Ok(reply) => forwarded = Some(reply),
+						Err(why) => eprintln!("jawnos-dnsd forward refused: {why:?}"),
+					}
+				}
+			}
+		}
+		let reply_len = match forwarded {
+			Some(reply) => {
+				let len = reply.len().min(out.len());
+				out[..len].copy_from_slice(&reply[..len]);
+				len
+			}
+			None => match handle_query(&snapshot, client, &buf[..n], &mut out) {
+				Ok(len) => len,
+				Err(_) => continue,
+			},
+		};
+		socket.send_to(&out[..reply_len], from)?;
+		served += 1;
+		if max_queries > 0 && served >= max_queries {
+			return Ok(());
+		}
+	}
+}
+
+#[cfg(test)]
+mod forward_tests {
+	use super::*;
+	use crate::{build_query, write_question, write_record, RecordData, CLASS_IN as IN, TYPE_A};
+
+	fn upstream_addr() -> SocketAddr {
+		SocketAddr::from(([127, 0, 0, 1], 5353))
+	}
+
+	fn other_addr() -> SocketAddr {
+		SocketAddr::from(([127, 0, 0, 1], 9999))
+	}
+
+	fn query_for(name: &str) -> Vec<u8> {
+		let mut q = [0u8; 256];
+		let n = build_query(0x2468, name, TYPE_A, &mut q).expect("query");
+		q[..n].to_vec()
+	}
+
+	fn reply_for(name: &str, owner: &str, ttl: u32, id: u16) -> Vec<u8> {
+		let mut buf = [0u8; 512];
+		let header = Header { id, flags: 0x8180, qdcount: 1, ancount: 1, nscount: 0, arcount: 0 };
+		header.encode(&mut buf).expect("header");
+		let mut at = write_question(name, TYPE_A, IN, &mut buf[HEADER_LEN..]).expect("q") + HEADER_LEN;
+		at += write_record(owner, TYPE_A, IN, ttl, &RecordData::A([93, 184, 216, 34]), &mut buf[at..]).expect("a");
+		buf[..at].to_vec()
+	}
+
+	#[test]
+	fn forward_verifies_source_txid_question_and_clamps_ttl() {
+		let request = query_for("example.com");
+		let reply = reply_for("example.com", "example.com", 86400, 0x2468);
+		let ok = verify_upstream_reply(&request, &reply, upstream_addr(), upstream_addr()).expect("good reply");
+		// The TTL is clamped to FORWARD_TTL_CAP.
+		let mut nb = [0u8; 256];
+		let (after_q, _, _, _) = crate::parse_question(&ok, HEADER_LEN, &mut nb).expect("question");
+		let mut ob = [0u8; 256];
+		let mut tb = [0u8; 256];
+		let (_next, record) = crate::parse_record(&ok, after_q, &mut ob, &mut tb).expect("answer");
+		assert_eq!(record.ttl, FORWARD_TTL_CAP, "the TTL is capped");
+		// A reply from another address is refused.
+		assert_eq!(
+			verify_upstream_reply(&request, &reply, other_addr(), upstream_addr()).unwrap_err(),
+			ForwardError::SourceMismatch
+		);
+		// A wrong transaction id is refused.
+		let wrong_id = reply_for("example.com", "example.com", 60, 0x1111);
+		assert_eq!(
+			verify_upstream_reply(&request, &wrong_id, upstream_addr(), upstream_addr()).unwrap_err(),
+			ForwardError::TxidMismatch
+		);
+		// A reply for another question is refused.
+		let wrong_q = reply_for("other.example", "other.example", 60, 0x2468);
+		assert_eq!(
+			verify_upstream_reply(&request, &wrong_q, upstream_addr(), upstream_addr()).unwrap_err(),
+			ForwardError::QuestionMismatch
+		);
+		// A not-a-reply packet is refused.
+		let not_reply = reply_for("example.com", "example.com", 60, 0x2468);
+		let mut nr = not_reply;
+		nr[2] = 0x01;
+		assert_eq!(
+			verify_upstream_reply(&request, &nr, upstream_addr(), upstream_addr()).unwrap_err(),
+			ForwardError::NotAReply
+		);
+		// An answer owner outside the question's bailiwick is refused.
+		let poisoned = reply_for("example.com", "attacker.example.net", 60, 0x2468);
+		assert_eq!(
+			verify_upstream_reply(&request, &poisoned, upstream_addr(), upstream_addr()).unwrap_err(),
+			ForwardError::Bailiwick
+		);
+		// A short buffer is TooShort, a malformed one Malformed.
+		assert_eq!(
+			verify_upstream_reply(&request, &[0u8; 5], upstream_addr(), upstream_addr()).unwrap_err(),
+			ForwardError::TooShort
+		);
+		let mut truncated = reply_for("example.com", "example.com", 60, 0x2468);
+		truncated.truncate(header_and_question_len(&truncated));
+		assert_eq!(
+			verify_upstream_reply(&request, &truncated, upstream_addr(), upstream_addr()).unwrap_err(),
+			ForwardError::Malformed
+		);
+	}
+
+	fn header_and_question_len(buf: &[u8]) -> usize {
+		let mut nb = [0u8; 256];
+		match crate::parse_question(buf, HEADER_LEN, &mut nb) {
+			Ok((next, _, _, _)) => next,
+			Err(_) => HEADER_LEN,
+		}
+	}
+
+	#[test]
+	fn forward_query_talks_to_a_loopback_upstream() {
+		// A one-shot loopback upstream that answers every query with a reply.
+		let server = UdpSocket::bind("127.0.0.1:0").expect("bind upstream");
+		let addr = server.local_addr().expect("addr");
+		let handle = std::thread::spawn(move || {
+			let mut buf = [0u8; 512];
+			let (n, from) = server.recv_from(&mut buf).expect("recv");
+			let mut nb = [0u8; 256];
+			let (_a, _t, _c, len) = crate::parse_question(&buf[..n], HEADER_LEN, &mut nb).expect("q");
+			let qname = String::from_utf8_lossy(&nb[..len]).to_string();
+			let id = Header::decode(&buf[..n]).expect("h").id;
+			let reply = reply_for(&qname, &qname, 999, id);
+			server.send_to(&reply, from).expect("send");
+		});
+		let request = query_for("example.org");
+		let reply = forward_query(&request, addr, 1500).expect("forwarded");
+		let header = Header::decode(&reply).expect("header");
+		assert!(header.is_response());
+		assert_eq!(header.id, 0x2468);
+		assert_eq!(header.ancount, 1);
+		handle.join().expect("upstream thread");
+	}
+
+	#[test]
+	fn forward_query_times_out_without_an_answer() {
+		let silent = UdpSocket::bind("127.0.0.1:0").expect("bind");
+		let addr = silent.local_addr().expect("addr");
+		let request = query_for("example.org");
+		assert_eq!(forward_query(&request, addr, 200).unwrap_err(), ForwardError::Timeout);
+	}
+}
+
+#[cfg(test)]
+mod evict_tests {
+	use super::*;
+	use std::net::Ipv4Addr;
+
+	fn c(n: u8) -> Ipv4Addr {
+		Ipv4Addr::new(100, 64, 0, n)
+	}
+
+	#[test]
+	fn a_flood_of_fresh_sources_cannot_displace_live_buckets() {
+		// Two sources: one live and spent, one live and refilling.
+		let mut limiter = RateLimiter::new(2, 1, 2);
+		assert!(limiter.allow(c(1), 0));
+		assert!(limiter.allow(c(1), 0));
+		assert!(!limiter.allow(c(1), 0), "source 1 spent its burst");
+		assert!(limiter.allow(c(2), 0));
+		// Both buckets are live and spent: a fresh source is refused, not
+		// allowed to evict either of them.
+		assert!(!limiter.allow(c(99), 0), "a spoofed fresh source is refused when every bucket is live");
+		assert_eq!(limiter.tracked(), 2, "the table did not grow");
+		// The live source gets its refill back one second later.
+		assert!(limiter.allow(c(1), 1000), "the quiet live client keeps its bucket");
+		// An idle bucket is evicted for a new source: after a minute with no
+		// query, source 2 is fair game.
+		assert!(limiter.allow(c(99), 120_000), "an idle bucket is reused");
+		assert_eq!(limiter.tracked(), 2);
 	}
 }

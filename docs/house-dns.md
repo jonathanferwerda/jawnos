@@ -13,10 +13,16 @@ reading the snapshot `house_dns_zone_snapshot` in `lib/JawnOS/Domain/Dns.pm` pub
 wildcard. Port 53 below 1024 needs `CAP_NET_BIND_SERVICE`. Freja's review notes still open on the daemon: a
 per-source token-bucket rate limit (the roster allowlist is source-IP based and spoofable on the LAN), and the
 upstream anti-poisoning rules (reply txid/question/source match, bailiwick, TTL cap, no cache resurrection).
-**Landed:** the per-source rate limit — a bounded `RateLimiter` token bucket in `host.rs` (60 burst,
-30/s refill, 64 tracked sources, the least recently seen evicted, over-burst queries dropped and logged)
-wired into `serve_udp`. Still open: the upstream forwarder with those anti-poisoning rules, and the client
-wiring.
+**Landed:** the per-source rate limit — a bounded `RateLimiter` token bucket in `host.rs` (60 burst, 30/s
+refill, 64 tracked sources; a full table evicts only a full or idle bucket and refuses a fresh source while
+every bucket is live, so a spoofer cannot displace a quiet client — Freja II's review fix; the drop log is
+throttled to once a second, a v6 source other than a v4-mapped one is refused, and the refill arithmetic is
+clamped). **The upstream forwarder** (`forward_query` / `verify_upstream_reply` / `serve_udp_with`,
+`--upstream ADDR:PORT`): a forwarded reply must come from our upstream, echo the query id and the question,
+keep every answer/authority owner inside the question's bailiwick, and its TTL is clamped; a refused reply
+logs `forward refused: ...` and the client gets the clean SERVFAIL, never a poisoned or stale answer. Still
+open: client wiring (Linux resolver order, Android VpnService DNS, `/manager/network/status` + help), and a
+CSPRNG-derived upstream txid once the host daemon can draw from the crypto profile's `fill_random`.
 **Single home:** the house name service — the wire codec, the zone built from the roster, the resolver
 service, and how peers and the phone get their names.
 **Read with:** `docs/home-vpn-engine.md` (the VPN engine that carries it), `docs/j-kernel.md` (kernel

@@ -16,6 +16,7 @@ fn main() {
 fn main() {
 	let mut zone: Option<String> = None;
 	let mut bind = String::from("127.0.0.1:53");
+	let mut upstream: Option<String> = None;
 	let mut max_queries: u64 = 0;
 	let mut args = std::env::args().skip(1);
 	while let Some(arg) = args.next() {
@@ -26,13 +27,14 @@ fn main() {
 					bind = value;
 				}
 			}
+			"--upstream" => upstream = args.next(),
 			"--max-queries" => {
 				if let Some(value) = args.next() {
 					max_queries = value.parse().unwrap_or(0);
 				}
 			}
 			"--help" | "-h" => {
-				println!("usage: jawnos_dnsd --zone FILE [--bind ADDR:PORT] [--max-queries N]");
+				println!("usage: jawnos_dnsd --zone FILE [--bind ADDR:PORT] [--upstream ADDR:PORT] [--max-queries N]");
 				return;
 			}
 			other => {
@@ -56,7 +58,19 @@ fn main() {
 		eprintln!("jawnos_dnsd: zone snapshot refused: {why}");
 		std::process::exit(1);
 	}
-	if let Err(why) = j_dns::host::serve_udp(&bind, std::path::Path::new(&zone_path), max_queries) {
+	// An upstream is optional: without one an out-of-house name fails cleanly
+	// (SERVFAIL, resolve by address) rather than reaching the WAN.
+	let upstream_addr = match upstream {
+		Some(text) => match text.parse::<std::net::SocketAddr>() {
+			Ok(addr) => Some(addr),
+			Err(_) => {
+				eprintln!("jawnos_dnsd: --upstream must be ADDR:PORT");
+				std::process::exit(2);
+			}
+		},
+		None => None,
+	};
+	if let Err(why) = j_dns::host::serve_udp_with(&bind, std::path::Path::new(&zone_path), max_queries, upstream_addr) {
 		eprintln!("jawnos_dnsd: {why}");
 		std::process::exit(1);
 	}

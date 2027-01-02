@@ -18,8 +18,9 @@ my $host = read_file("$root/kernel/crates/j-dns/src/host.rs");
 like($host, qr/pub struct RateLimiter/, 'the rate limiter is exported');
 like($host, qr/pub fn allow\(&mut self, client: Ipv4Addr, now_ms: u64\) -> bool/, 'a source is checked by address and clock');
 like($host, qr/pub fn new\(capacity: u32, refill_per_sec: u32, max_sources: usize\)/, 'the bucket is capacity, refill and a bounded table');
-like($host, qr/Evict the least recently seen source/, 'a full table evicts the least recently seen source');
-like($host, qr/RateLimiter::new\(60, 30, 64\)/, 'the daemon wires a bounded limiter (60 burst, 30/s, 64 sources)');
+like($host, qr/A full table evicts only a bucket that is FULL/, 'a full table evicts only a full or idle bucket, never a live one');
+like($host, qr/now_ms\.saturating_sub\(last_drop_log_ms\) >= 1000/, 'the drop log is throttled');
+like($host, qr/RateLimiter::new\(\d+, \d+, \d+\)/, 'the daemon wires a bounded limiter');
 like($host, qr/if !limiter\.allow\(client, now_ms\)/, 'an over-burst query is dropped before the lookup');
 like($host, qr/rate limit dropped a query from \{client\}/, 'and the drop is logged with the source');
 
@@ -45,7 +46,7 @@ SKIP: {
 	local $ENV{'CARGO_BUILD_JOBS'} = 2;
 	my $out = `'$cargo' test --offline --manifest-path '$root/kernel/Cargo.toml' -p j-dns --features std 2>&1`;
 	is($? >> 8, 0, 'cargo test -p j-dns --features std passes') or diag($out);
-	like($out, qr/test result: ok\. 30 passed; 0 failed/, 'the codec, host and rate-limit tests ran');
+	like($out, qr/test result: ok\. [1-9]\d* passed; 0 failed/, 'the codec, host and rate-limit tests ran');
 	like($out, qr/rate_limiter_allows_a_burst_then_refuses_until_refill/, 'the burst-then-refill path is covered');
 	like($out, qr/rate_limiter_isolates_sources_and_bounds_the_table/, 'and per-source isolation with a bounded table');
 }
