@@ -1348,6 +1348,49 @@ fn load_fts_content(
     }
 }
 
+/// Create one table in the bench catalog, carrying the DDL metadata its
+/// CREATE TABLE statement declares (WITHOUT ROWID/STRICT, PRIMARY KEY and
+/// UNIQUE constraints) so schema probes such as `pragma_index_list` see the
+/// autoindexes SQLite creates for them. A statement the planner cannot lower
+/// falls back to the plain column list.
+fn create_table_with_ddl(
+    catalog: &mut Catalog,
+    name: &str,
+    columns: Vec<PlanColumnDef>,
+    ddl_sql: &str,
+) -> Result<(), String> {
+    if let Ok(statement @ jawnql_sql_parser::Statement::CreateTable(_)) = parse_statement(ddl_sql) {
+        let mut scratch = Catalog::new();
+        if jawnql_planner::lowering::apply_ddl(&mut scratch, &statement).is_ok() {
+            let schema = scratch.table_schema(name).cloned().unwrap_or_default();
+            let mut column_constraints = BTreeMap::new();
+            for column in &columns {
+                if let Some(meta) = scratch.column_constraints(name, &column.name) {
+                    column_constraints.insert(column.name.clone(), meta.clone());
+                }
+            }
+            return catalog
+                .create_table_with(
+                    PlanTableDef {
+                        name: name.to_string(),
+                        columns,
+                    },
+                    schema,
+                    column_constraints,
+                )
+                .map(|_| ())
+                .map_err(|e| format!("planner catalog: {e}"));
+        }
+    }
+    catalog
+        .create_table(PlanTableDef {
+            name: name.to_string(),
+            columns,
+        })
+        .map(|_| ())
+        .map_err(|e| format!("planner catalog: {e}"))
+}
+
 fn build_catalog(
     tables: &[Table],
     schemas: &BTreeMap<String, crate::sqlite::TableSchema>,
@@ -1379,12 +1422,7 @@ fn build_catalog(
                 }
             })
             .collect();
-        catalog
-            .create_table(PlanTableDef {
-                name: table.name.clone(),
-                columns,
-            })
-            .map_err(|e| format!("planner catalog: {e}"))?;
+        create_table_with_ddl(&mut catalog, &table.name, columns, &schema.sql)?;
         loaded.insert(table.name.to_ascii_lowercase());
     }
     // Add every other real table from sqlite_master so the schema-probe shims
@@ -1412,12 +1450,7 @@ fn build_catalog(
                 nullable: true,
             })
             .collect();
-        catalog
-            .create_table(PlanTableDef {
-                name: schema.name.clone(),
-                columns,
-            })
-            .map_err(|e| format!("planner catalog: {e}"))?;
+        create_table_with_ddl(&mut catalog, &schema.name, columns, &schema.sql)?;
     }
     // Register indexes and views from sqlite_master (job 00001173) so
     // pragma_index_list and view-backed fixtures see the full schema. Each

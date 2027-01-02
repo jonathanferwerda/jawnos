@@ -673,6 +673,82 @@ fn table_pk_columns(catalog: &Catalog, table: &str) -> Vec<String> {
     keys
 }
 
+fn unwrap_constraint(constraint: &TableConstraintDef) -> &TableConstraintDef {
+    match constraint {
+        TableConstraintDef::Named { inner, .. } => unwrap_constraint(inner),
+        other => other,
+    }
+}
+
+/// SQLite's implicit indexes for one table, in `index_list` order (newest
+/// first): an autoindex per `UNIQUE` constraint and per `PRIMARY KEY` that is
+/// not the rowid alias, named `sqlite_autoindex_<table>_<n>` in the order the
+/// constraints appear (column constraints in column order, then table
+/// constraints), with origin `'u'` or `'pk'`. A single `INTEGER PRIMARY KEY`
+/// (not `DESC`) on a rowid table is the rowid alias and has no index; a
+/// column that is both `UNIQUE` and `PRIMARY KEY` makes one `'pk'` index.
+fn implicit_indexes(
+    catalog: &Catalog,
+    definition: &jawnql_planner::TableDef,
+) -> Vec<(String, &'static str)> {
+    let options = catalog.table_options(&definition.name);
+    let integer_column = |name: &str| {
+        definition
+            .columns
+            .iter()
+            .find(|column| column.name == name)
+            .map(|column| column.ty.eq_ignore_ascii_case("INTEGER"))
+            .unwrap_or(false)
+    };
+    let table_pk_is_rowid_alias = catalog
+        .table_constraints(&definition.name)
+        .iter()
+        .any(|constraint| match unwrap_constraint(constraint) {
+            TableConstraintDef::PrimaryKey(keys) => {
+                !options.without_rowid
+                    && keys.len() == 1
+                    && !keys[0].descending
+                    && integer_column(&keys[0].column)
+            }
+            _ => false,
+        });
+    let mut created: Vec<&'static str> = Vec::new();
+    for column in &definition.columns {
+        let Some(meta) = catalog.column_constraints(&definition.name, &column.name) else {
+            continue;
+        };
+        if meta.primary_key {
+            let rowid_alias =
+                !options.without_rowid && !meta.primary_key_desc && column.ty.eq_ignore_ascii_case("INTEGER");
+            if !rowid_alias {
+                created.push("pk");
+                continue;
+            }
+        }
+        if meta.unique {
+            created.push("u");
+        }
+    }
+    for constraint in catalog.table_constraints(&definition.name) {
+        match unwrap_constraint(constraint) {
+            TableConstraintDef::PrimaryKey(_) if !table_pk_is_rowid_alias => created.push("pk"),
+            TableConstraintDef::Unique(_) => created.push("u"),
+            _ => {}
+        }
+    }
+    created
+        .into_iter()
+        .enumerate()
+        .rev()
+        .map(|(position, origin)| {
+            (
+                format!("sqlite_autoindex_{}_{}", definition.name, position + 1),
+                origin,
+            )
+        })
+        .collect()
+}
+
 fn pragma_columns(name: &str) -> Option<&'static [&'static str]> {
     match name {
         "table_info" | "table_xinfo" => Some(&["cid", "name", "type", "notnull", "dflt_value", "pk"]),
@@ -778,15 +854,28 @@ fn compile_pragma(name: &str, args: &[PlanExpr], ctx: &CompileCtx) -> Result<Com
         }
         "index_list" => {
             for definition in catalog.tables() {
-                for (seq, index) in catalog.indexes_for(&definition.name).enumerate() {
+                let mut seq = 0i64;
+                for index in catalog.indexes_for(&definition.name) {
                     keyed.push(vec![
                         Value::Text(definition.name.clone()),
-                        Value::Int(seq as i64),
+                        Value::Int(seq),
                         Value::Text(index.name.clone()),
                         Value::Int(u8::from(index.kind == jawnql_planner::IndexKind::Unique) as i64),
                         Value::Text("c".to_string()),
                         Value::Int(u8::from(index.kind == jawnql_planner::IndexKind::Partial) as i64),
                     ]);
+                    seq += 1;
+                }
+                for (name, origin) in implicit_indexes(catalog, definition) {
+                    keyed.push(vec![
+                        Value::Text(definition.name.clone()),
+                        Value::Int(seq),
+                        Value::Text(name),
+                        Value::Int(1),
+                        Value::Text(origin.to_string()),
+                        Value::Int(0),
+                    ]);
+                    seq += 1;
                 }
             }
         }
@@ -3658,6 +3747,7 @@ mod tests {
             vec![
                 vec![t("child_name_partial"), Value::Int(0), Value::Int(1)],
                 vec![t("child_parent"), Value::Int(0), Value::Int(0)],
+                vec![t("sqlite_autoindex_child_1"), Value::Int(1), Value::Int(0)],
             ]
         );
         assert_eq!(
@@ -3689,7 +3779,7 @@ mod tests {
         );
 
         let rows = run_sql("pragma index_list(child)", &catalog, &[]);
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         let rows = run_sql("pragma index_info(child_parent)", &catalog, &[]);
         assert_eq!(rows, vec![vec![Value::Int(0), Value::Int(1), t("parent_id")]]);
         let rows = run_sql("pragma foreign_key_list(child)", &catalog, &[]);
@@ -3698,6 +3788,85 @@ mod tests {
 
         let bad = jawnql_sql_parser::parse_statement("select * from pragma_unknown('x')").unwrap();
         assert!(jawnql_planner::lowering::lower_statement(&bad).is_err());
+    }
+
+    #[test]
+    fn pragma_index_list_reports_sqlite_autoindexes_with_origin_and_order() {
+        // SQLite's PRAGMA index_list: explicit indexes first in reverse
+        // creation order, then one autoindex per UNIQUE constraint and per
+        // PRIMARY KEY that is not the rowid alias, named
+        // sqlite_autoindex_<table>_<n> in constraint order and origin 'u' or
+        // 'pk'. The expected rows below were taken from SQLite 3.46 itself.
+        let mut catalog = Catalog::new();
+        ddl(&mut catalog, "create table settings (uuid text unique, app text)");
+        ddl(&mut catalog, "create index settings_setting on settings(app)");
+        ddl(&mut catalog, "create table w (k text primary key, v text, n text unique) without rowid");
+        ddl(&mut catalog, "create table c (x int, y int, z text, primary key (x, y), unique (z))");
+        ddl(&mut catalog, "create table x (a integer, primary key (a))");
+        ddl(&mut catalog, "create table y (a int, primary key (a))");
+        ddl(&mut catalog, "create table z (id integer primary key desc, v text)");
+        ddl(&mut catalog, "create table q (a text unique primary key)");
+        ddl(&mut catalog, "create table m (a int unique, b int, primary key (b))");
+
+        let list = |name: &str| {
+            run_sql(
+                &format!("select seq, name, unique, origin, partial from pragma_index_list('{name}') order by seq"),
+                &catalog,
+                &[],
+            )
+        };
+        let row = |seq: i64, name: &str, unique: i64, origin: &str| {
+            vec![Value::Int(seq), t(name), Value::Int(unique), t(origin), Value::Int(0)]
+        };
+
+        assert_eq!(
+            list("settings"),
+            vec![
+                row(0, "settings_setting", 0, "c"),
+                row(1, "sqlite_autoindex_settings_1", 1, "u"),
+            ],
+            "a UNIQUE constraint's autoindex follows the explicit index"
+        );
+        assert_eq!(
+            list("w"),
+            vec![
+                row(0, "sqlite_autoindex_w_2", 1, "u"),
+                row(1, "sqlite_autoindex_w_1", 1, "pk"),
+            ],
+            "a WITHOUT ROWID primary key keeps its 'pk' autoindex, newest first"
+        );
+        assert_eq!(
+            list("c"),
+            vec![
+                row(0, "sqlite_autoindex_c_2", 1, "u"),
+                row(1, "sqlite_autoindex_c_1", 1, "pk"),
+            ],
+            "a composite rowid primary key and a UNIQUE constraint each get an autoindex"
+        );
+        assert!(list("x").is_empty(), "a table-level INTEGER PRIMARY KEY is the rowid alias");
+        assert_eq!(
+            list("y"),
+            vec![row(0, "sqlite_autoindex_y_1", 1, "pk")],
+            "a non-INTEGER primary key gets a 'pk' autoindex"
+        );
+        assert_eq!(
+            list("z"),
+            vec![row(0, "sqlite_autoindex_z_1", 1, "pk")],
+            "INTEGER PRIMARY KEY DESC is not the rowid alias"
+        );
+        assert_eq!(
+            list("q"),
+            vec![row(0, "sqlite_autoindex_q_1", 1, "pk")],
+            "a column that is both UNIQUE and PRIMARY KEY makes one 'pk' autoindex"
+        );
+        assert_eq!(
+            list("m"),
+            vec![
+                row(0, "sqlite_autoindex_m_2", 1, "pk"),
+                row(1, "sqlite_autoindex_m_1", 1, "u"),
+            ],
+            "autoindex numbers follow constraint order (column constraints before table constraints)"
+        );
     }
 
     #[test]

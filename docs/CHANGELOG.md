@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.37 - jawnql pragma_index_list reports SQLite's UNIQUE and PRIMARY KEY autoindexes (job 00001332)
 - v0.2.36 - tinyasr: streaming partials for screened calls and the desktop listener
 - v0.2.35 - feat(dns): per-source rate limit for the house DNS daemon (job 00001362 remainder)
 - v0.2.34 - crypto profile S7: ML-DSA-87 house CA root and long-lived Crest record signing
