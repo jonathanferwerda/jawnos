@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.100 - j-kernel: host-testable NVMe driver model (job 00001415)
 - v0.2.99 - jawn-web StyleCache: parsed attribute-selector names for inert writes, CSS escape decoding - css: decode CSS backslash/hex escapes in attribute-selector names so   [data\-mode] / [data-\6d ode] parse to data-mode and match; add   StyleSheet::attribute_selector_names (rules + user_rules, recursing into   :not/:is/:where/:has) - host: page.rs replaces the raw-CSS style_source_lower substring check with   style_attr_names populated from the parsed sheet at parse/refresh, so an   escaped attribute selector is no longer treated as inert - tests: css unit test for escaped names/collection; mousemove_hide_budget   escaped_attribute_selector_write_is_not_inert_and_restyles; t/2298 and t/2300   pins - docs: docs/engine-a-compatibility.md dated record Jawn-Job: 00001405
 - v0.2.98 - jawnql: constant expressions in a SELECT without FROM lower and execute (job 00001284)
 - v0.2.97 - jawn-web A9: host-side AT-SPI accessibility service for a running host window (job 00000313)

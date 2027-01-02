@@ -113,6 +113,13 @@ name = "j-net"
 version = "0.1.0"
 
 [[package]]
+name = "j-nvme"
+version = "0.1.0"
+dependencies = [
+ "j-block",
+]
+
+[[package]]
 name = "j-pci"
 version = "0.1.0"
 

@@ -1,0 +1,13 @@
+[package]
+name = "j-nvme"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "J NVMe driver model (host-testable, no_std): submission/completion queues, Identify parsing, PRP planning, doorbells and a BlockDevice over a transport seam"
+
+[lib]
+name = "j_nvme"
+crate-type = ["rlib"]
+
+[dependencies]
+j-block = { path = "../j-block" }
