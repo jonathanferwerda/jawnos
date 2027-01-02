@@ -224,6 +224,29 @@ install it lists the UDP and TCP TURN URLs (see §1). The one house is
 `JG_PUBLIC_URL` is the `iss` written into room grants. Do not change it casually;
 existing grants name it.
 
+### Switch server key rotated to a hybrid CK3 key (2027-01-02)
+
+The switch's `data/server.key` is now the jawnos crest key blob: the same Ed25519
+key as before (so `/v1/meta.pubkey` is still
+`RKENz/OzyhMkF6NbtHvfFn/x/BWsIQo86BZghzGQ+sU=` and clients that pinned it need no
+change) with a fresh ML-DSA-87 half beside it. `/v1/meta` now advertises
+`alg: ed25519+ml-dsa-87` and `pubkey_mldsa` (SPKI DER, base64), and new room
+grants are `JG2` tokens (`JG2.<body>.<ed25519 sig>.<ML-DSA sig>`).
+
+Deployed code is merge commit `17b817e` on `/opt/junderground`: master `92dffcc`
+(rate limit + info logging) plus branch `working` `a896f9a` (crypto profile:
+hybrid `Keys`/`ServerKey`, `JG2` tokens, `/v1/meta` `alg`/`pubkey_mldsa`).
+`working` was one commit behind master, so it was merged, not checked out; the
+switch's `@version` was not bumped upstream and `/v1/meta.version` still reads
+`0.1.17`. The old `v0.1.17` code cannot read a CK3 blob: deploy the hybrid code
+first.
+
+Backups: `/var/backups/junderground/junderground-20270102T072839Z.tar.gz`
+(sha256 verified, includes the 89-byte old `server.key`) and
+`/root/jg-server.key.before-rotate-20270102T073317Z`. There is no house record or
+`rotate` record for the switch: it is not a house handle and its Ed25519 public
+key did not change.
+
 ## 2. Deploy and upgrade
 
 The release is built on the host, as `jg`, from `master`. There is no container
@@ -413,6 +436,45 @@ stays approved.
 The private half never goes on the VPS: the switch needs only public keys. Do
 not paste `server.key`, an admin private key, or secrets into a record, a log, a
 commit or this doc.
+
+### Rotate the switch's server.key to a hybrid key
+
+The switch keeps its Ed25519 half so `/v1/meta.pubkey` (which clients pin) does
+not change; only the ML-DSA-87 half is added, from the jawnos crest blob (`CK3`).
+The deployed code must already have the hybrid `ServerKey` (see the 2027-01-02
+record in §1); the older `v0.1.17` code would fail to sign with a blob. On the
+VPS, as `admin`:
+
+1. Back up and keep the old key root-only:
+   `sudo systemctl start junderground-backup.service`, confirm the new
+   `/var/backups/junderground/…tar.gz` with `sha256sum -c`, then
+   `sudo cp -a /var/lib/junderground/server.key /root/jg-server.key.before-rotate-$(date -u +%Y%m%dT%H%M%SZ)`
+   and `sudo chmod 600 /root/jg-server.key.before-rotate-*`.
+2. Stop the switch: `sudo systemctl stop junderground`.
+3. Write the rotated key without printing it:
+
+```
+sudo sh -c 'set -e; D=/var/lib/junderground; OLD=/root/jg-server.key.before-rotate-…; PUB=$(cut -d: -f1 "$OLD"); PRIV=$(cut -d: -f2 "$OLD"); W=$(mktemp -d); openssl genpkey -algorithm ML-DSA-87 -out $W/ml.pem 2>/dev/null; openssl pkey -in $W/ml.pem -pubout -outform DER -out $W/ml.der 2>/dev/null; PEM=$(base64 -w0 $W/ml.pem); DER=$(base64 -w0 $W/ml.der); BLOB="CK3:$PRIV:$PEM:$DER"; NEW=$(printf "%s" "$BLOB" | base64 -w0); printf "%s:%s\n" "$PUB" "$NEW" > $D/server.key; chown jg:jg $D/server.key; chmod 600 $D/server.key; rm -rf $W'
+```
+
+   The file is `pubkey_b64:base64(CK3:<ed25519 priv b64>:<ML-DSA PEM b64>:<SPKI DER b64>)`,
+   owned `jg:jg`, mode `0600`.
+4. Start and verify: `sudo systemctl start junderground`; `/v1/meta` shows
+   `alg: ed25519+ml-dsa-87`, the same `pubkey`, `pubkey_mldsa` and the same
+   `houses`; `GET /v1/houses/dev` answers `200`; journal lines are `[info]`; and
+   `bin/junderground eval` mints a `JG2` token that verifies:
+
+```
+sudo -u jg env HOME=/var/lib/junderground JG_DATA_DIR=/var/lib/junderground \
+  /opt/junderground/_build/prod/rel/junderground/bin/junderground eval \
+  't = Junderground.Token.mint(%{"jti" => "probe", "exp" => System.system_time(:second) + 60}, Junderground.ServerKey.private()); IO.puts(String.slice(t, 0, 3)); IO.inspect(elem(Junderground.Token.verify(t, Junderground.ServerKey.public_b64(), Junderground.ServerKey.public_mldsa_b64()), 0))'
+```
+
+5. Rollback: stop the switch,
+   `sudo install -o jg -g jg -m 600 /root/jg-server.key.before-rotate-… /var/lib/junderground/server.key`,
+   `sudo -u jg -H sh -c 'cd /opt/junderground && git reset --hard 92dffcc && MIX_ENV=prod mix deps.get && MIX_ENV=prod mix release --overwrite'`,
+   start, and confirm `/v1/meta` shows `alg: ed25519` (or no `alg`), the same
+   `pubkey`, no `pubkey_mldsa` and the same `houses`.
 
 ### Recovery if the laptop is lost
 
