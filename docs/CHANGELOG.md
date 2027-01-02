@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.63 - share key client part 3: jawnosShareCrypto ML-KEM-768 share key, alg 3 unwrap and strict 44-byte SPKI / 1088-byte ciphertext bounds (08_device_shares_shadow_mode.js; partial of job 00001336)
 - v0.2.62 - jawn-web: compact SceneCache style digest, preallocated ancestor path, scoped style-cache clear
 - v0.2.61 - downloads: the app release names 0.118.632 (jawnos-app-1630-0.118.632.apk)
 - v0.2.60 - automatic build from 02e622f8d8

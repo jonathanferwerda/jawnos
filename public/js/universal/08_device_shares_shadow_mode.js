@@ -7,8 +7,11 @@
 // asking machine's ephemeral key.
 window.jawnosShareCrypto = (function () {
 	var CONTEXT = 'jawnos/house-key/v1';
+	var HYBRID_CONTEXT = 'jawnos/house-key/v1/x25519+mlkem768';
+	var MLKEM_CT_BYTES = 1088;
 	var enc = new TextEncoder();
 	var ctx = enc.encode(CONTEXT);
+	var ctxH = enc.encode(HYBRID_CONTEXT);
 
 	function toU8(x) {
 		if (x instanceof Uint8Array) { return x; }
@@ -42,8 +45,21 @@ window.jawnosShareCrypto = (function () {
 	function supported() {
 		return !!(window.crypto && crypto.subtle && crypto.subtle.generateKey && crypto.subtle.importKey && window.TextEncoder);
 	}
+	// WebCrypto ML-KEM-768 (FIPS 203) where the platform has it; the alarm is a
+	// capability check, not an attempt to polyfill a primitive.
+	function mlkemSupported() {
+		return !!(window.crypto && crypto.subtle
+			&& typeof crypto.subtle.generateKey === 'function'
+			&& typeof crypto.subtle.exportKey === 'function'
+			&& typeof crypto.subtle.importKey === 'function'
+			&& typeof crypto.subtle.encapsulateBits === 'function'
+			&& typeof crypto.subtle.decapsulateBits === 'function');
+	}
 	function generate() {
 		return crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']);
+	}
+	function generateMlkem() {
+		return crypto.subtle.generateKey({ name: 'ML-KEM-768' }, false, ['encapsulateBits', 'decapsulateBits']);
 	}
 	function publicRaw(key) {
 		return crypto.subtle.exportKey('raw', key).then(function (b) { return new Uint8Array(b); });
@@ -57,25 +73,71 @@ window.jawnosShareCrypto = (function () {
 			return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 		});
 	}
-	// open a house_key_wrap blob with this device's private key
-	function unwrap(blobB64, privateKey, ownPublicSpki) {
+	// The alg 3 hybrid KDF (Tunnel.pm house_key_wrap): SHA-256 over the hybrid
+	// context, the X25519 and ML-KEM-768 shared secrets, the ephemeral and own
+	// X25519 SPKI DER and the ML-KEM-768 ciphertext, each separated by a zero byte.
+	function aesKeyHybrid(xShared, kemSs, ephSpki, ownSpki, kemCt) {
+		var material = cat([ctxH, [0], xShared, [0], kemSs, [0], ephSpki, [0], ownSpki, [0], kemCt]);
+		return crypto.subtle.digest('SHA-256', material).then(function (hash) {
+			return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+		});
+	}
+	// open a house_key_wrap blob with this device's private key: alg 1 (X25519)
+	// or alg 3 (X25519 + ML-KEM-768 hybrid; both private keys are required).
+	function unwrap(blobB64, privateKey, ownPublicSpki, mlkemPrivateKey) {
 		var blob = unb64(blobB64);
 		if (blob.length < 5 + 1 + 2 + 12 + 16) { return Promise.reject(new Error('short blob')); }
 		if (String.fromCharCode.apply(null, blob.slice(0, 5)) !== 'JHKY1') { return Promise.reject(new Error('not a key blob')); }
-		if (blob[5] !== 1) { return Promise.reject(new Error('not X25519')); }
-		var len = (blob[6] << 8) | blob[7];
-		if (blob.length < 8 + len + 12 + 16) { return Promise.reject(new Error('short blob')); }
-		var ephSpki = blob.slice(8, 8 + len);
-		var iv = blob.slice(8 + len, 8 + len + 12);
-		var tag = blob.slice(8 + len + 12, 8 + len + 28);
-		var ct = blob.slice(8 + len + 28);
-		return crypto.subtle.importKey('spki', ephSpki, { name: 'X25519' }, false, [])
+		var alg = blob[5];
+		if (alg === 1) {
+			var len = (blob[6] << 8) | blob[7];
+			if (len < 32 || blob.length < 8 + len + 12 + 16) { return Promise.reject(new Error('short blob')); }
+			var ephSpki = blob.slice(8, 8 + len);
+			var iv = blob.slice(8 + len, 8 + len + 12);
+			var tag = blob.slice(8 + len + 12, 8 + len + 28);
+			var ct = blob.slice(8 + len + 28);
+			return crypto.subtle.importKey('spki', ephSpki, { name: 'X25519' }, false, [])
+				.then(function (ephKey) {
+					return crypto.subtle.deriveBits({ name: 'X25519', public: ephKey }, privateKey, 256)
+						.then(function (shared) { return aesKey(new Uint8Array(shared), ephSpki, ownPublicSpki); });
+				})
+				.then(function (key) {
+					return crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv, additionalData: ctx, tagLength: 128 }, key, cat([ct, tag]));
+				})
+				.then(function (plain) { return new Uint8Array(plain); });
+		}
+		if (alg !== 3) { return Promise.reject(new Error('unsupported key blob')); }
+		if (!mlkemPrivateKey) { return Promise.reject(new Error('ML-KEM-768 key is missing')); }
+		var ephLen = (blob[6] << 8) | blob[7];
+		// An X25519 SPKI DER is a fixed 44-byte structure (12-byte header +
+		// 32-byte raw key); a longer or shorter value is refused before
+		// importKey runs.
+		if (ephLen !== 44) { return Promise.reject(new Error('bad X25519 key length')); }
+		if (blob.length < 8 + ephLen + 2 + 12 + 16) { return Promise.reject(new Error('short blob')); }
+		var ephSpkiH = blob.slice(8, 8 + ephLen);
+		var off = 8 + ephLen;
+		var kctLen = (blob[off] << 8) | blob[off + 1]; off += 2;
+		if (kctLen !== MLKEM_CT_BYTES) { return Promise.reject(new Error('not ML-KEM-768')); }
+		if (blob.length < off + kctLen + 12 + 16) { return Promise.reject(new Error('short blob')); }
+		var kemCt = blob.slice(off, off + kctLen); off += kctLen;
+		var ivH = blob.slice(off, off + 12); off += 12;
+		var tagH = blob.slice(off, off + 16); off += 16;
+		var ctH = blob.slice(off);
+		if (!ctH.length) { return Promise.reject(new Error('short blob')); }
+		return crypto.subtle.importKey('spki', ephSpkiH, { name: 'X25519' }, false, [])
 			.then(function (ephKey) {
 				return crypto.subtle.deriveBits({ name: 'X25519', public: ephKey }, privateKey, 256)
-					.then(function (shared) { return aesKey(new Uint8Array(shared), ephSpki, ownPublicSpki); });
+					.then(function (xShared) {
+						return crypto.subtle.decapsulateBits({ name: 'ML-KEM-768' }, mlkemPrivateKey, kemCt)
+							.then(function (kemRaw) {
+								var kemSs = toU8(kemRaw);
+								if (kemSs.length !== 32) { throw new Error('bad ML-KEM-768 secret'); }
+								return aesKeyHybrid(new Uint8Array(xShared), kemSs, ephSpkiH, ownPublicSpki, kemCt);
+							});
+					});
 			})
 			.then(function (key) {
-				return crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv, additionalData: ctx, tagLength: 128 }, key, cat([ct, tag]));
+				return crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivH, additionalData: ctxH, tagLength: 128 }, key, cat([ctH, tagH]));
 			})
 			.then(function (plain) { return new Uint8Array(plain); });
 	}
@@ -107,7 +169,7 @@ window.jawnosShareCrypto = (function () {
 			});
 		});
 	}
-	return { supported: supported, generate: generate, publicRaw: publicRaw, publicSpki: publicSpki, unwrap: unwrap, wrap: wrap, b64: b64, unb64: unb64 };
+	return { supported: supported, mlkemSupported: mlkemSupported, generate: generate, generateMlkem: generateMlkem, publicRaw: publicRaw, publicSpki: publicSpki, unwrap: unwrap, wrap: wrap, b64: b64, unb64: unb64 };
 })();
 
 // The manager can be opened in shadow mode, where the app-required page never

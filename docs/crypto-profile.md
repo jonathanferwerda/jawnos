@@ -473,6 +473,9 @@ Rotation runbook (in order, so no peer loses trust):
   both halves under the `jawnos/house-key/v1/x25519+mlkem768` context while legacy alg 1 shares
   still open; `public/js/manager/security/01_house_key.js` posts `share_pubkey_kem` (SPKI DER
   base64) and hands the ML-KEM key to unwrap. A platform without ML-KEM keeps the alg 1 fallback.
+  The alg 3 parser in `08_device_shares_shadow_mode.js` requires the exact 44-byte X25519 SPKI and a
+  1088-byte ML-KEM-768 ciphertext (refusing anything else before `importKey`), and refuses a
+  tampered ciphertext or a wrong key.
   What remains is optional: an ML-KEM-768 half on the recovery asker so the holder's release
   re-wrap is alg 3 too (`public/js/device.js` wireShareRecovery) — tracked as job `00001394`.
 - Residual downgrade (documented, Freja II second opinion on the S2 client): a device that registered
