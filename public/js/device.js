@@ -229,20 +229,20 @@
 				});
 			}).catch(function () { start.disabled = false; status.textContent = 'The shares were not accepted.'; });
 		}
-		function poll(pair, uuid, need, tries) {
+		function poll(pair, uuid, need, tries, kemPair) {
 			if (tries > 400) { start.disabled = false; status.textContent = 'No answer. Make sure a holder device is signed in and releases a share.'; return; }
 			setTimeout(function () {
 				$.getJSON('/manager/device/shares/status', { uuid: uuid }).then(function (s) {
 					if (!s || !s.ok) { start.disabled = false; status.textContent = 'The request expired. Ask again.'; return; }
 					status.textContent = 'Waiting for shares: ' + s.have + ' of ' + need + '.';
-					if (s.have < need) { poll(pair, uuid, need, tries + 1); return; }
+					if (s.have < need) { poll(pair, uuid, need, tries + 1, kemPair); return; }
 					var picked = (s.releases || []).slice(0, need);
 					S.publicSpki(pair.publicKey).then(function (spki) {
-						return Promise.all(picked.map(function (rel) { return S.unwrap(rel.wrapped, pair.privateKey, spki); }));
+						return Promise.all(picked.map(function (rel) { return S.unwrap(rel.wrapped, pair.privateKey, spki, kemPair ? kemPair.privateKey : null); }));
 					}).then(function (shares) {
 						return finish(shares.map(function (raw) { return S.b64(raw); }).join('\n'));
 					}).catch(function () { start.disabled = false; status.textContent = 'A share did not open. Ask again.'; });
-				}, function () { poll(pair, uuid, need, tries + 1); });
+				}, function () { poll(pair, uuid, need, tries + 1, kemPair); });
 			}, 3000);
 		}
 		start.addEventListener('click', function () {
@@ -250,12 +250,24 @@
 			start.disabled = true;
 			codeEl.textContent = '';
 			status.textContent = 'Asking...';
-			var pair;
+			var pair, kemPair = null;
 			S.generate().then(function (p) {
 				pair = p;
 				return S.publicRaw(p.publicKey);
 			}).then(function (raw) {
-				return post('/manager/device/shares/request', { pubkey: S.b64(raw), name: deviceLabel() });
+				// An ML-KEM-768 key beside the X25519 one lets holders seal the share
+				// as the alg 3 hybrid; without ML-KEM the ask stays alg 1.
+				var kem = (typeof S.generateMlkem === 'function' && typeof S.mlkemSupported === 'function' && S.mlkemSupported())
+					? S.generateMlkem().then(function (k) {
+						kemPair = k;
+						return S.publicSpki(k.publicKey);
+					}).then(function (spki) { return S.b64(spki); }, function () { return ''; })
+					: Promise.resolve('');
+				return kem.then(function (kemB64) {
+					var data = { pubkey: S.b64(raw), name: deviceLabel() };
+					if (kemB64) { data.kem_pubkey = kemB64; }
+					return post('/manager/device/shares/request', data);
+				});
 			}).then(function (r) {
 				if (!r || !r.ok) {
 					start.disabled = false;
@@ -267,7 +279,7 @@
 					status.textContent = 'Only ' + r.have + ' device shares are available; ' + r.need + ' are needed. Use a paper share or the recovery code instead.';
 				}
 				else { status.textContent = 'Waiting for shares: 0 of ' + r.need + '.'; }
-				poll(pair, r.uuid, r.need, 0);
+				poll(pair, r.uuid, r.need, 0, kemPair);
 			}).catch(function () { start.disabled = false; status.textContent = 'The house did not take the ask.'; });
 		});
 	}

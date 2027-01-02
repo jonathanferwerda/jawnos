@@ -117,7 +117,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - guide_timing (13): uuid, timestamp, ost, server_time, device, source, route, conversation, turn, model, total_ms, stages, note
 - guide_turn (32): uuid, timestamp, ost, server_time, device, person, conversation, surface, topic, window_app, question, answer, action, action_args, action_ok, action_app, action_result_uuid, verdict, verdict_at, outcome, outcome_at, verify_miss, fix_state, fix_at, fix_note, model, fallback, latency_ms, path, cache_hit, rescue, error
 - house_key_share_releases (9): uuid, request_uuid, set_id, share_index, holder_device, wrapped, created, server_time, ost
-- house_key_share_requests (11): uuid, code, asker_pubkey, name, need, available, set_id, status, created, server_time, ost
+- house_key_share_requests (12): uuid, code, asker_pubkey, asker_pubkey_kem, name, need, available, set_id, status, created, server_time, ost
 - house_key_shares (11): uuid, set_id, share_index, holder_person, holder_device, alg, wrapped, status, created, server_time, ost
 - jawncode_index (15): name, uuid, kind, surfaces, app, grp, words, desc, slots, source_hash, spec_hash, updated, indexed_at, server_time, ost
 - jawncode_index_meta (8): uuid, schema_version, watermark, built_at, count, build_ms, server_time, ost
@@ -201,7 +201,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 849 Manager helpers across 39 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-7628 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+7629 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

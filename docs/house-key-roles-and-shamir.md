@@ -197,8 +197,9 @@ or with paper kept off-site. Do Part 1 first for that reason.
   alg 1 fallback; an alg 3 blob without the ML-KEM key, with a ciphertext length that is not
   1088 or with a corrupt ciphertext is refused rather than downgraded. Residual downgrade: legacy
   alg 1 shares still open on such a device (a compromised house could serve alg 1); the house is
-  the trust boundary, and the release path still seals alg 1 to the asker's ephemeral X25519 key
-  (`wrap(raw, asker)`) until job `00001394` adds the asker's ML-KEM-768 half.
+  the trust boundary; the release path seals alg 3 to an asker that advertised an ML-KEM-768 key
+  (job `00001394` landed: `wrap_alg3(raw, asker, asker_kem)`), falling back to alg 1 (`wrap(raw,
+  asker)`) only when the asker or the browser has no ML-KEM-768.
 - `house_key_shares` stores each share wrapped to that key
   (`house_key_share_wrap`). The server never sees a share in the clear; a copy
   of the database carries only blobs.

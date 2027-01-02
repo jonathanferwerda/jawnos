@@ -123,12 +123,39 @@ once the throwaway half is gone.
   length that is not 1088 or with a corrupt ciphertext is refused (never downgraded to alg 1).
   An existing device with only the X25519 key mints the ML-KEM-768 half the next time
   `ensureShareKey` runs (Recovery view opened or a share release), and the re-post is idempotent, so
-  older installs move to alg 3 without re-pairing. Legacy alg 1 shares still open through the fallback. The recovery release path (holder re-wraps to
-  the asker's ephemeral X25519 key in the browser) is unaffected and still alg 1; an optional
-  ML-KEM-768 half on the recovery asker remains (job `00001394`). Because legacy alg 1 shares still
+  older installs move to alg 3 without re-pairing. Legacy alg 1 shares still open through the fallback.
+  The recovery release path now seals alg 3 to an asker that advertised an ML-KEM-768 key (job
+  `00001394`, below); without that it still seals alg 1. Because legacy alg 1 shares still
   open, a device that registered `share_pubkey_kem` still accepts an alg 1 wrap — a residual
   downgrade a compromised house could use; the house is the trust boundary, and an alg floor tied to
   the recorded share alg is optional future hardening.
+
+### Implemented 2027-01-01 — recovery asker ML-KEM-768 half (job 00001394)
+
+- `public/js/device.js` (`wireShareRecovery`) mints an ML-KEM-768 key beside its ephemeral X25519
+  key where WebCrypto has ML-KEM (`generateMlkem` / `mlkemSupported`), posts the base64 SPKI DER as
+  `kem_pubkey` to `POST /manager/device/shares/request`, and passes the ML-KEM private key to
+  `jawnosShareCrypto.unwrap` when the releases arrive; without ML-KEM the ask stays alg 1.
+- The server validates and stores the half in `house_key_share_requests.asker_pubkey_kem` (schema +
+  migration, `house_key_share_kem_public`: 1206-byte ML-KEM-768 SPKI with its header; a bad key
+  refuses the request), returns it as `asker_pubkey_kem` from
+  `POST /manager/security/shares/requests`, and the release row in
+  `templates/security/recovery.html.ep` carries `asker_kem` beside `asker`.
+- `jawnosShareCrypto.wrap_alg3(bytes, recipientRawB64, recipientKemSpkiB64)` seals the share as
+  the alg 3 hybrid to the asker's raw X25519 public key + ML-KEM-768 SPKI: ephemeral X25519
+  agreement plus `crypto.subtle.encapsulateBits` ML-KEM-768, the same NUL-separated SHA-256 under
+  `jawnos/house-key/v1/x25519+mlkem768` and AES-256-GCM AAD as `Tunnel.pm`, blob
+  magic | alg(3) | eph_pub(44) | kct_len(2) | kem_ct(1088) | iv | tag | ct (strict lengths). The
+  release handler in `01_house_key.js` uses `wrap_alg3` when the asker advertised a KEM key and the
+  browser has ML-KEM, else `wrap` (alg 1).
+- The release route validates the blob (`house_key_share_blob_check`): JHKY1 magic; alg 1 with a
+  44-byte ephemeral key, or alg 3 with a 44-byte ephemeral key and the 1088-byte ML-KEM-768
+  ciphertext; alg 3 is refused when the asker advertised no KEM key, and any other alg, garbage or
+  an oversized blob is refused before it is stored.
+- `t/2387-recovery-asker-kem.t` + `t/lib/recovery_asker_kem.js` round-trip: JS `wrap_alg3` to the
+  Perl asker keys, Perl `house_key_unwrap` opens it with both private halves, JS unwraps its own
+  wrap, the alg 1 wrap still works, and the blob check refuses the bad shapes.
+
 
 ### Implemented 2027-01-01 — alg 5, the X25519 + Classic McEliece 6960119 hybrid (S6)
 

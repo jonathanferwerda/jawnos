@@ -280,6 +280,7 @@ CREATE TABLE IF NOT EXISTS house_key_share_requests (
 	uuid VARCHAR(255) unique,
 	code VARCHAR(25),
 	asker_pubkey VARCHAR(255),
+	asker_pubkey_kem TEXT,
 	name VARCHAR(255),
 	need INTEGER,
 	available INTEGER,

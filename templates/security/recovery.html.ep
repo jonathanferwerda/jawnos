@@ -79,7 +79,7 @@
 					<thead><tr><th><%= &subs::ui('Code') %></th><th><%= &subs::ui('Asking device') %></th><th><%= &subs::ui('Shares') %></th><th></th></tr></thead>
 					<tbody>
 						<% foreach my $r ( @{ $share_pending } ) { %>
-							<tr class="share_request" uuid="<%= $r->{'uuid'} %>" asker="<%= $r->{'asker_pubkey'} %>" set_id="<%= $r->{'set_id'} %>">
+							<tr class="share_request" uuid="<%= $r->{'uuid'} %>" asker="<%= $r->{'asker_pubkey'} %>" asker_kem="<%= $r->{'asker_pubkey_kem'} || '' %>" set_id="<%= $r->{'set_id'} %>">
 								<td style="font-family:monospace;font-size:18px;letter-spacing:2px;"><%= $r->{'code'} %></td>
 								<td><%= $r->{'name'} %></td>
 								<td><%= $r->{'available'} || 0 %>/<%= $r->{'need'} || 0 %></td>

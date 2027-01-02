@@ -167,6 +167,10 @@ sub update_database($data) {
 		# docs/crypto-profile.md). Optional: a device without it still takes an
 		# alg 1 share through the fallback row.
 		'alter table paired_devices add column share_pubkey_kem TEXT',
+		# The ML-KEM-768 half of a recovering asker's ephemeral key (base64 SPKI
+		# DER), so a holder seals the released share as the alg 3 hybrid when the
+		# asker advertised one (crypto profile S2 follow-up, job 00001394).
+		'alter table house_key_share_requests add column asker_pubkey_kem TEXT',
 		# S3: the signature kind a peer is pinned at (ed25519, ed25519+ml-dsa-65,
 		# ml-dsa-65, rsa-sha256) and the ML-DSA-65 half of a hybrid peer key
 		# (docs/crypto-profile.md).

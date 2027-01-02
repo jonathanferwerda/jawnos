@@ -361,7 +361,7 @@ sub action_38456 {
 	my $waiting = &subs::db_query('select count(*) as n from house_key_share_requests where status = ? and server_time >= ?', 'open', $now - 1800000)->hashes->[0]{'n'} || 0;
 	if ($tries >= 10 || $waiting >= 5) { $c->render(json => { ok => 0, error => 'too many' }); return; }
 	&subs::db_insert('cache', { uuid => $ip . ':' . &subs::random_string_creator(12), context => 'share_ask', app => '__president', server_time => $now, timestamp => $now });
-	my $made = &subs::house_key_share_request_create($pubkey, $c->param('name'));
+	my $made = &subs::house_key_share_request_create($pubkey, $c->param('name'), $c->param('kem_pubkey'));
 	unless ($made) { $c->render(json => { ok => 0, error => 'not made' }); return; }
 	$c->render(json => {
 		ok => 1,

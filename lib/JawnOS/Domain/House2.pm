@@ -588,9 +588,21 @@ sub house_key_share_clear {
 # thing stored; holders re-wrap to it, and the server relays blobs it cannot
 # open. The request lives for half an hour.
 sub house_key_share_request_create {
-	my ($pubkey_b64, $name) = @_;
+	my ($pubkey_b64, $name, $kem_pubkey_b64) = @_;
 	my $raw = eval { decode_base64($pubkey_b64 // '') };
 	return undef unless defined $raw && length($raw) == 32;
+	# An asker may advertise an ML-KEM-768 public key (base64 SPKI DER) beside
+	# its ephemeral X25519 key so holders seal the share as the alg 3 hybrid; a
+	# malformed key refuses the request, an absent one keeps the alg 1 path.
+	my $kem_b64 = '';
+	if (defined $kem_pubkey_b64 && length $kem_pubkey_b64) {
+		my $kem_pem = &house_key_share_kem_public($kem_pubkey_b64);
+		return undef unless defined $kem_pem;
+		my $body = $kem_pem;
+		$body =~ s/-----[^-]+-----//g;
+		$body =~ s/\s+//g;
+		$kem_b64 = $body;
+	}
 	my ($k, $n) = &shamir_policy();
 	my $set_id = &house_key_share_set_current();
 	my $have = length $set_id ? &house_key_share_set_count($set_id) : 0;
@@ -602,6 +614,7 @@ sub house_key_share_request_create {
 			uuid => $uuid,
 			code => $code,
 			asker_pubkey => encode_base64($raw, ''),
+			asker_pubkey_kem => $kem_b64,
 			name => substr(($name // 'Recovering device'), 0, 60),
 			need => $k,
 			available => $have,
@@ -641,7 +654,11 @@ sub house_key_share_release_add {
 	return (0, 'no request') unless $req;
 	return (0, 'no device') unless defined $device_uuid && length $device_uuid;
 	return (0, 'no share') unless defined $share_index && $share_index =~ /^\d+$/;
-	return (0, 'no blob') unless defined $wrapped && length $wrapped;
+	# Accept the alg 3 hybrid blob (X25519 + ML-KEM-768) when the asker
+	# advertised an ML-KEM-768 key, and the alg 1 fallback; a malformed or
+	# unknown blob is refused before it is stored (bounds from house_key_wrap).
+	my ($blob_ok, $blob_why) = &house_key_share_blob_check($wrapped, (($req->{'asker_pubkey_kem'} || '') ne '') ? 1 : 0);
+	return (0, $blob_why) unless $blob_ok;
 	# the signed-in device must actually hold that share in the request's set
 	my $row = eval { &db_select('house_key_shares', undef, { set_id => $req->{'set_id'}, holder_device => $device_uuid, share_index => $share_index, status => 'active' })->hashes->[0] };
 	return (0, 'not yours') unless $row;
@@ -661,6 +678,32 @@ sub house_key_share_release_add {
 		});
 	};
 	return $made ? (1, '') : (0, 'not stored');
+}
+
+sub house_key_share_blob_check {
+	my ($wrapped, $asker_has_kem) = @_;
+	return (0, 'no blob') unless defined $wrapped && length $wrapped;
+	return (0, 'blob too large') if length($wrapped) > 64000;
+	my $raw = eval { decode_base64($wrapped) };
+	return (0, 'no blob') unless defined $raw && length $raw;
+	return (0, 'not a key blob') unless length($raw) >= 5 + 1 + 2 + 12 + 16 && substr($raw, 0, 5) eq 'JHKY1';
+	my $alg = unpack('C', substr($raw, 5, 1));
+	my $head = 5 + 1 + 2;
+	if ($alg == 1) {
+		my $len = unpack('n', substr($raw, 6, 2));
+		return (0, 'bad blob') unless $len == 44 && length($raw) >= $head + $len + 12 + 16;
+		return (1, '');
+	}
+	if ($alg == 3) {
+		return (0, 'asker has no ML-KEM-768 key') unless $asker_has_kem;
+		my $eph_len = unpack('n', substr($raw, 6, 2));
+		return (0, 'bad blob') unless $eph_len == 44 && length($raw) >= $head + $eph_len + 2 + 12 + 16;
+		my $off = $head + $eph_len;
+		my $kct_len = unpack('n', substr($raw, $off, 2)); $off += 2;
+		return (0, 'bad blob') unless $kct_len == 1088 && length($raw) >= $off + $kct_len + 12 + 16;
+		return (1, '');
+	}
+	return (0, 'unsupported key blob');
 }
 
 sub house_key_share_releases {

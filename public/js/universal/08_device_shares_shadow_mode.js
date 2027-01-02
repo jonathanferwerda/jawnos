@@ -169,7 +169,57 @@ window.jawnosShareCrypto = (function () {
 			});
 		});
 	}
-	return { supported: supported, mlkemSupported: mlkemSupported, generate: generate, generateMlkem: generateMlkem, publicRaw: publicRaw, publicSpki: publicSpki, unwrap: unwrap, wrap: wrap, b64: b64, unb64: unb64 };
+	// The alg 3 hybrid wrap (Tunnel.pm house_key_wrap): seal bytes to a recipient's
+	// raw X25519 public key AND its ML-KEM-768 public key (SPKI DER, base64):
+	// an ephemeral X25519 agreement plus an ML-KEM-768 encapsulation, both shared
+	// secrets mixed under the hybrid context; blob magic|alg(3)|len|eph_pub|kct_len|kem_ct|iv|tag|ct.
+	function wrap_alg3(bytes, recipientRawB64, recipientKemSpkiB64) {
+		var recipientRaw = unb64(recipientRawB64);
+		var kemSpki = unb64(recipientKemSpkiB64);
+		if (recipientRaw.length !== 32) { return Promise.reject(new Error('bad X25519 key length')); }
+		if (kemSpki.length !== 1206) { return Promise.reject(new Error('bad ML-KEM-768 key length')); }
+		return generate().then(function (pair) {
+			return Promise.all([
+				publicSpki(pair.publicKey),
+				crypto.subtle.importKey('raw', recipientRaw, { name: 'X25519' }, true, []),
+				crypto.subtle.importKey('spki', kemSpki, { name: 'ML-KEM-768' }, false, ['encapsulateBits']),
+			]).then(function (a) { return [pair, a[0], a[1], a[2]]; });
+		}).then(function (a) {
+			var pair = a[0], ephSpki = a[1], recipientKey = a[2], kemKey = a[3];
+			return Promise.all([
+				publicSpki(recipientKey),
+				crypto.subtle.deriveBits({ name: 'X25519', public: recipientKey }, pair.privateKey, 256),
+				crypto.subtle.encapsulateBits({ name: 'ML-KEM-768' }, kemKey),
+			]).then(function (b) { return [ephSpki, b[0], new Uint8Array(b[1]), b[2]]; });
+		}).then(function (b) {
+			var ephSpki = b[0], recipientSpki = b[1], xShared = b[2], enc = b[3];
+			var kemCt = toU8(enc && enc.ciphertext ? enc.ciphertext : enc[0]);
+			var ssRaw = enc && enc.sharedKey ? enc.sharedKey : enc[1];
+			return Promise.resolve(ssRaw && ssRaw.type === 'secret' ? crypto.subtle.exportKey('raw', ssRaw) : ssRaw)
+				.then(function (ssBuf) {
+					var kemSs = toU8(ssBuf);
+					if (kemSs.length !== 32) { throw new Error('bad ML-KEM-768 secret'); }
+					if (kemCt.length !== MLKEM_CT_BYTES) { throw new Error('bad ML-KEM-768 ciphertext'); }
+					return aesKeyHybrid(xShared, kemSs, ephSpki, recipientSpki, kemCt);
+				})
+				.then(function (key) {
+					var iv = crypto.getRandomValues(new Uint8Array(12));
+					return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv, additionalData: ctxH, tagLength: 128 }, key, toU8(bytes))
+						.then(function (ctTag) {
+							var all = new Uint8Array(ctTag);
+							var ct = all.slice(0, all.length - 16);
+							var tag = all.slice(all.length - 16);
+							var out = cat(['JHKY1', [3],
+								[Math.floor(ephSpki.length / 256), ephSpki.length % 256],
+								ephSpki,
+								[Math.floor(kemCt.length / 256), kemCt.length % 256],
+								kemCt, iv, tag, ct]);
+							return b64(out);
+						});
+				});
+		});
+	}
+	return { supported: supported, mlkemSupported: mlkemSupported, generate: generate, generateMlkem: generateMlkem, publicRaw: publicRaw, publicSpki: publicSpki, unwrap: unwrap, wrap: wrap, wrap_alg3: wrap_alg3, b64: b64, unb64: unb64 };
 })();
 
 // The manager can be opened in shadow mode, where the app-required page never

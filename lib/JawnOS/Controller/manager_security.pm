@@ -437,6 +437,7 @@ sub action_38317 {
 			have => $r->{'available'},
 			set_id => $r->{'set_id'},
 			asker_pubkey => $r->{'asker_pubkey'},
+			asker_pubkey_kem => $r->{'asker_pubkey_kem'} || '',
 			created => $r->{'created'},
 		};
 	}

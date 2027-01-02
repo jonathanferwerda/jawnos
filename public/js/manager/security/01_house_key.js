@@ -149,6 +149,7 @@
 		var row = button.closest('.share_request');
 		var request_uuid = row.attr('uuid');
 		var asker = row.attr('asker');
+		var asker_kem = row.attr('asker_kem') || '';
 		var note = $('#share_release_note');
 		button.prop('disabled', true);
 		note.css('color', 'darkred').text('');
@@ -157,7 +158,14 @@
 				if (!r || !r.ok || !r.shares || !r.shares.length) { throw new Error('no share'); }
 				var mine = r.shares[0];
 				return window.jawnosShareCrypto.unwrap(mine.wrapped, got.key, got.spki, got.kemKey).then(function (raw) {
-					return window.jawnosShareCrypto.wrap(raw, asker).then(function (blob) {
+					// Seal the share to the asker: alg 3 (X25519 + ML-KEM-768) when the
+					// asker advertised an ML-KEM-768 key and this browser can run ML-KEM,
+					// else the alg 1 fallback.
+					var S = window.jawnosShareCrypto;
+					var seal = (asker_kem && typeof S.wrap_alg3 === 'function' && typeof S.mlkemSupported === 'function' && S.mlkemSupported())
+						? S.wrap_alg3(raw, asker, asker_kem)
+						: S.wrap(raw, asker);
+					return seal.then(function (blob) {
 						return $.post('/manager/security/shares/release', {
 							request_uuid: request_uuid,
 							share_index: mine.share_index,

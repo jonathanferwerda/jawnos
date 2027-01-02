@@ -44,7 +44,9 @@ A copy of `jawnos.db` or a backup reveals every table; only selected values are 
    holding a wrapped key can open its own copy; key custody phases (door-passphrase/OS keyring/TEE)
    remain a separate decision. `house_key_wrap` (`Domain/Tunnel.pm:736`, alg 3 X25519 + ML-KEM-768
    hybrid for device shares) and Shamir (`Domain/House2.pm`, `shamir_split` /
-   `house_key_share_create_set`) are the existing pieces for device-wrapped and threshold keys.
+   `house_key_share_create_set`; a recovery asker also advertises an ML-KEM-768 half that
+   `house_key_share_request_create` stores and `house_key_share_blob_check` validates on release,
+   crypto profile S2 follow-up job 00001394) are the existing pieces for device-wrapped and threshold keys.
 3. **Implementation shape.** Rust crates under `engine/crates/`: `jawnql-core` (storage, encryption,
    MVCC, recovery), `jawnql-query` (SQL subset, planner, indexes, views, compatibility functions),
    `jawnql-fts` (inverted index/BM25, later vectors), `jawnql-ffi` + `DBD::JawnQL` / `JawnOS::DB`
