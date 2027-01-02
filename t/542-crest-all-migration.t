@@ -84,7 +84,7 @@ sub get_setting {
 # the fixture: a house crest signed by its own key, the key sealed with suds,
 # and the 512px image payload the settings sync carries
 my ($pub, $priv) = &subs::crest_key_generate();
-ok(defined $priv && length $priv == 32, 'fixture minted an ed25519 key');
+ok(&subs::crest_key_ok($priv), 'fixture minted a Crest key (hybrid Ed25519 + ML-DSA-65)');
 my $record = {
 	uuid        => 'crest-uuid-test',
 	name        => 'Home',
@@ -131,7 +131,7 @@ ok(&subs::crest_verify_record($all), 'the copied record still verifies');
 
 # The key opens with the current suds and is the fixture private key.
 my $unsealed = &subs::crest_key_read($suds);
-is(length($unsealed // ''), 32, 'the re-sealed key is 32 bytes under the current suds');
+is($unsealed // '', $priv, 'the re-sealed key matches under the current suds');
 is(encode_base64($unsealed // '', ''), encode_base64($priv, ''), 'and it is the same house key');
 
 # The image payload moved verbatim.

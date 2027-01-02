@@ -268,7 +268,7 @@ sub action_8308 {
 		}
 		my $suds = &subs::session_suds($c);
 		my $priv = $suds ? &subs::crest_key_read($suds) : undef;
-		if (defined $priv && length $priv == 32) {
+		if (&subs::crest_key_ok($priv)) {
 			$record = &subs::payment_proof_countersign($record, $priv);
 			$verified = 'crest';
 		}

@@ -680,7 +680,7 @@ sub people_crest_profile {
 	return undef unless $crest->{'uuid'} && $crest->{'pubkey'};
 	my $suds = &subs::suds_grabber();
 	my $priv = $suds ? &subs::crest_key_read($suds) : undef;
-	return undef unless defined $priv && length $priv == 32;
+	return undef unless &subs::crest_key_ok($priv);
 	my $index = &people_index();
 	my @constructs;
 	foreach my $construct ( @{ $index->{'constructs'} } ) {

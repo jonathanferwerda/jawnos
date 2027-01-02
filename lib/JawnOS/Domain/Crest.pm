@@ -96,7 +96,7 @@ sub crest_peer_image_file {
 # against its own roster.
 sub crest_vouch_sign {
 	my ($vouch, $priv) = @_;
-	return undef unless ref $vouch eq 'HASH' && defined $priv && length $priv == 32;
+	return undef unless ref $vouch eq 'HASH' && &crest_key_ok($priv);
 	my $json = &crest_canonical_json($vouch);
 	return undef unless defined $json;
 	require Crypt::PK::Ed25519;
@@ -346,7 +346,7 @@ sub crest_image_data_uri {
 # zlib-compressed and base64ed; the prefix says which form it is.
 sub crest_code_build {
 	my ($record, $priv) = @_;
-	return undef unless ref $record eq 'HASH' && defined $priv && length $priv == 32;
+	return undef unless ref $record eq 'HASH' && &crest_key_ok($priv);
 	my $compact = {
 		uuid => $record->{'uuid'} || '',
 		name => $record->{'name'} || '',

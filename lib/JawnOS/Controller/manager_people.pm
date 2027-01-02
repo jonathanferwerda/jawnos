@@ -315,7 +315,7 @@ sub action_23959 {
 	my $own = &subs::crest_record_read();
 	my $suds = &subs::session_suds($c);
 	my $priv = $suds ? &subs::crest_key_read($suds) : undef;
-	unless ($own->{'uuid'} && defined $priv && length $priv == 32) {
+	unless ($own->{'uuid'} && &subs::crest_key_ok($priv)) {
 		return $c->render(json => { ok => 0, error => 'this house has no crest to present' });
 	}
 	my $code = &subs::crest_code_build($own, $priv);

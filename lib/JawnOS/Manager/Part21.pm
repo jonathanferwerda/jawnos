@@ -101,7 +101,7 @@ sub people_crest_install {
 	unlink $color_png; unlink $ref_png;
 	my $priv = &subs::crest_key_read($suds);
 	my $pub;
-	if (defined $priv && length $priv == 32) {
+	if (&subs::crest_key_ok($priv)) {
 		$pub = &subs::crest_public_from_private($priv);
 	}
 	elsif ($old->{'uuid'}) {
@@ -159,7 +159,7 @@ sub construct_crest_install {
 	my $suds = &subs::session_suds($c);
 	return { ok => 0, error => 'the house key is not available' } unless $suds;
 	my $priv = &subs::crest_key_read($suds);
-	unless (defined $priv && length $priv == 32) {
+	unless (&subs::crest_key_ok($priv)) {
 		return { ok => 0, error => 'the house crest key is not available' };
 	}
 	my $house = &subs::crest_record_read();

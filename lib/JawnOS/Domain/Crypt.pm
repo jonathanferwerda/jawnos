@@ -1488,6 +1488,7 @@ sub crest_canonical_json {
 	return undef unless ref $record eq 'HASH';
 	my $copy = { %$record };
 	delete $copy->{'sig'};
+	delete $copy->{'sig_mldsa'};
 	return JSON::PP->new->canonical(1)->encode($copy);
 }
 
@@ -1499,42 +1500,200 @@ sub crest_fingerprint {
 	return $hex;
 }
 
+# A Crest key is either the old 32-byte Ed25519 seed or the hybrid blob
+# "CK2:<b64 ed25519 seed>:<b64 ML-DSA-65 private PEM>:<b64 ML-DSA-65 SPKI DER>".
+# crest_key_ok() is the one test every reader uses.
+sub crest_key_ok {
+	my ($priv) = @_;
+	return 0 unless defined $priv && length $priv;
+	return 1 if length($priv) == 32;
+	return 0 unless $priv =~ /^CK2:([A-Za-z0-9+\/=]+):([A-Za-z0-9+\/=]+):([A-Za-z0-9+\/=]+)\z/;
+	my $ed = eval { decode_base64($1) };
+	my $pem = eval { decode_base64($2) };
+	my $der = eval { decode_base64($3) };
+	my $priv_hdr = '-----BEGIN ' . 'PRIVATE KEY-----';
+	return 0 unless defined $ed && length($ed) == 32;
+	return 0 unless defined $pem && length($pem) && length($pem) < 10000 && index($pem, $priv_hdr) >= 0;
+	return 0 unless defined $der && length($der) == 1974
+		&& substr($der, 0, 22) eq pack('H*', '308207b2300b0609608648016503040312038207a100');
+	return 1;
+}
+
+sub crest_private_ed {
+	my ($priv) = @_;
+	return undef unless defined $priv;
+	return $priv if length($priv) == 32;
+	return undef unless $priv =~ /^CK2:([A-Za-z0-9+\/=]+):/;
+	my $ed = eval { decode_base64($1) };
+	return (defined $ed && length($ed) == 32) ? $ed : undef;
+}
+
+sub crest_private_mldsa {
+	my ($priv) = @_;
+	return undef unless defined $priv && $priv =~ /^CK2:[A-Za-z0-9+\/=]+:([A-Za-z0-9+\/=]+):/;
+	my $pem = eval { decode_base64($1) };
+	return (defined $pem && length $pem) ? $pem : undef;
+}
+
+sub crest_mldsa_public_der {
+	my ($priv) = @_;
+	return undef unless defined $priv && $priv =~ /^CK2:[A-Za-z0-9+\/=]+:[A-Za-z0-9+\/=]+:([A-Za-z0-9+\/=]+)\z/;
+	my $der = eval { decode_base64($1) };
+	return (defined $der && length($der) == 1974) ? $der : undef;
+}
+
+# ML-DSA-65 sign through the openssl CLI (list form, no shell); the private key
+# and message travel as temp files.
+sub crest_mldsa_sign {
+	my ($pem, $msg) = @_;
+	return undef unless defined $pem && length $pem && defined $msg;
+	require File::Temp;
+	require File::Slurp;
+	my $dir = File::Temp::tempdir('jawnos-crest-sign-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my ($kfh, $key) = File::Temp::tempfile('key_XXXXXXXX', DIR => $dir, UNLINK => 0);
+	binmode $kfh;
+	print $kfh $pem;
+	close $kfh;
+	my $msg_file = "$dir/msg";
+	my $sig_file = "$dir/sig";
+	File::Slurp::write_file($msg_file, $msg);
+	my $ok = system('openssl', 'pkeyutl', '-sign', '-inkey', $key, '-rawin', '-in', $msg_file, '-out', $sig_file) == 0;
+	my $sig = ($ok && -s $sig_file) ? File::Slurp::read_file($sig_file) : '';
+	unlink $key, $msg_file, $sig_file;
+	return length($sig) ? $sig : undef;
+}
+
+sub crest_mldsa_verify {
+	my ($der, $sig, $msg) = @_;
+	return 0 unless defined $der && length $der && defined $sig && length $sig && defined $msg;
+	require File::Temp;
+	require File::Slurp;
+	my $dir = File::Temp::tempdir('jawnos-crest-verify-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $key_file = "$dir/pub.der";
+	my $msg_file = "$dir/msg";
+	my $sig_file = "$dir/sig";
+	File::Slurp::write_file($key_file, $der);
+	File::Slurp::write_file($msg_file, $msg);
+	File::Slurp::write_file($sig_file, $sig);
+	my $ok = system('openssl', 'pkeyutl', '-verify', '-pubin', '-keyform', 'DER', '-inkey', $key_file, '-rawin', '-in', $msg_file, '-sigfile', $sig_file) == 0;
+	unlink $key_file, $msg_file, $sig_file;
+	return $ok ? 1 : 0;
+}
+
+# A new Crest key is the hybrid: the Ed25519 seed (the public half stays the
+# 32-byte key old code reads) plus an ML-DSA-65 key pair minted by openssl. A
+# box without openssl ML-DSA-65 falls back to the bare Ed25519 key.
 sub crest_key_generate {
 	require Crypt::PK::Ed25519;
 	my $key = Crypt::PK::Ed25519->new->generate_key;
-	return ($key->export_key_raw('public'), $key->export_key_raw('private'));
+	my $pub = $key->export_key_raw('public');
+	my $ed  = $key->export_key_raw('private');
+	my $md_row = &crypto_profile_row('crest_signature', 'ml-dsa-65');
+	my $hy_row = &crypto_profile_row('crest_signature', 'ed25519+ml-dsa-65');
+	if ($hy_row && $md_row && ($hy_row->{'status'} // '') eq 'current'
+		&& ($md_row->{'status'} // '') eq 'current'
+		&& ($md_row->{'openssl_alg'} // '') =~ /^[A-Z0-9-]+$/) {
+		require File::Temp;
+		require File::Slurp;
+		my $dir = File::Temp::tempdir('jawnos-crest-key-XXXXXXXX', TMPDIR => 1, CLEANUP => 1);
+		my $priv_file = "$dir/mldsa.key";
+		my $pub_file = "$dir/mldsa.der";
+		if (system('openssl', 'genpkey', '-algorithm', $md_row->{'openssl_alg'}, '-out', $priv_file) == 0
+			&& system('openssl', 'pkey', '-in', $priv_file, '-pubout', '-outform', 'DER', '-out', $pub_file) == 0) {
+			chmod 0600, $priv_file;
+			my $pem = File::Slurp::read_file($priv_file);
+			my $der = File::Slurp::read_file($pub_file);
+			unlink $priv_file, $pub_file;
+			if (defined $der && length($der) == 1974 && defined $pem && length $pem) {
+				return ($pub, 'CK2:' . encode_base64($ed, '') . ':' . encode_base64($pem, '') . ':' . encode_base64($der, ''));
+			}
+		}
+	}
+	return ($pub, $ed);
 }
 
 sub crest_public_from_private {
 	my ($priv) = @_;
-	return undef unless defined $priv && length $priv == 32;
+	my $ed = &crest_private_ed($priv);
+	return undef unless defined $ed && length $ed == 32;
 	require Crypt::PK::Ed25519;
 	my $key = Crypt::PK::Ed25519->new;
-	$key->import_key_raw($priv, 'private');
+	$key->import_key_raw($ed, 'private');
 	return $key->export_key_raw('public');
 }
 
+# Sign a Crest record. A hybrid key signs both halves: alg and pubkey_mldsa are
+# covered by both signatures, sig is the Ed25519 signature and sig_mldsa the
+# ML-DSA-65 one. A bare Ed25519 key signs as before with alg ed25519.
 sub crest_sign_record {
 	my ($record, $priv) = @_;
-	return undef unless ref $record eq 'HASH' && defined $priv && length $priv == 32;
-	my $json = &crest_canonical_json($record);
+	return undef unless ref $record eq 'HASH' && &crest_key_ok($priv);
+	my $ed = &crest_private_ed($priv);
+	my $mldsa = &crest_private_mldsa($priv);
+	my $alg = defined $mldsa ? 'ed25519+ml-dsa-65' : 'ed25519';
+	my $row = &crypto_profile_row('crest_signature', $alg);
+	return undef unless $row;
+	my $status = $row->{'status'} // '';
+	return undef unless $status eq 'current' || $status eq 'fallback';
+	my %out = %$record;
+	$out{'alg'} = $alg;
+	if (defined $mldsa) {
+		my $der = &crest_mldsa_public_der($priv);
+		return undef unless defined $der;
+		$out{'pubkey_mldsa'} = encode_base64($der, '');
+	}
+	my $json = &crest_canonical_json(\%out);
 	return undef unless defined $json;
 	require Crypt::PK::Ed25519;
 	my $key = Crypt::PK::Ed25519->new;
-	$key->import_key_raw($priv, 'private');
+	$key->import_key_raw($ed, 'private');
 	my $sig = $key->sign_message($json);
 	return undef unless defined $sig && length $sig == 64;
-	return { %$record, sig => encode_base64($sig, '') };
+	$out{'sig'} = encode_base64($sig, '');
+	if (defined $mldsa) {
+		my $md_sig = &crest_mldsa_sign($mldsa, $json);
+		return undef unless defined $md_sig && length $md_sig == 3309;
+		$out{'sig_mldsa'} = encode_base64($md_sig, '');
+	}
+	return \%out;
 }
 
+# Verify a Crest record by its alg (absent = 'ed25519' for records written before
+# the field). A hybrid record needs both halves; a retired or unknown alg is
+# refused.
 sub crest_verify_record {
 	my ($record) = @_;
 	return 0 unless ref $record eq 'HASH';
-	my $pub = eval { decode_base64($record->{'pubkey'} || '') };
-	my $sig = eval { decode_base64($record->{'sig'} || '') };
-	return 0 unless defined $pub && length $pub == 32 && defined $sig && length $sig == 64;
+	my $alg = $record->{'alg'} // 'ed25519';
+	my $row = &crypto_profile_row('crest_signature', $alg);
+	return 0 unless $row && &crypto_profile_allows($row, 'read');
 	my $json = &crest_canonical_json($record);
 	return 0 unless defined $json;
+	my $sig = eval { decode_base64($record->{'sig'} || '') };
+	my $pub = eval { decode_base64($record->{'pubkey'} || '') };
+	if ($row->{'hybrid'}) {
+		my %parts;
+		if (defined $pub && length($pub) == 32 && defined $sig && length($sig) == 64) {
+			require Crypt::PK::Ed25519;
+			my $key = Crypt::PK::Ed25519->new;
+			if (eval { $key->import_key_raw($pub, 'public') }) {
+				$parts{'ed25519'} = $key->verify_message($sig, $json) ? 1 : 0;
+			}
+		}
+		my $der = eval { decode_base64($record->{'pubkey_mldsa'} || '') };
+		my $msig = eval { decode_base64($record->{'sig_mldsa'} || '') };
+		if (defined $der && length($der) && defined $msig && length($msig)) {
+			$parts{'ml-dsa-65'} = &crest_mldsa_verify($der, $msig, $json);
+		}
+		return &crypto_profile_hybrid_ok($row, \%parts) ? 1 : 0;
+	}
+	if (($row->{'id'} // '') eq 'ml-dsa-65') {
+		my $der = eval { decode_base64($record->{'pubkey_mldsa'} || '') };
+		my $msig = eval { decode_base64($record->{'sig_mldsa'} || '') };
+		return 0 unless defined $der && length($der) == 1974 && defined $msig && length($msig) == 3309;
+		return &crest_mldsa_verify($der, $msig, $json) ? 1 : 0;
+	}
+	return 0 unless defined $pub && length $pub == 32 && defined $sig && length $sig == 64;
 	require Crypt::PK::Ed25519;
 	my $key = Crypt::PK::Ed25519->new;
 	$key->import_key_raw($pub, 'public');
@@ -1563,12 +1722,12 @@ sub crest_key_read {
 	my $plain = &note_decrypter($suds, $sealed);
 	return undef unless defined $plain && length $plain;
 	my $raw = eval { decode_base64($plain) };
-	return (defined $raw && length $raw == 32) ? $raw : undef;
+	return &crest_key_ok($raw) ? $raw : undef;
 }
 
 sub crest_key_write {
 	my ($suds, $priv) = @_;
-	return 0 unless defined $suds && length $suds && defined $priv && length $priv == 32;
+	return 0 unless defined $suds && length $suds && &crest_key_ok($priv);
 	my $sealed = &note_encrypter($suds, encode_base64($priv, ''));
 	return 0 unless defined $sealed && length $sealed;
 	&setting_setter({ app => '__president', setting => 'crest_key', device => 'all', value => $sealed });

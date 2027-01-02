@@ -702,7 +702,7 @@ sub purchase_source_uuid_parent {
 					else {
 						my $plain = &note_decrypter($suds, $keyrow->{'value'});
 						my $priv = (defined $plain && length $plain) ? eval { decode_base64($plain) } : undef;
-						if (!defined $priv || length($priv) != 32) {
+						if (!defined $priv || !&crest_key_ok($priv)) {
 							push @notes, 'the key on ' . ($src_device || 'a device') . ' cannot be unsealed with the current suds';
 						}
 						else {

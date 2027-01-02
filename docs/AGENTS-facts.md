@@ -178,3 +178,6 @@ mailbox rows keyed by the person's app (`contact` holds the app, no phone or tic
 all treat that contact as a person-keyed thread, and search also offers every `people_index`
 `person_apps` entry as a person result (`Domain/People.pm` `mail_message_incoming` trusts the status
 of a row tagged with an `app`).
+
+**Crest record signing moved to the hybrid (2027-01-01, job 00001356).** Crest records now carry an `alg` field: records without one (or `ed25519`) verify with the old Ed25519 rule, a new Crest key is the `CK2:` blob (Ed25519 seed + ML-DSA-65 private and SPKI public) and its records sign `sig` (Ed25519) plus `sig_mldsa` (ML-DSA-65) over the same canonical JSON with both halves required (`lib/JawnOS/Domain/Crest.pm` `crest_code_build` packs the signed hybrid record; vo
+

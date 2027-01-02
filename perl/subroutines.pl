@@ -846,6 +846,20 @@ our @crypto_profile = (
 	{ use => 'peer_signature', id => 'rsa-sha256', primitive => 'RSA PKCS#1 v1.5 SHA-256', family => 'rsa',
 	  spki_oid => '06092a864886f70d010101',
 	  status => 'legacy', replacement => 'ed25519', retire_after => '2028-06-30' },
+	# Crest record and vouch signing: existing records are Ed25519 (alg absent or
+	# 'ed25519'); new keys sign hybrid Ed25519 + ML-DSA-65 with an alg field on
+	# the record; a pure ML-DSA-65 record is accepted.
+	{ use => 'crest_signature', id => 'ed25519', primitive => 'Ed25519', family => 'ec',
+	  algo => 'ED25519', openssl_alg => 'ED25519', sig_len => 64,
+	  spki_prefix => '302a300506032b6570032100', spki_len => 44,
+	  status => 'fallback', replacement => 'ed25519+ml-dsa-65', retire_after => '2029-12-31' },
+	{ use => 'crest_signature', id => 'ed25519+ml-dsa-65', primitive => 'Ed25519 + ML-DSA-65',
+	  family => 'lattice', hybrid => 1, components => [ 'ed25519', 'ml-dsa-65' ],
+	  status => 'current', replacement => 'ml-dsa-65', retire_after => '2032-12-31' },
+	{ use => 'crest_signature', id => 'ml-dsa-65', primitive => 'ML-DSA-65', family => 'lattice',
+	  algo => 'ML-DSA-65', openssl_alg => 'ML-DSA-65', sig_len => 3309,
+	  spki_prefix => '308207b2300b0609608648016503040312038207a100', spki_len => 1974,
+	  status => 'current', replacement => '', retire_after => '2032-12-31' },
 );
 
 # One row of the registry by use and id (the id an envelope carries). An

@@ -243,7 +243,7 @@ sub action_8685 {
 	my $own = &subs::crest_record_read();
 	my $suds = &subs::session_suds($c);
 	my $priv = $suds ? &subs::crest_key_read($suds) : undef;
-	unless (($own->{'uuid'} || '') ne '' && defined $priv && length $priv == 32) {
+	unless (($own->{'uuid'} || '') ne '' && &subs::crest_key_ok($priv)) {
 		return $c->render(json => { ok => 0, error => 'this house has no crest key to sign with — unlock the house key first' });
 	}
 	my $asset = &subs::crypto_asset(uc($c->param('asset') || ''));
