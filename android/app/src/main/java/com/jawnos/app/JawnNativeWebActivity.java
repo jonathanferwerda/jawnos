@@ -275,7 +275,10 @@ public class JawnNativeWebActivity extends Activity {
      *  and its staged guest binary sits beside this library; the launch
      *  intent's boolean `content_process` extra can force the choice. */
     private boolean useContentProcess() {
-        if (!JawnWebEngine.contentAvailable()) return false;
+        if (!JawnWebEngine.contentAvailable()) {
+            JawnLog.append("native web: content unavailable (" + JawnWebEngine.libraryInfo() + ")");
+            return false;
+        }
         File guest = new File(contentGuestProgram());
         if (!guest.isFile()) {
             JawnLog.append("native web: content guest missing at " + guest);

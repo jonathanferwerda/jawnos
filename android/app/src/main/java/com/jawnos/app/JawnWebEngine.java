@@ -135,6 +135,18 @@ public final class JawnWebEngine {
         try { return nativeContentAvailable() == 1; } catch (Throwable t) { return false; }
     }
 
+    /** Which engine copy was loaded and its A8 capability flags (for logs), e.g.
+     *  {@code apk+parity+content}. Empty when the engine is unavailable. */
+    public static String libraryInfo() {
+        if (!LOADED) return "unloaded";
+        try {
+            String value = nativeLibraryInfo();
+            return value == null ? "" : value;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     /** Stash the SurfaceView for the next content load; the guest gets it there. */
     public static int contentAttach(Surface surface, int width, int height) {
         if (!LOADED || surface == null || width <= 0 || height <= 0) return 0;
@@ -336,6 +348,7 @@ public final class JawnWebEngine {
     private static native int nativeSetDisplay(int widthPx, int heightPx, int densityE4, int rotation,
                                                int insetTop, int insetRight, int insetBottom, int insetLeft);
     private static native int nativeContentAvailable();
+    private static native String nativeLibraryInfo();
     private static native int nativeContentAttach(Surface surface, int width, int height);
     private static native int nativeContentLoad(String program, String url, String html, boolean firstParty);
     private static native int nativeContentResize(int width, int height);

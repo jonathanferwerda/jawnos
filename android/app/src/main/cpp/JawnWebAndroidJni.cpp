@@ -13,9 +13,13 @@
 #include <android/log.h>
 #include <dlfcn.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "JawnEngineLib.h"
 
@@ -97,9 +101,66 @@ struct WebEngine {
     ContentDetachFn content_detach = nullptr;
     ContentJsonFn content_json = nullptr;
     std::string error;
+    std::string info;
     bool parity = false;
     bool content = false;
 };
+
+// Job 00001358: when the APK copy is the one chosen (the runtime copy under
+// $PREFIX/lib was older or incomplete), copy it over the runtime path so the
+// stale copy stops shadowing a fresh APK on later launches. Best effort: the
+// runtime path is app-private ($PREFIX/lib); a write failure only logs.
+void refreshRuntimeCopy(const void *symbol) {
+    const std::string &dir = jawn_engine_lib::runtimeDir();
+    if (dir.empty() || symbol == nullptr) return;
+    Dl_info dl;
+    if (dladdr(symbol, &dl) == 0 || dl.dli_fname == nullptr) return;
+    std::string source = dl.dli_fname;
+    std::string target = dir + "/" + kLibrary;
+    if (source == target) return;
+    FILE *in = fopen(source.c_str(), "rb");
+    if (in == nullptr) return;
+    std::string temp = target + ".new." + std::to_string(getpid());
+    int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        fclose(in);
+        return;
+    }
+    FILE *out = fdopen(fd, "wb");
+    if (out == nullptr) {
+        close(fd);
+        fclose(in);
+        remove(temp.c_str());
+        return;
+    }
+    char buffer[65536];
+    size_t n;
+    bool ok = true;
+    while ((n = fread(buffer, 1, sizeof(buffer), in)) > 0) {
+        if (fwrite(buffer, 1, n, out) != n) {
+            ok = false;
+            break;
+        }
+    }
+    if (ferror(in)) ok = false;
+    fclose(in);
+    if (fclose(out) != 0) ok = false;
+    if (!ok) {
+        remove(temp.c_str());
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+                            "could not refresh %s from %s", target.c_str(), source.c_str());
+        return;
+    }
+    if (rename(temp.c_str(), target.c_str()) != 0) {
+        remove(temp.c_str());
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+                            "could not replace %s", target.c_str());
+        return;
+    }
+    chmod(target.c_str(), 0644);
+    __android_log_print(ANDROID_LOG_INFO, kTag,
+                        "refreshed %s from the APK copy", target.c_str());
+}
 
 WebEngine &engine() {
     static WebEngine cached;
@@ -119,6 +180,7 @@ WebEngine &engine() {
         const char *why = dlerror();
         cached.error = std::string("the web engine is not in this build: ")
                 + (why == nullptr ? kLibrary : why);
+        cached.info = std::string("unavailable: ") + cached.error;
         __android_log_print(ANDROID_LOG_WARN, kTag, "%s", cached.error.c_str());
         return cached;
     }
@@ -188,27 +250,55 @@ WebEngine &engine() {
                 && e.accessibility_json != nullptr && e.accessibility_action != nullptr
                 && e.back != nullptr && e.set_display != nullptr;
     };
+    auto core_symbols = [](const WebEngine &e) {
+        return e.attach != nullptr && e.detach != nullptr && e.resize != nullptr
+                && e.load_html != nullptr && e.present != nullptr && e.touch != nullptr
+                && e.lifecycle != nullptr && e.error_text != nullptr;
+    };
+    auto capability_rank = [&core_symbols](const WebEngine &e) {
+        return (core_symbols(e) ? 1 : 0) | (e.parity ? 2 : 0) | (e.content ? 4 : 0);
+    };
     resolve(handle, cached);
-    if ((cached.attach == nullptr || cached.detach == nullptr || cached.resize == nullptr
-            || cached.load_html == nullptr || cached.present == nullptr
-            || cached.touch == nullptr || cached.lifecycle == nullptr
-            || cached.error_text == nullptr) && from_runtime) {
-        __android_log_print(ANDROID_LOG_WARN, kTag,
-                            "runtime libjawn_web_android.so is missing symbols; using the APK copy");
-        dlclose(handle);
-        handle = dlopen(kLibrary, RTLD_NOW | RTLD_LOCAL);
-        if (handle != nullptr) resolve(handle, cached);
+    // Job 00001358: a runtime-first copy under $PREFIX/lib can predate the
+    // A8.2 content (or parity) symbols while the APK's copy exports them. A
+    // core-only runtime copy must not shadow a fuller APK library, so probe
+    // the APK copy whenever the runtime copy is not complete.
+    if (from_runtime && capability_rank(cached) < 7) {
+        void *apk = dlopen(kLibrary, RTLD_NOW | RTLD_LOCAL);
+        if (apk != nullptr) {
+            WebEngine probe;
+            resolve(apk, probe);
+            if (core_symbols(probe) && capability_rank(probe) > capability_rank(cached)) {
+                __android_log_print(ANDROID_LOG_WARN, kTag,
+                                    "runtime libjawn_web_android.so lacks the A8.2 content/parity "
+                                    "symbols; using the APK copy");
+                refreshRuntimeCopy(reinterpret_cast<const void *>(probe.attach));
+                dlclose(handle);
+                handle = apk;
+                from_runtime = false;
+                cached = probe;
+            } else {
+                dlclose(apk);
+            }
+        }
     }
-    if (handle == nullptr || cached.attach == nullptr || cached.detach == nullptr
-            || cached.resize == nullptr || cached.load_html == nullptr
-            || cached.present == nullptr || cached.touch == nullptr
-            || cached.lifecycle == nullptr || cached.error_text == nullptr) {
+    if (handle == nullptr || !core_symbols(cached)) {
         cached.error = "libjawn_web_android.so does not export the jawn_web_android_* symbols";
+        cached.info = std::string("unavailable: ") + cached.error;
         __android_log_print(ANDROID_LOG_WARN, kTag, "%s", cached.error.c_str());
-    } else if (!cached.parity) {
+        return cached;
+    }
+    if (!cached.parity) {
         __android_log_print(ANDROID_LOG_WARN, kTag,
                             "libjawn_web_android.so predates the A8 parity symbols");
     }
+    if (!cached.content) {
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+                            "libjawn_web_android.so has no A8.2 content symbols in either copy");
+    }
+    cached.info = std::string(from_runtime ? "runtime" : "apk")
+            + (cached.parity ? "+parity" : "")
+            + (cached.content ? "+content" : "");
     return cached;
 }
 
@@ -542,6 +632,12 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_jawnos_app_JawnWebEngine_nativeContentAvailable(JNIEnv *, jclass) {
     WebEngine &e = ::engine();
     return e.error.empty() && e.content ? 1 : 0;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_jawnos_app_JawnWebEngine_nativeLibraryInfo(JNIEnv *env, jclass) {
+    WebEngine &e = ::engine();
+    return env->NewStringUTF(e.info.empty() ? "" : e.info.c_str());
 }
 
 extern "C" JNIEXPORT jint JNICALL

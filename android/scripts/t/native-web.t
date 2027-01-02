@@ -43,6 +43,10 @@ like($shim, qr/Java_com_jawnos_app_JawnWebEngine_nativeContentLoad\b/, 'content 
 like($shim, qr/Java_com_jawnos_app_JawnWebEngine_nativeContentStep\b/, 'the content step poll');
 like($shim, qr/jawn_web_android_content_load/, 'the shim dlsym()s the content-process ABI');
 like($shim, qr/jawn_web_android_content_json/, 'and the content facts');
+like($shim, qr/capability_rank\(cached\)/, 'the shim probes the APK copy when the runtime copy is incomplete');
+like($shim, qr/runtime libjawn_web_android\.so lacks the A8\.2 content/, 'and names the stale runtime copy');
+like($shim, qr/refreshRuntimeCopy\(/, 'it refreshes the stale runtime copy from the APK copy');
+like($shim, qr/Java_com_jawnos_app_JawnWebEngine_nativeLibraryInfo\b/, 'the selected library info export');
 
 my $facade = slurp("$root/app/src/main/java/com/jawnos/app/JawnWebEngine.java");
 like($facade, qr/loadLibrary\("jawnaudio"\)/, 'JawnWebEngine loads the shim');
@@ -53,6 +57,8 @@ like($facade, qr/public static int/, 'with public entry points');
 like($facade, qr/public static boolean contentAvailable\(/, 'and reports the content-process surface');
 like($facade, qr/public static int contentLoad\(/, 'wraps content load');
 like($facade, qr/nativeContentStep/, 'and the step native');
+like($facade, qr/public static String libraryInfo\(/, 'reports which engine copy was selected');
+like($facade, qr/nativeLibraryInfo/, 'through the JNI library info');
 
 my $activity = slurp("$root/app/src/main/java/com/jawnos/app/JawnNativeWebActivity.java");
 like($activity, qr/SurfaceView/, 'the activity owns a SurfaceView');
@@ -66,6 +72,7 @@ like($activity, qr/JawnWebEngine\.contentAttach/, 'it can attach the A8.2 conten
 like($activity, qr/JawnWebEngine\.contentLoad/, 'and load the page through it');
 like($activity, qr/libjawn_web_host\.so/, 'spawning the staged guest binary');
 like($activity, qr/JawnWebEngine\.contentStep/, 'and poll it for crashes');
+like($activity, qr/native web: content unavailable/, 'and logs why the content process is unavailable');
 
 like(slurp("$root/app/src/main/java/com/jawnos/app/JawnWebBridgeHost.java"),
 	qr/com\/jawnos\/app\/JawnSms/, 'the bridge host maps the engine classes');
