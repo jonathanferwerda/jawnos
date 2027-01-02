@@ -434,6 +434,16 @@ sub download_file {
 	return 1;
 }
 
+sub state_json {
+	# packs.json is read by the runtime's decode_json (Mojo::JSON, UTF-8
+	# bytes). A resolved code with a non-ASCII character (no-Bokmål in the
+	# nl-sv-no-da-is-af pack) needs a UTF-8 layer here, or the file carries
+	# Latin-1 bytes and the whole state fails to decode on a multi-language
+	# install.
+	my ($state) = @_;
+	return JSON::PP->new->canonical->pretty->utf8->encode($state);
+}
+
 sub install_models {
 	my ($root, $bin, $languages) = @_;
 	my $models = "$root/models";
@@ -468,7 +478,7 @@ sub install_models {
 		$installed{$file} = 1 if -s "$models/$file" && (-s _) > 100_000;
 	}
 	my $state = state_payload($resolved, $lib_version, \%installed);
-	my $json = JSON::PP->new->canonical->pretty->encode($state);
+	my $json = state_json($state);
 	my $tmp = "$root/packs.json.tmp.$$";
 	if (open(my $fh, '>', $tmp)) {
 		print {$fh} $json;

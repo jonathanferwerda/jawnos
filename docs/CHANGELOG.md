@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2027-01-02
 
+- v0.2.118 - tinyasr installer: write packs.json as UTF-8 bytes so multi-language installs decode
 - v0.2.117 - feat(jkeyboard): slice 5 table boot/diagnosis and J kernel/JawnOS install drill - scripts/table_boot.pl: reporter boot marker via remote_machine ssh, HID Ctrl+Alt+Delete reboot and UEFI/GRUB boot-menu keys through scripts/jkeyboard.pl, validated marker/key/chip/machine bounds, dry-run JSON, list-form exec, no passphrase option/prompt/storage. - docs/jkeyboard-roadmap.md: Slice 5 status + Runbook (table HP keys Esc/F9/F10, Boot000E Manjaro, USB Boot000C/D, marker/reboot/menu commands, reporter install, J EFI/live JawnOS, return-to-Manjaro, passphrase rule, pre-OS UART gap). - docs/j-kernel.md slice 8 pointer; docs/firmware-bench-checklist.md section 9 Pico 2W HID/UEFI/hotplug/OTA + serial relay checks. - t/2388-jkeyboard-runbook.t (45 checks); docs_gate pass; t/99 pass. Jawn-Job: 00001391
 - v0.2.116 - A8.2 Android content mode: surface the real engine error when a content load is refused (job 00001427, child of 00000312)
 - v0.2.115 - jawnql accepts schema-qualified FROM tables (main./temp.) (job 00001297)

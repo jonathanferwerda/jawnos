@@ -272,6 +272,7 @@ like($runner_src, qr/skip_bytes/, 'and skips chunks by reading so stdin pipes wo
 		{ languages => [ 'ar' ], model => 'https://h/ar.tzf.gz', version => 10 },
 		{ languages => [ 'id', 'ms' ], model => 'https://h/id-ms.tzf.gz', version => 10 },
 		{ languages => [ 'tr', 'az' ], model => 'https://h/tr-az.tzf.gz', version => 10 },
+		{ languages => [ 'nl', 'sv', 'no-Bokmål', 'no-Nynorsk', 'da', 'is', 'af' ], model => 'https://h/nl-sv-no-da-is-af.tzf.gz', version => 10 },
 		{ languages => [ 'silero-vad' ], model => 'https://h/silero_vad.onnx.gz', version => 10 },
 		{ languages => [ 'tinypar' ], model => 'https://h/tinypar.tpar.gz', version => 10 },
 		{ languages => [ 'tinylid' ], model => 'https://h/tinylid.bin.gz', version => 10 },
@@ -299,6 +300,18 @@ like($runner_src, qr/skip_bytes/, 'and skips chunks by reading so stdin pipes wo
 	is($st->{'packs'}{'zh'}{'installed'}, 0, 'and the absent one');
 	is($st->{'helpers'}{'vad'}, 'silero_vad.onnx', 'with the VAD helper name');
 	is($st->{'helpers'}{'para'}, 'tinypar.tpar', 'and the paragraph helper');
+
+	# A resolved code with a non-ASCII character (no-Bokmål in a full
+	# multi-language install) must still produce valid UTF-8 JSON: the runtime
+	# decodes packs.json with Mojo::JSON, which rejected Latin-1 bytes and lost
+	# the whole language map.
+	my $utf8_state = main::state_json($st);
+	utf8::decode(my $round = $utf8_state);
+	ok(utf8::is_utf8($round), 'packs.json is written as valid UTF-8 bytes');
+	require Mojo::JSON;
+	my $decoded = eval { Mojo::JSON::decode_json($utf8_state) };
+	ok(ref $decoded eq 'HASH' && ($decoded->{'languages'}{'no-Bokmål'} || '') eq 'nl-sv-no-da-is-af',
+		'the runtime decoder reads the non-ASCII language code back');
 }
 
 my $bhelp = qx{$^X '$repo/scripts/tinyasr_build.pl' --help 2>&1};
