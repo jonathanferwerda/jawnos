@@ -2619,6 +2619,44 @@ sub house_vpn_status {
 	};
 }
 
+# The house DNS resolver's status: written by scripts/jawnos_dns_resolver.pl at
+# JAWNOS_DNSD_STATUS or ~/.local/state/jawnos/dnsd.json. Only the documented
+# fields are returned, so a key can never ride the file into the Network page;
+# no file (or an unreadable/invalid one) answers present => 0 with the policy.
+sub house_dns_status {
+	my $path = $ENV{'JAWNOS_DNSD_STATUS'} // '';
+	if (!length $path) {
+		my $home = $ENV{'HOME'} // '';
+		$path = "$home/.local/state/jawnos/dnsd.json" if length $home;
+	}
+	my $policy = {
+		guest    => 'refused',
+		blackout => 'clean_fail_resolve_by_address',
+		magicdns => 'kept_until_parity',
+		zone     => 'house.internal',
+	};
+	return { present => 0, %$policy } unless length $path && -f $path && -r _;
+	open my $fh, '<:raw', $path or return { present => 0, %$policy };
+	my $raw = '';
+	read($fh, $raw, 65536);
+	close $fh;
+	my $data = eval { $JSON->decode($raw) };
+	return { present => 0, %$policy } unless ref $data eq 'HASH';
+	return {
+		present  => 1,
+		%$policy,
+		zone     => (defined $data->{'zone'} && !ref $data->{'zone'} ? substr($data->{'zone'}, 0, 80) : 'house.internal'),
+		digest   => (defined $data->{'digest'} && !ref $data->{'digest'} ? substr($data->{'digest'}, 0, 64) : ''),
+		names    => (defined $data->{'names'} && $data->{'names'} =~ /\A\d+\z/ ? $data->{'names'} + 0 : 0),
+		clients  => (defined $data->{'clients'} && $data->{'clients'} =~ /\A\d+\z/ ? $data->{'clients'} + 0 : 0),
+		ttl      => (defined $data->{'ttl'} && $data->{'ttl'} =~ /\A\d+\z/ ? $data->{'ttl'} + 0 : 60),
+		port     => (defined $data->{'port'} && $data->{'port'} =~ /\A\d+\z/ ? $data->{'port'} + 0 : 53),
+		upstream => (defined $data->{'upstream'} && !ref $data->{'upstream'} ? substr($data->{'upstream'}, 0, 64) : 'none'),
+		daemon   => (defined $data->{'daemon'} && !ref $data->{'daemon'} ? substr($data->{'daemon'}, 0, 32) : 'stopped'),
+		dropped  => (defined $data->{'dropped'} && $data->{'dropped'} =~ /\A\d+\z/ ? $data->{'dropped'} + 0 : 0),
+	};
+}
+
 sub vpn_status {
 	my @wireguard;
 	foreach my $file ( sort glob('/etc/wireguard/*.conf') ) {
@@ -2637,6 +2675,7 @@ sub vpn_status {
 		wireguard => \@wireguard,
 		openvpn   => \@openvpn,
 		house     => house_vpn_status(),
+		dns       => house_dns_status(),
 	};
 }
 

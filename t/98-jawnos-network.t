@@ -488,8 +488,11 @@ FAKE_IWCTL
 	my (undef, $out) = run_net(path => $fake, args => ['vpn_status']);
 	my $data = eval { decode_json($out) };
 	is_deeply([ sort keys %{$data} ], [qw(ok vpn)], 'vpn_status wraps its report');
-	is_deeply([ sort keys %{ $data->{'vpn'} } ], [qw(house openvpn tailscale wireguard)],
-		'the VPN report has the four sources');
+	is_deeply([ sort keys %{ $data->{'vpn'} } ], [qw(dns house openvpn tailscale wireguard)],
+		'the VPN report has the five sources (dns, house, openvpn, tailscale, wireguard)');
+	is($data->{'vpn'}->{'dns'}->{'present'}, 0, 'a machine without a published house DNS status says so');
+	is($data->{'vpn'}->{'dns'}->{'zone'}, 'house.internal', 'and still names the dedicated house zone');
+	is($data->{'vpn'}->{'dns'}->{'guest'}, 'refused', 'and states the guest policy');
 	is_deeply($data->{'vpn'}->{'tailscale'}, { present => 0 },
 		'a machine without tailscale says so, and nothing else');
 	is_deeply($data->{'vpn'}->{'house'}, { present => 0 },

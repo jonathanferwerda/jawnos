@@ -25,9 +25,14 @@ unvetted reaches a client; a refused reply logs `forward refused: ...` and the c
 (`servfail_reply`), never a poisoned or stale answer. Forwards run on worker threads capped at
 `MAX_IN_FLIGHT_FORWARDS` (8) with results on a channel drained by the main loop, and a 400 ms upstream
 timeout, so a slow or silent upstream can never stall the house zone; over the cap the query falls through
-to the clean SERVFAIL. Still open: client wiring (Linux resolver order, Android VpnService DNS,
-`/manager/network/status` + help), and a CSPRNG-derived upstream txid once the host daemon can draw from the
-crypto profile's `fill_random`.
+to the clean SERVFAIL. **Client wiring landed:** `scripts/jawnos_dns_resolver.pl` publishes the roster snapshot
+(`--publish`) and the status file (`--check`), `scripts/jawnos_network.pl` reports the resolver as the `dns`
+block of `/manager/network/status` (`house_dns_status`: zone, digest, names, clients, port, upstream, dropped,
+and the policy - guests refused, blackout fails cleanly), `house_dns_resolver_order` gives the client resolver
+order (the house resolver leads on the LAN or VPN path, the machine's own resolvers stay behind it), and the
+`network` help topic describes the House DNS line. Remaining: the Android `VpnService` DNS setting on the
+phone client side, and a CSPRNG-derived upstream txid once the host daemon can draw from the crypto profile's
+`fill_random`.
 **Single home:** the house name service — the wire codec, the zone built from the roster, the resolver
 service, and how peers and the phone get their names.
 **Read with:** `docs/home-vpn-engine.md` (the VPN engine that carries it), `docs/j-kernel.md` (kernel

@@ -479,3 +479,53 @@ sub house_dns_zone_snapshot {
 	}
 	return join("\n", @lines) . "\n";
 }
+
+# The status row the Network page shows for the house resolver: what it serves,
+# its zone and digest, how many names and clients it knows, and the policy the
+# owner fixed (guests refused, a blackout answers cleanly by address). Only
+# documented fields, so nothing secret can ride it into the page.
+sub house_dns_status_row {
+	my ($zone, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $have = ref $zone eq 'HASH' ? 1 : 0;
+	my $names = $have && ref $zone->{'names'} eq 'HASH' ? scalar keys %{ $zone->{'names'} } : 0;
+	my $clients = $have && ref $zone->{'ptr'} eq 'HASH' ? scalar keys %{ $zone->{'ptr'} } : 0;
+	return {
+		present    => $have,
+		zone       => ($have && defined $zone->{'zone'} ? $zone->{'zone'} : $HOUSE_DNS_ZONE),
+		digest     => ($have && defined $zone->{'digest'} ? $zone->{'digest'} : ''),
+		names      => $names,
+		clients    => $clients,
+		ttl        => ($have && defined $zone->{'ttl'} ? $zone->{'ttl'} : $HOUSE_DNS_DEFAULT_TTL),
+		port       => (defined $opts->{'port'} ? $opts->{'port'} : 53),
+		upstream   => (defined $opts->{'upstream'} ? $opts->{'upstream'} : 'none'),
+		daemon     => (defined $opts->{'daemon'} ? $opts->{'daemon'} : 'stopped'),
+		dropped    => (defined $opts->{'dropped'} ? $opts->{'dropped'} : 0),
+		guest      => 'refused',
+		blackout   => 'clean_fail_resolve_by_address',
+		magicdns   => 'kept_until_parity',
+	};
+}
+
+# The resolver order a client should use. The house resolver leads only while
+# the house path (VPN or LAN) is the arrival path, because the resolver is
+# reached by the house address; without a house server the client keeps its own
+# resolvers rather than a dead first server. Pure data: the caller writes the
+# resolv.conf / systemd-resolved shape it needs.
+sub house_dns_resolver_order {
+	my ($path, $house_server, $upstreams) = @_;
+	my @fallback = ref $upstreams eq 'ARRAY'
+		? grep { defined $_ && $_ =~ /\A\d{1,3}(?:\.\d{1,3}){3}\z/ } @$upstreams
+		: ();
+	my $server = defined $house_server && $house_server =~ /\A\d{1,3}(?:\.\d{1,3}){3}\z/ ? $house_server : undef;
+	my $lead = defined $server && defined $path && ($path eq 'vpn' || $path eq 'lan') ? $server : undef;
+	my @order = $lead ? ($lead, @fallback) : @fallback;
+	my %seen;
+	@order = grep { !$seen{$_}++ } @order;
+	return {
+		path    => (defined $path ? $path : 'none'),
+		house   => (defined $lead ? 1 : 0),
+		servers => \@order,
+		search  => $HOUSE_DNS_ZONE,
+	};
+}
