@@ -3163,8 +3163,12 @@ impl SceneCache {
 
     /// Dirty DOM node ids from the mutations since the last scene build, or
     /// `None` when there are none (job 00001038). A dirty node's ancestors are
-    /// included (their block flow may change); for an attribute mutation the
-    /// target's descendants are included too (inherited style may change).
+    /// included (their block flow may change). Attribute mutations no longer
+    /// dirty the target's descendants: the layout's incremental reuse guard
+    /// compares every descendant's computed style against the cached one, so a
+    /// small visible in-flow change behind a class toggle on an ancestor stays
+    /// a cheap prepaint while any style that actually changed is laid out again
+    /// (job 00001357).
     fn in_flow_dirty_nodes(&self, page: &Page) -> Option<std::collections::HashSet<u64>> {
         let records = page.dom.pending_mutations();
         let start = if records.len() < self.mutation_mark {
@@ -3176,7 +3180,6 @@ impl SceneCache {
             return None;
         }
         let mut dirty: std::collections::HashSet<u64> = std::collections::HashSet::new();
-        let mut attributes: Vec<usize> = Vec::new();
         for record in &records[start..] {
             let mut node = Some(record.target);
             while let Some(id) = node {
@@ -3185,16 +3188,6 @@ impl SceneCache {
             }
             for added in &record.added {
                 dirty.insert(*added as u64);
-            }
-            if record.kind == crate::dom::MutationKind::Attributes {
-                attributes.push(record.target);
-            }
-        }
-        for target in attributes {
-            let mut stack: Vec<usize> = page.dom.children(target).to_vec();
-            while let Some(id) = stack.pop() {
-                dirty.insert(id as u64);
-                stack.extend_from_slice(page.dom.children(id));
             }
         }
         Some(dirty)

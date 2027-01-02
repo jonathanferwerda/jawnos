@@ -35,6 +35,8 @@ like($padlock, qr/pointer-events: none;/, 'with pointer-events:none');
 like($padlock, qr/background-color: transparent;/, 'and its renderers paint the backdrop');
 
 like($budget, qr/fn screensaver_hide_does_not_relayout_the_page\(\)/, 'the regression test pins the screensaver-hide budget');
+like($budget, qr/fn toggling_body_class_for_a_small_in_flow_menu_reuses_clean_children\(\)/, 'job 00001357: a visible in-flow menu open behind an ancestor class toggle reuses clean children');
+like($budget, qr/fn ancestor_class_change_restyles_descendants_and_matches_a_full_rebuild\(\)/, 'job 00001357: a descendant restyle through an ancestor class matches a full rebuild');
 like($budget, qr/cache\.rebuild_count\(\)/, 'checking the scene cache did not relayout');
 like($budget, qr/page\.dom\.revision\(\)/, 'and the hide did not mutate the DOM');
 

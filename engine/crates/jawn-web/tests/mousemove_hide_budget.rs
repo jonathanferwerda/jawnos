@@ -1308,3 +1308,185 @@ fn incremental_in_flow_scene_and_boxes_match_a_full_rebuild() {
         "the incremental layout records the same element boxes as a full rebuild"
     );
 }
+
+/// Job 00001357: a small visible in-flow menu is opened by toggling a class on
+/// `body` (the ancestor of the whole page). The class mutation must not dirty
+/// every descendant and force the full SceneCache prepaint: the clean block
+/// children stay reusable and only the menu's own shape is laid out again.
+fn class_toggled_in_flow_menu_page() -> String {
+    let mut html = String::from(
+        "<html><head><style>body{margin:0} div{display:block;height:20px} #menu{display:none;height:30px} body.menu-open #menu{display:block}</style></head><body>",
+    );
+    for i in 0..400 {
+        html.push_str(&format!(
+            "<div id=\"row-{i}\" style=\"color:#{c:02x}{d:02x}{e:02x}\">row {i} text here</div>",
+            c = i % 255,
+            d = (i * 7) % 255,
+            e = (i * 13) % 255
+        ));
+    }
+    html.push_str("<div id=\"menu\">menutext</div>");
+    html.push_str("</body></html>");
+    html
+}
+
+#[test]
+fn toggling_body_class_for_a_small_in_flow_menu_reuses_clean_children() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&class_toggled_in_flow_menu_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        1_000_000_000_000,
+    )
+    .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    let rebuild_start = Instant::now();
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    let rebuild_us = rebuild_start.elapsed().as_micros() as u64;
+    assert_eq!(cache.rebuild_count(), 1);
+    let menu_word = |cache: &mut SceneCache, page: &mut Page| {
+        cache
+            .scene(page, WIDTH, HEIGHT)
+            .nodes()
+            .filter(|(_, node)| {
+                matches!(&node.paint, jawn_ui::Paint::Text { text, .. } if text.contains("menutext"))
+            })
+            .count()
+    };
+    assert_eq!(menu_word(&mut cache, &mut page), 0, "the menu starts hidden");
+
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "document.body.classList.add('menu-open'); 'ok'",
+    );
+    let start = Instant::now();
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    let prepaint_us = start.elapsed().as_micros() as u64;
+    assert!(prepared.is_some(), "opening the menu changed the frame");
+    assert_eq!(
+        cache.rebuild_count(),
+        1,
+        "opening a small visible in-flow menu must reuse clean children instead of a full rebuild"
+    );
+    assert_eq!(
+        menu_word(&mut cache, &mut page),
+        1,
+        "the shown menu is painted in the retained scene"
+    );
+    eprintln!(
+        "job 00001357 class-toggled in-flow menu open: rebuild_us={rebuild_us} prepaint_us={prepaint_us} rebuilds={}",
+        cache.rebuild_count()
+    );
+    let rebuild_us = fair_rebuild_us(&mut page, rebuild_us);
+    assert!(
+        prepaint_us * 3 < rebuild_us,
+        "the class-toggled in-flow menu open ({prepaint_us} us) is not a cheap patch against a {rebuild_us} us full rebuild"
+    );
+
+    // The incremental scene must match a full rebuild node for node.
+    let incremental_nodes: Vec<jawn_ui::Node> = cache
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    let mut fresh = SceneCache::new();
+    let mut fresh_frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    fresh.paint_frame(&mut page, WIDTH, HEIGHT, &mut fresh_frame);
+    let full_nodes: Vec<jawn_ui::Node> = fresh
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    assert_eq!(
+        incremental_nodes, full_nodes,
+        "the incremental scene matches a full rebuild node for node"
+    );
+}
+
+/// Job 00001357: the reuse guard must not reuse a clean child whose computed
+/// style changed through an ancestor class. A descendant-selector rule and a
+/// `::before` pseudo-element rule keyed on `body.menu-open` restyle the rows,
+/// and the incremental scene has to match a full rebuild node for node.
+fn class_toggled_restyle_page() -> String {
+    let mut html = String::from(
+        "<html><head><style>body{margin:0} div{display:block;height:20px} .note{color:#112233} body.menu-open .note{color:#00ff00} body.menu-open #row-3 .note::before{content:\"mark\"}</style></head><body>",
+    );
+    for i in 0..400 {
+        html.push_str(&format!(
+            "<div id=\"row-{i}\"><div class=\"note\">clue{i}</div></div>"
+        ));
+    }
+    html.push_str("</body></html>");
+    html
+}
+
+#[test]
+fn ancestor_class_change_restyles_descendants_and_matches_a_full_rebuild() {
+    use jawn_web::{select_runtime, PagePolicy};
+    let mut page = Page::parse(&class_toggled_restyle_page());
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.run_page(
+        "https://box.jawnos.test/manager",
+        &mut *runtime,
+        &policy,
+        1_000_000_000_000,
+    )
+    .expect("page runs");
+    let mut cache = SceneCache::new();
+    let mut frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    cache.paint_frame(&mut page, WIDTH, HEIGHT, &mut frame);
+    assert_eq!(cache.rebuild_count(), 1);
+    let row_color = |cache: &mut SceneCache, page: &mut Page, row: &str| -> Option<jawn_ui::Color> {
+        cache.scene(page, WIDTH, HEIGHT).nodes().find_map(|(_, node)| {
+            match &node.paint {
+                jawn_ui::Paint::Text { text, .. } if text == row => Some(node.color),
+                _ => None,
+            }
+        })
+    };
+    let before = row_color(&mut cache, &mut page, "clue0").expect("the first row is painted before");
+
+    let _ = page.eval_with_dom(
+        &mut *runtime,
+        "document.body.classList.add('menu-open'); 'ok'",
+    );
+    let prepared = cache.prepare_frame(&mut page, WIDTH, HEIGHT);
+    assert!(prepared.is_some(), "the ancestor-class restyle changed the frame");
+    let after = row_color(&mut cache, &mut page, "clue0").expect("the first row is painted after");
+    assert_ne!(before, after, "the descendant-selector restyle is painted");
+    assert!(
+        cache.scene(&mut page, WIDTH, HEIGHT).nodes().any(|(_, node)| matches!(
+            &node.paint,
+            jawn_ui::Paint::Text { text, .. } if text.contains("mark")
+        )),
+        "the ::before pseudo-element content is painted after the class toggle"
+    );
+
+    let incremental_nodes: Vec<jawn_ui::Node> = cache
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    let mut fresh = SceneCache::new();
+    let mut fresh_frame = jawn_ui::FrameBuffer::new(WIDTH as u32, HEIGHT as u32);
+    fresh.paint_frame(&mut page, WIDTH, HEIGHT, &mut fresh_frame);
+    let full_nodes: Vec<jawn_ui::Node> = fresh
+        .scene(&mut page, WIDTH, HEIGHT)
+        .nodes()
+        .map(|(_, node)| node.clone())
+        .collect();
+    assert_eq!(
+        incremental_nodes, full_nodes,
+        "the restyled incremental scene matches a full rebuild node for node"
+    );
+    eprintln!(
+        "job 00001357 ancestor-class restyle: rebuilds={}",
+        cache.rebuild_count()
+    );
+}
